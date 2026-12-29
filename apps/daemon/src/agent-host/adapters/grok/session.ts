@@ -18,6 +18,7 @@ import type {
   ModelSelection,
   ProviderSession,
   ProviderSessionStatus,
+  ProviderThreadTurnSnapshot,
   RuntimeEvent,
   RuntimeMode
 } from "@orquester/api/agent-chat";
@@ -37,7 +38,7 @@ import {
 import type { ChildExitReason } from "../../support/spawn.ts";
 import { describeExit, exitOutcome } from "../../support/spawn.ts";
 import type { ClassifiedStderrLine } from "../../support/stderr.ts";
-import { appendAttachmentPathLines } from "../attachment-lines.ts";
+import { appendAttachmentPathLines, type AttachmentPathLine } from "../attachment-lines.ts";
 import { AcpConnection } from "./acp/connection.ts";
 import type { AcpFrameDirection } from "./acp/peer.ts";
 import {
@@ -123,9 +124,6 @@ import {
 import { answersToXaiResponse } from "./questions.ts";
 import { parsePromptResultUsage, parseXaiUsage } from "./usage.ts";
 import { agentVersionOf, contextWindowFromModelState, modelStateOf, promptIdOf } from "./xai-meta.ts";
-
-/** How many settled turns `readThread` remembers. */
-const MAX_RECORDED_TURNS = 200;
 
 /**
  * Ids the CLI gives requests it sends ITSELF and answers on our stdout: a
@@ -305,12 +303,6 @@ interface PendingUserInput {
   withdraw(): void;
 }
 
-/** One settled turn, kept for `readThread`'s provider-side snapshot. */
-interface RecordedTurn {
-  readonly id: string;
-  readonly items: unknown[];
-}
-
 interface ActiveTurn {
   readonly turnId: string;
   /**
@@ -442,7 +434,6 @@ export class GrokSession {
   private activeTurn: ActiveTurn | null = null;
   /** The prompts a steer or a Stop cut, by the provider's id: what they still say is not the open turn's. */
   private readonly cutPrompts = new Set<string>();
-  private readonly recordedTurns: RecordedTurn[] = [];
   private epoch = 0;
 
   /**
@@ -527,6 +518,11 @@ export class GrokSession {
     return this.options.box?.launch;
   }
 
+  /** Whether the CLI loaded what every Global chat on this machine loads: no Agent Profile, no box. */
+  get isGlobal(): boolean {
+    return this.options.profileSpawn === undefined && this.options.box === undefined;
+  }
+
   get slashCommands(): ReadonlyArray<{ name: string; description?: string; input?: { hint: string } }> {
     return this.normalizer.slashCommands;
   }
@@ -586,20 +582,9 @@ export class GrokSession {
     return this.activeTurn !== null && !this.activeTurn.settled;
   }
 
-  /**
-   * The provider-side turn snapshot. Grok exposes no transcript RPC and
-   * `session/load` replays only a fraction of the history, so this is what the
-   * adapter itself observed: one opaque item per settled turn, carrying the
-   * provider's own prompt id and stop reason. Bounded, because a long-lived
-   * session must not grow this without limit.
-   */
-  get turns(): RecordedTurn[] {
-    // The replayed history first — it is the older half of the conversation —
-    // then the turns this process ran itself.
-    return [
-      ...this.normalizer.historyTurns(),
-      ...this.recordedTurns.map((turn) => ({ id: turn.id, items: [...turn.items] }))
-    ];
+  /** The turns `session/load` replayed, for `readThread`: what this process ran is already in the host's log. */
+  get turns(): ProviderThreadTurnSnapshot[] {
+    return this.normalizer.historyTurns();
   }
 
   private planHost(): PlanPathHost {
@@ -734,10 +719,12 @@ export class GrokSession {
     );
     this.emitEvent(this.normalizer.event("session.state.changed", { state: "ready" }));
     this.emitEvent(this.normalizer.event("thread.started", { providerThreadId: this.acpSessionId }));
-    if (this.contextWindow !== undefined) {
+    // A load reports no context size, and a 0 would replace the thread's last reading.
+    const contextSize = this.normalizer.contextSize ?? (cursor === null ? 0 : undefined);
+    if (this.contextWindow !== undefined && contextSize !== undefined) {
       this.emitEvent(
         this.normalizer.event("thread.token-usage.updated", {
-          usage: this.normalizer.tokenUsagePayload(this.normalizer.contextSize ?? 0, this.contextWindow)
+          usage: this.normalizer.tokenUsagePayload(contextSize, this.contextWindow)
         })
       );
     }
@@ -1198,7 +1185,7 @@ export class GrokSession {
    */
   async sendTurn(input: {
     text: string;
-    attachments?: ReadonlyArray<{ id: string; name: string; path: string; mimeType?: string }>;
+    attachments?: readonly AttachmentPathLine[];
     modelSelection?: ModelSelection;
     interactionMode: "default" | "plan";
   }): Promise<{ turnId: string; resumeCursor: GrokResumeCursor }> {
@@ -1660,7 +1647,6 @@ export class GrokSession {
     const errorMessage =
       error === undefined ? undefined : error instanceof Error ? error.message : String(error);
     turn.settled = true;
-    this.recordTurn(turn, outcome, errorMessage);
 
     const merged: GrokTurnOutcome = {
       ...turn.outcome,
@@ -1710,29 +1696,6 @@ export class GrokSession {
       }
       // The CLI moved on to a prompt of its own while this turn was settling.
       this.wakes.turnSettled();
-    }
-  }
-
-  /** Keep a bounded, opaque record of the turn for `readThread`. */
-  private recordTurn(turn: ActiveTurn, outcome: GrokTurnOutcome, errorMessage?: string): void {
-    this.recordedTurns.push({
-      id: turn.turnId,
-      items: [
-        {
-          // `observed_turn`: this process streamed the turn's events already,
-          // so `projectHistory` must NOT project it again (history.ts).
-          kind: "observed_turn" as const,
-          providerPromptId: turn.providerPromptId ?? null,
-          stopReason: outcome.stopReason,
-          ...(outcome.cancellationCategory === undefined
-            ? {}
-            : { cancellationCategory: outcome.cancellationCategory }),
-          ...(errorMessage === undefined ? {} : { errorMessage })
-        }
-      ]
-    });
-    while (this.recordedTurns.length > MAX_RECORDED_TURNS) {
-      this.recordedTurns.shift();
     }
   }
 
