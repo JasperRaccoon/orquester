@@ -31,6 +31,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } fr
 import { basename, dirname, join } from "node:path";
 import {
   AGENT_PROFILE_AGENT_LABELS,
+  type AddSessionProfilePluginRequest,
   type AgentProfileSnapshot,
   type CopySessionProfileItemsRequest,
   type ImportSessionProfileFromGlobalRequest,
@@ -42,10 +43,8 @@ import {
   type SessionProfileAgentScope,
   type SessionProfileGlobalItem,
   type SessionProfileGlobalSourceResponse,
-  type SessionProfileImportConflictPolicy,
   type SessionProfileItemKind,
   type SessionProfilePluginSource,
-  type SessionProfilePluginSourceRequest,
   type TakeSessionProfileImportRequest
 } from "@orquester/api";
 import { readSessionProfilePluginSource } from "@orquester/config";
@@ -56,13 +55,12 @@ import { AgentProfileError, profileErrors } from "../agent-profile/errors.ts";
 import { gitClone, type GitCloneFn } from "../agent-profile/import/git-clone.ts";
 import { parseGitImportUrl } from "../agent-profile/import/git-url.ts";
 import { parseMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
-import { copyTree } from "../agent-profile/infra/tree.ts";
 import { installedPluginRoot, readGitCommit } from "../agent-profile/preview-reads.ts";
 import { sessionProfileErrors as errors } from "./errors.ts";
 import { buildProfileExport, exportFileName, readProfileExport } from "./export.ts";
 import { measureTree, PLUGIN_TREE_CAPS } from "./files.ts";
 import { profileLayout, PROFILE_SKILL_FILE } from "./layout.ts";
-import type { SessionProfileImportEntry, SessionProfileStore, StoredSessionProfile } from "./store.ts";
+import { copyItemTree, type SessionProfileImportEntry, type SessionProfileStore, type StoredSessionProfile } from "./store.ts";
 
 /** What Import from Global and the plugin flow read of an agent's Global setup (`AgentProfileService`). */
 export interface SessionProfileGlobalConfig {
@@ -89,7 +87,6 @@ export interface SessionProfileImportsOptions {
   workDir: string;
   /** Defaults to the importer's {@link gitClone} (`https`/`ssh` only, no prompts, a deadline). */
   clone?: GitCloneFn;
-  cloneTimeoutMs?: number;
   now?: () => Date;
 }
 
@@ -102,7 +99,7 @@ export interface StoredImportResult {
 
 const KINDS: readonly SessionProfileItemKind[] = ["mcp", "skill", "plugin", "hook", "command"];
 const CLONE_TIMEOUT_MS = 60_000;
-/** Scans remembered per profile; the oldest is forgotten past this (its scan expires on its own). */
+/** Scans remembered, over all profiles; the oldest is forgotten past this (its scan expires on its own). */
 const MAX_TRACKED_SCANS = 64;
 
 const label = (agent: SessionProfileAgentId): string => AGENT_PROFILE_AGENT_LABELS[agent];
@@ -119,7 +116,7 @@ function unavailableReason(agent: SessionProfileAgentId, item: ProfileItem): str
     case "user":
       break;
     case "plugin":
-      return `It comes with the plugin ${item.source.pluginId ?? ""}: add the plugin instead.`.replace("  ", " ");
+      return `It comes with the plugin ${item.source.pluginId ?? ""}: add the plugin instead.`;
     case "inherited":
       return item.source.ownerAgent ? `${label(item.source.ownerAgent)} owns it: import it from ${label(item.source.ownerAgent)}.` : `It is shared (${item.source.label}).`;
     case "bundled":
@@ -146,7 +143,6 @@ export class SessionProfileImports {
   private readonly scanner: SessionProfileScanner;
   private readonly workDir: string;
   private readonly clone: GitCloneFn;
-  private readonly cloneTimeoutMs: number;
   private readonly now: () => Date;
   private readonly converter: ProfileConverter;
   /** Open scans → the profile that opened them. */
@@ -158,7 +154,6 @@ export class SessionProfileImports {
     this.scanner = options.scanner;
     this.workDir = options.workDir;
     this.clone = options.clone ?? gitClone;
-    this.cloneTimeoutMs = options.cloneTimeoutMs ?? CLONE_TIMEOUT_MS;
     this.now = options.now ?? (() => new Date());
     this.converter = createProfileConverter({ tempRoot: options.workDir });
   }
@@ -227,20 +222,7 @@ export class SessionProfileImports {
           case "plugin": {
             const { dir, temp } = await this.globalPluginDir(agent, item);
             if (temp !== null) temps.push(temp);
-            const marketplace = item.meta?.marketplace;
-            const version = item.meta?.version;
-            entries.push({
-              kind: "plugin",
-              agent,
-              plugin: {
-                name: pluginName(item),
-                ...(marketplace ? { marketplace } : {}),
-                ...(version ? { version } : {}),
-                ...(item.description !== undefined ? { description: item.description.slice(0, 2000) } : {}),
-                source: { type: "global", ...(marketplace ? { marketplace } : {}), copiedAt: this.now().toISOString() }
-              },
-              dir
-            });
+            entries.push(this.globalPluginEntry(agent, item, dir));
             break;
           }
         }
@@ -358,6 +340,7 @@ export class SessionProfileImports {
             kind: "mcp",
             agents: record.agents as SessionProfileAgentScope,
             enabled,
+            ...(mcp.runInBox !== undefined ? { runInBox: mcp.runInBox } : {}),
             server: {
               name: record.name,
               transport: mcp.transport,
@@ -412,7 +395,7 @@ export class SessionProfileImports {
 
   async addPlugin(
     profileId: string,
-    request: { revision: string; agent: SessionProfileAgentId; source: SessionProfilePluginSourceRequest; onConflict?: SessionProfileImportConflictPolicy }
+    request: AddSessionProfilePluginRequest
   ): Promise<StoredImportResult> {
     const { agent, source } = request;
     await this.store.read(profileId);
@@ -428,20 +411,7 @@ export class SessionProfileImports {
         if (reason !== null) throw errors.invalidItem(`"${item.name}" cannot be added: ${reason}`);
         const { dir, temp } = await this.globalPluginDir(agent, item);
         if (temp !== null) temps.push(temp);
-        const marketplace = item.meta?.marketplace;
-        const version = item.meta?.version;
-        entry = {
-          kind: "plugin",
-          agent,
-          plugin: {
-            name: pluginName(item),
-            ...(marketplace ? { marketplace } : {}),
-            ...(version ? { version } : {}),
-            ...(item.description !== undefined ? { description: item.description.slice(0, 2000) } : {}),
-            source: { type: "global", ...(marketplace ? { marketplace } : {}), copiedAt: this.now().toISOString() }
-          },
-          dir
-        };
+        entry = this.globalPluginEntry(agent, item, dir);
       } else {
         if (agent === "opencode") throw errors.invalidItem("OpenCode has no marketplaces: add one of its plugin files from Global.");
         const fetched = await this.marketplacePlugin(agent, source.marketplace, source.plugin, temps);
@@ -549,6 +519,25 @@ export class SessionProfileImports {
     }
   }
 
+  /** The entry of an installed Global plugin whose files are in `dir`. */
+  private globalPluginEntry(agent: SessionProfileAgentId, item: ProfileItem, dir: string): SessionProfileImportEntry {
+    const marketplace = item.meta?.marketplace;
+    const version = nonBlank(item.meta?.version);
+    const description = nonBlank(item.description?.slice(0, 2000));
+    return {
+      kind: "plugin",
+      agent,
+      plugin: {
+        name: pluginName(item),
+        ...(marketplace ? { marketplace } : {}),
+        ...(version !== undefined ? { version } : {}),
+        ...(description !== undefined ? { description } : {}),
+        source: { type: "global", ...(marketplace ? { marketplace } : {}), copiedAt: this.now().toISOString() }
+      },
+      dir
+    };
+  }
+
   /**
    * An installed Global plugin's files: its root directory (Codex: the version directory of its
    * cache), or — an OpenCode plugin file — a temp directory holding a copy of that one file.
@@ -606,14 +595,14 @@ export class SessionProfileImports {
       ref = cloned.ref;
     }
     const manifest = await readPluginManifest(dir);
-    const version = location.version ?? manifest.version ?? (commit !== null ? commit.slice(0, 12) : undefined);
+    const version = nonBlank(location.version) ?? manifest.version ?? (commit !== null ? commit.slice(0, 12) : undefined);
     // Claude loads a plugin directory by its manifest: a catalogue-only (`strict: false`) plugin gets one.
     if (agent === "claude" && !manifest.claude) {
       const temp = await this.tempDir("plugin-");
       temps.push(temp);
       const staged = join(temp, "plugin");
       await measureTree(dir, PLUGIN_TREE_CAPS, `The plugin "${plugin}"`);
-      await copyTree(dir, staged, { refuseSymlinks: true });
+      await copyItemTree(dir, staged);
       await mkdir(join(staged, ".claude-plugin"), { recursive: true, mode: 0o700 });
       await writeFile(
         join(staged, ".claude-plugin", "plugin.json"),
@@ -643,7 +632,7 @@ export class SessionProfileImports {
     temps.push(temp);
     const tree = join(temp, "tree");
     try {
-      await this.clone(parsed.cloneUrl, ref, tree, { timeoutMs: this.cloneTimeoutMs });
+      await this.clone(parsed.cloneUrl, ref, tree, { timeoutMs: CLONE_TIMEOUT_MS });
     } catch (error) {
       if (error instanceof AgentProfileError) throw error;
       throw profileErrors.importFailed(`Could not clone ${parsed.cloneUrl}: ${(error as Error).message.slice(0, 500)}`);
@@ -677,6 +666,11 @@ export class SessionProfileImports {
   }
 }
 
+/** An optional text of a plugin's own files or catalogue, which may be blank; the profile stores none then. */
+function nonBlank(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
 /** `"<kind>:<name>"` of the profile's readable items. */
 function existingNames(profile: StoredSessionProfile): Set<string> {
   return new Set(profile.items.flatMap((entry) => (entry.ok ? [`${entry.record.kind}:${entry.record.name}`] : [])));
@@ -705,10 +699,12 @@ async function readPluginManifest(dir: string): Promise<{ claude: boolean; versi
     if (st === null || !st.isFile() || st.size > 1024 * 1024) continue;
     try {
       const doc = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+      const version = nonBlank(doc.version);
+      const description = nonBlank(typeof doc.description === "string" ? doc.description.slice(0, 2000) : undefined);
       return {
         claude: rel.startsWith(".claude-plugin"),
-        ...(typeof doc.version === "string" && doc.version.length <= 100 ? { version: doc.version } : {}),
-        ...(typeof doc.description === "string" ? { description: doc.description.slice(0, 2000) } : {})
+        ...(version !== undefined && version.length <= 100 ? { version } : {}),
+        ...(description !== undefined ? { description } : {})
       };
     } catch {
       continue;

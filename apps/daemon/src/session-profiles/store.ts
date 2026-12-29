@@ -77,7 +77,7 @@ import { readSkillFiles } from "../agent-profile/infra/markdown-items.ts";
 import { copyEntry, copyTree, isMissing } from "../agent-profile/infra/tree.ts";
 import type { PortableMcpServer } from "../agent-profile/adapters/types.ts";
 import { SessionProfileError, sessionProfileErrors as errors } from "./errors.ts";
-import { PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
+import { CHECKOUT_ENTRY, PLUGIN_TREE_CAPS, SKILL_TREE_CAPS, measureTree, normalizeProfileModes, type ZipEntry } from "./files.ts";
 import { PROFILE_DIR_MODE, PROFILE_FILE_MODE, profileLayout, type ProfileLayout } from "./layout.ts";
 import type { SessionProfileSource } from "./resolve.ts";
 
@@ -147,7 +147,7 @@ export type SessionProfileImportEntry =
       dir?: string;
     }
   | { kind: "command"; name: string; agents: SessionProfileAgentScope; enabled?: boolean; frontmatter: Record<string, unknown>; body: string }
-  | { kind: "mcp"; agents: SessionProfileAgentScope; enabled?: boolean; server: PortableMcpServer }
+  | { kind: "mcp"; agents: SessionProfileAgentScope; enabled?: boolean; server: PortableMcpServer; runInBox?: boolean }
   | { kind: "hook"; agent: SessionProfileAgentId; enabled?: boolean; name?: string; hook: HookDraft }
   | {
       kind: "plugin";
@@ -172,7 +172,7 @@ export interface SessionProfileExportContent {
 }
 
 /** Largest export, in bytes of file content. */
-const EXPORT_MAX_BYTES = 200 * 1024 * 1024;
+export const EXPORT_MAX_BYTES = 200 * 1024 * 1024;
 
 export interface SessionProfileStoreOptions {
   appdir: string;
@@ -246,7 +246,8 @@ function entryId(entry: SessionProfileItemEntry): string | undefined {
   return entry.ok ? entry.record.id : entry.id;
 }
 
-function scopesOverlap(a: SessionProfileItemRecord["agents"], b: SessionProfileItemRecord["agents"]): boolean {
+/** Whether an agent is in both scopes. */
+export function scopesOverlap(a: SessionProfileItemRecord["agents"], b: SessionProfileItemRecord["agents"]): boolean {
   return a === "all" || b === "all" || a.some((agent) => b.includes(agent));
 }
 
@@ -272,6 +273,14 @@ async function fileExists(path: string): Promise<boolean> {
     return (await stat(path)).isFile();
   } catch {
     return false;
+  }
+}
+
+/** Copies a skill's or plugin's folder, measured before ({@link measureTree}), to `dest`, which must not exist. */
+export async function copyItemTree(src: string, dest: string): Promise<void> {
+  await mkdir(dest, { mode: PROFILE_DIR_MODE });
+  for (const name of await readdir(src)) {
+    if (name !== CHECKOUT_ENTRY) await copyEntry(join(src, name), join(dest, name), { symlinks: "refuse" });
   }
 }
 
@@ -765,7 +774,10 @@ export class SessionProfileStore {
           throw error;
         }
         if (st.isDirectory()) {
-          for (const name of (await readdir(path)).sort()) await add(join(path, name), `${rel}/${name}`);
+          for (const name of (await readdir(path)).sort()) {
+            // A profile an older version filled can hold a checkout's.
+            if (name !== CHECKOUT_ENTRY) await add(join(path, name), `${rel}/${name}`);
+          }
         } else if (st.isFile()) {
           bytes += st.size;
           if (bytes > EXPORT_MAX_BYTES) throw errors.invalid(`The profile is larger than ${EXPORT_MAX_BYTES / 1024 / 1024} MB and cannot be exported.`);
@@ -924,7 +936,7 @@ export class SessionProfileStore {
           await measureTree(entry.dir, SKILL_TREE_CAPS, `The skill "${name}"`);
           await mkdir(layout.skillsDir, { recursive: true, mode: PROFILE_DIR_MODE });
           state.rollback.push(() => rm(layout.skillDir(id), { recursive: true, force: true }));
-          await copyTree(entry.dir, layout.skillDir(id), { refuseSymlinks: true });
+          await copyItemTree(entry.dir, layout.skillDir(id));
           await normalizeProfileModes(layout.skillDir(id));
         }
         return this.applyDraft(state, id, null, {
@@ -963,6 +975,7 @@ export class SessionProfileStore {
                 ...(server.headers !== undefined ? { headers: secrets(server.headers) } : {}),
                 ...(server.advanced !== undefined ? { advanced: { ...server.advanced } } : {})
               };
+        if (entry.runInBox !== undefined) mcp.runInBox = entry.runInBox;
         return this.applyDraft(state, id, null, { kind: "mcp", agents: scope, ...enabled, mcp });
       }
       case "hook":
@@ -980,7 +993,7 @@ export class SessionProfileStore {
         // `applyDraft` made the empty cache slot (and its rollback); the plugin's files take its place.
         const cacheDir = layout.pluginCacheDir(id);
         await rm(cacheDir, { recursive: true, force: true });
-        await copyTree(entry.dir, cacheDir, { refuseSymlinks: true });
+        await copyItemTree(entry.dir, cacheDir);
         await normalizeProfileModes(cacheDir);
         if (record.kind !== "plugin") return record;
         return { ...record, plugin: { ...record.plugin, ...(source !== undefined ? { source: { ...source } } : {}) } };

@@ -85,7 +85,7 @@ an account's or Global's plugin dirs. The record (`ResolvedPlugin`: `name`, `mar
 Remote marketplace sources (Claude catalogue `github` / `url` / `git` / `git-subdir`, Codex
 `source.url`, Grok git/GitHub marketplaces resolved through the clone's catalogue) are fetched
 with Agent config's safe `git clone` (`agent-profile/import/git-clone.ts`: https/ssh only, no
-credentials, deadline); `.git` is removed before the copy. Sources that are not repositories
+credentials, deadline). A checkout's `.git` never enters a profile. Sources that are not repositories
 (npm, pip, Codex's remote-only catalogues) are refused with a pointer to Agent config.
 
 ## Imports, copies, export (`imports.ts`, `export.ts`)
@@ -102,7 +102,7 @@ credentials, deadline); `.git` is removed before the copy. Sources that are not 
   a file has those servers skipped at launch until the values are entered again (and says so).
   Credential-looking values in fields kept verbatim (an MCP server's `url`, `command`, `args`,
   `advanced`; a hook's `command`) are replaced with `REDACTED` by `redactExportManifest` (URL
-  userinfo and credential-named query values, `--token=…`/`--token …`, `NAME_TOKEN=…`,
+  userinfo and credential-named query values, `--token=…`/`--token …`, `NAME_TOKEN=…` (quoted too),
   `Bearer …`, credential-named headers; heuristics in `export.ts`'s header); the marker's
   `redacted` lists them and the import's notes say so. Import from Global needs none of this: the
   values stay on this machine, in the profile.
@@ -119,8 +119,7 @@ credentials, deadline); `.git` is removed before the copy. Sources that are not 
 - **Preparers** also declare `version` (bump when the output changes for the same inputs) and
   `inputs(ctx)` (absolute paths of the Global files they read); both feed staleness. Follow
   the PATH CONTRACT in `preparer.ts`: write in `ctx.stagingDir`, name the dir's own location as
-  `ctx.preparedDir` (the new VERSION dir it is renamed to; e.g. Codex hook trust), and only read
-  `ctx.previousPreparedDir` (the current version, maybe in use by a running chat).
+  `ctx.preparedDir` (the new VERSION dir it is renamed to; e.g. Codex hook trust).
 
 - **Preparers that run the CLI** get it as `ctx.cliBin` (the lifecycle's `cliBin(agent)` option,
   the registry's resolved binary; `null` = not installed). A preparer whose published dir can stop
@@ -238,9 +237,6 @@ restarts. Status, staleness and fingerprints read the current version only.
   job chain, so never during its preparation; the leases are read before any key is locked, and
   again for a key reached once that read is older than the handout grace (it waited behind a slow
   preparation; a failed re-read keeps that key's versions).
-- Legacy layout (the key dir itself held the files, `manifest.json` at its top): not a current
-  version, so the key re-prepares; its content is collected like a version, leased by the key
-  dir's own path.
 
 - `ensureReady(profileId, agent, accountId | null) → Promise<{profileId, agent, accountKey,
   revision, preparedDir}>` — what a launch calls (→ `HostThreadProfile {profileId, revision,
@@ -253,7 +249,6 @@ restarts. Status, staleness and fingerprints read the current version only.
   `sessionProfile.prepareStatus` event (`publishSessionProfilePrepareEvents`): per agent, no
   preparer → `not-prepared` + reason; else across its keys failed > preparing > ready (a key
   ready for the current revision) > not-prepared.
-- `markStale(profileId, agent, accountId)` — forces a re-preparation (Codex: state DB missing).
 - `globalConfigChanged(agent)` — fed by Agent config's watcher (`agentProfile.lifecycle`
   `filesChanged`); keys whose `inputs` content moved re-prepare.
 - `attach(service.events)` (`changed` → re-prepare known keys and seed the default ones;
@@ -261,7 +256,8 @@ restarts. Status, staleness and fingerprints read the current version only.
   empty `staging/`, drop pointers of deleted profiles, re-check the rest in the background, then
   GC), `gc()`, `stop()`.
 - Staleness fingerprint (in `manifest.json` `fingerprint`): revision + preparer `version` + CLI
-  version (registry) + content hashes of `inputs`. Per-key serialization, at most 2 preparations
+  version (registry) + content hashes of `inputs`. A job at boot waits (at most 10 s) for the
+  registry's `--version` answer, so a current version is not prepared again. Per-key serialization, at most 2 preparations
   at once. Failure reasons have the profile's MCP secret values redacted.
 - **Launch plumbing**: `profileId` exists on `CreateSessionRequest`, `CreateAgentChatSessionFields`,
   `SessionChatRecord` (`sessionChatRecordSchema`), `ThreadHead`/`agentThreadHeadSchema`, and the
@@ -283,9 +279,9 @@ OpenCode's are in `contributions/codex.ts`, `contributions/grok.ts` and `prepare
 Claude contributes nothing. A change to one agent's launch touches ITS entry only:
 
 ```ts
-ctx: { agent, profile: {profileId, revision, preparedDir}, manifestSection /* manifest/<agent>.ts */,
-       accountId /* null = System */, accountHome /* the launch env's home var, else the System home */,
-       projectPath, launchEnv /* the account's, read-only */ }
+ctx: { profile: {profileId, revision, preparedDir}, manifestSection /* manifest/<agent>.ts */,
+       accountHome /* the launch env's home var, else the System home */,
+       launchEnv /* the account's, read-only */ }
 → { env?, unsetEnv?, homePath?, serverPool? }        // may be async; a throw = PROFILE_NOT_READY
 ```
 
