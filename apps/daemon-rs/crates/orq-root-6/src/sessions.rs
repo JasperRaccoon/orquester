@@ -1132,7 +1132,7 @@ impl ISessionManager for SessionManager {
     ///
     /// When tmux cannot list its sessions, every indexed tab is kept and nothing is reaped.
     ///
-    /// If the index could not be read (corrupt/unreadable, not merely absent) we have no trustworthy "known" set, so the orphan-reap pass is
+    /// If the index could not be read (corrupt/unreadable, not merely absent on a first run) we have no trustworthy "known" set, so the orphan-reap pass is
     /// SKIPPED entirely: a single bad sessions.json must never destroy every persisted session.
     async fn reattach(&self) -> Result<()> {
         // `None` when tmux cannot tell: every record then counts as alive, and its attach finds out.
@@ -1580,7 +1580,8 @@ pub struct SessionsIndexRead {
 }
 
 /// Read `sessions.json` for a reattach, non-destructively (the tolerant-store rules the other daemon stores follow):
-/// - missing: loaded, empty, writable;
+/// - missing: loaded, empty, writable; but with a corrupt one moved aside next to it, the daemon ended before it wrote the new index: NOT
+///   loaded, as below;
 /// - unreadable (permissions, I/O): NOT loaded and NOT writable for this run: the file may hold good records (the agent-chat tabs among
 ///   them), so nothing is written over it;
 /// - corrupt (bad JSON, another version): moved aside to `sessions.json.corrupt-<stamp>` (kept to look at, never overwritten), NOT loaded,
@@ -1595,8 +1596,13 @@ pub async fn read_sessions_index(index_path: &str) -> SessionsIndexRead {
     };
     let raw = match fs::read_file_to_string(index_path).await {
         Ok(raw) => raw,
-        // No index yet (first run / cleared): genuinely no known sessions.
-        Err(error) if error.code() == Some("ENOENT") => return empty(true, true),
+        Err(error) if error.code() == Some("ENOENT") => {
+            let loaded = !corrupt_index_beside(index_path).await;
+            if !loaded {
+                console::error("There is no sessions index, only a corrupt one that was moved aside; tab records are missing");
+            }
+            return empty(loaded, true);
+        }
         Err(error) => {
             // Exists but unreadable: do NOT assume empty, and never write over it.
             console::error(&format!("Failed to read sessions index; it is left as it is and not written this run {error:?}"));
@@ -1612,7 +1618,7 @@ pub async fn read_sessions_index(index_path: &str) -> SessionsIndexRead {
         }
         Err(error) => {
             // Corrupt/partial JSON (an interrupted write) or another version: kept aside, never overwritten.
-            let aside = format!("{index_path}.corrupt-{}", rt::date::now_iso().replace([':', '.'], "-"));
+            let aside = format!("{index_path}{CORRUPT_INDEX_SUFFIX}{}", rt::date::now_iso().replace([':', '.'], "-"));
             if fs::rename(index_path, &aside).await.is_ok() {
                 console::error(&format!("Failed to parse sessions index; moved it to {aside} {error:?}"));
                 return empty(false, true);
@@ -1620,6 +1626,17 @@ pub async fn read_sessions_index(index_path: &str) -> SessionsIndexRead {
             console::error(&format!("Failed to parse sessions index, and could not move it aside; it is not written this run {error:?}"));
             empty(false, false)
         }
+    }
+}
+
+const CORRUPT_INDEX_SUFFIX: &str = ".corrupt-";
+
+/// Whether an earlier boot moved a corrupt `sessions.json` aside. Also true when the directory cannot tell.
+async fn corrupt_index_beside(index_path: &str) -> bool {
+    let prefix = format!("{}{CORRUPT_INDEX_SUFFIX}", path::basename(index_path));
+    match fs::readdir(&path::dirname(index_path)).await {
+        Ok(names) => names.iter().any(|name| name.starts_with(&prefix)),
+        Err(error) => error.code() != Some("ENOENT"),
     }
 }
 

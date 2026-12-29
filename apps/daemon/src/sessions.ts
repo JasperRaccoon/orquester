@@ -10,7 +10,7 @@ import { type SessionRecord, type SessionsConfig, createDefaultSessionsConfig, p
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { spawn, type IPty } from "node-pty";
 import { resumeArgsFor } from "@orquester/registry";
@@ -945,7 +945,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
    *   - alive NOT in index    → reap the orphan (default cleanup policy)
    * When tmux cannot list its sessions, every indexed tab is kept and nothing is reaped.
    *
-   * If the index could not be read (corrupt/unreadable, not merely absent) we
+   * If the index could not be read (corrupt/unreadable, not merely absent on a first run) we
    * have no trustworthy "known" set, so we SKIP the orphan-reap pass entirely —
    * a single bad sessions.json must never destroy every persisted session, which
    * is the exact failure this phase exists to prevent.
@@ -1425,7 +1425,8 @@ const NOTHING_PRESERVED: SessionsIndexPreserved = { rejected: [], extra: {} };
 /**
  * Read `sessions.json` for a reattach, non-destructively (the tolerant-store rules the other daemon
  * stores follow):
- * - missing → loaded, empty, writable;
+ * - missing → loaded, empty, writable; but with a corrupt one moved aside next to it, the daemon ended
+ *   before it wrote the new index: NOT loaded, as below;
  * - unreadable (permissions, I/O) → NOT loaded and NOT writable for this run: the file may hold
  *   good records (the agent-chat tabs among them), so nothing is written over it;
  * - corrupt (bad JSON, another version) → moved aside to `sessions.json.corrupt-<stamp>` (kept to
@@ -1445,8 +1446,9 @@ export async function readSessionsIndex(indexPath: string): Promise<{
     raw = await readFile(indexPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      // No index yet (first run / cleared) — genuinely no known sessions.
-      return { loaded: true, writable: true, config: createDefaultSessionsConfig(), preserved: NOTHING_PRESERVED };
+      const loaded = !(await corruptIndexBeside(indexPath));
+      if (!loaded) console.error("There is no sessions index, only a corrupt one that was moved aside; tab records are missing");
+      return { loaded, writable: true, config: createDefaultSessionsConfig(), preserved: NOTHING_PRESERVED };
     }
     // Exists but unreadable: do NOT assume empty, and never write over it.
     console.error("Failed to read sessions index; it is left as it is and not written this run", error);
@@ -1469,7 +1471,7 @@ export async function readSessionsIndex(indexPath: string): Promise<{
     return { loaded: true, writable: true, config, preserved: { rejected, extra } };
   } catch (error) {
     // Corrupt/partial JSON (an interrupted write) or another version: kept aside, never overwritten.
-    const aside = `${indexPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    const aside = `${indexPath}${CORRUPT_INDEX_SUFFIX}${new Date().toISOString().replace(/[:.]/g, "-")}`;
     try {
       await rename(indexPath, aside);
       console.error(`Failed to parse sessions index; moved it to ${aside}`, error);
@@ -1478,6 +1480,18 @@ export async function readSessionsIndex(indexPath: string): Promise<{
       console.error("Failed to parse sessions index, and could not move it aside; it is not written this run", error);
       return { loaded: false, writable: false, config: createDefaultSessionsConfig(), preserved: NOTHING_PRESERVED };
     }
+  }
+}
+
+const CORRUPT_INDEX_SUFFIX = ".corrupt-";
+
+/** Whether an earlier boot moved a corrupt `sessions.json` aside. Also true when the directory cannot tell. */
+async function corruptIndexBeside(indexPath: string): Promise<boolean> {
+  try {
+    const prefix = `${basename(indexPath)}${CORRUPT_INDEX_SUFFIX}`;
+    return (await readdir(dirname(indexPath))).some((name) => name.startsWith(prefix));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
 }
 

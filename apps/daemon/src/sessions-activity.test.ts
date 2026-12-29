@@ -246,6 +246,39 @@ test("tmux: panes an unreadable index lost while tmux could not list them are un
   }
 });
 
+test("tmux: a boot that finds only the corrupt index an earlier one moved aside is no first run: its panes are unclaimed, not reaped", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-aside-"));
+  const indexPath = join(root, "sessions.json");
+  await writeFile(indexPath, "{", "utf8");
+  t.mock.method(console, "error", () => {});
+  const killed: string[] = [];
+  const boot = async () => {
+    const tmux = {
+      ...fakeTmux(Promise.resolve(true)),
+      listSessions: async () => ["pane"],
+      windowSizes: async () => new Map(),
+      setWindowSizeLatest: async () => undefined,
+      scrubGlobalSecrets: async () => undefined,
+      sessionEnv: async () => null,
+      killSession: async (id: string) => void killed.push(id),
+    } as Partial<Tmux> as Tmux;
+    const mgr = new SessionManager(shRegistry([]), tmux, indexPath);
+    const complete = await mgr.reattach().then(() => true, () => false);
+    await drainSessionIndexWrites(indexPath);
+    return { complete, unclaimed: mgr.unclaimedPanes() };
+  };
+  try {
+    assert.deepEqual(await boot(), { complete: false, unclaimed: ["pane"] });
+    // As if that daemon had ended before it wrote the new index.
+    await rm(indexPath);
+    assert.deepEqual(await boot(), { complete: false, unclaimed: ["pane"] });
+    assert.deepEqual(await boot(), { complete: true, unclaimed: ["pane"] });
+    assert.deepEqual(killed, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("tmux: a tab whose attach client ended while its pane runs on is attached again by the next input", async () => {
   const root = await mkdtemp(join(tmpdir(), "orquester-session-detached-"));
   let asked!: () => void;

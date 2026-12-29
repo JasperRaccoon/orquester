@@ -268,6 +268,27 @@ async fn panes_lost_while_tmux_could_not_list_them_are_unclaimed_at_a_later_boot
     drain_session_index_writes(None).await;
 }
 
+/// "tmux: a boot that finds only the corrupt index an earlier one moved aside is no first run: its panes are unclaimed, not reaped"
+#[rt::test]
+async fn a_boot_that_finds_only_a_corrupt_index_moved_aside_is_no_first_run() {
+    let root = rt::testing::temp_dir("orquester-session-aside-");
+    let index_path = root.write("sessions.json", "{");
+    let boot = async || {
+        let tmux = tmux_of(Some(vec!["pane".to_owned()]));
+        let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), index_path.as_str(), SessionManagerOptions::default());
+        let complete = manager.reattach().await.is_ok();
+        rt::promise::after_microtasks(12).await;
+        drain_session_index_writes(Some(&index_path)).await;
+        assert_eq!(*tmux.killed.borrow(), Vec::<String>::new());
+        (complete, manager.unclaimed_panes())
+    };
+    assert_eq!(boot().await, (false, vec!["pane".to_owned()]));
+    // As if that daemon had ended before it wrote the new index.
+    rt::fs::rm(&index_path, Default::default()).await.unwrap();
+    assert_eq!(boot().await, (false, vec!["pane".to_owned()]));
+    assert_eq!(boot().await, (true, vec!["pane".to_owned()]));
+}
+
 /// "tmux: a tab whose attach client ended while its pane runs on is attached again by the next input"
 #[rt::test]
 async fn a_tab_whose_attach_client_ended_is_attached_again_by_the_next_input() {
