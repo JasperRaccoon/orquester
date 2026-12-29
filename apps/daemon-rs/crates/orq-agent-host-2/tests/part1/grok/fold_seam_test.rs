@@ -394,7 +394,7 @@ async fn a_loop_a_later_launch_reports_again_reopens_its_row() {
     assert!(!s.roster().iter().any(|row| row["id"] == goal_row.as_str()));
 }
 
-// A resumed run's words are its own; a monitor through its wakes; more captures through the fold
+// A resumed run's words are its own; a subagent's own shell once the subagent ends
 
 /// "a resume in a later turn keeps each run's words and thinking apart, each on its own turn"
 #[rt::test(paused)]

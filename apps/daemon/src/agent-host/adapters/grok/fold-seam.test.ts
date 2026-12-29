@@ -196,22 +196,19 @@ const spawnStart = (callId: string, input: Record<string, unknown>) => ({
 
 const spawnEnd = (
   callId: string,
-  status: "completed" | "failed",
+  status: string,
   text: string,
-  rawOutput?: Record<string, unknown>
+  rawOutput: Record<string, unknown>
 ) => ({
   sessionUpdate: "tool_call_update",
   toolCallId: callId,
   status,
   content: [{ type: "content", content: { type: "text", text } }],
-  ...(rawOutput === undefined ? {} : { rawOutput })
+  rawOutput
 });
 
 /** The foreground completion tag, and a spawn's text answer (see normalize.test.ts). */
-const completion = (subagentId?: string) => ({
-  type: "SubagentCompleted",
-  ...(subagentId === undefined ? {} : { subagent_id: subagentId })
-});
+const completion = (subagentId: string) => ({ type: "SubagentCompleted", subagent_id: subagentId });
 const textAnswer = (subagentId: string) => ({
   type: "Text",
   text: `Subagent started.\nsubagent_id: ${subagentId}\ntype: general-purpose\ndescription: run tests`
@@ -349,7 +346,7 @@ test("a loop a later launch reports again reopens its row: each launch numbers i
 });
 
 // ---------------------------------------------------------------------------
-// A resumed run's words are its own; a monitor through its wakes; more captures through the fold
+// A resumed run's words are its own; a subagent's own shell once the subagent ends
 // ---------------------------------------------------------------------------
 
 function agentMessages(state: ReturnType<typeof fold>, agentId: string, role: "assistant" | "reasoning") {
@@ -422,35 +419,9 @@ test("a resume in a later turn keeps each run's words and thinking apart, each o
 
 test("a subagent's own shell counts on its own once the subagent's run ends, until its own end", async () => {
   const s = seam();
-  await s.startTurn("turn-1");
-  await s.update(spawnStart("call-s1", { prompt: "p", description: "find callers", background: true }));
-  const spawnedUpdate = {
-    sessionUpdate: "subagent_spawned",
-    subagent_id: SUB_A,
-    child_session_id: SUB_A,
-    description: "find callers",
-    subagent_type: "general-purpose"
-  };
-  await s.feed(s.grok.handleXaiNotification("_x.ai/session_notification", { sessionId: SESSION, update: spawnedUpdate }));
-  const SHELL = "call-88e87ad3-152e-4eab-b522-89fc544e8db5-0";
-  const backgrounded = {
-    sessionUpdate: "task_backgrounded",
-    tool_call_id: SHELL,
-    task_id: SHELL,
-    command: "npm run dev",
-    description: "dev server"
-  };
-  await s.feed(s.grok.handleXaiNotification("_x.ai/task_backgrounded", { sessionId: SUB_A, update: backgrounded }));
+  const { shell, notify } = await agentWithOwnShell(s);
   assert.equal(s.liveness.liveness(THREAD), "working", "the agent covers its own shell");
-  const finished = {
-    sessionUpdate: "subagent_finished",
-    subagent_id: SUB_A,
-    child_session_id: SUB_A,
-    status: "completed",
-    output: "started the server",
-    will_wake: true
-  };
-  await s.feed(s.grok.handleXaiNotification("_x.ai/session_notification", { sessionId: SESSION, update: finished }));
+  await notify(SUB_A_FINISHED);
   assert.equal(agent(s, "call-s1").status, "completed");
   assert.equal(
     s.liveness.liveness(THREAD),
@@ -459,12 +430,12 @@ test("a subagent's own shell counts on its own once the subagent's run ends, unt
   );
   const completed = {
     sessionUpdate: "task_completed",
-    task_snapshot: { task_id: SHELL, command: "npm run dev", exit_code: 0, completed: true, kind: "bash" },
+    task_snapshot: { task_id: shell, command: "npm run dev", exit_code: 0, completed: true, kind: "bash" },
     will_wake: false
   };
   await s.feed(s.grok.handleXaiNotification("_x.ai/task_completed", { sessionId: SUB_A, update: completed }));
   assert.equal(s.liveness.liveness(THREAD), null, "its own end ends it");
-  assert.equal(agent(s, SHELL).status, "completed");
+  assert.equal(agent(s, shell).status, "completed");
 });
 
 /** An agent spawned in the background, and a shell its child session started: the orphan tests' start. */
@@ -552,10 +523,6 @@ test("a subagent's own shell the CLI revived counts on its own once the subagent
   );
   assert.equal(agent(s, shell).status, "interrupted", "the roster keeps the end the adapter wrote, never reopened");
 });
-
-// ---------------------------------------------------------------------------
-// 2026-09-26: a loop and a goal through ingestion and the fold (fixtures 29, 30)
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // A resumed conversation's history through ingestion and the fold
