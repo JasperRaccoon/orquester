@@ -173,14 +173,6 @@ export function documentOf(user: string): string | null {
   return at < 0 ? null : user.slice(at + DOCUMENT_MARKER.length);
 }
 
-/** Whether `document` is the mirror file `mirror`, or windows of it as myKG cuts a long entry (see the header). */
-export function documentMatches(document: string, mirror: string): boolean {
-  const doc = document.trim();
-  if (doc === "") return false;
-  const text = mirror.trim();
-  return doc === text || isWindowsOf(document.trimEnd(), text);
-}
-
 /**
  * Whether `doc` is one or more consecutive chunk windows of `text` (a trimmed mirror at least a
  * window long), joined by a blank line: each window is found in `text` whole, starting inside the
@@ -212,12 +204,10 @@ function isWindowsOf(doc: string, text: string): boolean {
     // Where this window ends: the document's end, or the blank line before the next window (the run
     // may have gone past it where the mirror has a blank line too).
     let end = pos + run;
-    let next: number;
-    if (end === doc.length) next = end;
-    else {
-      let cut = end;
-      while (doc.charCodeAt(cut) === REPLACEMENT) cut += 1;
-      const separator = doc.startsWith(SEPARATOR, cut) ? cut : doc.lastIndexOf(SEPARATOR, end);
+    let next = end;
+    while (doc.charCodeAt(next) === REPLACEMENT) next += 1;
+    if (next < doc.length) {
+      const separator = doc.startsWith(SEPARATOR, next) ? next : doc.lastIndexOf(SEPARATOR, end);
       if (separator <= pos) return false;
       if (separator < end) end = separator;
       next = separator + SEPARATOR.length;

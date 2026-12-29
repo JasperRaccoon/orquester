@@ -162,6 +162,7 @@ describe("EntryDocumentLocator", () => {
     assert.equal(await locator.entryOf(prompt(`${first}\n\n${long.slice(at(90), at(170))}`)), null, "windows that do not overlap are not myKG's");
     // A window cut inside a character carries a replacement character at its edges.
     assert.equal(await locator.entryOf(prompt(`\ufffd${long.slice(at(120) + 1, at(200))}\ufffd`)), "ke_long");
+    assert.equal(await locator.entryOf(prompt(`${long.slice(0, at(100) + 20)}\ufffd`)), "ke_long", "cut inside a character in the middle of a paragraph");
     // Not a window: shorter than a full one, neither the mirror's start nor its end.
     assert.equal(await locator.entryOf(prompt(long.slice(at(150), at(150) + 600))), null, "a quote, not a window");
     assert.equal(await locator.entryOf(prompt(long.slice(at(10), at(60)).replace("says", "said"))), null, "a window must match whole");

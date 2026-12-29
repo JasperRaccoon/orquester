@@ -201,16 +201,6 @@ pub fn document_of(user: &str) -> Option<&str> {
     user.rfind(DOCUMENT_MARKER).map(|at| &user[at + DOCUMENT_MARKER.len()..])
 }
 
-/// Whether `document` is the mirror file `mirror`, or windows of it as myKG cuts a long entry (see the header).
-pub fn document_matches(document: &str, mirror: &str) -> bool {
-    let doc = str16::trim(document);
-    if doc.is_empty() {
-        return false;
-    }
-    let text = str16::trim(mirror);
-    doc == text || is_windows_of(&str16::units(str16::trim_end(document)), &str16::units(text))
-}
-
 /// `text.indexOf(probe, from)` over units; `probe` is not empty.
 fn index_of(text: &[u16], probe: &[u16], from: usize) -> Option<usize> {
     let first = *probe.first()?;
@@ -272,15 +262,12 @@ fn is_windows_of(doc: &[u16], text: &[u16]) -> bool {
         // Where this window ends: the document's end, or the blank line before the next window (the run may have gone past it where the mirror has a
         // blank line too).
         let mut end = pos + run;
-        let next;
-        if end == doc.len() {
-            next = end;
-        } else {
-            let mut cut = end;
-            while doc.get(cut) == Some(&REPLACEMENT) {
-                cut += 1;
-            }
-            let separator = if doc[cut..].starts_with(&SEPARATOR) { Some(cut) } else { last_separator(doc, end) };
+        let mut next = end;
+        while doc.get(next) == Some(&REPLACEMENT) {
+            next += 1;
+        }
+        if next < doc.len() {
+            let separator = if doc[next..].starts_with(&SEPARATOR) { Some(next) } else { last_separator(doc, end) };
             let Some(separator) = separator.filter(|separator| *separator > pos) else { return false };
             end = end.min(separator);
             next = separator + SEPARATOR.len();

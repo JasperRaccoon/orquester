@@ -215,6 +215,8 @@ async fn finds_the_entry_a_document_is_of() {
     assert_owner(&locator, &apart, None, "windows that do not overlap are not myKG's").await;
     // A window cut inside a character carries a replacement character at its edges.
     assert_owner(&locator, &format!("\u{fffd}{}\u{fffd}", &long[at(120) + 1..at(200)]), Some("ke_long"), "cut inside a character").await;
+    let mid_paragraph = format!("{}\u{fffd}", &long[..at(100) + 20]);
+    assert_owner(&locator, &mid_paragraph, Some("ke_long"), "cut inside a character in the middle of a paragraph").await;
     // Not a window: shorter than a full one, neither the mirror's start nor its end.
     assert_owner(&locator, &long[at(150)..at(150) + 600], None, "a quote, not a window").await;
     assert_owner(&locator, &long[at(10)..at(60)].replacen("says", "said", 1), None, "a window must match whole").await;
