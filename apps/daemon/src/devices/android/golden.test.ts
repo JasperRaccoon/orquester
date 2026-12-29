@@ -90,12 +90,21 @@ test("cutout: the pixel spec of the device emulation overlay is replaced by a dp
   assert.deepEqual(calls, ["shell dumpsys display"]);
 });
 
-test("golden: a renderer failure written only to the stderr log (a Windows box's `<log>.err`) fails the boot at once", async () => {
+/**
+ * A golden boot on a Windows box whose renderer fails, which only the stderr log (`<log>.err`) tells.
+ * `stops`: whether the emulator can be stopped, or cannot even be looked at after `emu kill`.
+ */
+function failedGoldenBoot(stops: boolean) {
   const marker = { key: "ANDROID_AVD_HOME", value: "C:/root/avd" };
   const files = new Map<string, string>();
+  const untracked: [string, boolean][] = [];
   let qemuAlive = false;
+  let hostGone = false;
   const exec: ExecFn = async (_command, args) => {
-    if (args.includes("kill")) qemuAlive = false;
+    if (args.includes("kill")) {
+      qemuAlive = !stops;
+      hostGone = !stops;
+    }
     return { exitCode: 0, stdout: "", stderr: "" };
   };
   const qemu = { pid: 7202, comm: "qemu-system-x86_64", state: "R", ppid: 7200, pgrp: 7202, cpuTicks: 0, startTicks: 1 };
@@ -111,35 +120,48 @@ test("golden: a renderer failure written only to the stderr log (a Windows box's
     },
     readText: async (path: string) => files.get(path) ?? null,
     exists: async () => false,
-    procStat: async (pid: number) => (pid === qemu.pid && qemuAlive ? qemu : null),
+    procStat: async (pid: number) => {
+      if (hostGone) throw new Error("the box is away");
+      return pid === qemu.pid && qemuAlive ? qemu : null;
+    },
     procStats: async () => (qemuAlive ? [qemu] : []),
     environ: async (pid: number) => (pid === qemu.pid && qemuAlive ? new Map([[marker.key, marker.value]]) : null),
     signal: async () => true
   } as unknown as DeviceExecutor;
-  await assert.rejects(
-    createGoldenSnapshot(
-      deviceProfile("pixel-9")!,
-      {
-        exec,
-        sdk: "C:/root/android-sdk",
-        avdHome: marker.value,
-        logs: "C:/root/logs",
-        env: {},
-        kvm: "direct",
-        reservePorts: async () => ({ consolePort: 5586, grpcPort: 8570, release: () => undefined }),
-        track: async () => undefined,
-        untrack: async () => undefined,
-        helperApks: [],
-        logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
-        marker,
-        executor,
-        gpu: "host",
-        bootTimeoutMs: 0
-      },
-      new AbortController().signal,
-      () => undefined
-    ),
-    { message: "the emulator could not start its renderer" }
+  const made = createGoldenSnapshot(
+    deviceProfile("pixel-9")!,
+    {
+      exec,
+      sdk: "C:/root/android-sdk",
+      avdHome: marker.value,
+      logs: "C:/root/logs",
+      env: {},
+      kvm: "direct",
+      reservePorts: async () => ({ consolePort: 5586, grpcPort: 8570, release: () => undefined }),
+      track: async () => undefined,
+      untrack: async (serial, stopped) => void untracked.push([serial, stopped]),
+      helperApks: [],
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      marker,
+      executor,
+      gpu: "host",
+      bootTimeoutMs: 0
+    },
+    new AbortController().signal,
+    () => undefined
   );
-  assert.equal(qemuAlive, false, "the stuck emulator was stopped");
+  return { made, untracked, qemuAlive: () => qemuAlive };
+}
+
+test("golden: a renderer failure written only to the stderr log (a Windows box's `<log>.err`) fails the boot at once", async () => {
+  const boot = failedGoldenBoot(true);
+  await assert.rejects(boot.made, { message: "the emulator could not start its renderer" });
+  assert.equal(boot.qemuAlive(), false, "the stuck emulator was stopped");
+  assert.deepEqual(boot.untracked, [["emulator-5586", true]]);
+});
+
+test("golden: an emulator that could not be stopped after a failed boot is untracked as not stopped", async () => {
+  const boot = failedGoldenBoot(false);
+  await assert.rejects(boot.made, { message: "the emulator could not start its renderer" });
+  assert.deepEqual(boot.untracked, [["emulator-5586", false]]);
 });
