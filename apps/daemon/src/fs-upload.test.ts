@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
-import type { FsUploadResponse } from "@orquester/api";
+import type { FsUploadResponse, SessionUploadResponse } from "@orquester/api";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { createServer } from "./index.js";
 
 // `POST /api/fs/upload` (the file browser's uploads and the chat's "Save to project…"): what an upload that
-// does not land answers, and that "error" never replaces what is already there.
+// does not land answers, and that "error" never replaces what is already there. Then the name a terminal upload
+// (`POST /api/sessions/:id/upload`) is stored under.
 
 type CreateServerArgs = Parameters<typeof createServer>;
 
-async function harness() {
+async function harness(services: object = {}) {
   const root = await mkdtemp(join(tmpdir(), "orquester-fs-upload-"));
   const workspacesDir = join(root, "workspaces");
   const project = join(workspacesDir, "ws", "proj");
@@ -29,7 +30,7 @@ async function harness() {
     resolved,
     createDefaultClientConfig(join(root, "daemon.sock")),
     createWriteStream("/dev/null"),
-    {} as unknown as CreateServerArgs[4],
+    services as CreateServerArgs[4],
     { mode: "local" }
   );
   const upload = (relativePath: string, body: string, onConflict = "error") =>
@@ -40,6 +41,7 @@ async function harness() {
       payload: Buffer.from(body)
     });
   return {
+    app,
     project,
     upload,
     close: async () => {
@@ -79,4 +81,25 @@ test("a file where the path needs a folder is conflictKind parent; one at the na
   assert.equal(parent.headers.connection, "close");
   assert.equal((await h.upload("art/deeper/cat.png", "x", "rename")).json().conflictKind, "parent");
   assert.equal((await h.upload("art", "x")).json().conflictKind, "file");
+});
+
+test("a terminal upload with a name as long as the disk allows is stored under a name cut before its extension", async (t) => {
+  const h = await harness({ sessions: { get: (id: string) => ({ id, kind: "shell" }) } });
+  t.after(() => h.close());
+  const send = async (name: string) => {
+    const res = await h.app.inject({
+      method: "POST",
+      url: `/api/sessions/s1/upload?name=${name}`,
+      headers: { "content-type": "application/octet-stream" },
+      payload: Buffer.from("bytes")
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    const stored = res.json() as SessionUploadResponse;
+    assert.equal(await readFile(stored.path, "utf8"), "bytes");
+    assert.equal(basename(stored.path), stored.name);
+    return stored.name.slice(9);
+  };
+  assert.equal(await send(`${"a".repeat(251)}.png`), `${"a".repeat(242)}.png`);
+  assert.equal(await send(`a.${"b".repeat(253)}`), `a.${"b".repeat(244)}`);
+  assert.equal(await send("notes.txt"), "notes.txt");
 });

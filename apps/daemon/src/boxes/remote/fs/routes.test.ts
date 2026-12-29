@@ -157,6 +157,46 @@ test("GET /api/fs lists a box directory with host paths", async (t) => {
   await hostStubIsEmpty(h);
 });
 
+test("GET /api/fs lists a link to a folder inside the sandbox as a folder, under the path that was asked for", async (t) => {
+  const h = await harness(t);
+  await mkdir(h.connection.local("/etc"), { recursive: true });
+  const host = join(h.workspacesDir, "acme", "host");
+  await mkdir(join(h.root, "outside"));
+  for (const [name, project, local, outside] of [
+    ["box", h.projectPath, h.local(), h.connection.local("/etc")],
+    ["host", host, host, join(h.root, "outside")]
+  ]) {
+    await mkdir(join(local, "releases", "42"), { recursive: true });
+    await writeFile(join(local, "releases", "42", "a.txt"), "12345");
+    await symlink("releases/42", join(local, "current"));
+    await symlink("..", join(local, "releases", "42", "up"));
+    await symlink("releases/42/a.txt", join(local, "latest.txt"));
+    await symlink("nowhere", join(local, "dangling"));
+    await symlink(outside, join(local, "out"));
+    const list = async (path: string) => {
+      const res = await h.inject({ method: "GET", url: `/api/fs?path=${q(path)}` });
+      assert.equal(res.statusCode, 200, res.body);
+      return res.json() as FsListResponse;
+    };
+    const rows = (await list(project)).entries;
+    assert.deepEqual(rows.map((entry) => [entry.name, entry.kind]), [
+      ["current", "dir"],
+      ["releases", "dir"],
+      ["dangling", "file"],
+      ["latest.txt", "file"],
+      ["out", "file"]
+    ], name);
+    assert.deepEqual(rows.filter((entry) => entry.name !== "out").map((entry) => entry.size), [0, 0, 0, 5], name);
+    const linked = await list(join(project, "current"));
+    assert.deepEqual([linked.path, linked.parent], [join(project, "current"), project], name);
+    // `up` leads back above itself: a new path at each level, so a tree of open folders ends.
+    assert.deepEqual(linked.entries.map((entry) => [entry.path, entry.kind]), [
+      [join(project, "current", "up"), "dir"],
+      [join(project, "current", "a.txt"), "file"]
+    ], name);
+  }
+});
+
 test("GET /api/fs/read caps at 1 MB and reports the full size", async (t) => {
   const h = await harness(t);
   const big = Buffer.alloc(1024 * 1024 + 4096, "a");

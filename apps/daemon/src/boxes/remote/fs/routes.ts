@@ -147,23 +147,27 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
       target: queryPath,
       async serve({ request, reply, fs, contain }) {
         try {
-          const safe = await contain(queryPath(request)!);
+          const path = posix.resolve(queryPath(request)!);
+          const safe = await contain(path);
           const listed = await fs.readdir(safe);
-          const entries: FsEntry[] = await Promise.all(
-            listed.map(async (entry) => {
-              const full = posix.join(safe, entry.name);
-              const kind = entry.kind === "dir" ? "dir" : "file";
-              let size = entry.kind === "file" ? entry.size : 0;
-              // The host stats (follows) each non-directory: a symlink shows its target's size.
-              if (entry.kind === "symlink" || entry.kind === "other") {
-                size = (await fs.stat(full).catch(() => null))?.size ?? 0;
+          // As on the host: a link to a directory inside the project is a folder, and paths are
+          // spelled under the request's own path.
+          const entries = await Promise.all(
+            listed.map(async ({ name, kind, size }): Promise<FsEntry> => {
+              const entry = { name, path: posix.join(path, name) };
+              if (kind === "dir") return { ...entry, kind, size: 0 };
+              if (kind === "file") return { ...entry, kind, size };
+              const full = posix.join(safe, name);
+              const target = await fs.stat(full).catch(() => null);
+              if (target?.kind === "dir" && (await contain(full).catch(() => null)) !== null) {
+                return { ...entry, kind: "dir", size: 0 };
               }
-              return { name: entry.name, path: full, kind, size };
+              return { ...entry, kind: "file", size: target?.size ?? 0 };
             })
           );
           entries.sort((a, b) => (a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.name.localeCompare(b.name)));
-          const parent = posix.dirname(safe);
-          const response: FsListResponse = { path: safe, parent: parent === safe ? null : parent, entries };
+          const parent = posix.dirname(path);
+          const response: FsListResponse = { path, parent: parent === path ? null : parent, entries };
           await reply.send(response);
         } catch (error) {
           await sendError(reply, error, "Cannot read directory.", fs);

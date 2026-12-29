@@ -359,7 +359,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { createReadStream, existsSync, realpathSync, statSync, watch } from "node:fs";
 import { chmod, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, platform as osPlatform } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buffer as readStream } from "node:stream/consumers";
 import { fsPathFromQuery } from "./fs-path-query.js";
@@ -3524,7 +3524,7 @@ export function createServer(
       }
       try {
         const safe = await assertInsideFsRoot(resolved.fsRoot, path);
-        return await listFiles(safe);
+        return await listFiles(resolved.fsRoot, safe, resolve(path));
       } catch (error) {
         return fsError(reply, error, "Cannot read directory.");
       }
@@ -4991,6 +4991,11 @@ export function createServer(
     const replay = await sessions.scrollback(id);
 
     reply.hijack();
+    // The client can hang up during the wait: its "close" then fired while no listener
+    // existed, and a subscription made below would last until the session exits.
+    if (request.raw.destroyed) {
+      return;
+    }
     reply.raw.writeHead(200, {
       "content-type": "application/octet-stream",
       "cache-control": "no-cache",
@@ -5294,13 +5299,9 @@ export function createServer(
   // ~6-connections-per-origin cap (which otherwise froze input/resize once more
   // than ~4 terminals were open).
   //
-  // @fastify/websocket is registered ONCE, at the root right after the app is made (above), for
-  // every WS route. Each registration hooks its own listener on the Node server's `upgrade` event,
-  // so registering it per route scope (as this once did) made every WebSocket handshake fire N
-  // listeners: the first assigned the socket and routed, the other N-1 threw
-  // ERR_HTTP_SOCKET_ASSIGNED — two spurious "websocket upgrade failed" warnings per connection,
-  // burying real ones. The routes stay in encapsulated child contexts only so they are declared
-  // after the plugin has loaded (avvio loads plugins in registration order).
+  // @fastify/websocket is registered ONCE, at the root (above): each registration adds an `upgrade`
+  // listener, and all but one throw ERR_HTTP_SOCKET_ASSIGNED per handshake. The routes stay in child
+  // contexts only to be declared after the plugin has loaded.
   // boxes: config-change, stats and "Run in box" routes on both transports; the box connect
   // WebSocket and orq-agent downloads (box-authenticated) on the remote one, after the WebSocket
   // plugin; the agent host's token and sync routes on the unix socket only.
@@ -5758,12 +5759,15 @@ const MIME_EXTENSIONS: Record<string, string> = {
   "text/plain": "txt"
 };
 
+/** The longest name kept of an upload: 255 bytes, the limit of the usual filesystems, less the `xxxxxxxx-` prefix. */
+const MAX_UPLOAD_NAME_LENGTH = 255 - 9;
+
 /**
  * Build the final on-disk basename for an uploaded file. The client only sends a
  * name HINT (and a MIME type); the daemon owns the real name. We strip any
  * directory components, keep `[A-Za-z0-9._-]` (dropping spaces and anything
  * else), and — if nothing usable remains — synthesize one from the MIME type
- * (`pasted.<ext>`). A short random id is ALWAYS prefixed so names never collide,
+ * (`pasted.<ext>`). A name too long for the disk is cut before its extension. A short random id is ALWAYS prefixed so names never collide,
  * never contain spaces (no shell quoting needed) and cannot be path traversal.
  */
 function uploadFileName(rawName: string, mime: string | undefined): string {
@@ -5774,6 +5778,12 @@ function uploadFileName(rawName: string, mime: string | undefined): string {
   if (!safe || safe === "." || safe === "..") {
     const ext = mimeExtension(mime);
     safe = ext ? `pasted.${ext}` : "pasted";
+  }
+  if (safe.length > MAX_UPLOAD_NAME_LENGTH) {
+    // Cut before the extension, unless what follows the last dot is no extension.
+    const ext = extname(safe);
+    const kept = ext.length <= 32 ? ext : "";
+    safe = safe.slice(0, MAX_UPLOAD_NAME_LENGTH - kept.length) + kept;
   }
   return `${randomUUID().slice(0, 8)}-${safe}`;
 }
@@ -5985,22 +5995,24 @@ async function fileOnFolderPath(dir: string, segments: readonly string[]): Promi
   return false;
 }
 
-/** List a directory for the file browser (dirs first, dotfiles included). */
-async function listFiles(path: string): Promise<FsListResponse> {
-  const dirents = await readdir(path, { withFileTypes: true });
-  const entries: FsEntry[] = await Promise.all(
-    dirents.map(async (dirent) => {
-      const full = join(path, dirent.name);
-      const kind = dirent.isDirectory() ? "dir" : "file";
-      let size = 0;
-      if (kind === "file") {
-        try {
-          size = (await stat(full)).size;
-        } catch {
-          size = 0;
-        }
+/**
+ * List the directory `safe` (checked) for the file browser (dirs first, dotfiles included).
+ * A link to a directory inside `fsRoot` is a folder; any other link is a file. Paths are
+ * spelled under `path`, the caller's own spelling: a link that leads back to a folder above
+ * it then gets a new path at every level, so a client's tree of open folders stays finite.
+ */
+async function listFiles(fsRoot: string, safe: string, path: string): Promise<FsListResponse> {
+  const dirents = await readdir(safe, { withFileTypes: true });
+  const entries = await Promise.all(
+    dirents.map(async (dirent): Promise<FsEntry> => {
+      const entry = { name: dirent.name, path: join(path, dirent.name) };
+      if (dirent.isDirectory()) return { ...entry, kind: "dir", size: 0 };
+      const full = join(safe, dirent.name);
+      const info = await stat(full).catch(() => null);
+      if (info?.isDirectory() && (await assertInsideFsRoot(fsRoot, full).catch(() => null)) !== null) {
+        return { ...entry, kind: "dir", size: 0 };
       }
-      return { name: dirent.name, path: full, kind, size } as FsEntry;
+      return { ...entry, kind: "file", size: info?.size ?? 0 };
     })
   );
 
@@ -6078,10 +6090,6 @@ async function readWorkspacesMetaStrict(file: string): Promise<WorkspacesConfig>
   }
 }
 
-async function writeWorkspacesMeta(file: string, value: WorkspacesConfig): Promise<void> {
-  await writeJsonFile(file, value);
-}
-
 /** A queue of writes: each task starts once the one before it ended, whatever it answered. */
 function writeQueue(): <T>(task: () => Promise<T>) => Promise<T> {
   let tail: Promise<unknown> = Promise.resolve();
@@ -6134,7 +6142,7 @@ async function mutateWorkspacesMeta<T>(
     const before = JSON.stringify(meta);
     const result = await mutate(meta);
     if (JSON.stringify(meta) !== before) {
-      await writeWorkspacesMeta(file, meta);
+      await writeJsonFile(file, meta);
     }
     return result;
   });

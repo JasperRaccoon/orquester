@@ -299,28 +299,29 @@ async fn until_closed<F: Future<Output = Result<Payload>>>(cx: &RouteContext, ru
 }
 
 async fn list(cx: &RouteContext) -> Result<Payload> {
-    let safe = cx.contain_query().await?;
+    let path = posix::resolve(&[&query_path(&cx.request).unwrap_or_default()]);
+    let safe = cx.contain(&path).await?;
     let listed = cx.fs.readdir(&safe).await?;
+    // As on the host: a link to a directory inside the project is a folder, and paths are spelled under the request's own path.
     let entries = listed.into_iter().map(|entry| {
-        let (full, fs) = (posix::join(&[&safe, &entry.name]), cx.fs.clone());
+        let (listed, full) = (posix::join(&[&path, &entry.name]), posix::join(&[&safe, &entry.name]));
+        let (fs, project_root) = (cx.fs.clone(), cx.project_root.clone());
         async move {
-            let kind = if entry.kind == BoxFsKind::Dir { FsEntryKind::Dir } else { FsEntryKind::File };
-            let size = match entry.kind {
-                BoxFsKind::File => entry.size,
-                BoxFsKind::Dir => 0,
-                // The host stats (follows) each non-directory: a symlink shows its target's size.
-                BoxFsKind::Symlink | BoxFsKind::Other => {
-                    let stat = fs.stat(&full, ProjectFsStatOptions::default()).await;
-                    stat.ok().flatten().map_or(0, |stat| stat.size)
-                }
+            let (kind, size) = match entry.kind {
+                BoxFsKind::Dir => (FsEntryKind::Dir, 0),
+                BoxFsKind::File => (FsEntryKind::File, entry.size),
+                BoxFsKind::Symlink | BoxFsKind::Other => match fs.stat(&full, ProjectFsStatOptions::default()).await.ok().flatten() {
+                    Some(target) if target.kind == BoxFsKind::Dir && fs.assert_inside(&project_root, &full).await.is_ok() => (FsEntryKind::Dir, 0),
+                    target => (FsEntryKind::File, target.map_or(0, |target| target.size)),
+                },
             };
-            FsEntry { name: entry.name, path: full, kind, size }
+            FsEntry { name: entry.name, path: listed, kind, size }
         }
     });
     let mut entries = rt::promise::all_settled(entries).await;
     rt::sort::sort_by(&mut entries, |a, b| (a.kind != FsEntryKind::Dir).cmp(&(b.kind != FsEntryKind::Dir)).then_with(|| rt::intl::locale_compare(&a.name, &b.name)));
-    let parent = Some(posix::dirname(&safe)).filter(|parent| *parent != safe);
-    cx.reply.send_json(&FsListResponse { path: safe, parent, entries })
+    let parent = Some(posix::dirname(&path)).filter(|parent| *parent != path);
+    cx.reply.send_json(&FsListResponse { path, parent, entries })
 }
 
 async fn files(cx: &RouteContext, signal: AbortSignal) -> Result<Payload> {

@@ -1,8 +1,8 @@
 //! Port of apps/daemon/src/fs-upload.test.ts
 //!
 //! `POST /api/fs/upload` (the file browser's uploads and the chat's "Save to project…"): what an upload that does not land answers, and that
-//! "error" never replaces what is already there.
-use crate::support::{LOCAL, q, resolved, server};
+//! "error" never replaces what is already there. Then the name a terminal upload (`POST /api/sessions/:id/upload`) is stored under.
+use crate::support::{FakeSessions, LOCAL, q, resolved, server, session};
 use fastify::{Fastify, Inject, InjectResponse, Injection};
 use orq_root_7::daemon_index::Services;
 use rt::fs;
@@ -15,11 +15,14 @@ struct Harness {
     _root: TempDir,
 }
 async fn harness() -> Harness {
+    harness_with(Services::default()).await
+}
+async fn harness_with(services: Services) -> Harness {
     let root = temp_dir("orquester-fs-upload-");
     let workspaces_dir = root.join("workspaces");
     let project = format!("{workspaces_dir}/ws/proj");
     fs::mkdir(&project, fs::MkdirOptions::RECURSIVE).await.unwrap();
-    let app = server(resolved(&root.join("daemon"), &workspaces_dir), Services::default(), LOCAL);
+    let app = server(resolved(&root.join("daemon"), &workspaces_dir), services, LOCAL);
     Harness { app, project, _root: root }
 }
 impl Harness {
@@ -68,5 +71,28 @@ async fn a_file_where_the_path_needs_a_folder_is_conflict_kind_parent() {
     assert_eq!(parent.header("connection"), Some("close"));
     assert_eq!(h.upload("art/deeper/cat.png", "x", "rename").await.json().unwrap()["conflictKind"], "parent");
     assert_eq!(h.upload("art", "x", "error").await.json().unwrap()["conflictKind"], "file");
+    h.app.close().await.unwrap();
+}
+
+/// a terminal upload with a name as long as the disk allows is stored under a name cut before its extension
+#[rt::test]
+async fn a_terminal_upload_with_a_name_as_long_as_the_disk_allows_is_stored() {
+    let sessions = FakeSessions::listing(vec![session(json!({ "id": "s1" }))]);
+    let h = harness_with(Services { sessions: Some(sessions), ..Services::default() }).await;
+    let cases = [
+        (format!("{}.png", "a".repeat(251)), format!("{}.png", "a".repeat(242))),
+        (format!("a.{}", "b".repeat(253)), format!("a.{}", "b".repeat(244))),
+        ("notes.txt".to_owned(), "notes.txt".to_owned()),
+    ];
+    for (name, kept) in cases {
+        let sent = Inject::post(format!("/api/sessions/s1/upload?name={name}")).header("content-type", "application/octet-stream");
+        let res = h.app.inject(sent.payload(b"bytes".to_vec())).await.unwrap();
+        assert_eq!(res.status_code, 200, "{}", res.body());
+        let stored = res.json().unwrap();
+        let (path, stored) = (stored["path"].as_str().unwrap(), stored["name"].as_str().unwrap());
+        assert_eq!(fs::read_file_to_string(path).await.unwrap(), "bytes");
+        assert_eq!(rt::path::basename(path), stored);
+        assert_eq!(stored[9..], kept);
+    }
     h.app.close().await.unwrap();
 }

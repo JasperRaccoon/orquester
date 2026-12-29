@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import bcrypt from "bcryptjs";
 import { WebSocket } from "ws";
 
@@ -308,7 +309,7 @@ test("revoking a session ends its open event stream", async (t) => {
 });
 
 /** A long-lived GET as a client holds it: `terminated` settles when the daemon cuts it. */
-function openStream(port: number, path: string, token: string): { firstData: Promise<string>; terminated: Promise<void> } {
+function openStream(port: number, path: string, token: string): { firstData: Promise<string>; terminated: Promise<void>; leave: () => void } {
   let gotData!: (chunk: string) => void;
   let done!: () => void;
   const firstData = new Promise<string>((resolve) => (gotData = resolve));
@@ -321,7 +322,7 @@ function openStream(port: number, path: string, token: string): { firstData: Pro
   });
   req.on("error", () => done());
   req.end();
-  return { firstData, terminated };
+  return { firstData, terminated, leave: () => req.destroy() };
 }
 
 /** Terminal sessions whose output stream the test drives; `scrollback` waits on `gate`. */
@@ -382,6 +383,26 @@ test("a stream that opens after its session was revoked is cut as it opens", asy
   await h.store.revoke(session.id);
   terminal.state.release();
   await stream.terminated;
+  assert.equal(terminal.state.unsubscribed, terminal.state.subscribed, "nothing stays subscribed");
+});
+
+test("a client that leaves while the scrollback is read keeps no terminal subscription", async (t) => {
+  const terminal = fakeSessions();
+  const h = await harness(undefined, { sessions: terminal.sessions });
+  t.after(h.close);
+  const { token } = (await login(h)).json() as AuthIssuedTokenResponse;
+  let left!: Promise<unknown>;
+  h.remote.server.on("connection", (socket) => (left = once(socket, "close")));
+  await h.remote.listen({ host: "127.0.0.1", port: 0 });
+  const port = (h.remote.server.address() as AddressInfo).port;
+
+  const stream = openStream(port, "/api/sessions/s1/output", token);
+  await terminal.state.scrollbackAsked;
+  stream.leave();
+  await left;
+  terminal.state.release();
+  // The handler goes on in microtasks once the scrollback is there.
+  await setImmediate();
   assert.equal(terminal.state.unsubscribed, terminal.state.subscribed, "nothing stays subscribed");
 });
 

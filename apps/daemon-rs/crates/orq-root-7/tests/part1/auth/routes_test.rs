@@ -34,11 +34,12 @@ use orq_root_3::speech::models::SpeechProgress;
 use orq_root_5::push::{PushService, PushServiceOptions};
 use orq_root_5::build_info::BuildInfo;
 use orq_root_7::daemon_index::{AgentChatRoutes, EventBus, ResolvedPaths, Services};
-use rt::abort::AbortSignal;
+use rt::abort::{AbortController, AbortSignal};
 use rt::console::{Logger, silent};
 use rt::events::Subscription;
 use rt::fetch::RequestInit;
 use rt::json::Value;
+use rt::promise::after_microtasks;
 use rt::stream::{PassThrough, Readable};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Error, Promise, Result, bcrypt, fs};
@@ -390,9 +391,12 @@ async fn a_revoked_token_polling_from_the_owners_ip_locks_out_only_invalid_token
 struct OpenStream {
     first_data: Promise<String>,
     terminated: Promise<()>,
+    /// Aborts it from the client's side.
+    leave: AbortController,
 }
 fn open_stream(port: u16, path: &str, token: &str) -> OpenStream {
-    let init = RequestInit { headers: [("authorization", format!("Bearer {token}"))].into(), ..RequestInit::default() };
+    let leave = AbortController::new();
+    let init = RequestInit { headers: [("authorization", format!("Bearer {token}"))].into(), signal: Some(leave.signal()), ..RequestInit::default() };
     let response = rt::fetch(format!("http://127.0.0.1:{port}{path}"), init);
     let got = Deferred::new();
     let first_data = got.promise();
@@ -403,7 +407,7 @@ fn open_stream(port: u16, path: &str, token: &str) -> OpenStream {
             got.resolve(String::from_utf8(chunk.to_vec()).unwrap());
         }
     });
-    OpenStream { first_data, terminated }
+    OpenStream { first_data, terminated, leave }
 }
 
 /// revoking a session ends its open event stream
@@ -494,6 +498,31 @@ async fn a_stream_that_opens_after_its_session_was_revoked_is_cut_as_it_opens() 
     h.store.revoke(&issued.session.id).await.unwrap();
     terminal.gate.resolve(());
     stream.terminated.await;
+    assert_eq!(terminal.unsubscribed.get(), terminal.subscribed.get(), "nothing stays subscribed");
+    h.close().await;
+}
+
+/// a client that leaves while the scrollback is read keeps no terminal subscription
+#[rt::test]
+async fn a_client_that_leaves_while_the_scrollback_is_read_keeps_no_terminal_subscription() {
+    let terminal = terminal();
+    let h = terminal_harness(&terminal).await;
+    let issued = h.signed_in("203.0.113.1").await;
+    let port = h.listen().await;
+    let left: Deferred<()> = Deferred::new();
+    let gone = left.clone();
+    h.remote.server().on_connection(move |socket| {
+        let gone = gone.clone();
+        socket.on_close(move || {
+            gone.resolve(());
+        });
+    });
+    let stream = open_stream(port, "/api/sessions/s1/output", &issued.token);
+    terminal.scrollback_asked.clone().await;
+    stream.leave.abort();
+    left.promise().await;
+    terminal.gate.resolve(());
+    after_microtasks(16).await;
     assert_eq!(terminal.unsubscribed.get(), terminal.subscribed.get(), "nothing stays subscribed");
     h.close().await;
 }

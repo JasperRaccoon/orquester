@@ -83,7 +83,7 @@ async fn checked(ctx: &ServerContext, path: &str) -> Result<String> {
 
 async fn list(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let Some(path) = fs_path_from_query(&request.query()) else { return path_required(&reply) };
-    match async { list_files(&checked(&ctx, &path).await?).await }.await {
+    match async { list_files(&ctx.resolved.fs_root(), &checked(&ctx, &path).await?, &resolve(&[&path])).await }.await {
         Ok(entries) => answer(&entries),
         Err(error) => fs_error(&reply, &error),
     }

@@ -382,6 +382,11 @@ async fn output(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let replay = sessions.scrollback(id).await;
 
     reply.hijack();
+    // The client can hang up during the wait: its "close" then fired while no listener existed, and a subscription made below would last
+    // until the session exits.
+    if request.raw().destroyed() {
+        return Ok(Payload::Undefined);
+    }
     let raw = reply.raw();
     raw.write_head(200, [("content-type", "application/octet-stream"), ("cache-control", "no-cache"), ("x-accel-buffering", "no")])?;
     raw.write(replay.as_str());

@@ -202,6 +202,43 @@ async fn get_fs_lists_a_box_directory_with_host_paths() {
     h.app.close().await.unwrap();
 }
 
+/// GET /api/fs lists a link to a folder inside the sandbox as a folder, under the path that was asked for
+#[rt::test]
+async fn get_fs_lists_a_link_to_a_folder_inside_the_sandbox_as_a_folder() {
+    let h = harness(Options::default()).await;
+    let host = join(&[&h.workspaces_dir, "acme", "host"]);
+    let etc = h.connection.local("/etc");
+    let outside = h.root.join("outside");
+    for dir in [&etc, &outside] {
+        fs::mkdir(dir, MkdirOptions::RECURSIVE).await.unwrap();
+    }
+    for (name, project, local, out) in [("box", &h.project_path, &h.box_project, &etc), ("host", &host, &host, &outside)] {
+        let target = join(&[local, "releases", "42"]);
+        fs::mkdir(&target, MkdirOptions::RECURSIVE).await.unwrap();
+        fs::write_file(&join(&[&target, "a.txt"]), "12345").await.unwrap();
+        for (to, link) in [("releases/42", "current"), ("..", "releases/42/up"), ("releases/42/a.txt", "latest.txt"), ("nowhere", "dangling"), (out, "out")] {
+            fs::symlink(to, &join(&[local, link])).await.unwrap();
+        }
+        let list = async |path: &str| {
+            let res = h.get("/api/fs", path, "").await;
+            assert_eq!(res.status_code, 200, "{}", res.body());
+            json_of(&res)
+        };
+        let root = list(project).await;
+        assert_eq!(strings(&root["entries"], "name"), ["current", "releases", "dangling", "latest.txt", "out"], "{name}");
+        assert_eq!(strings(&root["entries"], "kind"), ["dir", "dir", "file", "file", "file"], "{name}");
+        let sizes: Vec<_> = root["entries"].as_array().unwrap()[..4].iter().map(|entry| entry["size"].as_i64().unwrap()).collect();
+        assert_eq!(sizes, [0, 0, 0, 5], "{name}");
+        let current = join(&[project, "current"]);
+        let linked = list(&current).await;
+        assert_eq!((&linked["path"], &linked["parent"]), (&json!(current), &json!(project)), "{name}");
+        // `up` leads back above itself: a new path at each level, so a tree of open folders ends.
+        assert_eq!(strings(&linked["entries"], "path"), [join(&[&current, "up"]), join(&[&current, "a.txt"])], "{name}");
+        assert_eq!(strings(&linked["entries"], "kind"), ["dir", "file"], "{name}");
+    }
+    h.app.close().await.unwrap();
+}
+
 /// GET /api/fs/read caps at 1 MB and reports the full size
 #[rt::test]
 async fn get_fs_read_caps_at_1_mb_and_reports_the_full_size() {
