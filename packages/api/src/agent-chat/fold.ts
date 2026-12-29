@@ -473,7 +473,7 @@ function openingsKept(
  * state — as stamped by the host (`agentKind: "agent"`). Background shells
  * and watch loops are not anchors: their rows are ordinary work-log rows.
  */
-function isAgentAnchorRow(activity: ThreadActivityItem): boolean {
+export function isAgentAnchorRow(activity: ThreadActivityItem): boolean {
   if (activity.activityKind !== "task.started" && activity.activityKind !== "task.completed") {
     return false;
   }

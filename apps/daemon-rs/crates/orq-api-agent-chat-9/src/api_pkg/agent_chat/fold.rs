@@ -376,7 +376,7 @@ fn openings_kept(units: &HashMap<RowId, OpenUnitRank>, rows: &[&Rc<ThreadActivit
 
 /// The rows that anchor an agent's presence, its launch and its terminal state, as stamped by the host (`agentKind: "agent"`).
 /// Background shells and watch loops are not anchors: their rows are ordinary work-log rows.
-fn is_agent_anchor_row(activity: &ThreadActivityItem) -> bool {
+pub fn is_agent_anchor_row(activity: &ThreadActivityItem) -> bool {
     matches!(activity.activity_kind.as_str(), "task.started" | "task.completed") && payload_str(activity, "agentKind") == Some("agent")
 }
 

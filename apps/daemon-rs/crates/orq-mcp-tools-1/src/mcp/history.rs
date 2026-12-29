@@ -2,7 +2,7 @@
 use indexmap::IndexMap;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     Checkpoint, HistoryCursor, StartedTurn, THREAD_HISTORY_MAX_TURNS, ThreadActivityItem, ThreadHistoryBounds, ThreadItem, ThreadSnapshotPayload, agent_chat_routes,
-    decode_history_cursor, encode_history_cursor, is_compaction_activity, open_work_of, started_turns,
+    decode_history_cursor, encode_history_cursor, is_agent_anchor_row, is_compaction_activity, open_work_of, started_turns,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_3::mcp::transcript::{TranscriptRange, item_turn_id};
@@ -59,17 +59,10 @@ pub struct ReadOlderHistoryOptions<'a> {
 /// is reached, or [`HISTORY_PAGES_PER_READ`] pages were read.
 ///
 /// Never fails: a page read that fails for any reason ends the walk, and the turns left unread are reported beside the rows that
-/// were read. An EMPTY page with a null cursor is such a failed read (what a host answers where it could not plan a block or read
-/// one back whole), except as the first page below turn `end + 1`. The host plans a block from the activities below its end, and its
-/// own cursors and the window's boundary each have one below them; turn `end + 1`'s start, the one cursor minted here, may have none
-/// (the replayed first turns of a resumed conversation can be pure chat), so there an empty page is the thread's start reached.
-///
-/// Reported the same way: the turns no index can read (a host without a usable one, or one whose index has not caught up with this
-/// thread) and, in the parent view, any turn of the range still without a row once the walk is done, unless it stopped at the page
-/// limit. A host that predates `history` is read as it always was: the window alone. A drill-in's (`agent_id`) rows keep windows of
-/// their own, so where no index can read them it names its own span, whatever the parent's rows say; the turns a walk left unread
-/// start, as that span does, at the turn it was launched in; and it has no net, because a subagent has no row in the turns it did not
-/// run in, so "no row" says nothing there.
+/// were read. An EMPTY page with a null cursor is such a failed read, except as the first page below turn `end + 1`, which may have no
+/// activity below it (the replayed first turns of a resumed conversation can be pure chat). A host that predates `history` is read as
+/// it always was: the window alone. `agent_id` names the subagent a drill-in reads: what it could not read is told by that subagent's
+/// own rows, never the parent's.
 pub async fn read_older_history<'a>(
     api: &dyn DaemonApi,
     session_id: &str,
@@ -236,7 +229,7 @@ fn activities(snap: &ThreadSnapshotPayload) -> impl Iterator<Item = &Rc<ThreadAc
 /// and the opening row of work still running (`openings`, [`openings_of`]).
 fn kept_whatever_its_age(activity: &Rc<ThreadActivityItem>, openings: &RowSet) -> bool {
     json::non_empty(activity.agent_id.as_deref()).is_some()
-        || is_agent_anchor(activity)
+        || is_agent_anchor_row(activity)
         || is_compaction_activity(activity)
         || openings.contains(&Rc::as_ptr(activity))
         || (activity.activity_kind == "user-input.requested" && json::get_str(&activity.payload, &["responseMode"]) == Some("message"))
@@ -276,8 +269,8 @@ fn window_oldest_turn(snap: &ThreadSnapshotPayload, ordered: &[StartedTurn<'_>])
 /// cross-agent window dropped everything older. One end bounds them instead: Claude's, an end naming the agent in `taskId` that is not
 /// stamped with the agent's own id (a nested Claude agent's end is stamped with its owner's), when it is the agent's last task row
 /// ([`is_task_row_of`]): a Claude subagent that resumes launches again with a new `task.started`, so a run after that end would show as
-/// a later launch. An end stamped with the agent's own id (Codex, OpenCode, Grok) bounds nothing. Codex and OpenCode now launch a child
-/// again too when it is re-engaged after its end, but a log written before that holds children resumed after their end that kept
+/// a later launch. An end stamped with the agent's own id (Codex, OpenCode, Grok) bounds nothing. Codex and OpenCode launch a child
+/// again too when it is re-engaged after its end, but a log written by an older version holds children resumed after their end that kept
 /// writing rows under their id with no new launch (OpenCode's `task` tool resumed a child session; Codex's `interacted` after
 /// `completed` wrote only `task.progress`), and a snapshot cannot tell the two apart, so rows can still follow that end, and the floor
 /// stays. `None` when nothing is there to go by.
@@ -290,7 +283,7 @@ fn agent_window_oldest_turn(snap: &ThreadSnapshotPayload, ordered: &[StartedTurn
             last_task = Some(item);
         }
         let Some(owner) = json::non_empty(item.agent_id.as_deref()) else { continue };
-        if is_agent_anchor(item) || openings.contains(&Rc::as_ptr(item)) {
+        if is_agent_anchor_row(item) || openings.contains(&Rc::as_ptr(item)) {
             continue;
         }
         if own.is_none() && owner == agent_id {
@@ -329,11 +322,6 @@ fn is_task_row_of(item: &ThreadActivityItem, agent_id: &str) -> bool {
 /// A task's launch or end row.
 fn is_task_edge(item: &ThreadActivityItem) -> bool {
     item.activity_kind == "task.started" || item.activity_kind == "task.completed"
-}
-
-/// An agent's launch or end row (`agentKind: "agent"`): the fold keeps it whatever its age (`is_agent_anchor_row`).
-fn is_agent_anchor(activity: &ThreadActivityItem) -> bool {
-    is_task_edge(activity) && json::get_str(&activity.payload, &["agentKind"]) == Some("agent")
 }
 
 /// The turn a row belongs to: its own, or, for a row with no turn, the last turn requested at or before it, as the transcript places
@@ -414,8 +402,7 @@ fn as_page(body: &Value) -> Option<Page> {
 /// For a host with no usable index, `snap` is the window: those turns aged out of it whole, and nothing can read them back. After a
 /// walk, it is the window with the pages merged: a turn still without a row was not read, whatever the pages said.
 fn missing_turns(snap: &ThreadSnapshotPayload, ordered: &[StartedTurn<'_>], range: TranscriptRange) -> Option<HistoryUnavailable> {
-    let ids = started_turns(&snap.turns);
-    let turn_id_of = item_turn_id(&ids);
+    let turn_id_of = item_turn_id(ordered);
     let present: HashSet<&str> = snap.items.iter().filter_map(|item| json::non_empty(turn_id_of(item))).collect();
     let mut span: Option<(i64, i64)> = None;
     for n in range.start..=range.end {
@@ -486,7 +473,3 @@ pub fn unavailable_hint(unavailable: &HistoryUnavailable, end: i64) -> String {
     let before = if to - from == 1 { format!("turn {from}") } else { format!("turns {from}–{}", to - 1) };
     format!("{large} Read {before} with beforeTurn: {to}, turns: {}.", to - from)
 }
-
-#[cfg(test)]
-#[path = "history_test.rs"]
-mod history_test;

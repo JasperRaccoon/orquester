@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { agentChatRoutes, decodeHistoryCursor, encodeHistoryCursor, type ThreadActivityItem, type ThreadHistoryBounds, type ThreadHistoryPage, type ThreadItem, type Turn } from "@orquester/api/agent-chat";
 import type { DaemonResponse } from "./daemon-api.ts";
 import { activity, message, snapshot, turn } from "./fixtures.ts";
-import { readOlderHistory } from "./history.ts";
+import { readOlderHistory, unavailableHint } from "./history.ts";
 import { FakeDaemonApi } from "./testing.ts";
 
 const HISTORY = agentChatRoutes.history("c1");
@@ -416,11 +416,13 @@ test("a drill-in's page-limit span starts at the turn the subagent was launched 
   assert.deepEqual((await readOlderHistory(back(), "c1", launchedIn(4), { start: 2, end: 12 })).unavailable, { turns: [2, 6], reason: "limit" }, "the parent view");
   const drill = await readOlderHistory(back(), "c1", launchedIn(4), { start: 2, end: 12 }, { agentId: "a1" });
   assert.deepEqual(drill.unavailable, { turns: [4, 6], reason: "limit" }, "a1 has no rows before turn 4");
+  assert.match(unavailableHint(drill.unavailable!, 12), /^Turns 4–6 .* Read them with beforeTurn: 7, turns: 3\.$/);
   assert.equal((await readOlderHistory(back(), "c1", launchedIn(7), { start: 2, end: 12 }, { agentId: "a1" })).unavailable, null, "launched after every turn the walk left");
   // The limit inside the range's last turn: turn 9 alone outlasts five pages.
   const inside = () => host([90, 80, 70, 60, 50].map((seq) => page([], cursorAt(t, 9, seq))));
   const wider = await readOlderHistory(inside(), "c1", launchedIn(8), { start: 6, end: 9 }, { agentId: "a1" });
   assert.deepEqual(wider.unavailable, { turns: [8, 9], reason: "limit" });
+  assert.match(unavailableHint(wider.unavailable!, 9), /^Turn 9 is larger .* Read turn 8 with beforeTurn: 9, turns: 1\.$/);
   const alone = await readOlderHistory(inside(), "c1", launchedIn(9), { start: 6, end: 9 }, { agentId: "a1" });
   assert.deepEqual(alone.unavailable, { turns: [9, 9], reason: "limit" });
 });
