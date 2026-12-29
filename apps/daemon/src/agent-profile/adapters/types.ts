@@ -10,6 +10,8 @@
  * `revision` (a stale one throws `profileErrors.conflict()`), writes through
  * the realpath of the daemon user's own home (never through a managed account
  * home's symlink), and returns what it created/changed plus notes for the owner.
+ *
+ * An adapter's errors never carry a secret value: the service logs their messages.
  */
 
 import type {

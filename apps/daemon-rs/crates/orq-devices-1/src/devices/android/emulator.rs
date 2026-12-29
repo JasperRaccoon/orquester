@@ -144,7 +144,7 @@ pub struct KvmCommand {
     pub args: Vec<String>,
 }
 
-/// The program and arguments that start `binary args…` with KVM access.
+/// The program and arguments that start `binary args…` with KVM access (`sg` takes only a command line; the arguments carry no secrets).
 pub fn kvm_command(mode: KvmMode, binary: &str, args: &[String]) -> KvmCommand {
     match mode {
         KvmMode::Sg => {

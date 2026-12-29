@@ -8,6 +8,8 @@
 //! Every mutation re-reads what it needs from disk first, checks the item's `revision` (a stale one fails with
 //! `profile_errors::conflict()`), writes through the realpath of the daemon user's own home (never through a managed account home's
 //! symlink), and returns what it created/changed plus notes for the owner.
+//!
+//! An adapter's errors never carry a secret value: the service logs their messages.
 use crate::agent_profile::infra::frontmatter::Frontmatter;
 use async_trait::async_trait;
 use indexmap::IndexMap;

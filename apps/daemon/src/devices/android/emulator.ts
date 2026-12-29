@@ -101,7 +101,7 @@ export async function allocateEmulatorPorts(taken: ReadonlySet<number>, isFree: 
 /** How the emulator reaches /dev/kvm: directly, or through `sg kvm` (the daemon lacks the group but /etc/group lists its user). */
 export type KvmMode = "direct" | "sg";
 
-/** The program and arguments that start `binary args…` with KVM access. */
+/** The program and arguments that start `binary args…` with KVM access (`sg` takes only a command line; the arguments carry no secrets). */
 export function kvmCommand(mode: KvmMode, binary: string, args: readonly string[]): { command: string; args: string[] } {
   return mode === "sg" ? { command: "sg", args: ["kvm", "-c", `exec ${[binary, ...args].map(shellWord).join(" ")}`] } : { command: binary, args: [...args] };
 }
