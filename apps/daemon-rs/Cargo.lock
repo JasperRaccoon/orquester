@@ -1787,6 +1787,7 @@ dependencies = [
 name = "orq-adapters-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "indexmap",
  "nix",
  "orq-agent-host-boxes-1",
