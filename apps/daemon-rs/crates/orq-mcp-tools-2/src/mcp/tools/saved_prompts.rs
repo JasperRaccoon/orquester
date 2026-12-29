@@ -56,6 +56,7 @@ use std::rc::Rc;
 use zod::z;
 
 const ROUTE: &str = "/api/saved-prompts";
+
 fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
     ToolError::new(code, message).into()
 }
