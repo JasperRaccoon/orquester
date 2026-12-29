@@ -60,6 +60,8 @@ fn request_kind_from_canonical_request_type() {
         ("permission_approval", Some("permission")),
         ("auth_tokens_refresh", None),
         ("unknown", None),
+        // The client's reader maps this one; ingestion does not.
+        ("dynamic_tool_call", None),
     ] {
         let row = row("request.opened", json!({ "requestType": request_type, "dismissible": false }));
         assert_eq!(text(&row, "requestKind"), expected, "{request_type}");
@@ -117,14 +119,6 @@ fn request_resolved_carries_the_decision() {
     assert_eq!(row.activity_kind, "approval.resolved");
     assert_eq!(text(&row, "requestKind"), Some("permission"));
     assert_eq!(text(&row, "decision"), Some("decline"));
-}
-
-/// "an unmapped request type still produces a row, with no requestKind"
-#[test]
-fn an_unmapped_request_type_still_produces_a_row_with_no_request_kind() {
-    let row = row("request.opened", json!({ "requestType": "dynamic_tool_call", "dismissible": false }));
-    assert_eq!(field(&row, "requestKind"), None);
-    assert_eq!(text(&row, "requestType"), Some("dynamic_tool_call"));
 }
 
 // a request the provider withdrew is the host's own cancelled row
@@ -400,14 +394,19 @@ fn task_started_without_a_prompt_or_with_a_blank_one_has_no_prompt_key() {
 fn task_progress_splits_activity_and_usage_onto_two_stable_ids() {
     let rows = rows(
         "task.progress",
-        linked(json!({ "taskId": "task-1", "description": "Reading files", "usage": { "totalTokens": 500 } })),
+        linked(json!({
+            "taskId": "task-1", "description": "Reading files", "status": "running", "error": "Rate limited", "usage": { "totalTokens": 500 }
+        })),
     );
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].id, "task-progress:t1:task-1");
     assert_eq!(rows[1].id, "task-usage:t1:task-1");
     assert_eq!(field(&rows[1], "usageSnapshot"), Some(&json!(true)));
+    assert_eq!(text(&rows[0], "status"), Some("running"));
+    assert_eq!(text(&rows[0], "error"), Some("Rate limited"));
     // The usage row must not carry the status, or a usage tick would blank the last meaningful state.
     assert_eq!(field(&rows[1], "status"), None);
+    assert_eq!(field(&rows[1], "error"), None);
 }
 
 /// "a usage-only task.progress produces the usage row alone"

@@ -30,7 +30,9 @@ describe("requestKindFromCanonicalRequestType (requestKind rewrite)", () => {
     ["mcp_elicitation_approval", "mcp-elicitation"],
     ["permission_approval", "permission"],
     ["auth_tokens_refresh", undefined],
-    ["unknown", undefined]
+    ["unknown", undefined],
+    // The client's reader maps this one; ingestion does not.
+    ["dynamic_tool_call", undefined]
   ];
   for (const [requestType, expected] of cases) {
     it(`${requestType} -> ${expected ?? "unmapped"}`, () => {
@@ -106,16 +108,6 @@ describe("approvals", () => {
     assert.equal(row.activityKind, "approval.resolved");
     assert.equal(payloadOf(row).requestKind, "permission");
     assert.equal(payloadOf(row).decision, "decline");
-  });
-
-  it("an unmapped request type still produces a row, with no requestKind", () => {
-    const [row] = runtimeEventToActivities(
-      runtimeEvent("request.opened", { requestType: "dynamic_tool_call", dismissible: false })
-    );
-    assert.ok(row);
-    assert.equal(payloadOf(row).requestKind, undefined);
-    assert.equal(payloadOf(row).requestType, "dynamic_tool_call");
-
   });
 });
 
@@ -453,6 +445,8 @@ describe("task linkage rides every row", () => {
       runtimeEvent("task.progress", {
         taskId: "task-1",
         description: "Reading files",
+        status: "running",
+        error: "Rate limited",
         usage: { totalTokens: 500 },
         ...linkage
       })
@@ -461,9 +455,12 @@ describe("task linkage rides every row", () => {
     assert.equal(rows[0]!.id, "task-progress:t1:task-1");
     assert.equal(rows[1]!.id, "task-usage:t1:task-1");
     assert.equal(payloadOf(rows[1]!).usageSnapshot, true);
+    assert.equal(payloadOf(rows[0]!).status, "running");
+    assert.equal(payloadOf(rows[0]!).error, "Rate limited");
     // The usage row must not carry the status, or a usage tick would blank the
     // last meaningful state.
     assert.equal(payloadOf(rows[1]!).status, undefined);
+    assert.equal(payloadOf(rows[1]!).error, undefined);
   });
 
   it("a usage-only task.progress produces the usage row alone", () => {

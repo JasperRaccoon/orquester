@@ -278,6 +278,31 @@ function toolLifecyclePayload(
   };
 }
 
+/** The one row of an `item.*` event, none for an item that is not tool-shaped. */
+function toolLifecycleRows(
+  event: Parameters<typeof toolLifecyclePayload>[0],
+  activityKind: string,
+  summary: string,
+  sessionToolNames: ReadonlySet<string> | undefined
+): ThreadActivityItem[] {
+  const p = event.payload;
+  if (!isToolLifecycleItemType(p.itemType)) {
+    return [];
+  }
+  return [
+    makeActivity(event, {
+      id: event.eventId,
+      tone: "tool",
+      activityKind,
+      summary,
+      payload: toolLifecyclePayload(event, sessionToolNames),
+      agentId: p.agentId ?? event.agentId,
+      parentToolUseId: p.parentToolUseId,
+      status: p.status
+    })
+  ];
+}
+
 /**
  * Translate one runtime event into the activity rows it produces. Pure: the
  * caller supplies everything that is not on the event itself.
@@ -605,11 +630,12 @@ export function runtimeEventToActivities(
     }
 
     case "task.progress": {
-      const linkage = taskLinkageActivityFields(event.payload as unknown as Record<string, unknown>);
       // Usage and activity are independent latest-state streams. Separate
       // stable ids stop a reasoning update from replacing the last known token
       // count, and a usage-only tick from blanking the last meaningful line.
-      const identityLinkage = { ...linkage };
+      const identityLinkage = taskLinkageActivityFields(
+        event.payload as unknown as Record<string, unknown>
+      );
       delete identityLinkage.status;
       delete identityLinkage.error;
       const description = event.payload.description ?? "";
@@ -852,81 +878,33 @@ export function runtimeEventToActivities(
       ];
     }
 
-    case "item.started": {
-      if (!isToolLifecycleItemType(event.payload.itemType)) {
-        return [];
-      }
-      return [
-        makeActivity(event, {
-          id: event.eventId,
-          tone: "tool",
-          activityKind: "tool.started",
-          summary: `${event.payload.title ?? "Tool"} started`,
-          payload: toolLifecyclePayload(event, options.sessionToolNames),
-          ...(event.payload.agentId !== undefined
-            ? { agentId: event.payload.agentId }
-            : event.agentId !== undefined
-              ? { agentId: event.agentId }
-              : {}),
-          ...(event.payload.parentToolUseId !== undefined
-            ? { parentToolUseId: event.payload.parentToolUseId }
-            : {}),
-          ...(event.payload.status !== undefined ? { status: event.payload.status } : {})
-        })
-      ];
-    }
+    case "item.started":
+      return toolLifecycleRows(
+        event,
+        "tool.started",
+        `${event.payload.title ?? "Tool"} started`,
+        options.sessionToolNames
+      );
 
-    case "item.updated": {
-      if (!isToolLifecycleItemType(event.payload.itemType)) {
-        return [];
-      }
-      // The caller slims this row BEFORE persisting it: a streaming
-      // update's `data` carries the whole tool output accumulated so far and a
-      // new row is written per chunk, so persisting it verbatim writes O(N²)
-      // bytes for one tool call. `item.completed` still persists in full.
-      return [
-        makeActivity(event, {
-          id: event.eventId,
-          tone: "tool",
-          activityKind: "tool.updated",
-          summary: event.payload.title ?? "Tool updated",
-          payload: toolLifecyclePayload(event, options.sessionToolNames),
-          ...(event.payload.agentId !== undefined
-            ? { agentId: event.payload.agentId }
-            : event.agentId !== undefined
-              ? { agentId: event.agentId }
-              : {}),
-          ...(event.payload.parentToolUseId !== undefined
-            ? { parentToolUseId: event.payload.parentToolUseId }
-            : {}),
-          ...(event.payload.status !== undefined ? { status: event.payload.status } : {})
-        })
-      ];
-    }
+    // The caller slims this row BEFORE persisting it: a streaming update's
+    // `data` carries the whole tool output accumulated so far and a new row is
+    // written per chunk, so persisting it verbatim writes O(N²) bytes for one
+    // tool call. `item.completed` still persists in full.
+    case "item.updated":
+      return toolLifecycleRows(
+        event,
+        "tool.updated",
+        event.payload.title ?? "Tool updated",
+        options.sessionToolNames
+      );
 
-    case "item.completed": {
-      if (!isToolLifecycleItemType(event.payload.itemType)) {
-        return [];
-      }
-      return [
-        makeActivity(event, {
-          id: event.eventId,
-          tone: "tool",
-          activityKind: "tool.completed",
-          summary: event.payload.title ?? "Tool",
-          payload: toolLifecyclePayload(event, options.sessionToolNames),
-          ...(event.payload.agentId !== undefined
-            ? { agentId: event.payload.agentId }
-            : event.agentId !== undefined
-              ? { agentId: event.agentId }
-              : {}),
-          ...(event.payload.parentToolUseId !== undefined
-            ? { parentToolUseId: event.payload.parentToolUseId }
-            : {}),
-          ...(event.payload.status !== undefined ? { status: event.payload.status } : {})
-        })
-      ];
-    }
+    case "item.completed":
+      return toolLifecycleRows(
+        event,
+        "tool.completed",
+        event.payload.title ?? "Tool",
+        options.sessionToolNames
+      );
 
     // Messages, session/turn lifecycle, buffered streams and the two account
     // events produce no activity row of their own. They are handled by the
@@ -949,11 +927,9 @@ export function runtimeEventToActivities(
     case "account.rate-limits.updated":
       return [];
 
-    default: {
-      // An unknown frame is surfaced, never dropped by a catch-all.
-      const exhaustive: never = event;
-      void exhaustive;
+    default:
+      // A new event type fails to compile here until it is listed above.
+      event satisfies never;
       return [];
-    }
   }
 }
