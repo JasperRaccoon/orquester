@@ -241,9 +241,11 @@ fn a_resolved_request_goes_as_a_pair() {
 fn keeps_the_newest_plan_proposal_only_while_nothing_implemented_it() {
     let t = thread(15);
     let plan = row("plan-2", "t-2", "turn.proposed.completed", json!({ "planMarkdown": "# Plan\nstep one" }));
-    let with_plan = insert(&t.items, 8, [plan.clone()]);
+    let streaming = row("plan-1", "t-2", "turn.proposed.delta", json!({ "planMarkdown": "# Pl" }));
+    let with_plan = insert(&t.items, 8, [streaming.clone(), plan.clone()]);
     let open = trim(&t, &with_plan, every_row_below).unwrap();
     assert!(has(&open, &plan), "not implemented: the composer still offers it");
+    assert!(!has(&open, &streaming), "cut off while it streamed: nothing draws it");
     // The next turn's prompt implemented it: kept, the plan would read as not implemented.
     let implementing =
         prompt_with(3, json!({ "text": "PLEASE IMPLEMENT THIS PLAN:\n# Plan\nstep one", "createdAt": "2026-10-24T00:00:01.000Z" }));
