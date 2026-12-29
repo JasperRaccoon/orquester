@@ -208,7 +208,6 @@ const getDesktops = defineTool({
     return { ...claim, projects: projectPath ? [projectPath] : [] };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     // boxes: with a project (or a desktop), the status is that project's machine's (its VM for a box project).
@@ -348,26 +347,16 @@ const controlDesktop = defineTool({
   async approval(args, ctx) {
     const { projectPath, desktop } = await targetOf(args, ctx);
     return desktopPreview({
-      action: args.action,
+      ...args,
       agentId: ctx.caller.kind === "thread" ? ctx.caller.agentId : undefined,
       projectLabel: labelOf(ctx.api, projectPath),
-      ...(desktop ? { desktop } : {}),
-      ...(args.title !== undefined ? { title: args.title } : {}),
-      ...(args.size !== undefined ? { size: args.size } : {}),
-      ...(args.renderThreads !== undefined ? { renderThreads: args.renderThreads } : {}),
-      ...(args.command !== undefined ? { command: args.command } : {}),
-      ...(args.cwd !== undefined ? { cwd: cwdIn(ctx.caller, projectPath, args.cwd) } : {}),
-      ...(args.env !== undefined ? { env: args.env } : {}),
-      ...(args.appId !== undefined ? { appId: args.appId } : {}),
-      ...(args.windowId !== undefined ? { windowId: args.windowId } : {}),
-      ...(args.force !== undefined ? { force: args.force } : {})
+      desktop,
+      cwd: args.cwd === undefined ? undefined : cwdIn(ctx.caller, projectPath, args.cwd)
     });
   },
   // Launching an app runs anything, so no closed world; stop and close destroy unsaved work.
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  resultKind: "json",
   async run(args, ctx) {
-    checkAction(args, ctx.caller.kind === "external");
     const { api } = ctx;
     // A Windows box chat's cwd (`C:\orq\…`, `sub\dir`) goes as the host path its scope claimed; any other caller's as given.
     const cwd = args.cwd !== undefined && ctx.caller.kind === "thread" && ctx.caller.boxPaths ? cwdIn(ctx.caller, (await targetOf(args, ctx)).projectPath, args.cwd) : args.cwd;
@@ -413,7 +402,7 @@ const pixel = () => z.number().int().min(0);
 
 const desktopActionInput = {
   desktopId: desktopIdArg,
-  action: z.enum(DESKTOP_ACTION_KINDS as unknown as [DesktopActionKind, ...DesktopActionKind[]]),
+  action: z.enum(DESKTOP_ACTION_KINDS),
   x: coordinate().optional().describe("Pixels of screenshot_id's image, else of the display. Default: the pointer."),
   y: coordinate().optional(),
   screenshot_id: z.string().min(1).max(64).optional(),
@@ -554,9 +543,7 @@ const desktopAction = defineTool({
   },
   // Input can do anything an app lets a person do.
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-  resultKind: "image",
   async run(args, ctx): Promise<Record<string, unknown> | CallToolResult> {
-    checkDesktopAction(args);
     const { api } = ctx;
     const desktop = await findDesktop(api, args.desktopId);
     const request = actionRequest(args, actorOf(ctx.caller));

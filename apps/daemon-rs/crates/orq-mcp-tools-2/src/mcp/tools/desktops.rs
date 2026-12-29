@@ -473,7 +473,6 @@ async fn control_approval(args: ControlArgs, ctx: ScopeContext) -> Result<Approv
 }
 
 async fn run_control_desktop(args: ControlArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    check_action(&args, ctx.caller.is_external())?;
     let api = &*ctx.api;
     // A Windows box chat's cwd (`C:\orq\…`, `sub\dir`) goes as the host path its scope claimed; any other caller's as given.
     let cwd = match (&args.cwd, ctx.caller.thread().filter(|caller| caller.box_paths.is_some())) {
@@ -768,7 +767,6 @@ fn desktop_action() -> AnyOrquesterTool {
 }
 
 async fn run_desktop_action(args: DesktopActionArgs, ctx: CallContext) -> Result<ToolRunResult> {
-    check_desktop_action(&args)?;
     let api = &*ctx.api;
     let desktop = find_desktop(api, &args.desktop_id).await?;
     let desktop_id = json::get_str(&desktop, &["id"]).unwrap_or_default();
