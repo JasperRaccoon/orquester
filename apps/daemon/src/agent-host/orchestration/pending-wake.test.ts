@@ -1,26 +1,20 @@
 /**
  * Pending wakes (`pending-wake.ts`) and real background liveness, headlessly.
  *
- * The owner's incident (2026-10-23, thread bbd7145a): a Claude chat's last
- * background subagent finished at 09:20:10.905, the CLI began the parent's wake
- * at 09:20:11.005 (session running, no turn yet), and a deploy's pending
- * drain-restart stopped the host at 09:20:12.409 — the result was never handed
- * to the agent, and the chat sat waiting until the user typed "continue". These
- * tests replay that timeline on the host: the end is held as a pending wake
- * (reported on `/health`, on `meta.json`) until a turn starts; a host that
- * stops anyway leaves it, and the next host hands the agent the result once,
- * under the continuation rules.
+ * Replays the timeline of the incident `pending-wake.ts` describes (2026-10-23,
+ * thread bbd7145a; the drain-restart stopped the host at 09:20:12.409) on the
+ * host, then on the host after it.
  */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterCapabilities, DomainEvent, RuntimeEvent } from "@orquester/api/agent-chat";
+import type { AdapterCapabilities, DomainEvent, PendingWake, RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { CONTINUATION_PROMPT } from "../host-protocol.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
-import { isHostRestartPrompt, WAKE_NOTE_SUMMARY, wakePrompt } from "./pending-wake.ts";
+import { isHostRestartPrompt, WAKE_NOTE_SUMMARY, wakeNoteDetail, wakePrompt, withWakeTask } from "./pending-wake.ts";
 import {
   createScriptedAdapter,
   createTestHost,
@@ -470,6 +464,19 @@ describe("a host that stops on a pending wake: the next one hands the agent the 
     assert.ok(notice);
     assert.match(detailOf(notice), /pnpm dev \(background task\)/);
     assert.match(detailOf(notice), /Fix: revocable auth sessions \(agent\)/);
+  });
+});
+
+describe("a pending wake of more tasks than it names", () => {
+  it("counts a task past the eight it names once, though its end comes as two events", () => {
+    let wake: PendingWake | undefined;
+    for (let index = 1; index <= 9; index += 1) {
+      const end = { taskId: `t${index}`, status: "completed", completedAt: "2026-10-23T09:20:10.905Z" };
+      wake = withWakeTask(withWakeTask(wake, end), { ...end, result: `result ${index}` });
+    }
+    assert.match(wakePrompt(wake!, []), /\n1 more background task\(s\) finished as well; check their output\./);
+    assert.doesNotMatch(wakePrompt(wake!, []), /t9/);
+    assert.match(wakeNoteDetail(wake!, [], "delivered"), /task t8, and 1 more finished/);
   });
 });
 

@@ -41,7 +41,7 @@ import { continuationPrompt, endsLikeContinuationPrompt, isContinuationPrompt } 
  */
 export const PENDING_WAKE_EXPIRY_MS = 15 * 60_000;
 
-/** At most this many tasks are listed on one mark; more are counted. */
+/** At most this many tasks are kept whole and named; of a later one only its id and end are, and it is counted. */
 export const PENDING_WAKE_MAX_TASKS = 8;
 
 /** A task's result text is cut to this many characters on the mark. */
@@ -104,11 +104,13 @@ export function wakingTaskEnd(event: RuntimeEvent, completedAt: string): Pending
  * `task` merged into `wake` (a new mark when there is none): one entry per
  * task — a later row of the same end fills what an earlier one lacked (Claude's
  * `task.completed` carries the summary its `task.updated` did not) — and at
- * most {@link PENDING_WAKE_MAX_TASKS} listed, the rest counted.
+ * most {@link PENDING_WAKE_MAX_TASKS} kept whole. A later one stays as a bare
+ * entry, so the second row of its end is not counted again.
  */
 export function withWakeTask(wake: PendingWake | undefined, task: PendingWakeTask): PendingWake {
   if (wake === undefined) return { since: task.completedAt, tasks: [task] };
   const at = wake.tasks.findIndex((entry) => entry.taskId === task.taskId);
+  if (at >= PENDING_WAKE_MAX_TASKS) return wake;
   if (at >= 0) {
     const existing = wake.tasks[at]!;
     // The later row's status stands; the first end's time stays.
@@ -126,9 +128,15 @@ export function withWakeTask(wake: PendingWake | undefined, task: PendingWakeTas
     return { ...wake, tasks };
   }
   if (wake.tasks.length >= PENDING_WAKE_MAX_TASKS) {
-    return { ...wake, moreTasks: (wake.moreTasks ?? 0) + 1 };
+    const { taskId, status, completedAt } = task;
+    return { ...wake, tasks: [...wake.tasks, { taskId, status, completedAt }] };
   }
   return { ...wake, tasks: [...wake.tasks, task] };
+}
+
+/** How many finished tasks the wake holds past the ones it names, with those an older host only counted. */
+function unlistedTasks(wake: PendingWake): number {
+  return (wake.moreTasks ?? 0) + Math.max(0, wake.tasks.length - PENDING_WAKE_MAX_TASKS);
 }
 
 /**
@@ -194,14 +202,15 @@ export function wakePrompt(wake: PendingWake, stopped: readonly RuntimeSubagent[
   const lines: string[] = [
     wake.tasks.length + (wake.moreTasks ?? 0) === 1 ? WAKE_PROMPT_OPENINGS[0] : WAKE_PROMPT_OPENINGS[1]
   ];
-  wake.tasks.forEach((task, index) => {
+  wake.tasks.slice(0, PENDING_WAKE_MAX_TASKS).forEach((task, index) => {
     lines.push("");
     lines.push(`${index + 1}. ${taskName(task)} (task id ${task.taskId}) ${task.status === "failed" ? "failed" : "completed"}${task.exitCode !== undefined ? ` (exit code ${task.exitCode})` : ""}.`);
     if (task.outputFile !== undefined) lines.push(`   Full output: ${task.outputFile}`);
     lines.push(task.result !== undefined ? `   Result:\n${indent(task.result)}` : "   (No result text was reported.)");
   });
-  if ((wake.moreTasks ?? 0) > 0) {
-    lines.push("", `${wake.moreTasks} more background task(s) finished as well; check their output.`);
+  const more = unlistedTasks(wake);
+  if (more > 0) {
+    lines.push("", `${more} more background task(s) finished as well; check their output.`);
   }
   // What the restart stopped, and what to do about it, in the words of every
   // other continue prompt.
@@ -249,9 +258,9 @@ export function wakeNoteDetail(
   stopped: readonly RuntimeSubagent[],
   outcome: "delivered" | "opted-out" | "no-cursor" | "attempts"
 ): string {
-  const names = wake.tasks.map(taskName);
-  const more = (wake.moreTasks ?? 0) > 0 ? `, and ${wake.moreTasks} more` : "";
-  const finished = `${names.join(", ")}${more} finished while the agent host restarted.`;
+  const names = wake.tasks.slice(0, PENDING_WAKE_MAX_TASKS).map(taskName);
+  const more = unlistedTasks(wake);
+  const finished = `${names.join(", ")}${more > 0 ? `, and ${more} more` : ""} finished while the agent host restarted.`;
   const stoppedText =
     stopped.length > 0
       ? ` Stopped with the restart: ${stopped.map(stoppedName).join(", ")}.`

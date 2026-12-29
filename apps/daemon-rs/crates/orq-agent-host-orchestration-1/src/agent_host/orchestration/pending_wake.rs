@@ -28,7 +28,7 @@ use std::rc::Rc;
 /// still finds the mark.
 pub const PENDING_WAKE_EXPIRY_MS: i64 = 15 * 60_000;
 
-/// At most this many tasks are listed on one mark; more are counted.
+/// At most this many tasks are kept whole and named; of a later one only its id and end are, and it is counted.
 pub const PENDING_WAKE_MAX_TASKS: usize = 8;
 
 /// A task's result text is cut to this many characters (UTF-16 units) on the mark.
@@ -100,14 +100,18 @@ pub fn waking_task_end(event: &RuntimeEvent, completed_at: &str) -> Option<Pendi
 }
 
 /// `task` merged into `wake` (a new mark when there is none): one entry per task (a later row of the same end fills what an earlier one
-/// lacked: Claude's `task.completed` carries the summary its `task.updated` did not) and at most [`PENDING_WAKE_MAX_TASKS`] listed, the
-/// rest counted.
+/// lacked: Claude's `task.completed` carries the summary its `task.updated` did not) and at most [`PENDING_WAKE_MAX_TASKS`] kept
+/// whole. A later one stays as a bare entry, so the second row of its end is not counted again.
 pub fn with_wake_task(wake: Option<&PendingWake>, task: PendingWakeTask) -> PendingWake {
     let Some(wake) = wake else {
         return PendingWake { since: task.completed_at.clone(), tasks: vec![task], more_tasks: None, prepared: None, attempt: None, origin: rt::Origin::new() };
     };
     let mut wake = wake.clone();
-    if let Some(existing) = wake.tasks.iter_mut().find(|entry| entry.task_id == task.task_id) {
+    if let Some(at) = wake.tasks.iter().position(|entry| entry.task_id == task.task_id) {
+        if at >= PENDING_WAKE_MAX_TASKS {
+            return wake;
+        }
+        let existing = &mut wake.tasks[at];
         // The later row's status stands; the first end's time stays.
         existing.status = task.status;
         existing.title = existing.title.take().or(task.title);
@@ -120,11 +124,16 @@ pub fn with_wake_task(wake: Option<&PendingWake>, task: PendingWakeTask) -> Pend
             existing.result = Some(result);
         }
     } else if wake.tasks.len() >= PENDING_WAKE_MAX_TASKS {
-        wake.more_tasks = Some(wake.more_tasks.unwrap_or(0) + 1);
+        wake.tasks.push(PendingWakeTask { task_id: task.task_id, status: task.status, completed_at: task.completed_at, ..Default::default() });
     } else {
         wake.tasks.push(task);
     }
     wake
+}
+
+/// How many finished tasks the wake holds past the ones it names, with those an older host only counted.
+fn unlisted_tasks(wake: &PendingWake) -> i64 {
+    wake.more_tasks.unwrap_or(0) + wake.tasks.len().saturating_sub(PENDING_WAKE_MAX_TASKS) as i64
 }
 
 /// Whether the agent already took the wake: a turn started, or the user asked for one, at or after its first end. Either way the provider
@@ -179,9 +188,9 @@ fn stopped_name(row: &RuntimeSubagent) -> String {
 /// their results (each capped on the mark), where their whole output is, ending with the continue prompt of a wake
 /// (`continuation_prompt.rs`), which names what the restart stopped and asks the agent to relaunch what it still needs.
 pub fn wake_prompt(wake: &PendingWake, stopped: &[Rc<RuntimeSubagent>]) -> String {
-    let more = wake.more_tasks.unwrap_or(0);
-    let mut lines = vec![WAKE_PROMPT_OPENINGS[if wake.tasks.len() as i64 + more == 1 { 0 } else { 1 }].to_owned()];
-    for (index, task) in wake.tasks.iter().enumerate() {
+    let more = unlisted_tasks(wake);
+    let mut lines = vec![WAKE_PROMPT_OPENINGS[if wake.tasks.len() == 1 && more == 0 { 0 } else { 1 }].to_owned()];
+    for (index, task) in wake.tasks.iter().take(PENDING_WAKE_MAX_TASKS).enumerate() {
         let ended = if task.status == "failed" { "failed" } else { "completed" };
         let exit_code = task.exit_code.map_or_else(String::new, |code| format!(" (exit code {code})"));
         lines.push(String::new());
@@ -243,8 +252,11 @@ rt::string_enum! {
 
 /// The visible note's detail: what finished, what was stopped, and what happens now.
 pub fn wake_note_detail(wake: &PendingWake, stopped: &[Rc<RuntimeSubagent>], outcome: WakeNoteOutcome) -> String {
-    let names = wake.tasks.iter().map(task_name).collect::<Vec<_>>().join(", ");
-    let more = wake.more_tasks.filter(|more| *more > 0).map_or_else(String::new, |more| format!(", and {more} more"));
+    let names = wake.tasks.iter().take(PENDING_WAKE_MAX_TASKS).map(task_name).collect::<Vec<_>>().join(", ");
+    let more = match unlisted_tasks(wake) {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
     let stopped_text = if stopped.is_empty() {
         String::new()
     } else {

@@ -2,21 +2,20 @@
 //!
 //! Pending wakes (`pending_wake.rs`) and real background liveness, headlessly.
 //!
-//! The owner's incident (2026-10-23, thread bbd7145a): a Claude chat's last background subagent finished at 09:20:10.905, the CLI began the parent's
-//! wake at 09:20:11.005 (session running, no turn yet), and a deploy's pending drain-restart stopped the host at 09:20:12.409: the result was never
-//! handed to the agent, and the chat sat waiting until the user typed "continue". These tests replay that timeline on the host: the end is held as a
-//! pending wake (reported on `/health`, on `meta.json`) until a turn starts; a host that stops anyway leaves it, and the next host hands the agent the
-//! result once, under the continuation rules.
+//! Replays the timeline of the incident `pending_wake.rs` describes (2026-10-23, thread bbd7145a; the drain-restart stopped the host at 09:20:12.409) on
+//! the host, then on the host after it.
 use crate::support::*;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, SendTurnInput};
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
-use orq_agent_host_orchestration_1::agent_host::orchestration::pending_wake::{WAKE_NOTE_SUMMARY, is_host_restart_prompt, wake_prompt};
+use orq_agent_host_orchestration_1::agent_host::orchestration::pending_wake::{
+    WAKE_NOTE_SUMMARY, WakeNoteOutcome, is_host_restart_prompt, wake_note_detail, wake_prompt, with_wake_task,
+};
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, DomainEvent, InteractionMode, PendingWake, ProviderSessionBinding, RuntimeEvent, ThreadHead,
+    AdapterCapabilities, DomainEvent, InteractionMode, PendingWake, PendingWakeTask, ProviderSessionBinding, RuntimeEvent, ThreadHead,
 };
 use rt::{Error, Promise, re};
 use std::cell::RefCell;
@@ -517,6 +516,30 @@ async fn a_teardown_that_stops_a_running_shell_says_so() {
 }
 
 // a quiet background shell stays live while it runs (2026-10-23)
+
+/// "counts a task past the eight it names once, though its end comes as two events"
+#[test]
+fn counts_a_task_past_the_eight_once() {
+    let mut wake: Option<PendingWake> = None;
+    for index in 1..=9 {
+        for result in [None, Some(format!("result {index}"))] {
+            let end = PendingWakeTask {
+                task_id: format!("t{index}"),
+                status: "completed".to_owned(),
+                completed_at: "2026-10-23T09:20:10.905Z".to_owned(),
+                result,
+                ..Default::default()
+            };
+            wake = Some(with_wake_task(wake.as_ref(), end));
+        }
+    }
+    let wake = wake.unwrap();
+    let prompt = wake_prompt(&wake, &[]);
+    assert!(prompt.contains("\n1 more background task(s) finished as well; check their output."), "{prompt}");
+    assert!(!prompt.contains("t9"), "{prompt}");
+    let detail = wake_note_detail(&wake, &[], WakeNoteOutcome::Delivered);
+    assert!(detail.contains("task t8, and 1 more finished"), "{detail}");
+}
 
 /// "17 silent minutes and a turn of the user's own later, it still holds the drain — and says what it is"
 #[rt::test]
