@@ -39,7 +39,7 @@ import { stripAttachmentPathLines } from "../attachment-lines.ts";
 import { stripForkHandoff } from "../../orchestration/fork.ts";
 import { isHostRestartPrompt } from "../../orchestration/pending-wake.ts";
 import { isoFromEpochMs, toToolLifecycleItemType } from "./normalize.ts";
-import type { OpenCodeMessageInfo, OpenCodePart } from "./protocol.ts";
+import { readablePart, type OpenCodeMessageInfo, type OpenCodePart } from "./protocol.ts";
 
 /** Replayed turns produce no usable per-turn usage — see the module header. */
 const UNAVAILABLE_USAGE: TurnTokenUsage = {
@@ -235,13 +235,14 @@ function projectPart(
   }
 
   if (part.type === "tool") {
-    const tool = part as Extract<OpenCodePart, { type: "tool" }>;
+    const sent = part as Extract<OpenCodePart, { type: "tool" }>;
+    const tool = readablePart({ ...sent }) as Extract<OpenCodePart, { type: "tool" }>;
     const itemType = toToolLifecycleItemType(tool.tool);
     const status: RuntimeItemStatus = tool.state?.status === "error" ? "failed" : "completed";
     const detail = tool.state?.status === "error" ? tool.state.error : tool.state?.output;
     const command = tool.state?.input?.command;
     return {
-      ...base({ itemId: tool.callID, createdAt: partTime(part), payload: part }),
+      ...base({ itemId: sent.callID, createdAt: partTime(part), payload: part }),
       type: "item.completed",
       payload: {
         itemType,
@@ -251,10 +252,10 @@ function projectPart(
         data: {
           tool: tool.tool,
           // The stable handle across a call's lifecycle.
-          toolUseId: tool.callID,
-          state: tool.state,
+          ...(typeof sent.callID === "string" ? { toolUseId: sent.callID } : {}),
+          state: sent.state,
           ...(typeof command === "string" ? { command } : {}),
-          ...(itemType === "file_change" ? { input: tool.state?.input } : {})
+          ...(itemType === "file_change" ? { input: sent.state?.input } : {})
         }
       }
     };

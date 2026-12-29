@@ -324,3 +324,19 @@ async fn fixture_10_prompt_no_reply_names_still_replays() {
         ])
     );
 }
+
+/// a stored call without its tool's name is still a row, never a lost history
+#[test]
+fn a_stored_call_without_its_tools_name_is_still_a_row() {
+    let info = json!({ "id": "msg_1", "role": "assistant" });
+    let state = json!({ "status": "completed", "title": 5, "output": "out" });
+    let part = json!({ "id": "prt_1", "messageID": "msg_1", "type": "tool", "tool": 0, "callID": "call_1", "state": state });
+    let snapshot = json!({ "threadId": "thread-1", "turns": [{ "id": "turn-1", "items": [info, part] }] });
+    let ctx = ProjectHistoryContext { event_id: Rc::new(|| "e".to_owned()), now_iso: Rc::new(|| NOW.to_owned()) };
+    let events = project_open_code_history(&rt::json::from_value(snapshot).unwrap(), &ctx);
+    let items: Vec<Value> = events.iter().map(rt::json::to_value).filter(|event| event["type"] == "item.completed").collect();
+    assert_eq!(items.len(), 1);
+    let payload = &items[0]["payload"];
+    assert_eq!((&payload["title"], &payload["detail"]), (&json!(""), &json!("out")));
+    assert_eq!(payload["data"], json!({ "tool": "", "toolUseId": "call_1", "state": state }));
+}

@@ -329,3 +329,16 @@ test("fixture 10: a prompt no reply names — the user sent another first — st
     ]
   );
 });
+
+test("a stored call without its tool's name is still a row, never a lost history", () => {
+  const info = { id: "msg_1", role: "assistant" };
+  const part = { id: "prt_1", messageID: "msg_1", type: "tool", tool: 0, callID: "call_1", state: { status: "completed", title: 5, output: "out" } };
+  const events = projectOpenCodeHistory(
+    { threadId: "thread-1", turns: [{ id: "turn-1", items: [info, part] }] },
+    { eventId: () => "e", nowIso: () => "2026-09-21T00:00:00.000Z" }
+  );
+  assert.deepEqual(
+    itemsOf(events).map(({ payload }) => [payload.title, payload.detail, payload.data]),
+    [["", "out", { tool: "", toolUseId: "call_1", state: part.state }]]
+  );
+});

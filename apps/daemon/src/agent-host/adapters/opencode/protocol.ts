@@ -409,7 +409,8 @@ const PART_SHAPES: Readonly<Record<string, FrameShape>> = {
 const TOKENS: FrameShape = { input: "count", output: "count", reasoning: "count", total: "number" };
 const CACHE: FrameShape = { read: "count", write: "count" };
 
-function readablePart(part: Record<string, unknown>): Record<string, unknown> {
+/** A part as the adapter may read it. */
+export function readablePart(part: Record<string, unknown>): Record<string, unknown> {
   const readable = shapedFrame(part, PART_SHAPES[String(part.type)] ?? {});
   if (part.type === "tool" && readable.state === undefined) {
     return { ...readable, state: {} };
