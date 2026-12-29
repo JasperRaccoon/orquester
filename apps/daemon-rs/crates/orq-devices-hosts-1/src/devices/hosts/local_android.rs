@@ -13,6 +13,9 @@
 //!   recorded in `hub.json`, so a restarted daemon reattaches (pid + environment check) and reaps what no live lease holds.
 //! - Capacity: `min(maxLocalDevices, running + floor((MemAvailable − 8 GB) / 3.2 GB))`; the status line adds how many can be
 //!   actively driven at once (`threads / 8`).
+use super::android_common::{
+    golden_record, helper_apks, not_prepared, not_started, preparing_device, running_device, safe_file_name, shutdown_device,
+};
 use async_trait::async_trait;
 use futures::try_join;
 use indexmap::{IndexMap, IndexSet};
@@ -43,7 +46,7 @@ use orq_devices_1::devices::android::readiness::{
 use orq_devices_1::devices::android::state::{
     EmulatorRecord, HostStateFile, HubRecord, ReattachHub, empty_host_state, plan_reattach, read_host_state, write_host_state,
 };
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, refuse, released_while_booting};
 use orq_devices_1::devices::host::{
     AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext,
     DeviceHostFactoryStopOptions, DeviceHostProgress, DeviceHostProgressState, DeviceHostState, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions,
@@ -51,6 +54,7 @@ use orq_devices_1::devices::host::{
 };
 use orq_devices_2::devices::toolchain::android_sdk::{adb_path, clear_golden, golden_ready, read_avd_marker, write_golden_marker};
 use orq_devices_2::devices::toolchain::{DEVICE_TOOL_NAMES, DeviceToolName, EnsureAvdOptions, LocalDeviceToolchain};
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::crypto::random_uuid;
@@ -91,10 +95,6 @@ const TEARDOWN_BOOT_WAIT_MS: i64 = 2 * 60_000;
 const SAMPLE_MS: i64 = 15_000;
 const AGENT_DEVICE_CHECK_MS: i64 = 30_000;
 const UPLOAD_MAX_AGE_MS: i64 = 24 * 60 * 60_000;
-
-fn refuse<T>(code: Code, message: impl Into<String>) -> rt::Result<T> {
-    Err(DeviceError::new(code, message).into())
-}
 
 /// How this process can open /dev/kvm (directly, or through `sg kvm`). Absent: `exec_file`, and `$USER`.
 pub async fn probe_kvm_access(exec: Option<&ExecFn>, user: Option<&str>) -> rt::Result<KvmProbe> {
@@ -180,46 +180,6 @@ fn require_profile(id: &str) -> rt::Result<&'static DeviceProfile> {
     match device_profile(id).filter(|profile| profile.platform == DevicePlatform::Android) {
         Some(profile) => Ok(profile),
         None => refuse(Code::InvalidArgument, format!("{id} is not an Android profile.")),
-    }
-}
-
-fn safe_file_name(name: &str) -> String {
-    let base = rt::re!(r"[^A-Za-z0-9._-]", "g").replace(&basename(name), "_");
-    let base = str16::slice(base.trim_start_matches('.'), 0, 120).into_owned();
-    if base.is_empty() { "upload".to_owned() } else { base }
-}
-
-/// One at a time per key.
-#[derive(Default)]
-struct KeyedQueue {
-    tails: Rc<RefCell<IndexMap<String, Promise<()>>>>,
-}
-impl KeyedQueue {
-    /// Starts `work` once everything before it under `key` ended, never on the caller's stack.
-    fn run<T: Clone + 'static>(&self, key: &str, work: impl Future<Output = rt::Result<T>> + 'static) -> Promise<rt::Result<T>> {
-        let previous = self.tails.borrow().get(key).cloned();
-        let next = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            rt::promise::after_microtasks(1).await;
-            work.await
-        });
-        let running = next.clone();
-        let tail = rt::spawn(async move {
-            let _ = running.await;
-        });
-        self.tails.borrow_mut().insert(key.to_owned(), tail.clone());
-        let (tails, key) = (self.tails.clone(), key.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut tails = tails.borrow_mut();
-            if tails.get(&key).is_some_and(|last| last.ptr_eq(&tail)) {
-                tails.shift_remove(&key);
-            }
-        })
-        .detach();
-        next
     }
 }
 
@@ -834,23 +794,9 @@ impl LocalAndroidHost {
             env: self.env().clone(),
             kvm,
             reserve_ports: Rc::new(move || Box::pin(reserving.reserve_ports(false))),
-            track: Rc::new(move |record: GoldenBootRecord| {
-                let (host, id) = (tracking.clone(), id.clone());
+            track: Rc::new(move |record| {
+                let (host, record) = (tracking.clone(), golden_record(record, &id));
                 Box::pin(async move {
-                    let record = EmulatorRecord {
-                        serial: record.serial,
-                        pid: record.pid,
-                        pgid: Some(record.pgid),
-                        start_ticks: record.start_ticks,
-                        console_port: record.console_port,
-                        grpc_port: record.grpc_port,
-                        avd: avd_name(&id),
-                        profile: id,
-                        lease_id: None,
-                        golden: true,
-                        started_at: rt::date::now_iso(),
-                        log_path: record.log_path,
-                    };
                     host.emulators.borrow_mut().insert(record.serial.clone(), record);
                     host.persist_state().await;
                     Ok(())
@@ -864,7 +810,10 @@ impl LocalAndroidHost {
                     Ok(())
                 })
             }),
-            helper_apks: self.helper_apks().await,
+            helper_apks: match toolchain.tool_entry(DeviceToolName::AgentDevice) {
+                Some(entry) => helper_apks(&*local_executor(), &dirname(&dirname(&entry))).await,
+                None => Vec::new(),
+            },
             marker: self.marker.clone(),
             density: Some(avd_hardware(profile).density as f64),
             cutout_density: device_density.filter(|density| *density != 0.0),
@@ -887,19 +836,6 @@ impl LocalAndroidHost {
             Some(kvm) => Ok(kvm),
             None => refuse(Code::PlatformNotReady, "/dev/kvm is not usable; see Settings → Devices."),
         }
-    }
-
-    /// agent-device's Android helper APKs, pre-installed into golden snapshots (its first snapshot then skips the install).
-    async fn helper_apks(&self) -> Vec<String> {
-        let Some(entry) = self.deps.toolchain.tool_entry(DeviceToolName::AgentDevice) else { return Vec::new() };
-        let pkg = dirname(&dirname(&entry));
-        let mut apks = Vec::new();
-        for helper in ["snapshot-helper", "ime-helper"] {
-            let dir = join(&[&pkg, "android", helper, "dist"]);
-            let files = fs::readdir(&dir).await.unwrap_or_default();
-            apks.extend(files.iter().filter(|file| file.ends_with(".apk")).map(|file| join(&[&dir, file])));
-        }
-        apks
     }
 
     fn instances_of(&self, profile_id: &str) -> usize {
@@ -940,28 +876,16 @@ impl LocalAndroidHost {
         self.require_slot()?;
         if !self.deps.toolchain.avd_status(&profile.id).await?.snapshot {
             progress("prepare-device", format!("Preparing {} for first use (about 4 minutes, once)", profile.label));
-            let report: ProgressFn = {
-                let on_progress = on_progress.clone();
-                Rc::new(move |progress| {
-                    if let Some(on_progress) = &on_progress {
-                        on_progress(DeviceHostProgress { step: "prepare-device".to_owned(), ..progress });
-                    }
-                })
-            };
-            if let Err(error) = self.ensure_golden(profile.clone(), &signal, report, false).await {
+            if let Err(error) = self.ensure_golden(profile.clone(), &signal, preparing_device(&on_progress), false).await {
                 if signal.aborted() {
-                    return refuse(Code::Cancelled, "The device was released before it finished starting.");
+                    return Err(released_while_booting());
                 }
                 if error.is::<DeviceError>() {
                     return Err(error);
                 }
                 // The details (paths, emulator output) go to the daemon log; the agent gets what to do next.
                 self.deps.logger.warn(&format!("[devices] preparing {} failed: {}", profile.id, error.message()));
-                let message = format!(
-                    "Preparing {} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).",
-                    profile.label
-                );
-                return refuse(Code::Unavailable, message);
+                return Err(not_prepared(profile));
             }
         }
         signal.throw_if_aborted()?;
@@ -1041,18 +965,14 @@ impl LocalAndroidHost {
         }
         self.changed();
         if signal.aborted() {
-            return refuse(Code::Cancelled, "The device was released before it finished starting.");
+            return Err(released_while_booting());
         }
         if error.is::<DeviceError>() {
             return Err(error);
         }
         // The details (the log path, emulator output) go to the daemon log only.
         self.deps.logger.warn(&format!("[devices] {} on {serial} did not boot: {} (log: {log_path})", profile.id, error.message()));
-        let message = format!(
-            "{} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).",
-            profile.label
-        );
-        refuse(Code::Unavailable, message)
+        Err(not_started(profile))
     }
 
     async fn attach_existing(&self, device_id: &str, request: &DeviceBootRequest) -> rt::Result<DeviceBootResult> {
@@ -1344,33 +1264,9 @@ impl DeviceHost for LocalAndroidHost {
             if !status.created && !status.outdated {
                 continue;
             }
-            let name = avd_name(&profile_id);
-            devices.push(DeviceSummary {
-                key: device_key(LOCAL_DEVICE_HOST_ID, &name),
-                host_id: LOCAL_DEVICE_HOST_ID.to_owned(),
-                id: name,
-                platform: DevicePlatform::Android,
-                name: profile.label.clone(),
-                os_version: profile.os.clone(),
-                profile: Some(profile_id),
-                booted: false,
-                lease_id: None,
-            });
+            devices.push(shutdown_device(LOCAL_DEVICE_HOST_ID, profile));
         }
-        for record in self.emulators.borrow().values().filter(|record| !record.golden) {
-            let profile = device_profile(&record.profile);
-            devices.push(DeviceSummary {
-                key: device_key(LOCAL_DEVICE_HOST_ID, &record.serial),
-                host_id: LOCAL_DEVICE_HOST_ID.to_owned(),
-                id: record.serial.clone(),
-                platform: DevicePlatform::Android,
-                name: profile.map_or(&record.avd, |profile| &profile.label).clone(),
-                os_version: profile.map_or("Android", |profile| &profile.os).to_owned(),
-                profile: Some(record.profile.clone()),
-                booted: true,
-                lease_id: record.lease_id.clone(),
-            });
-        }
+        devices.extend(self.emulators.borrow().values().filter(|record| !record.golden).map(|record| running_device(LOCAL_DEVICE_HOST_ID, record)));
         Ok(devices)
     }
     async fn boot(&self, request: DeviceBootRequest, signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<DeviceBootResult> {

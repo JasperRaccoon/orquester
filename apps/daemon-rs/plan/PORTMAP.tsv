@@ -733,6 +733,7 @@ apps/daemon/src/workflows/nodes/http.ts	orq-root-3	src/workflows/nodes/http.rs
 apps/daemon/src/workflows/nodes/process.ts	orq-root-3	src/workflows/nodes/process.rs
 apps/daemon/src/workflows/sandbox/log-reader.ts	orq-root-3	src/workflows/sandbox/log_reader.rs
 apps/daemon/src/workflows/sandbox/redact.ts	orq-root-3	src/workflows/sandbox/redact.rs
+apps/daemon/src/zip-records.ts	orq-root-3	src/zip_records.rs
 apps/daemon/src/workflows/errors.ts	orq-workflows-2	src/workflows/errors.rs
 apps/daemon/src/workflows/expression-preview.ts	orq-workflows-2	src/workflows/expression_preview.rs
 apps/daemon/src/workflows/gates/decider-agent.ts	orq-workflows-2	src/workflows/gates/decider_agent.rs
@@ -974,6 +975,7 @@ apps/daemon/src/devices/hosts/box/android-testing.ts	orq-devices-hosts-1	src/dev
 apps/daemon/src/devices/hosts/box/local-namespace.ts	orq-devices-hosts-1	src/devices/hosts/box/local_namespace.rs
 apps/daemon/src/devices/hosts/box/remote.ts	orq-devices-hosts-1	src/devices/hosts/box/remote.rs
 apps/daemon/src/devices/hosts/box/rental.ts	orq-devices-hosts-1	src/devices/hosts/box/rental.rs
+apps/daemon/src/devices/hosts/android-common.ts	orq-devices-hosts-1	src/devices/hosts/android_common.rs
 apps/daemon/src/devices/hosts/local-android.ts	orq-devices-hosts-1	src/devices/hosts/local_android.rs
 apps/daemon/src/mcp/tools/knowledge.ts	orq-mcp-tools-6	src/mcp/tools/knowledge.rs
 apps/daemon/src/mcp/tools/lineage.ts	orq-mcp-tools-6	src/mcp/tools/lineage.rs

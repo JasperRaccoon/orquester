@@ -14,7 +14,6 @@ import type { Readable } from "node:stream";
 
 import {
   DEVICE_ERROR_CODES,
-  deviceKey,
   deviceProfile,
   type DeviceCapacity,
   type DeviceHostBoxInfo,
@@ -30,6 +29,7 @@ import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
+import { KeyedQueue } from "../../../keyed-queue.ts";
 import { AgentDeviceDaemon } from "../../android/agent-device-daemon.ts";
 import { avdHardware, avdName } from "../../android/avd-config.ts";
 import { allocateEmulatorPorts, emulatorLogFailure, findQemuPid, type KvmMode, serialOf, signalLauncher, spawnEmulator, stopEmulator, verifyEmulator, waitForBootCompleted, type EmulatorLaunch } from "../../android/emulator.ts";
@@ -42,11 +42,12 @@ import { delay, processMatches } from "../../android/procs.ts";
 import { FIX_ACTIONS } from "../../android/readiness.ts";
 import { emptyHostState, type EmulatorRecord, type HostStateFile, type HubRecord, parseHostState, planReattach, serializeHostState } from "../../android/state.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
-import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
+import { DeviceError, errorText, isDeviceError, releasedWhileBooting } from "../../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import { adbPath, avdDir, packageRevision, profileHash, readAvdMarker } from "../../toolchain/android-sdk.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import { SCRCPY_SERVER, scrcpyJarPath } from "../../toolchain/npm-tools.ts";
+import { goldenRecord, helperApks, notPrepared, notStarted, runningDevice, safeFileName, shutdownDevice } from "../android-common.ts";
 import { boxAgentDeviceConfigPath, removeAgentDeviceConfig } from "./agent-device-config.ts";
 import { listening } from "./android-executor.ts";
 import { BOX_GOLDEN_MARKER, BOX_GOLDEN_SNAPSHOT, boxAvdState, type BoxGolden, type BoxGoldenMarker, profileAbi, screenOfConfig } from "./android-remote.ts";
@@ -91,21 +92,6 @@ export interface BoxAndroidHostBaseDeps {
 
 /** Reports a launch's step under way. */
 export type LaunchProgress = (step: string, label: string) => void;
-
-/** One at a time per key. */
-class KeyedQueue {
-  private readonly tails = new Map<string, Promise<unknown>>();
-
-  run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const next = (this.tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
-    const tail = next.catch(() => undefined);
-    this.tails.set(key, tail);
-    void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    });
-    return next;
-  }
-}
 
 export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> implements DeviceHost {
   abstract readonly kind: "box" | "byo";
@@ -389,14 +375,14 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
         kvm: this.kvmMode(),
         reservePorts: () => this.reservePorts(),
         track: async (record) => {
-          this.emulators.set(record.serial, { ...record, profile: profile.id, avd: avdName(profile.id), leaseId: null, golden: true, startedAt: new Date().toISOString() });
+          this.emulators.set(record.serial, goldenRecord(record, profile.id));
           await this.persistState();
         },
         untrack: async (serial) => {
           this.emulators.delete(serial);
           await this.persistState();
         },
-        helperApks: await this.helperApks(),
+        helperApks: await helperApks(this.x, posix.join(layout.tools, "node_modules", "agent-device")),
         logger: this.deps.logger,
         marker: this.marker(),
         executor: this.x,
@@ -433,16 +419,6 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   protected async emulatorRevision(): Promise<string | null> {
     return packageRevision(this.layout().sdk, "emulator", this.x);
-  }
-
-  protected async helperApks(): Promise<string[]> {
-    const pkg = posix.join(this.layout().tools, "node_modules", "agent-device", "android");
-    const apks: string[] = [];
-    for (const helper of ["snapshot-helper", "ime-helper"]) {
-      const dir = posix.join(pkg, helper, "dist");
-      for (const file of await this.x.list(dir).catch(() => [] as string[])) if (file.endsWith(".apk")) apks.push(posix.join(dir, file));
-    }
-    return apks;
   }
 
   protected async ensureHub(): Promise<void> {
@@ -528,25 +504,10 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     if (this.layoutValue && this.deps.connection()?.connected) {
       for (const profile of this.profiles()) {
         if ((await boxAvdState(this.x, this.layoutValue.avd, profile)) === "missing") continue;
-        const name = avdName(profile.id);
-        devices.push({ key: deviceKey(this.id, name), hostId: this.id, id: name, platform: "android", name: profile.label, osVersion: profile.os, profile: profile.id, booted: false, leaseId: null });
+        devices.push(shutdownDevice(this.id, profile));
       }
     }
-    for (const record of this.emulators.values()) {
-      if (record.golden) continue;
-      const profile = deviceProfile(record.profile);
-      devices.push({
-        key: deviceKey(this.id, record.serial),
-        hostId: this.id,
-        id: record.serial,
-        platform: "android",
-        name: profile?.label ?? record.avd,
-        osVersion: profile?.os ?? "Android",
-        profile: record.profile,
-        booted: true,
-        leaseId: record.leaseId
-      });
-    }
+    for (const record of this.emulators.values()) if (!record.golden) devices.push(runningDevice(this.id, record));
     return devices;
   }
 
@@ -573,10 +534,10 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
       progress("prepare-device", `Preparing ${profile.label}`);
       golden = await this.ensureGolden(profile, signal, (p) => onProgress?.({ ...p, step: "prepare-device" }));
     } catch (error) {
-      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (signal.aborted) throw releasedWhileBooting();
       if (isDeviceError(error)) throw error;
       this.deps.logger.warn(`[devices] preparing ${profile.id} on ${this.id} failed: ${errorText(error)}`);
-      throw new DeviceError("UNAVAILABLE", `Preparing ${profile.label} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+      throw notPrepared(profile);
     }
     signal.throwIfAborted();
     progress("start-device", `Starting ${profile.label}`);
@@ -584,10 +545,10 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     try {
       record = await this.launchLease(profile, golden, request.leaseId, signal, progress);
     } catch (error) {
-      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (signal.aborted) throw releasedWhileBooting();
       if (isDeviceError(error)) throw error;
       this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot: ${errorText(error)}`);
-      throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+      throw notStarted(profile);
     }
     // The device runs: a link lost here only leaves its screen unnamed.
     const config = await this.x.readText(posix.join(avdDir(this.layout().avd, profile.id), "config.ini")).catch(() => null);
@@ -740,8 +701,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   async uploadFile(stream: Readable, name: string, signal?: AbortSignal): Promise<{ path: string }> {
     const link = this.requireLink();
-    const safe = posix.basename(name).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "").slice(0, 120) || "upload";
-    const path = posix.join(this.layout().uploads, randomUUID(), safe);
+    const path = posix.join(this.layout().uploads, randomUUID(), safeFileName(name));
     await link.writeFile(path, stream, { mkdirs: true, mode: 0o600 });
     signal?.throwIfAborted();
     return { path };

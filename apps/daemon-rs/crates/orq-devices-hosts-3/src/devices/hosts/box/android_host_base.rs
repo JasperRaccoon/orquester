@@ -29,7 +29,7 @@ use orq_devices_1::devices::android::readiness::fix_actions;
 use orq_devices_1::devices::android::state::{
     EmulatorRecord, HostStateFile, HubRecord, ReattachHub, empty_host_state, parse_host_state, plan_reattach, serialize_host_state,
 };
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, is_device_error, not_ready, refuse, released_while_booting};
 use orq_devices_1::devices::host::{
     AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceDirectStream, DeviceHost, DeviceHostCacheState,
     DeviceHostProgress, DeviceHostProgressState, DeviceHostState, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions, DeviceUploadedFile,
@@ -39,6 +39,9 @@ use orq_devices_1::devices::toolchain::download::DownloadOptions;
 use orq_devices_1::devices::toolchain::npm_tools::{SCRCPY_SERVER, scrcpy_jar_path};
 use orq_devices_2::devices::toolchain::android_sdk::{SdkPaths, adb_path, avd_dir, package_revision, profile_hash, read_avd_marker};
 use orq_devices_2::devices::toolchain::{DeviceToolName, DeviceToolchain};
+use orq_devices_hosts_1::devices::hosts::android_common::{
+    golden_record, helper_apks, not_prepared, not_started, preparing_device, running_device, safe_file_name, shutdown_device,
+};
 use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
     BOX_GOLDEN_MARKER, BOX_GOLDEN_SNAPSHOT, BoxAvdState, BoxGolden, BoxGoldenMarker, BoxGoldenSource, box_avd_state, profile_abi, screen_of_config,
 };
@@ -49,6 +52,7 @@ use orq_devices_hosts_2::devices::hosts::r#box::host_status::{box_info, phase_st
 pub(super) use orq_devices_hosts_2::devices::hosts::r#box::host_status::Phase;
 use orq_devices_hosts_2::devices::hosts::r#box::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::MachineDeviceLoad;
+use orq_root_1::keyed_queue::KeyedQueue;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::crypto::random_uuid;
@@ -92,40 +96,6 @@ pub struct BoxAndroidHostBaseDeps {
 
 /// Reports a launch's step under way.
 pub type LaunchProgress = Rc<dyn Fn(&str, String)>;
-
-/// One at a time per key.
-#[derive(Default)]
-pub(super) struct KeyedQueue {
-    tails: Rc<RefCell<IndexMap<String, Promise<()>>>>,
-}
-impl KeyedQueue {
-    /// Starts `work` once everything before it under `key` ended, never on the caller's stack.
-    pub(super) fn run<T: Clone + 'static>(&self, key: &str, work: impl Future<Output = rt::Result<T>> + 'static) -> Promise<rt::Result<T>> {
-        let previous = self.tails.borrow().get(key).cloned();
-        let next = rt::spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            rt::promise::after_microtasks(1).await;
-            work.await
-        });
-        let running = next.clone();
-        let tail = rt::spawn(async move {
-            let _ = running.await;
-        });
-        self.tails.borrow_mut().insert(key.to_owned(), tail.clone());
-        let (tails, key) = (self.tails.clone(), key.to_owned());
-        rt::spawn(async move {
-            tail.clone().await;
-            let mut tails = tails.borrow_mut();
-            if tails.get(&key).is_some_and(|last| last.ptr_eq(&tail)) {
-                tails.shift_remove(&key);
-            }
-        })
-        .detach();
-        next
-    }
-}
 
 /// What each kind of host answers for itself.
 #[async_trait(?Send)]
@@ -599,7 +569,7 @@ where
                     Ok(())
                 })
             }),
-            helper_apks: helper_apks(&*self.x, &layout.tools).await,
+            helper_apks: helper_apks(&*self.x, &posix::join(&[&layout.tools, "node_modules", "agent-device"])).await,
             logger: self.deps.logger.clone(),
             marker: appdir_marker(&layout),
             executor: Some(self.x.clone()),
@@ -810,7 +780,7 @@ where
         progress("prepare-device", format!("Preparing {}", profile.label));
         let golden = match self.ensure_golden(profile.clone(), &signal, preparing_device(&on_progress)).await {
             Ok(golden) => golden,
-            Err(_) if signal.aborted() => return released_early(),
+            Err(_) if signal.aborted() => return Err(released_while_booting()),
             Err(error) if is_device_error(&error) => return Err(error),
             Err(error) => {
                 self.warn(format!("preparing {} on {} failed: {}", profile.id, self.id, error.message()));
@@ -822,7 +792,7 @@ where
         let started = self.launch_lease(&profile, golden, &request.lease_id, &signal, &progress).await;
         let record = match started {
             Ok(record) => record,
-            Err(_) if signal.aborted() => return released_early(),
+            Err(_) if signal.aborted() => return Err(released_while_booting()),
             Err(error) if is_device_error(&error) => return Err(error),
             Err(error) => {
                 self.warn(format!("{} on {} did not boot: {}", profile.id, self.id, error.message()));
@@ -1395,18 +1365,6 @@ where
 
 pub(super) type CheckRenderFn = Rc<dyn Fn(String, AbortSignal) -> LocalBoxFuture<'static, rt::Result<()>>>;
 
-fn released_early<T>() -> rt::Result<T> {
-    refuse(Code::Cancelled, "The device was released before it finished starting.")
-}
-
-pub(super) fn refuse<T>(code: Code, message: impl Into<String>) -> rt::Result<T> {
-    Err(DeviceError::new(code, message).into())
-}
-
-pub(super) fn not_ready(message: String) -> Error {
-    DeviceError::new(Code::PlatformNotReady, message).into()
-}
-
 fn host_gone() -> Error {
     Error::new("the device host is gone")
 }
@@ -1450,13 +1408,6 @@ fn android_profiles(settings: &DevicesSettings) -> impl Iterator<Item = &'static
     settings.android.profiles.iter().filter_map(|id| device_profile(id)).filter(|profile| profile.platform == DevicePlatform::Android)
 }
 
-/// A host's uploaded file keeps its base name, made safe.
-fn safe_file_name(name: &str) -> String {
-    let base = rt::re!(r"[^A-Za-z0-9._-]", "g").replace(&posix::basename(name), "_");
-    let base = str16::slice(base.trim_start_matches('.'), 0, 120).into_owned();
-    if base.is_empty() { "upload".to_owned() } else { base }
-}
-
 /// The hub's and agent-device's installed versions under `tools`.
 async fn installed_tool_versions(x: &Rc<dyn DeviceExecutor>, tools: &str) -> rt::Result<(Option<String>, Option<String>)> {
     let read = |name: DeviceToolName| {
@@ -1477,35 +1428,6 @@ pub(super) fn tools_current(versions: Option<&(Option<String>, Option<String>)>)
     tool_current(versions, DeviceToolName::ExpoDeviceHub) && tool_current(versions, DeviceToolName::AgentDevice)
 }
 
-/// agent-device's Android helper APKs, installed into golden snapshots.
-async fn helper_apks(x: &dyn DeviceExecutor, tools: &str) -> Vec<String> {
-    let mut apks = Vec::new();
-    for helper in ["snapshot-helper", "ime-helper"] {
-        let dir = posix::join(&[tools, "node_modules", "agent-device", "android", helper, "dist"]);
-        let files = x.list(&dir).await.unwrap_or_default();
-        apks.extend(files.iter().filter(|file| file.ends_with(".apk")).map(|file| posix::join(&[&dir, file])));
-    }
-    apks
-}
-
-/// A golden boot as the state file records it: no lease holds it.
-fn golden_record(record: GoldenBootRecord, profile_id: &str) -> EmulatorRecord {
-    EmulatorRecord {
-        serial: record.serial,
-        pid: record.pid,
-        pgid: Some(record.pgid),
-        start_ticks: record.start_ticks,
-        console_port: record.console_port,
-        grpc_port: record.grpc_port,
-        profile: profile_id.to_owned(),
-        avd: avd_name(profile_id),
-        lease_id: None,
-        golden: true,
-        started_at: rt::date::now_iso(),
-        log_path: record.log_path,
-    }
-}
-
 fn golden_detail(golden: Option<&BoxGolden>) -> String {
     let Some(golden) = golden else { return "Later".to_owned() };
     let made = if golden.source == BoxGoldenSource::Cache { "From the cache" } else { "Made here" };
@@ -1518,64 +1440,6 @@ fn failed_step(check: &str, message: &str) -> DeviceHostProgress {
 
 pub(super) fn creating_avd(profile: &DeviceProfile) -> DeviceHostProgress {
     DeviceHostProgress::new("prepare-device", format!("Creating the {} emulator", profile.label), DeviceHostProgressState::Running)
-}
-
-/// A boot's progress while its golden snapshot is made: all of it is the `prepare-device` step.
-fn preparing_device(on_progress: &Option<ProgressFn>) -> ProgressFn {
-    let on_progress = on_progress.clone();
-    Rc::new(move |progress| {
-        if let Some(on_progress) = &on_progress {
-            on_progress(DeviceHostProgress { step: "prepare-device".to_owned(), ..progress });
-        }
-    })
-}
-
-/// What the agent reads; the details (paths, emulator output) go to the daemon log.
-fn not_prepared(profile: &DeviceProfile) -> Error {
-    let message = format!(
-        "Preparing {} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).",
-        profile.label
-    );
-    DeviceError::new(Code::Unavailable, message).into()
-}
-fn not_started(profile: &DeviceProfile) -> Error {
-    let message = format!(
-        "{} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).",
-        profile.label
-    );
-    DeviceError::new(Code::Unavailable, message).into()
-}
-
-/// A profile's AVD in the device list.
-fn shutdown_device(host_id: &str, profile: &DeviceProfile) -> DeviceSummary {
-    let name = avd_name(&profile.id);
-    DeviceSummary {
-        key: device_key(host_id, &name),
-        host_id: host_id.to_owned(),
-        id: name,
-        platform: DevicePlatform::Android,
-        name: profile.label.clone(),
-        os_version: profile.os.clone(),
-        profile: Some(profile.id.clone()),
-        booted: false,
-        lease_id: None,
-    }
-}
-
-/// A running emulator in the device list.
-fn running_device(host_id: &str, record: &EmulatorRecord) -> DeviceSummary {
-    let profile = device_profile(&record.profile);
-    DeviceSummary {
-        key: device_key(host_id, &record.serial),
-        host_id: host_id.to_owned(),
-        id: record.serial.clone(),
-        platform: DevicePlatform::Android,
-        name: profile.map_or(&record.avd, |profile| &profile.label).clone(),
-        os_version: profile.map_or("Android", |profile| &profile.os).to_owned(),
-        profile: Some(record.profile.clone()),
-        booted: true,
-        lease_id: record.lease_id.clone(),
-    }
 }
 
 /// The QEMU process of a launch, looked for every `poll_ms` (100 times at most) while its launcher lives.

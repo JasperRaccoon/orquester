@@ -22,6 +22,7 @@ orq-devices-2.workspace = true
 orq-devices-3.workspace = true
 orq-devices-hosts-1.workspace = true
 orq-devices-hosts-2.workspace = true
+orq-root-1.workspace = true
 
 [dev-dependencies]
 

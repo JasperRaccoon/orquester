@@ -23,13 +23,12 @@ import { EventEmitter } from "node:events";
 import { createWriteStream } from "node:fs";
 import { mkdir, open, readdir, readFile, rm, stat, statfs } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import {
   ANDROID_SYSTEM_IMAGE,
-  deviceKey,
   deviceProfile,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
@@ -64,10 +63,12 @@ import { HUB_LAUNCHER, HubSupervisor } from "../android/hub.ts";
 import { delay, isProcessAlive, listProcStats, processMatches, readMemAvailable, signalGroup, waitForExit } from "../android/procs.ts";
 import { evaluateReadiness, ffmpegHasLibx264, FIX_ACTIONS, groupMembers, type KvmProbe, type ReadinessProbe } from "../android/readiness.ts";
 import { type EmulatorRecord, emptyHostState, type HostStateFile, type HubRecord, planReattach, readHostState, writeHostState } from "../android/state.ts";
-import { DeviceError, errorText } from "../errors.ts";
+import { KeyedQueue } from "../../keyed-queue.ts";
+import { DeviceError, errorText, releasedWhileBooting } from "../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostProgress, DeviceHostState } from "../host.ts";
 import { adbPath, clearGolden, goldenReady, readAvdMarker, writeGoldenMarker } from "../toolchain/android-sdk.ts";
 import { DEVICE_TOOL_NAMES, type LocalDeviceToolchain } from "../toolchain/index.ts";
+import { goldenRecord, helperApks, notPrepared, notStarted, runningDevice, safeFileName, shutdownDevice } from "./android-common.ts";
 
 export interface LocalAndroidHostDeps {
   toolchain: LocalDeviceToolchain;
@@ -122,27 +123,6 @@ function placeholderChecks(profiles: readonly string[]): DeviceReadinessCheck[] 
 
 function androidProfiles(settings: DevicesSettings): string[] {
   return settings.android.profiles.filter((id) => deviceProfile(id)?.platform === "android");
-}
-
-function safeFileName(name: string): string {
-  const base = basename(name).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
-  return base.slice(0, 120) || "upload";
-}
-
-/** One-at-a-time per key. */
-class KeyedQueue {
-  private readonly tails = new Map<string, Promise<unknown>>();
-
-  run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tails.get(key) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(fn);
-    const tail = next.catch(() => undefined);
-    this.tails.set(key, tail);
-    void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    });
-    return next;
-  }
 }
 
 export class LocalAndroidHost implements DeviceHost {
@@ -532,6 +512,7 @@ export class LocalAndroidHost implements DeviceHost {
       }
       if (!this.kvm) throw new DeviceError("PLATFORM_NOT_READY", "/dev/kvm is not usable; see Settings → Devices.");
       await clearGolden(this.layout.avd, profile.id);
+      const agentDevice = toolchain.toolEntry("agent-device");
       const deviceDensity = (await readAvdMarker(this.layout.avd, profile.id))?.deviceDensity;
       await createGoldenSnapshot(
         profile,
@@ -544,14 +525,14 @@ export class LocalAndroidHost implements DeviceHost {
           kvm: this.kvm,
           reservePorts: () => this.reservePorts(),
           track: async (record) => {
-            this.emulators.set(record.serial, { ...record, profile: profile.id, avd: avdName(profile.id), leaseId: null, golden: true, startedAt: new Date().toISOString() });
+            this.emulators.set(record.serial, goldenRecord(record, profile.id));
             await this.persistState();
           },
           untrack: async (serial) => {
             this.emulators.delete(serial);
             await this.persistState();
           },
-          helperApks: await this.helperApks(),
+          helperApks: agentDevice ? await helperApks(LOCAL_EXECUTOR, dirname(dirname(agentDevice))) : [],
           marker: this.marker,
           density: avdHardware(profile).density,
           ...(deviceDensity ? { cutoutDensity: deviceDensity } : {}),
@@ -564,19 +545,6 @@ export class LocalAndroidHost implements DeviceHost {
       // The profile's check reads "Ready" now, not "prepared on first use" (a first open makes it).
       void this.refreshReadiness().catch(() => undefined);
     });
-  }
-
-  /** agent-device's Android helper APKs, pre-installed into golden snapshots (its first snapshot then skips the install). */
-  private async helperApks(): Promise<string[]> {
-    const entry = this.deps.toolchain.toolEntry("agent-device");
-    if (!entry) return [];
-    const pkg = dirname(dirname(entry));
-    const apks: string[] = [];
-    for (const helper of ["snapshot-helper", "ime-helper"]) {
-      const dir = join(pkg, "android", helper, "dist");
-      for (const file of await readdir(dir).catch(() => [] as string[])) if (file.endsWith(".apk")) apks.push(join(dir, file));
-    }
-    return apks;
   }
 
   private instancesOf(profileId: string): number {
@@ -630,24 +598,9 @@ export class LocalAndroidHost implements DeviceHost {
       const profile = deviceProfile(profileId)!;
       const status = await this.deps.toolchain.avdStatus(profileId);
       if (!status.created && !status.outdated) continue;
-      const name = avdName(profileId);
-      devices.push({ key: deviceKey(this.id, name), hostId: this.id, id: name, platform: "android", name: profile.label, osVersion: profile.os, profile: profileId, booted: false, leaseId: null });
+      devices.push(shutdownDevice(this.id, profile));
     }
-    for (const record of this.emulators.values()) {
-      if (record.golden) continue;
-      const profile = deviceProfile(record.profile);
-      devices.push({
-        key: deviceKey(this.id, record.serial),
-        hostId: this.id,
-        id: record.serial,
-        platform: "android",
-        name: profile?.label ?? record.avd,
-        osVersion: profile?.os ?? "Android",
-        profile: record.profile,
-        booted: true,
-        leaseId: record.leaseId
-      });
-    }
+    for (const record of this.emulators.values()) if (!record.golden) devices.push(runningDevice(this.id, record));
     return devices;
   }
 
@@ -684,11 +637,11 @@ export class LocalAndroidHost implements DeviceHost {
       try {
         await this.ensureGolden(profile, signal, (p) => onProgress?.({ ...p, step: "prepare-device" }));
       } catch (error) {
-        if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+        if (signal.aborted) throw releasedWhileBooting();
         if (error instanceof DeviceError) throw error;
         // The details (paths, emulator output) go to the daemon log; the agent gets what to do next.
         this.deps.logger.warn(`[devices] preparing ${profile.id} failed: ${errorText(error)}`);
-        throw new DeviceError("UNAVAILABLE", `Preparing ${profile.label} for first use failed. Try again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+        throw notPrepared(profile);
       }
     }
     signal.throwIfAborted();
@@ -748,12 +701,12 @@ export class LocalAndroidHost implements DeviceHost {
       if (record) await this.stopRecord(record).catch(() => undefined);
       else if (pgid !== null) await signalLauncher(LOCAL_EXECUTOR, pgid, this.marker, "SIGKILL").catch(() => false);
       this.changed();
-      if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (signal.aborted) throw releasedWhileBooting();
       if (error instanceof DeviceError) throw error;
       // The details (the log path, emulator output) go to the daemon log only.
       const reason = errorText(error);
       this.deps.logger.warn(`[devices] ${profile.id} on ${serial} did not boot: ${reason} (log: ${logPath})`);
-      throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try opening it again; if it keeps failing, ask the owner to check Settings → Devices (the daemon log has the details).`);
+      throw notStarted(profile);
     }
     return this.bootResult(record);
   }
