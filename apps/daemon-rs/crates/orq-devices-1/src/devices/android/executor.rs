@@ -141,8 +141,8 @@ impl DeviceExecutor for LocalExecutor {
             SpawnOptions { env: Some(options.env), cwd, detached: true, stdio: [Stdio::Ignore, Stdio::Fd(log), Stdio::Fd(log)].into(), ..Default::default() },
         )
         .and_then(|child| {
-            let pid = child.pid.ok_or_else(|| Error::new(format!("{command} did not start")))?;
             child.on_error(|_| {});
+            let pid = child.pid.ok_or_else(|| Error::new(format!("{command} did not start")))?;
             child.unref();
             Ok(pid)
         });

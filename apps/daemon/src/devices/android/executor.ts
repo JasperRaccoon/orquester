@@ -95,8 +95,8 @@ export const LOCAL_EXECUTOR: DeviceExecutor = {
     const log = openSync(options.logPath, "a", 0o600);
     try {
       const child = spawn(command, [...args], { env: options.env, cwd: options.cwd ?? options.env.HOME, detached: true, stdio: ["ignore", log, log] });
-      if (child.pid === undefined) throw new Error(`${command} did not start`);
       child.on("error", () => undefined);
+      if (child.pid === undefined) throw new Error(`${command} did not start`);
       child.unref();
       return child.pid;
     } finally {
