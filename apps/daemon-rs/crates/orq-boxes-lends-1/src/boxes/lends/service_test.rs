@@ -5,8 +5,7 @@
 use super::super::testing::{BOX, HOUR, ID_TOKEN_MARKER, LendWorld, MIN, NOW, REFRESH_MARKER, chat, claude_login, codex_login, lend_world, session_row};
 use super::*;
 use orq_api_5::api_pkg::BoxLentAccount;
-use orq_boxes_1::boxes::contracts::LentTokenRequest;
-use orq_boxes_github_1::boxes::broker::broker::AgentTokenRequest;
+use orq_boxes_1::boxes::contracts::{AgentTokenRequest, LentTokenRequest};
 use orq_boxes_github_1::boxes::broker::testing::{RefreshImpl, settle, stored_box};
 use orq_config_3::config_pkg::{AgentAccountDefaults, AgentAccountsIndex, StoredBoxProject, parse_agent_accounts, parse_stored_account_lends};
 use orq_root_4::agent_accounts::AccountRefreshOutcome;
@@ -17,6 +16,7 @@ use rt::time::now_ms;
 use serde_json::json;
 
 const CLAUDE: &str = "11111111-1111-4111-8111-111111111111";
+const OTHER_CLAUDE: &str = "44444444-4444-4444-8444-444444444444";
 const CODEX: &str = "22222222-2222-4222-8222-222222222222";
 const THIRD: &str = "33333333-3333-4333-8333-333333333333";
 const STALE_LOGIN: &str = r#"{"claudeAiOauth":{"accessToken":"stale"},"lentBy":"orquester"}"#;
@@ -747,6 +747,25 @@ async fn a_machine_released_to_its_owner_loses_its_lent_logins() {
     assert_eq!(stored_lends(&w), []);
 }
 
+/// "a login kept for a live chat goes when its machine is released, with no session changing"
+#[rt::test(paused)]
+async fn a_kept_login_goes_when_its_machine_is_released() {
+    let w = world_with(|record| record.provider = "byo".into()).await;
+    w.sessions.borrow_mut().push(session_row(CLAUDE));
+    let lent = w.lends.lend(&chat_1(), BOX, &lend_claude()).await.unwrap().lent;
+    w.lends.end_one(&chat_1(), BOX, &lent[0].id).await.unwrap();
+    assert!(w.read_vm(&claude_path(&w)).await.is_some());
+    let released = |record: &mut StoredBox| {
+        record.purpose = "machine".into();
+        record.project = Some(None);
+        Ok(())
+    };
+    w.store.update(BOX, released).await.unwrap();
+    w.lends.settled().await;
+    assert_eq!(w.read_vm(&claude_path(&w)).await, None);
+    assert_eq!(stored_lends(&w), []);
+}
+
 /// "unknown fields survive every rewrite, and a lend of an unknown agent is ignored, not crashed on"
 #[rt::test(paused)]
 async fn unknown_fields_survive_every_rewrite_and_an_unknown_agent_is_ignored() {
@@ -988,6 +1007,30 @@ async fn a_symlink_at_a_logins_path_is_not_ours() {
     assert_eq!(fs::read_file_to_string(&target).await.unwrap(), real_claude());
 }
 
+/// "a file that outgrows the size limit after it was checked is not ours: read no further, and refused"
+#[rt::test(paused)]
+async fn a_file_that_outgrows_the_size_limit_after_it_was_checked_is_not_ours() {
+    let w = world().await;
+    let path = claude_path(&w);
+    let grown = format!("{STALE_LOGIN}{}", " ".repeat(1024 * 1024));
+    plant(&path, &grown).await;
+    let request = w.connection.request.borrow().clone();
+    let checked = path.clone();
+    *w.connection.request.borrow_mut() = Rc::new(move |method, params, options| {
+        let of_login = method == "fs.stat" && params["path"] == checked.as_str();
+        let answer = request(method, params, options);
+        Box::pin(async move {
+            let mut stats = answer.await?;
+            if of_login {
+                stats["size"] = json!(STALE_LOGIN.len());
+            }
+            Ok(stats)
+        })
+    });
+    assert_eq!(code(w.lends.lend(&chat_1(), BOX, &lend_claude()).await), "LEND_APPDIR_IN_USE");
+    assert_eq!(w.read_vm(&path).await, Some(grown));
+}
+
 /// "a real login that appears during a lend is never overwritten or removed: the lend says why and stops asking"
 #[rt::test(paused)]
 async fn a_real_login_that_appears_during_a_lend_is_never_overwritten_or_removed() {
@@ -1175,6 +1218,24 @@ async fn a_token_of_unknown_expiry_is_rewritten_with_no_refresh() {
     assert_eq!(w.refresh_calls.borrow().len(), 0);
 }
 
+/// "a token of unknown expiry whose planned rewrite fails is written again by the retry"
+#[rt::test(paused)]
+async fn a_failed_rewrite_of_a_token_of_unknown_expiry_is_written_by_the_retry() {
+    let w = world().await;
+    w.host_local.borrow_mut().insert(CLAUDE.into());
+    set_host_login(&w, json::stringify(&json!({ "claudeAiOauth": { "accessToken": "no-expiry", "refreshToken": REFRESH_MARKER } })));
+    w.lends.lend(&chat_1(), BOX, &claude_for(1440)).await.unwrap();
+    let write = w.connection.write_file.replace(Rc::new(|_, _, _| Box::pin(async { Err(Error::new("disk full")) })));
+    advance(30 * MIN).await;
+    w.lends.settled().await;
+    assert_eq!(lent_row(&w).status, BoxLentAccountStatus::RenewalFailing);
+    w.connection.write_file.replace(write);
+    advance(MIN).await;
+    w.lends.settled().await;
+    assert_eq!(lent_row(&w).status, BoxLentAccountStatus::Active);
+    assert_eq!(vm_oauth(&w).await["expiresAt"], NOW + 31 * MIN + HOUR);
+}
+
 /// "the old deadline firing does not end a lend whose end time moved"
 #[rt::test(paused)]
 async fn the_old_deadline_firing_does_not_end_a_lend_whose_end_time_moved() {
@@ -1193,6 +1254,57 @@ async fn the_old_deadline_firing_does_not_end_a_lend_whose_end_time_moved() {
     advance(60 * MIN).await;
     w.lends.settled().await;
     assert_eq!(stored_lends(&w), []);
+}
+
+/// "a time limit reached while a call that extends the lend still installs: the new end time holds, or the old one when the call fails"
+#[rt::test(paused)]
+async fn a_time_limit_reached_during_an_extending_call_waits_for_its_outcome() {
+    for succeeds in [true, false] {
+        let w = world().await;
+        w.add_account(BoxLendAgent::Claude, OTHER_CLAUDE, "cy@example.com", NOW + 8 * HOUR);
+        let first = w.lends.lend(&chat_1(), BOX, &claude_for(60)).await.unwrap().lent;
+        // The new account's token needs a refresh, which is still running when the old limit comes.
+        let other = w.host_path(BoxLendAgent::Claude, OTHER_CLAUDE);
+        w.files.texts.borrow_mut().insert(other.clone(), claude_login("short", NOW + 10 * MIN));
+        let (asked, finish) = (Deferred::new(), Deferred::<()>::new());
+        let (refreshing, wait, files, path) = (asked.promise(), finish.promise(), w.files.clone(), other.clone());
+        w.refresh_impl.replace(Rc::new(move |_, _| {
+            asked.resolve(());
+            let (wait, files, path) = (wait.clone(), files.clone(), path.clone());
+            Box::pin(async move {
+                wait.await;
+                files.write(&path, &claude_login("fresh", now_ms() + 8 * HOUR));
+                Ok(AccountRefreshOutcome::Refreshed)
+            })
+        }));
+        advance(59 * MIN + 30_000).await;
+        w.lends.settled().await;
+        let lending = w.lends.lend(&chat_1(), BOX, &lend_of(&[pick("claude", CLAUDE), pick("claude", OTHER_CLAUDE)], 120));
+        refreshing.await;
+        advance(MIN).await;
+        if succeeds {
+            finish.resolve(());
+            let lent = lending.await.unwrap().lent;
+            assert_eq!(lent.len(), 2);
+            let kept = lent.iter().find(|lend| lend.id == first[0].id).unwrap();
+            assert_eq!(kept.expires_at, date::iso(NOW + 59 * MIN + 30_000 + 120 * MIN));
+            assert_eq!(vm_token(&w).await, format!("{CLAUDE}-access"));
+            continue;
+        }
+        let write = w.connection.write_file.borrow().clone();
+        w.connection.write_file.replace(Rc::new(move |path, data, options| {
+            if path == other {
+                return Box::pin(async { Err(Error::new("disk full")) });
+            }
+            write(path, data, options)
+        }));
+        finish.resolve(());
+        assert_eq!(code(lending.await), "LEND_INSTALL_FAILED");
+        advance(1).await;
+        w.lends.settled().await;
+        assert_eq!(w.read_vm(&claude_path(&w)).await, None);
+        assert_eq!(stored_lends(&w), []);
+    }
 }
 
 /// "two lends of one account at once: the second waits for the first's install and answers with the login there"

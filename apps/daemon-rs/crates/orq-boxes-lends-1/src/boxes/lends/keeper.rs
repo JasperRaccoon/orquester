@@ -287,6 +287,8 @@ impl LendKeeper {
                 if let Err(error) = self.write(grant).await {
                     if !self.stopped.get() {
                         self.ask_failed(&error, host_login).await;
+                        // The retry has to write, though the broker answers with the same token.
+                        self.box_stale.set(true);
                     }
                     return Ok(());
                 }

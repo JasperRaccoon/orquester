@@ -222,7 +222,10 @@ export class LendKeeper {
         try {
           await this.write(this.grant);
         } catch (error) {
-          if (!this.stopped) await this.askFailed(error, hostLogin);
+          if (this.stopped) return;
+          await this.askFailed(error, hostLogin);
+          // The retry has to write, though the broker answers with the same token.
+          this.boxStale = true;
           return;
         }
         if (this.stopped) return;
