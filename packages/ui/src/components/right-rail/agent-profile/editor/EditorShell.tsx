@@ -7,18 +7,15 @@
  * dialog. Measures its own width for the forms below (`EditorWideContext`).
  */
 
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { Loader2 } from "lucide-react";
 
+import { useElementWidth } from "../../../../hooks/use-element-width";
 import { cn } from "../../../../lib/cn";
 import { Kbd } from "../../../agent-chat/primitives/Kbd";
 import { Button } from "../../../ui/button";
 import { ModalCloseButton } from "../../../ui/modal";
-import {
-  EditorWideContext,
-  useEditorEnv,
-  useElementWidth
-} from "./env";
+import { EditorWideContext, useEditorEnv } from "./env";
 import { agentLabel, assumedWidth, isWide } from "./layout.logic";
 
 interface EditorPrimaryAction {
@@ -72,8 +69,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 }) => {
   const env = useEditorEnv();
   const phone = env.variant === "phone";
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const width = useElementWidth(rootRef, assumedWidth(env.variant));
+  const [rootRef, measured] = useElementWidth<HTMLDivElement>();
+  // 0 is an editor that is not laid out, no more a measurement than null.
+  const width = measured || assumedWidth(env.variant);
   const [scrolled, setScrolled] = useState(false);
   const sub = subtitle ?? agentLabel(env.agent);
   const canSubmit = primary !== null && !primary.disabled && !primary.busy && env.connected;

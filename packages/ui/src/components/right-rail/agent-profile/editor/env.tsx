@@ -5,7 +5,7 @@
  * provides it.
  */
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect } from "react";
 
 import type { AgentProfileAgentId, ProfileItemKind, ProfileMutationResponse } from "@orquester/api";
 
@@ -57,30 +57,6 @@ export function useReportDirty(dirty: boolean): void {
     setDirty(dirty);
   }, [dirty, setDirty]);
   useEffect(() => () => setDirty(false), [setDirty]);
-}
-
-/** The editor's own width (a ResizeObserver), for layouts keyed on it rather than on the viewport. */
-export function useElementWidth(ref: React.RefObject<HTMLElement | null>, initial: number): number {
-  const [width, setWidth] = useState(initial);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    setWidth(Math.round(element.getBoundingClientRect().width) || initial);
-    if (typeof ResizeObserver === "undefined") return;
-    let frame = 0;
-    const observer = new ResizeObserver((entries) => {
-      const next = Math.round(entries[entries.length - 1]?.contentRect.width ?? 0);
-      if (next <= 0) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setWidth(next));
-    });
-    observer.observe(element);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [ref, initial]);
-  return width;
 }
 
 /** Wide enough for key | value side by side (measured by the shell). */
