@@ -435,7 +435,7 @@ pub(crate) fn cap_turn_of(index: &dyn ThreadIndex, thread_id: &str, end_seq: i64
 }
 
 /// What a history block folds. The index's turn ranges tile the log except where a revert removed turns. Every event inside some turn's range, or before
-/// the first turn, is folded; out of a gap, exactly the rows the fold keeps ([`kept_out_of_gap`]). A turn-less user message written before the latest
+/// the first turn, is folded, but a row before it naming a turn a revert removed; out of a gap, exactly the rows the fold keeps ([`kept_out_of_gap`]). A turn-less user message written before the latest
 /// revert is judged by that revert's own rule wherever it lies ([`dropped_by_revert`]). A line lies in exactly one block, so each gap row is on one page.
 /// `turns` are the block's own, in any order: ordinals are not log order in a resumed thread, whose first live turn precedes the replayed ones.
 pub(crate) fn history_block_events(
@@ -468,6 +468,13 @@ pub(crate) fn history_block_events(
             continue;
         }
         let mut inside = event.seq < first_turn_seq;
+        // A resumed thread's kept turns can all begin after the replayed ones a revert removed.
+        if inside
+            && event.seq < rules.latest_revert_seq
+            && referenced_turn_id(event).is_some_and(|turn_id| (rules.turn_of)(turn_id).is_none())
+        {
+            continue;
+        }
         if !inside {
             while turns.next_if(|turn| event.seq > turn.last_seq).is_some() {}
             inside = turns.peek().is_some_and(|turn| event.seq >= turn.first_seq);

@@ -2921,11 +2921,15 @@ async fn a_page_of_a_resumed_rewound_thread_holds_every_kept_prompt() {
     let live = indexed.index.turn_by_id(&id, "live").unwrap();
     let last_row = indexed.index.item_position(&id, "live-bulk-1").unwrap();
     assert_eq!(live.ordinal, 1);
-    let page = history(host, &id, before(&cursor(&id, &live.requested_at, "live", last_row.seq))).await;
+    let page = async || history(host, &id, before(&cursor(&id, &live.requested_at, "live", last_row.seq))).await;
     assert_eq!(
-        ids(&page["items"]),
+        ids(&page().await["items"]),
         ["user:live", "user:old-1", "old-1-bulk-0", "old-1-bulk-1", "user:old-2", "old-2-bulk-0", "old-2-bulk-1", "live-bulk-0"]
     );
+    // Only the live turn is kept: every removed one lies before it.
+    revert(host, &id, 1).await;
+    indexed.index.drain().await;
+    assert_eq!(ids(&page().await["items"]), ["user:live", "live-bulk-0"]);
     indexed.finish().await;
 }
 

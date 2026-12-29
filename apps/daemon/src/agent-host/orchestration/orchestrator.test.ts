@@ -3298,18 +3298,22 @@ describe("orchestrator — the thread index", () => {
     const lastRow = index.itemPosition(threadId, "live-bulk-1");
     assert.ok(live && lastRow);
     assert.equal(live.ordinal, 1);
-    const page = await host.orchestrator.readHistory(threadId, {
-      before: encodeHistoryCursor({
-        threadId,
-        beforeAnchorAt: live.requestedAt,
-        beforeTurnId: "live",
-        beforeSeq: lastRow.seq
-      })
+    const before = encodeHistoryCursor({
+      threadId,
+      beforeAnchorAt: live.requestedAt,
+      beforeTurnId: "live",
+      beforeSeq: lastRow.seq
     });
+    const rows = async () => (await host.orchestrator.readHistory(threadId, { before })).items.map((item) => item.id);
     assert.deepEqual(
-      page.items.map((item) => item.id),
+      await rows(),
       ["user:live", "user:old-1", "old-1-bulk-0", "old-1-bulk-1", "user:old-2", "old-2-bulk-0", "old-2-bulk-1", "live-bulk-0"]
     );
+    // Only the live turn is kept: every removed one lies before it.
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
+    await host.settle();
+    await index.drain();
+    assert.deepEqual(await rows(), ["user:live", "live-bulk-0"]);
     await host.stop();
   });
 

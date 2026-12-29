@@ -10158,7 +10158,7 @@ interface GapRules {
  * turn, a surviving range ending where the first removed turn began
  * (`clipAtCut` in `index/indexer.ts`). Every event inside some turn's
  * `[firstSeq, lastSeq]`, or before the first turn (the thread's preamble), is
- * folded. Out of such a gap, exactly the rows the fold keeps (`keptOutOfGap`):
+ * folded — but a preamble row naming a turn a revert removed. Out of such a gap, exactly the rows the fold keeps (`keptOutOfGap`):
  * a kept turn's late rows — a turn-end capture that landed after the next
  * prompt, a first-load closer, a background agent's late completion stamped
  * with the turn its call started in — the turnless rows every revert keeps,
@@ -10219,6 +10219,11 @@ function historyBlockEvents(
       continue;
     }
     if (event.seq < firstTurnSeq) {
+      // A resumed thread's kept turns can all begin after the replayed ones a revert removed.
+      const turnId = referencedTurnId(event);
+      if (turnId !== null && event.seq < rules.latestRevertSeq && rules.turnOf(turnId) === null) {
+        continue;
+      }
       folded.push(event);
       inRange.push(event);
       continue;
