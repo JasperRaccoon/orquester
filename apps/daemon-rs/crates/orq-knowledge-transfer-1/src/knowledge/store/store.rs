@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/store/store.ts
 use super::entry_file::{parse_entry_file, render_mykg_input, serialize_entry_file};
-use super::fs::{is_temp_name, read_text_or_null, remove_if_exists, write_file_atomic, write_file_atomic_mode};
+use orq_knowledge_linking_1::knowledge::store::fs::{is_temp_name, read_text_or_null, remove_if_exists, write_file_atomic, write_file_atomic_mode};
 use super::ids::{new_knowledge_collection_id, new_knowledge_entry_id};
 use super::normalize::{
     KnowledgeTextSignature, NEAR_DUPLICATE_JACCARD, jaccard, knowledge_content_hash, knowledge_shingles, knowledge_text_signature, may_be_near_duplicate,

@@ -52,8 +52,8 @@
  * counts is asked again once ({@link pairCheckNeedsRecheck}, {@link KnowledgePairChecks.recheckPairs}).
  */
 
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   KNOWLEDGE_PAIR_CHECK_VERDICTS,
@@ -72,7 +72,7 @@ import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
 import { oneLine } from "../search/text.ts";
 import { notifyListeners } from "../store/errors.ts";
-import { jsonOrUndefined, readTextOrNull } from "../store/fs.ts";
+import { jsonOrUndefined, readTextOrNull, writeFileAtomic } from "../store/fs.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import { INBOX_DIR, OUTBOX_DIR, readEnvelope } from "./inbox.ts";
 
@@ -390,9 +390,7 @@ export class KnowledgePairChecks implements KnowledgePairChecksPort {
     const path = this.options.path;
     const write = async (): Promise<void> => {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      const tmp = `${path}.${randomUUID()}.tmp`;
-      await writeFile(tmp, text, { mode: 0o600 });
-      await rename(tmp, path);
+      await writeFileAtomic(path, text);
     };
     const next = this.chain.then(write, write);
     this.chain = next.catch((error: unknown) => this.options.logger?.warn("knowledge pair checks: pair-checks.json could not be written", { error: String(error) }));
@@ -1113,10 +1111,7 @@ async function writeInboxTask(
   const inbox = join(inboxDir, INBOX_DIR);
   await mkdir(inbox, { recursive: true, mode: 0o700 });
   await mkdir(join(inboxDir, OUTBOX_DIR), { recursive: true, mode: 0o700 });
-  const path = join(inbox, `${id}.task.json`);
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(envelope, null, 2), { mode: 0o600 });
-  await rename(tmp, path);
+  await writeFileAtomic(join(inbox, `${id}.task.json`), JSON.stringify(envelope, null, 2));
   return id;
 }
 

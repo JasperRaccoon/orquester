@@ -22,10 +22,11 @@
 //! - `agent.poll_interval_seconds: 1`; `error_gate` off; `llm_log`/`capture_prompts` off; `mcp.enabled: false`.
 //!
 //! `llm.model` is informational for the agent provider (the worker chat's model answers).
+use crate::knowledge::store::fs::write_file_atomic;
 use orq_api_5::api_pkg::KNOWLEDGE_CONCURRENCY_MIN;
-use rt::fs::{self, MkdirOptions, WriteFileOptions};
+use rt::fs::{self, MkdirOptions};
 use rt::json::Value;
-use rt::{Result, crypto, path, str16};
+use rt::{Result, path, str16};
 use serde_json::json;
 use yaml_js::{Options, ScalarType};
 
@@ -216,9 +217,7 @@ pub fn render_mykg_config(options: &MykgConfigOptions) -> Result<String> {
 pub async fn write_mykg_config(mykg_dir: &str, options: &MykgConfigOptions) -> Result<String> {
     fs::mkdir(mykg_dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
     let file = path::join(&[mykg_dir, MYKG_CONFIG_FILE]);
-    let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-    fs::write_file_with(&tmp, render_mykg_config(options)?, WriteFileOptions::new().mode(0o600)).await?;
-    fs::rename(&tmp, &file).await?;
+    write_file_atomic(&file, render_mykg_config(options)?).await?;
     Ok(file)
 }
 

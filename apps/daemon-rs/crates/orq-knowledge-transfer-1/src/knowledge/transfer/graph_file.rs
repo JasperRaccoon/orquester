@@ -62,7 +62,7 @@ use super::unpack_worker::{UnpackJob, UnpackReply, unpack_worker};
 use super::zip_writer::{ZipFileWriter, ZipFileWriterOptions, ZipItem, ZipTooLargeError, ask_worker};
 use crate::knowledge::search::text::one_line;
 use crate::knowledge::store::entry_file::{parse_entry_file, serialize_entry_file};
-use crate::knowledge::store::fs::{is_temp_name, read_text_or_null};
+use orq_knowledge_linking_1::knowledge::store::fs::{is_temp_name, read_text_or_null};
 use crate::knowledge::store::ids::new_knowledge_collection_id;
 use futures::StreamExt;
 use orq_agent_profile_import_1::agent_profile::import::zip::ZipLimits;

@@ -24,7 +24,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 use crate::knowledge::store::entry_file::parse_entry_file;
-use crate::knowledge::store::fs::{read_text_or_null, write_file_atomic};
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 
 /// Entry files read at once.
 const READ_BATCH: usize = 64;

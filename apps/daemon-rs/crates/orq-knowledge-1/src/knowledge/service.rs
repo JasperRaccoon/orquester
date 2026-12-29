@@ -83,7 +83,7 @@ use orq_knowledge_search_3::knowledge::search::concept_family_summaries::{Knowle
 use orq_knowledge_search_3::knowledge::search::concept_summaries::{KnowledgeConceptSummaries, KnowledgeConceptSummariesOptions};
 use orq_knowledge_search_3::knowledge::search::search::{KnowledgeLinkingConnection, KnowledgeSearch, KnowledgeSearchOptions, KnowledgeSearchStore};
 use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedderSource, runtime_embedder_source};
-use orq_knowledge_transfer_1::knowledge::store::fs::read_text_or_null;
+use orq_knowledge_linking_1::knowledge::store::fs::read_text_or_null;
 use orq_knowledge_transfer_1::knowledge::store::store::{KnowledgeStore, KnowledgeStoreOptions};
 use orq_knowledge_transfer_1::knowledge::transfer::baseline::{BaselineOfOptions, baseline_of, read_graph_baseline, write_graph_baseline};
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::{
@@ -101,7 +101,7 @@ use rt::abort::AbortSignal;
 use rt::console::console;
 use rt::date::{self, Date};
 use rt::events::Subscription;
-use rt::fs::{MkdirOptions, RmOptions, mkdir, readdir, rm, stat};
+use rt::fs::{MkdirOptions, RmOptions, exists, mkdir, readdir, rm};
 use rt::path::{dirname, join};
 use rt::time::{Timer, now_ms, set_timeout};
 use rt::{Error, LocalBoxFuture, Promise, Result, crypto, intl, json, re, sort, str16};
@@ -1960,7 +1960,7 @@ impl KnowledgeService {
             let linking = service.update_copy(&registry, &graph_id, &preview, &request).await;
             // Refused only because linking was going on (nothing was built yet): the preview is held again.
             let keep = linking.as_ref().is_err_and(is_busy)
-                && stat(&knowledge_graph_baseline_path(&preview.held.dir)).await.is_err()
+                && !exists(&knowledge_graph_baseline_path(&preview.held.dir)).await
                 && service.hold_again(&preview);
             service.transfers_of.borrow_mut().shift_remove(&graph_id);
             // Consumed by the swap, or left over by a refusal.

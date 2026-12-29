@@ -43,7 +43,7 @@ use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_exc
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
-use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
+use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};

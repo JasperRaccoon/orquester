@@ -11,10 +11,11 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isRecord } from "@orquester/config/json";
 import { exists } from "../../path-probes.ts";
+import { writeFileAtomic } from "../store/fs.ts";
 
 export const MYKG_SESSIONS_DIR = "mykg_sessions";
 
@@ -138,9 +139,7 @@ export async function dropManifestEntries(paths: MykgSessionPaths, entryIds: rea
     const kept = Object.fromEntries(Object.entries(value).filter(([key]) => !files.has(basename(key))));
     const removed = Object.keys(value).length - Object.keys(kept).length;
     if (removed === 0) continue;
-    const tmp = `${path}.${randomUUID()}.tmp`;
-    await writeFile(tmp, JSON.stringify(kept, null, 2), { mode: 0o600 });
-    await rename(tmp, path);
+    await writeFileAtomic(path, JSON.stringify(kept, null, 2));
     dropped += removed;
   }
   return dropped;

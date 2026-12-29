@@ -32,11 +32,11 @@
  * `llm.model` is informational for the agent provider (the worker chat's model answers).
  */
 
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import { stringify } from "yaml";
 import { KNOWLEDGE_CONCURRENCY_MIN } from "@orquester/api";
+import { writeFileAtomic } from "../store/fs.ts";
 
 /** The myKG version this config (and the prompt overlay) was verified against. */
 export const MYKG_CONFIG_VERSION = "0.4.10";
@@ -219,8 +219,6 @@ export function renderMykgConfig(options: MykgConfigOptions): string {
 export async function writeMykgConfig(mykgDir: string, options: MykgConfigOptions): Promise<string> {
   await mkdir(mykgDir, { recursive: true, mode: 0o700 });
   const path = join(mykgDir, MYKG_CONFIG_FILE);
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, renderMykgConfig(options), { mode: 0o600 });
-  await rename(tmp, path);
+  await writeFileAtomic(path, renderMykgConfig(options));
   return path;
 }

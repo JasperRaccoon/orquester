@@ -10,8 +10,7 @@
  * file with a known field this build could not read exactly as written is never written over.
  */
 
-import { randomUUID } from "node:crypto";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   emptyKnowledgeLinkingState,
@@ -19,7 +18,7 @@ import {
   serializeKnowledgeLinkingState,
   type KnowledgeLinkingStateRecord
 } from "@orquester/config";
-import { readTextOrNull } from "../store/fs.ts";
+import { readTextOrNull, writeFileAtomic } from "../store/fs.ts";
 
 export interface NewerLinkingState {
   /** The file's version. */
@@ -69,9 +68,7 @@ export class LinkingStateFile {
     const text = serializeKnowledgeLinkingState(state, newer?.version);
     const write = async (): Promise<void> => {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-      const tmp = `${this.path}.${randomUUID()}.tmp`;
-      await writeFile(tmp, text, { mode: 0o600 });
-      await rename(tmp, this.path);
+      await writeFileAtomic(this.path, text);
     };
     const next = this.chain.then(write, write);
     this.chain = next.catch(() => undefined);

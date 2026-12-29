@@ -7,8 +7,9 @@
 //! `intermediate/pipeline_state.json` holds a status per step (`pending | running | waiting | done | failed`) and the failed steps' `errors`; its
 //! top-level `status` is ALWAYS "running", so it is never read. `intermediate/pass2_progress.json` (`total_batches`, `completed`, `failed`) is advisory
 //! and only exists in Pass 2.
+use crate::knowledge::store::fs::write_file_atomic;
 use indexmap::IndexSet;
-use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
+use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
 use rt::{Result, crypto, date, path, re};
 use serde_json::Map;
@@ -157,9 +158,7 @@ pub async fn drop_manifest_entries(paths: &MykgSessionPaths, entry_ids: &[String
         if removed == 0 {
             continue;
         }
-        let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-        fs::write_file_with(&tmp, json::stringify_pretty(&manifest, 2), WriteFileOptions::new().mode(0o600)).await?;
-        fs::rename(&tmp, &file).await?;
+        write_file_atomic(&file, json::stringify_pretty(&manifest, 2)).await?;
         dropped += removed as i64;
     }
     Ok(dropped)

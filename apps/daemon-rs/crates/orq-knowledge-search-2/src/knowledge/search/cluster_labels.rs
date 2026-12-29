@@ -23,7 +23,7 @@ use orq_config_3::config_pkg::{
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
-use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
+use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::console::Console;
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};

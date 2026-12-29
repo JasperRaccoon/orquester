@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/knowledge/store/fs.ts
-use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
+use super::errors::KnowledgeLogger;
 use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file_to_string, rename, rm, write_file_with};
 use rt::json::{self, Value};

@@ -1,4 +1,4 @@
-//! orq-knowledge-transfer-1: port of 18 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-knowledge-transfer-1: port of 17 TypeScript modules (see plan/PORTMAP.tsv).
 /// `src/knowledge/`: the embedder, chunking and the vector index of search; the entry store; the graph file (export, import) and updating a
 /// copy from one. The rest is in `orq-knowledge-linking-{1,2}`, `orq-knowledge-search-{1,2,3}` and `orq-knowledge-1`.
 pub mod knowledge {
@@ -10,7 +10,6 @@ pub mod knowledge {
     }
     pub mod store {
         pub mod entry_file;
-        pub mod fs;
         pub mod ids;
         pub mod normalize;
         #[allow(clippy::module_inception)]

@@ -10,9 +10,10 @@
 use orq_config_3::config_pkg::{
     KnowledgeLinkingStateRead, KnowledgeLinkingStateRecord, empty_knowledge_linking_state, read_knowledge_linking_state, serialize_knowledge_linking_state,
 };
+use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, WriteFileOptions};
-use rt::{Promise, Result, crypto, fs, json, path, re};
+use rt::fs::MkdirOptions;
+use rt::{Promise, Result, fs, json, path, re};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -30,9 +31,7 @@ pub(super) fn write_after(before: Promise<()>, file: String, text: String) -> Pr
     rt::spawn(async move {
         before.await;
         fs::mkdir(&path::dirname(&file), MkdirOptions { mode: 0o700, ..MkdirOptions::RECURSIVE }).await?;
-        let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-        fs::write_file_with(&tmp, text, WriteFileOptions::new().mode(0o600)).await?;
-        fs::rename(&tmp, &file).await
+        write_file_atomic(&file, text).await
     })
 }
 

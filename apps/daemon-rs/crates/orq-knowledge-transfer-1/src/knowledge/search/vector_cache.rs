@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/knowledge/search/vector-cache.ts
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use crate::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use indexmap::IndexMap;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;

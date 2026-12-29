@@ -45,6 +45,7 @@ use orq_config_3::config_pkg::{KnowledgePairCheckRecord, KnowledgePairChecksFile
 use orq_knowledge_linking_1::knowledge::linking::context::KnowledgeLinkGraphView;
 use orq_knowledge_linking_1::knowledge::linking::inbox::{INBOX_DIR, KnowledgeLinkingLogger, OUTBOX_DIR, read_envelope};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, KnowledgeRoundTaskSource};
+use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use orq_knowledge_search_1::knowledge::search::concept_vectors::dot;
 use orq_knowledge_search_1::knowledge::search::contradictions::{ContradictionSide, is_survey_entry, note_uses_side_letters, side_names, strip_non_conflict_sentences};
 use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
@@ -52,7 +53,7 @@ use orq_knowledge_search_3::knowledge::search::excerpts::{Excerpt, ExcerptConcep
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
-use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
+use rt::fs::{MkdirOptions, RmOptions};
 use rt::{LocalBoxFuture, Promise, Result, crypto, fs, intl, json, path, re, sort, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -1309,10 +1310,7 @@ async fn write_inbox_task(inbox_dir: &str, step: &str, task: [&str; 3], extra: i
     let private = MkdirOptions { mode: 0o700, ..MkdirOptions::RECURSIVE };
     fs::mkdir(&inbox, private.clone()).await?;
     fs::mkdir(&path::join(&[inbox_dir, OUTBOX_DIR]), private).await?;
-    let file = path::join(&[&inbox, &format!("{id}.task.json")]);
-    let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
-    fs::write_file_with(&tmp, json::stringify_pretty(&envelope, 2), WriteFileOptions::new().mode(0o600)).await?;
-    fs::rename(&tmp, &file).await?;
+    write_file_atomic(&path::join(&[&inbox, &format!("{id}.task.json")]), json::stringify_pretty(&envelope, 2)).await?;
     Ok(id)
 }
 

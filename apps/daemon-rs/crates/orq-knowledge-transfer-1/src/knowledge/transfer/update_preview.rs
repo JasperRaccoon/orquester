@@ -12,7 +12,7 @@ use super::graph_file::{CollectionIdFor, GraphFileCollectionName, UnpackedGraphF
 use super::text_diff::paragraph_diff;
 use super::update_build::name_key;
 use super::update_plan::{KnowledgeGraphUpdatePlan, KnowledgeGraphUpdatePlanCounts};
-use crate::knowledge::store::fs::read_text_or_null;
+use orq_knowledge_linking_1::knowledge::store::fs::read_text_or_null;
 use orq_api_5::api_pkg::{
     KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS, KNOWLEDGE_GRAPH_UPDATE_LIST_MAX, KnowledgeGraphUpdateChangedDoc, KnowledgeGraphUpdateChangedIn,
     KnowledgeGraphUpdateCollection, KnowledgeGraphUpdateCollectionChanges, KnowledgeGraphUpdateCounts, KnowledgeGraphUpdateDoc, KnowledgeGraphUpdateField,

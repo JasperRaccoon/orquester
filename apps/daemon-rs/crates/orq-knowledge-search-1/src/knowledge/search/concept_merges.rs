@@ -26,7 +26,7 @@ use orq_config_3::config_pkg::{
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedderSource;
-use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use rt::crypto::sha256_hex;
 use rt::date::iso;
 use rt::events::{Emitter, Subscription};

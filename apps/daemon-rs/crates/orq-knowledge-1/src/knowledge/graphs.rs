@@ -40,7 +40,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
-use orq_knowledge_transfer_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 use orq_knowledge_transfer_1::knowledge::store::ids::{new_knowledge_graph_id, new_knowledge_lineage_id};
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::UnpackedGraphRecord;
 use rt::console::console;

@@ -5,7 +5,7 @@
 use super::baseline::{BaselineOfOptions, baseline_of, entry_file_names, write_graph_baseline};
 use super::update_plan::KnowledgeGraphUpdatePlan;
 use crate::knowledge::store::entry_file::{ParsedEntryFile, parse_entry_file, serialize_entry_file};
-use crate::knowledge::store::fs::{read_text_or_null, write_file_atomic};
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{KNOWLEDGE_COLLECTION_NAME_MAX, KnowledgeGraphUpdateMode, KnowledgeLinkState};
 use orq_config_3::config_pkg::{
