@@ -62,8 +62,8 @@ pub struct ClientOptions {
     pub max_buffered_chunks: Option<usize>,
     /// Frames of one message; 131 072 by default, 0 for no limit.
     pub max_fragments: Option<usize>,
-    /// What the handshake's request takes besides: `agent`, `lookup`, `family`, `local_address`, `tls` (`ca`,
-    /// `servername`…), `create_connection`, `signal`, `auth`. The rest of it is set here.
+    /// What the handshake's request takes besides: `agent`, `tls` (`ca`, `servername`…), `create_connection`,
+    /// `signal`, `auth`. The rest of it is set here.
     pub request: RequestOptions,
     /// `generateMask`.
     #[doc(hidden)]

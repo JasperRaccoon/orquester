@@ -4,7 +4,7 @@ use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt, Stream};
 use rt_core::promise::tick;
-use rt_core::{Deferred, Error, Promise, Result, next_tick, spawn};
+use rt_core::{Deferred, Error, Promise, Result, spawn};
 use rt_fs::stream::Readable;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -21,7 +21,6 @@ fn invalid_state(message: &str) -> Error {
 type Pull = Rc<dyn Fn(&Controller) -> LocalBoxFuture<'static, Result<()>>>;
 type Cancel = Rc<dyn Fn(Option<Error>) -> LocalBoxFuture<'static, Result<()>>>;
 type Start = Box<dyn FnOnce(&Controller)>;
-type OnFailed = Box<dyn FnOnce(Error)>;
 /// The object given to `new ReadableStream({ start, pull, cancel })`.
 #[derive(Default)]
 pub struct UnderlyingSource {
@@ -97,17 +96,8 @@ struct Core {
     pull_again: Cell<bool>,
     pull: RefCell<Option<Pull>>,
     cancel: RefCell<Option<Cancel>>,
-    /// Who else is told, once, that it failed.
-    failed: RefCell<Option<OnFailed>>,
 }
 impl Core {
-    fn on_failed(&self, f: impl FnOnce(Error) + 'static) {
-        let state = self.state.borrow().clone();
-        match state {
-            State::Errored(e) => next_tick(move || f(e)),
-            _ => *self.failed.borrow_mut() = Some(Box::new(f)),
-        }
-    }
     fn readable(&self) -> bool {
         matches!(*self.state.borrow(), State::Readable)
     }
@@ -139,10 +129,6 @@ impl Core {
             self.state.replace(State::Errored(error.clone()));
             for r in self.requests.take() {
                 r.resolve(Err(error.clone()));
-            }
-            if let Some(f) = self.failed.take() {
-                let error = error.clone();
-                next_tick(move || f(error));
             }
         }
     }
@@ -353,7 +339,6 @@ impl ReadableStream {
             pull_again: Cell::new(false),
             pull: RefCell::new(source.pull),
             cancel: RefCell::new(source.cancel),
-            failed: RefCell::default(),
         });
         let controller = Controller(core.clone());
         if let Some(start) = source.start {
@@ -433,87 +418,6 @@ impl ReadableStream {
     /// `Readable.fromWeb(stream)`. Destroying it cancels the stream.
     pub fn to_readable(&self) -> Readable {
         Readable::from_web(self.iter())
-    }
-    /// `tee()`: two streams of the same chunks; this one is locked for good.
-    pub fn tee(&self) -> Result<(Self, Self)> {
-        struct Tee {
-            reader: Reader,
-            reading: Cell<bool>,
-            /// The branches somebody still reads.
-            branches: RefCell<[Option<Controller>; 2]>,
-            /// Cancelling one branch lasts until both are cancelled, or there is no more.
-            cancelled: Deferred<Result<()>>,
-        }
-        impl Tee {
-            fn each(&self, f: impl Fn(&Controller) -> Result<()>) {
-                let branches: Vec<Controller> = self.branches.borrow().iter().flatten().cloned().collect();
-                for b in &branches {
-                    // One that was closed on its own takes nothing more.
-                    let _ = f(b);
-                }
-            }
-            fn over(&self) {
-                if self.branches.borrow().iter().any(Option::is_some) {
-                    self.cancelled.resolve(Ok(()));
-                }
-            }
-            fn pull(self: Rc<Self>) {
-                if self.reading.replace(true) {
-                    return;
-                }
-                let next = self.reader.read();
-                tokio::task::spawn_local(async move {
-                    let next = next.await;
-                    self.reading.set(false);
-                    match next {
-                        Ok(Some(chunk)) => self.each(|c| c.enqueue(chunk.clone())),
-                        Ok(None) => {
-                            self.each(Controller::close);
-                            self.over();
-                        }
-                        Err(_) => {}
-                    }
-                });
-            }
-        }
-        let reader = self.get_reader()?;
-        let tee = Rc::new(Tee { reader, reading: Cell::new(false), branches: RefCell::default(), cancelled: Deferred::new() });
-        let branch = |at: usize| {
-            let (pull, cancel) = (tee.clone(), tee.clone());
-            let cancel = move |reason: Option<Error>| {
-                let left = {
-                    let mut branches = cancel.branches.borrow_mut();
-                    branches[at] = None;
-                    branches.iter().any(Option::is_some)
-                };
-                if !left {
-                    let (all, tee) = (cancel.reader.cancel(reason), cancel.clone());
-                    tokio::task::spawn_local(async move { tee.cancelled.resolve(all.await) });
-                }
-                cancel.cancelled.promise()
-            };
-            let pull = move |_: &Controller| {
-                pull.clone().pull();
-                Ok(())
-            };
-            let mut source = UnderlyingSource::new().pull(pull).cancel_async(cancel);
-            source.bytes = self.0.core.bytes;
-            let (stream, controller) = Self::with_controller(source);
-            tee.branches.borrow_mut()[at] = Some(controller);
-            stream
-        };
-        let both = (branch(0), branch(1));
-        let failed = Rc::downgrade(&tee);
-        self.0.core.on_failed(move |error| {
-            if let Some(tee) = failed.upgrade() {
-                tee.each(|c| {
-                    c.error(error.clone());
-                    Ok(())
-                });
-                tee.over();
-            }
-        });
-        Ok(both)
     }
     /// Calls `f` if it goes out of everyone's reach before its end.
     pub(crate) fn when_abandoned(&self, f: impl FnOnce() + 'static) {

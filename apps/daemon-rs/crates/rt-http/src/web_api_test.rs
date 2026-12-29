@@ -206,16 +206,11 @@ fn body(b: &Value) -> BodyInit {
 /// The reading that responses and requests have in common.
 macro_rules! reads {
     ($first:expr, $ops:expr) => {{
-        let (mut out, mut all, mut taken) = (vec![], vec![$first.clone()], vec![]);
+        let (x, mut out, mut taken) = (&$first, vec![], vec![]);
         for o in list($ops) {
-            let x = all.get(o[1].as_u64().unwrap() as usize).unwrap_or(&all[0]).clone();
-            let mut one = std::pin::pin!(async {
+            let r: Result<Option<Value>> = async {
                 tick().await;
-                Ok(Some(match o[0].as_str().unwrap() {
-                    "clone" => {
-                        all.push(x.duplicate()?);
-                        json!("cloned")
-                    }
+                Ok(Some(match o.as_str().unwrap() {
                     "bytes" => json!(x.bytes().await?),
                     "cancel" => {
                         if let Some(b) = x.body() {
@@ -244,13 +239,8 @@ macro_rules! reads {
                     "json" => x.json().await?,
                     _ => json!(x.text().await?),
                 }))
-            });
-            let r: Result<Option<Value>> = tokio::select! {
-                biased;
-                r = &mut one => r,
-                // Half of a cloned body is cancelled once both are.
-                () = turn() => Ok(Some(json!("pending"))),
-            };
+            }
+            .await;
             match r {
                 Ok(None) => {}
                 Ok(Some(v)) => out.push(v),
@@ -268,8 +258,6 @@ async fn response(p: &Value) -> Value {
     };
     let r = match p["kind"].as_str().unwrap() {
         "json" => Response::from_json(&p["value"], init()),
-        "redirect" => Response::redirect(p["url"].as_str().unwrap(), p["status"].as_u64().unwrap() as u16),
-        "error" => Ok(Response::error()),
         _ => Response::new(body(&p["body"]), init()),
     };
     let r = match r {

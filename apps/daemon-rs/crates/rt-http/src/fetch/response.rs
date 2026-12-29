@@ -1,12 +1,11 @@
 //! `Response` (`lib/web/fetch/response.js`).
-use super::body::{Body, BodyInit, split};
+use super::body::{Body, BodyInit};
 use super::headers::{Headers, byte_string, byte_strings};
 use crate::common::HeadersInit;
 use crate::web_stream::ReadableStream;
 use rt_core::{Error, Result};
 use rt_js::url::Url;
 use serde::Serialize;
-use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
@@ -38,13 +37,13 @@ impl From<()> for ResponseInit {
 }
 
 pub(super) struct Inner {
-    /// `basic`, `cors`, `default` or `error`.
+    /// `basic`, `cors` or `default`.
     pub kind: &'static str,
     pub status: u16,
     pub status_text: String,
     pub headers: Headers,
     pub urls: Vec<Url>,
-    pub body: RefCell<Option<ReadableStream>>,
+    pub body: Option<ReadableStream>,
 }
 /// `Response`. Clones are the same response: its body is read once by any of them.
 #[derive(Clone)]
@@ -58,23 +57,6 @@ impl Response {
     pub fn from_json(value: &(impl Serialize + ?Sized), init: impl Into<ResponseInit>) -> Result<Self> {
         let body = Body::of(rt_js::json::stringify(value).into());
         Self::with_type(Some((body, Some("application/json"))), init.into())
-    }
-    /// `Response.redirect(url, status)`.
-    pub fn redirect(url: &str, status: u16) -> Result<Self> {
-        let to = Url::parse(url).map_err(|e| Error::type_error(format!("Failed to parse URL from {url}")).with_cause(e))?;
-        if !REDIRECT.contains(&status) {
-            return Err(Error::range_error(format!("Invalid status code {status}")));
-        }
-        let mut headers = Headers::default();
-        headers.add("location", to.href());
-        headers.immutable = true;
-        Ok(Self::of(Inner { kind: "default", status, status_text: String::new(), headers, urls: vec![], body: RefCell::default() }))
-    }
-    /// `Response.error()`.
-    pub fn error() -> Self {
-        let mut headers = Headers::default();
-        headers.immutable = true;
-        Self::of(Inner { kind: "error", status: 0, status_text: String::new(), headers, urls: vec![], body: RefCell::default() })
     }
     pub(super) fn of(inner: Inner) -> Self {
         Self(Rc::new(inner))
@@ -102,7 +84,7 @@ impl Response {
             }
         };
         let (status, status_text) = (init.status, init.status_text);
-        Ok(Self::of(Inner { kind: "default", status, status_text, headers, urls: vec![], body: RefCell::new(body) }))
+        Ok(Self::of(Inner { kind: "default", status, status_text, headers, urls: vec![], body }))
     }
     /// `status`.
     pub fn status(&self) -> u16 {
@@ -135,19 +117,6 @@ impl Response {
     /// `type`: `basic` for the origin asked, `cors` after a redirect to another, `default` for one's own.
     pub fn kind(&self) -> &'static str {
         self.0.kind
-    }
-    /// `clone()`: another response with the same body, each read once.
-    pub fn duplicate(&self) -> Result<Self> {
-        let body = split(&self.0.body, "Response.clone: Body has already been consumed.")?;
-        let i = &self.0;
-        Ok(Self::of(Inner {
-            kind: i.kind,
-            status: i.status,
-            status_text: i.status_text.clone(),
-            headers: i.headers.clone(),
-            urls: i.urls.clone(),
-            body: RefCell::new(body),
-        }))
     }
 }
 impl fmt::Debug for Response {

@@ -14,7 +14,6 @@ use rt_core::promise::Deferred;
 use rt_core::{Error, Promise, Result, next_tick};
 use rt_fs::stream::{AnyStream, Event, FinishedOptions, Stream, Writable, finished_cb};
 use rt_js::url::Url;
-use rt_process::dns::LookupFunction;
 use rt_process::net::{self, ConnectOptions};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
@@ -67,12 +66,6 @@ pub struct RequestOptions {
     pub timeout: Option<i64>,
     /// An abort destroys the request with an `AbortError`.
     pub signal: Option<AbortSignal>,
-    /// `lookup`: resolves the host, for pinned addresses.
-    pub lookup: Option<LookupFunction>,
-    pub family: u8,
-    pub local_address: Option<String>,
-    pub max_header_size: Option<usize>,
-    pub join_duplicate_headers: bool,
     /// `setHost: false`.
     pub no_set_host: bool,
     /// `setDefaultHeaders: false`: no `Host`, `Connection`, `Content-Length` or `Transfer-Encoding` of its own.
@@ -129,8 +122,6 @@ struct Listeners {
 pub(crate) struct Part {
     method: String,
     path: String,
-    host: String,
-    protocol: String,
     agent: Option<Agent>,
     pub timeout: Cell<Option<i64>>,
     aborted: Cell<bool>,
@@ -140,8 +131,6 @@ pub(crate) struct Part {
     pub res: RefCell<Option<IncomingMessage>>,
     error: RefCell<Option<Error>>,
     parser: RefCell<Option<Rc<HttpParser>>>,
-    max_header_size: usize,
-    join_duplicate_headers: bool,
     listeners: RefCell<Listeners>,
     /// The timeout listener goes on the socket once there is one.
     want_timeout: Cell<bool>,
@@ -278,8 +267,6 @@ impl ClientRequest {
         *o.client.borrow_mut() = Some(Rc::new(Part {
             method,
             path,
-            host: host.clone(),
-            protocol,
             agent: agent.clone(),
             timeout: Cell::new(options.timeout),
             aborted: Cell::new(false),
@@ -289,8 +276,6 @@ impl ClientRequest {
             res: RefCell::default(),
             error: RefCell::default(),
             parser: RefCell::default(),
-            max_header_size: options.max_header_size.unwrap_or(0),
-            join_duplicate_headers: options.join_duplicate_headers,
             listeners: RefCell::default(),
             want_timeout: Cell::new(false),
             timeout_on: Cell::new(false),
@@ -335,9 +320,6 @@ impl ClientRequest {
             path: options.socket_path.filter(|p| !p.is_empty()),
             port,
             host: Some(host),
-            family: options.family,
-            local_address: options.local_address,
-            lookup: options.lookup,
             timeout: options.timeout.filter(|t| *t > 0),
             high_water_mark: options.high_water_mark,
             ..Default::default()
@@ -383,14 +365,6 @@ impl ClientRequest {
     /// `request.path`.
     pub fn path(&self) -> String {
         self.part().path.clone()
-    }
-    /// `request.host`.
-    pub fn host(&self) -> String {
-        self.part().host.clone()
-    }
-    /// `request.protocol`.
-    pub fn protocol(&self) -> String {
-        self.part().protocol.clone()
     }
     /// `request.reusedSocket`: it went on a connection kept alive, which the server may have closed meanwhile.
     pub fn reused_socket(&self) -> bool {
@@ -487,35 +461,6 @@ impl ClientRequest {
         self.once_timeout(f);
         self.set_timeout(ms);
     }
-    /// `request.setNoDelay(on)`.
-    pub fn set_no_delay(&self, on: bool) {
-        self.when_connected(move |s| s.set_no_delay(on));
-    }
-    /// `request.setSocketKeepAlive(on, initialDelayMs)`.
-    pub fn set_socket_keep_alive(&self, on: bool, initial_delay_ms: i64) {
-        self.when_connected(move |s| s.set_keep_alive(on, initial_delay_ms));
-    }
-    fn when_connected(&self, f: impl Fn(&Socket) + 'static) {
-        let f = Rc::new(f);
-        let go = move |s: &Socket| {
-            if s.connecting() {
-                let (w, f) = (s.downgrade(), f.clone());
-                s.once_connect(move || {
-                    if let Some(s) = w.upgrade() {
-                        f(&s);
-                    }
-                });
-            } else {
-                f(s);
-            }
-        };
-        match self.socket() {
-            Some(s) => go(&s),
-            None => {
-                self.0.o.on_socket.once(go);
-            }
-        }
-    }
 
     pub(crate) fn implicit_header(&self) -> Result<()> {
         if self.headers_sent() {
@@ -601,7 +546,7 @@ impl ClientRequest {
     fn tick_on_socket(&self, socket: &Socket) {
         let part = self.part();
         self.0.set_socket(Some(socket.clone()));
-        let parser = HttpParser::new(Kind::Response, socket, part.max_header_size, 2000, part.join_duplicate_headers);
+        let parser = HttpParser::new(Kind::Response, socket, 0, 2000, false);
         let this = self.clone();
         *parser.on_incoming.borrow_mut() = Some(Box::new(move |res, keep_alive| this.incoming(res, keep_alive)));
         *part.parser.borrow_mut() = Some(parser.clone());

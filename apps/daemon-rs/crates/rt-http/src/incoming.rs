@@ -219,17 +219,9 @@ impl IncomingMessage {
     pub fn method(&self) -> String {
         self.i.method.borrow().clone().unwrap_or_default()
     }
-    /// `request.method = value`.
-    pub fn set_method(&self, method: impl Into<String>) {
-        *self.i.method.borrow_mut() = Some(method.into());
-    }
     /// `request.url`: path and query as sent; empty in a response.
     pub fn url(&self) -> String {
         self.i.url.borrow().clone()
-    }
-    /// `request.url = value`.
-    pub fn set_url(&self, url: impl Into<String>) {
-        *self.i.url.borrow_mut() = url.into();
     }
     /// `response.statusCode`; 0 in a request.
     pub fn status_code(&self) -> u16 {

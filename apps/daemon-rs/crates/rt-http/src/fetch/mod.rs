@@ -86,7 +86,7 @@ fn refused(error: Error) -> Promise<Result<Response>> {
 pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
     let answer = Deferred::new();
     let r = &request.0;
-    let stream = r.body.borrow().clone();
+    let stream = r.body.clone();
     if let Some(reason) = r.signal.reason() {
         cancel(stream.as_ref(), &reason);
         return refused(reason);
@@ -114,7 +114,7 @@ pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
         run: run.clone(),
         method: r.method.clone(),
         headers: r.headers.clone(),
-        body: r.body.borrow().clone().map(|stream| Body { stream, source: r.source.clone() }),
+        body: r.body.clone().map(|stream| Body { stream, source: r.source.clone() }),
         redirect: r.redirect,
         urls: vec![r.url.clone()],
         cors: false,
@@ -127,7 +127,7 @@ pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
             Failure::Aborted => run.reason.borrow().clone().unwrap_or_else(aborted),
             Failure::Because(e) => Error::type_error("fetch failed").with_cause(e),
         });
-        if failed || result.as_ref().is_ok_and(|r| r.0.body.borrow().is_none()) {
+        if failed || result.as_ref().is_ok_and(|r| r.0.body.is_none()) {
             run.over();
         }
         if let Err(error) = &result {
@@ -298,7 +298,7 @@ impl Task {
             status_text: "OK".into(),
             headers,
             urls: self.urls.clone(),
-            body: RefCell::new(Some(Body::of(bytes.into()).stream).filter(|_| self.method != "HEAD")),
+            body: Some(Body::of(bytes.into()).stream).filter(|_| self.method != "HEAD"),
         }))
     }
     fn response(self, answer: Answer) -> Response {
@@ -310,7 +310,7 @@ impl Task {
             status_text: answer.status_text,
             headers,
             urls: self.urls,
-            body: RefCell::new(answer.body),
+            body: answer.body,
         })
     }
     /// `httpRedirectFetch`: whether there is somewhere to go.

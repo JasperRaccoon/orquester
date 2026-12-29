@@ -19,7 +19,7 @@ pub mod http {
     pub use crate::agent::{Agent, AgentOptions, global_agent};
     pub use crate::client::{AgentChoice, ClientRequest, CreateConnection, RequestOptions, get, request, request_url};
     pub use crate::common::{
-        HeaderValue, HeadersInit, HttpHeaders, METHODS, has_invalid_header_char, is_http_token, status_text, validate_header_name,
+        HeaderValue, HeadersInit, HttpHeaders, has_invalid_header_char, is_http_token, status_text, validate_header_name,
         validate_header_value,
     };
     pub use crate::incoming::{IncomingInit, IncomingMessage, WeakIncoming};
