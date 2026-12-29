@@ -11,7 +11,7 @@
  *
  * Secrets a card asks for (MCP `{ask: true}` values, workflow secrets) go from the answer body to
  * the waiting call and nowhere else: never into a summary, an event, a preview, a log or a tool
- * row ({@link stripToolApprovalSecrets}).
+ * row.
  *
  * Every string an agent wrote is rendered as plain text: titles and labels go through
  * {@link sanitizeApprovalLabel} (one line, bidi/control/zero-width characters stripped), prose
@@ -21,7 +21,7 @@
  * Pure and dependency-free (besides sibling contracts): the daemon writes, the UI reads.
  */
 
-import { SECRET_REDACTED_TEXT, SECRET_VALUE_MAX_CHARS } from "./secret-requests.ts";
+import { SECRET_VALUE_MAX_CHARS } from "./secret-requests.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
 
 // ---------------------------------------------------------------------------
@@ -226,10 +226,6 @@ export type ToolApprovalErrorCode =
    * stays pending (approve without a grant, or deny).
    */
   | "AGENT_TOOLS_UNAVAILABLE";
-
-export interface ToolApprovalErrorEnvelope {
-  error: { code: ToolApprovalErrorCode; message: string };
-}
 
 /** The bus event a card opening or closing publishes on the `sessions` channel. */
 export const TOOL_APPROVAL_EVENT_TYPE = "agentChat.toolApproval";
@@ -524,83 +520,6 @@ export function validateToolApprovalAnswer(
       ...(asked.size > 0 ? { secrets: values } : {})
     }
   };
-}
-
-// ---------------------------------------------------------------------------
-// Secret stripping
-// ---------------------------------------------------------------------------
-
-/** Values shorter than this are removed by shape only: masking them everywhere would wreck unrelated text. */
-export const TOOL_APPROVAL_SECRET_MASK_MIN_CHARS = 4;
-
-const STRIP_MAX_DEPTH = 64;
-
-/**
- * Whether `record` is an approval answer or approval context that carries card secrets: a
- * `secrets` key whose value is an object (`{key: value}`), beside `decision` (a
- * {@link ToolApprovalAnswer}) or `outcome` / `approvalId` / `grantId` (`CallContext.approval`, an
- * `ApprovalOutcome`). A `secrets` LIST — e.g. `list_workflow_secrets`' secret names — or a
- * `secrets` key anywhere else is data and is never touched.
- */
-function carriesCardSecrets(record: Record<string, unknown>): boolean {
-  const secrets = record.secrets;
-  if (secrets === null || typeof secrets !== "object" || Array.isArray(secrets)) return false;
-  return "decision" in record || "outcome" in record || "approvalId" in record || "grantId" in record;
-}
-
-/**
- * `value` without card secrets, for anything that leaves the waiting call — a summary, an event, a
- * log line, a tool result, a row:
- * - **by shape**: the `secrets` object of an approval answer or approval context is removed
- *   (only those records — see `carriesCardSecrets`; secret NAMES elsewhere stay);
- * - **by value**: every occurrence of one of `secretValues` (at least
- *   {@link TOOL_APPROVAL_SECRET_MASK_MIN_CHARS} characters) in any string is replaced by
- *   `[secret redacted]`. Pass the values the card collected.
- * Fails closed past the depth bound (the value is replaced). Returns `value` itself when nothing
- * changed.
- */
-export function stripToolApprovalSecrets<T>(value: T, secretValues: Iterable<string> = []): T {
-  const masks = [...new Set([...secretValues].filter((secret) => typeof secret === "string" && secret.length >= TOOL_APPROVAL_SECRET_MASK_MIN_CHARS))].sort(
-    (a, b) => b.length - a.length
-  );
-  return stripApproval(value, masks, 0) as T;
-}
-
-function stripApproval(value: unknown, masks: readonly string[], depth: number): unknown {
-  if (depth > STRIP_MAX_DEPTH) {
-    return typeof value === "string" || (value !== null && typeof value === "object") ? SECRET_REDACTED_TEXT : value;
-  }
-  if (typeof value === "string") {
-    let out = value;
-    for (const mask of masks) if (out.includes(mask)) out = out.split(mask).join(SECRET_REDACTED_TEXT);
-    return out;
-  }
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) {
-    let copy: unknown[] | null = null;
-    value.forEach((entry: unknown, index) => {
-      const next = stripApproval(entry, masks, depth + 1);
-      if (next !== entry) {
-        copy ??= value.slice();
-        copy[index] = next;
-      }
-    });
-    return copy ?? value;
-  }
-  const record = value as Record<string, unknown>;
-  let copy: Record<string, unknown> | null = null;
-  if (carriesCardSecrets(record)) {
-    copy = { ...record };
-    delete copy.secrets;
-  }
-  for (const [key, entry] of Object.entries(copy ?? record)) {
-    const next = stripApproval(entry, masks, depth + 1);
-    if (next !== entry) {
-      copy ??= { ...record };
-      copy[key] = next;
-    }
-  }
-  return copy ?? value;
 }
 
 // ---------------------------------------------------------------------------

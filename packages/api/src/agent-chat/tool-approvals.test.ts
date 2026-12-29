@@ -1,6 +1,6 @@
 /**
- * Orquester approval cards: the answer validator, secret
- * stripping, the text sanitiser, summary sizing, the tolerant summary read and the row reference.
+ * Orquester approval cards: the answer validator, the text
+ * sanitiser, summary sizing, the tolerant summary read and the row reference.
  */
 
 import assert from "node:assert/strict";
@@ -14,7 +14,6 @@ import {
   readToolApprovalReference,
   sanitizeApprovalLabel,
   sanitizeApprovalProse,
-  stripToolApprovalSecrets,
   summarizeApprovalPreview,
   TOOL_APPROVAL_REFERENCE_KEY,
   toolApprovalReferenceOfActivityData,
@@ -75,22 +74,6 @@ test("a deny keeps a sanitised, capped reason and drops any secrets sent", () =>
   assert.ok(result.answer.reason!.startsWith("not now\nplease "));
   assert.ok(result.answer.reason!.length <= 500);
   assert.doesNotMatch(result.answer.reason!, /‮/);
-});
-
-test("secret stripping removes `secrets` keys by shape and masks known values everywhere", () => {
-  const value = {
-    answer: { decision: "approve", secrets: { k: "hunter2-value" } },
-    log: ["wrote hunter2-value to config", { nested: JSON.stringify({ env: "hunter2-value" }) }],
-    short: "ab"
-  };
-  const stripped = stripToolApprovalSecrets(value, ["hunter2-value", "ab"]);
-  assert.deepEqual(stripped, {
-    answer: { decision: "approve" },
-    log: ["wrote [secret redacted] to config", { nested: JSON.stringify({ env: "[secret redacted]" }) }],
-    short: "ab"
-  });
-  const clean = { a: 1, b: ["x"] };
-  assert.deepEqual(stripToolApprovalSecrets(clean, ["zzzz"]), { a: 1, b: ["x"] });
 });
 
 test("labels are one line without bidi, control or zero-width characters", () => {
@@ -199,23 +182,12 @@ test("a row reference carries the grant's scope and the user's deny reason, read
   assert.equal(readToolApprovalReference({ ...denied, outcome: "approved", reason: "why" })?.reason, undefined, "only a denial has a reason");
 });
 
-// ---------------------------------------------------------------------------
-// More cases
-// ---------------------------------------------------------------------------
-
 test("every format character is unsafe: tag characters, interlinear annotations, the grapheme joiner, fillers", () => {
   const hidden = "a\u{E0041}\u{E007F}b￹c￻d͏e⁡f⁪gㅤh";
   assert.equal(sanitizeApprovalLabel(hidden), "abcdefgh");
   assert.equal(sanitizeApprovalProse(`x y${hidden}`), "x\nyabcdefgh");
   assert.equal(escapeApprovalCodeText("run\u{E0041}"), "run<U+E0041>");
   assert.equal(escapeApprovalCodeText("\ud800x"), "<U+D800>x", "a lone surrogate is shown, not rendered");
-});
-
-test("stripping touches only answers and approval contexts — a secret NAMES list in a result stays", () => {
-  const result = { secrets: ["DEPLOY_KEY", "API_TOKEN"], workflow: { secrets: { DEPLOY_KEY: "set" } } };
-  assert.deepEqual(stripToolApprovalSecrets(result), { secrets: ["DEPLOY_KEY", "API_TOKEN"], workflow: { secrets: { DEPLOY_KEY: "set" } } });
-  const context = { outcome: "approved", approvalId: "ap-1", secrets: { k: "v" }, pins: { a: "1" } };
-  assert.deepEqual(stripToolApprovalSecrets(context), { outcome: "approved", approvalId: "ap-1", pins: { a: "1" } });
 });
 
 test("an unknown kind or family is a generic card with a caution and no grant options — never dropped", () => {

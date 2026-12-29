@@ -9,20 +9,18 @@
 //! route.
 //!
 //! Secrets a card asks for (MCP `{ask: true}` values, workflow secrets) go from the answer body to the waiting call and nowhere
-//! else: never into a summary, an event, a preview, a log or a tool row ([`strip_tool_approval_secrets`]).
+//! else: never into a summary, an event, a preview, a log or a tool row.
 //!
 //! Every string an agent wrote is rendered as plain text: titles and labels go through [`sanitize_approval_label`] (one line,
 //! bidi/control/zero-width characters stripped), prose through [`sanitize_approval_prose`], and code/diff text through
 //! [`escape_approval_code_text`] (those characters shown as visible escapes). Daemon and UI share these.
 
-use super::secret_requests::{SECRET_REDACTED_TEXT, SECRET_VALUE_MAX_CHARS};
+use super::secret_requests::SECRET_VALUE_MAX_CHARS;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_1::api_pkg::agent_chat::session_tools::{session_tool_name_of_data, session_tool_references};
 use rt::{Regex, json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::borrow::Cow;
-use std::cmp::Reverse;
 
 // --- Vocabulary ---
 
@@ -472,21 +470,6 @@ rt::string_enum! {
     }
 }
 
-/// [`ToolApprovalErrorEnvelope::error`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolApprovalErrorBody {
-    pub code: ToolApprovalErrorCode,
-    pub message: String,
-}
-
-/// A card route's refusal body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolApprovalErrorEnvelope {
-    pub error: ToolApprovalErrorBody,
-}
-
 /// The bus event a card opening or closing publishes on the `sessions` channel.
 pub const TOOL_APPROVAL_EVENT_TYPE: &str = "agentChat.toolApproval";
 
@@ -873,85 +856,6 @@ pub fn validate_tool_approval_answer<'a>(body: &Value, card: impl Into<ToolAppro
         return refuse("Every secret field needs a value.");
     }
     Ok(ToolApprovalAnswer { decision, grant, remember, reason, secrets: (!asked.is_empty()).then_some(values) })
-}
-
-// --- Secret stripping ---
-
-/// Values shorter than this are removed by shape only: masking them everywhere would wreck unrelated text.
-pub const TOOL_APPROVAL_SECRET_MASK_MIN_CHARS: usize = 4;
-
-const STRIP_MAX_DEPTH: usize = 64;
-
-/// Whether `record` is an approval answer or approval context that carries card secrets: a `secrets` key whose value is an
-/// object (`{key: value}`), beside `decision` (a [`ToolApprovalAnswer`]) or `outcome` / `approvalId` / `grantId`
-/// (`CallContext.approval`, an `ApprovalOutcome`). A `secrets` LIST (e.g. `list_workflow_secrets`' secret names) or a `secrets`
-/// key anywhere else is data and is never touched.
-fn carries_card_secrets(record: &Map<String, Value>) -> bool {
-    record.get("secrets").is_some_and(Value::is_object)
-        && ["decision", "outcome", "approvalId", "grantId"].iter().any(|key| record.contains_key(*key))
-}
-
-/// `value` without card secrets, for anything that leaves the waiting call (a summary, an event, a log line, a tool result, a
-/// row):
-/// - **by shape**: the `secrets` object of an approval answer or approval context is removed (only those records; secret NAMES
-///   elsewhere stay);
-/// - **by value**: every occurrence of one of `secret_values` (at least [`TOOL_APPROVAL_SECRET_MASK_MIN_CHARS`] characters) in
-///   any string is replaced by `[secret redacted]`. Pass the values the card collected (TS default: none).
-///
-/// Fails closed past the depth bound (the value is replaced). `Cow::Borrowed` is TS's "`value` itself": nothing changed.
-pub fn strip_tool_approval_secrets<'v>(value: &'v Value, secret_values: &[&str]) -> Cow<'v, Value> {
-    let masks: IndexSet<&str> = secret_values.iter().copied().filter(|secret| str16::len(secret) >= TOOL_APPROVAL_SECRET_MASK_MIN_CHARS).collect();
-    let mut masks: Vec<&str> = masks.into_iter().collect();
-    masks.sort_by_key(|mask| Reverse(str16::len(mask)));
-    strip_approval(value, &masks, 0).map_or(Cow::Borrowed(value), Cow::Owned)
-}
-
-/// The stripped value; `None` when it stays as it is.
-fn strip_approval(value: &Value, masks: &[&str], depth: usize) -> Option<Value> {
-    if depth > STRIP_MAX_DEPTH {
-        return match value {
-            Value::String(text) if text == SECRET_REDACTED_TEXT => None,
-            Value::String(_) | Value::Array(_) | Value::Object(_) => Some(SECRET_REDACTED_TEXT.into()),
-            _ => None,
-        };
-    }
-    match value {
-        Value::String(text) => {
-            let mut out = Cow::Borrowed(text.as_str());
-            for mask in masks {
-                if out.contains(mask) {
-                    out = Cow::Owned(out.replace(mask, SECRET_REDACTED_TEXT));
-                }
-            }
-            (out != text.as_str()).then(|| Value::String(out.into_owned()))
-        }
-        Value::Array(entries) => {
-            let mut copy: Option<Vec<Value>> = None;
-            for (index, entry) in entries.iter().enumerate() {
-                if let Some(next) = strip_approval(entry, masks, depth + 1) {
-                    copy.get_or_insert_with(|| entries.clone())[index] = next;
-                }
-            }
-            copy.map(Value::Array)
-        }
-        Value::Object(record) => {
-            let mut copy: Option<Map<String, Value>> = None;
-            let card_secrets = carries_card_secrets(record);
-            if card_secrets {
-                json::delete(copy.insert(record.clone()), "secrets");
-            }
-            for (key, entry) in record {
-                if card_secrets && key == "secrets" {
-                    continue;
-                }
-                if let Some(next) = strip_approval(entry, masks, depth + 1) {
-                    copy.get_or_insert_with(|| record.clone()).insert(key.clone(), next);
-                }
-            }
-            copy.map(Value::Object)
-        }
-        _ => None,
-    }
 }
 
 // --- Reading untrusted card JSON (a bus payload, a list answer) ---

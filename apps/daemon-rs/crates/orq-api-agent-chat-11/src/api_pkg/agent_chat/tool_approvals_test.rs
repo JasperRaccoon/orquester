@@ -1,6 +1,6 @@
 //! Port of packages/api/src/agent-chat/tool-approvals.test.ts
 //!
-//! Orquester approval cards: the answer validator, secret stripping, the text sanitiser,
+//! Orquester approval cards: the answer validator, the text sanitiser,
 //! summary sizing, the tolerant summary read and the row reference.
 use indexmap::{IndexMap, IndexSet};
 use orq_api_1::api_pkg::agent_chat::session_tools::session_tool_marked_data;
@@ -85,26 +85,6 @@ fn a_deny_keeps_a_sanitised_reason() {
     assert!(reason.starts_with("not now\nplease "));
     assert!(str16::len(&reason) <= 500);
     assert!(!reason.contains('\u{202e}'));
-}
-
-/// secret stripping removes `secrets` keys by shape and masks known values everywhere
-#[test]
-fn stripping_removes_and_masks() {
-    let value = json!({
-        "answer": { "decision": "approve", "secrets": { "k": "hunter2-value" } },
-        "log": ["wrote hunter2-value to config", { "nested": stringify(&json!({ "env": "hunter2-value" })) }],
-        "short": "ab"
-    });
-    assert_eq!(
-        *strip_tool_approval_secrets(&value, &["hunter2-value", "ab"]),
-        json!({
-            "answer": { "decision": "approve" },
-            "log": ["wrote [secret redacted] to config", { "nested": stringify(&json!({ "env": "[secret redacted]" })) }],
-            "short": "ab"
-        })
-    );
-    let clean = json!({ "a": 1, "b": ["x"] });
-    assert_eq!(*strip_tool_approval_secrets(&clean, &["zzzz"]), clean);
 }
 
 /// labels are one line without bidi, control or zero-width characters
@@ -262,8 +242,6 @@ fn a_reference_carries_scope_and_reason() {
     assert_eq!(reason(json!({ "outcome": "approved", "reason": "why" })), None, "only a denial has a reason");
 }
 
-// --- More cases ---
-
 /// every format character is unsafe: tag characters, interlinear annotations, the grapheme joiner, fillers
 #[test]
 fn every_format_character_is_unsafe() {
@@ -275,15 +253,6 @@ fn every_format_character_is_unsafe() {
     // visible already).
     assert_eq!(rt::json::parse(r#""\ud800x""#).unwrap(), json!("\u{fffd}x"));
     assert_eq!(escape_approval_code_text("\u{fffd}x"), "\u{fffd}x");
-}
-
-/// stripping touches only answers and approval contexts — a secret NAMES list in a result stays
-#[test]
-fn stripping_leaves_a_names_list() {
-    let result = json!({ "secrets": ["DEPLOY_KEY", "API_TOKEN"], "workflow": { "secrets": { "DEPLOY_KEY": "set" } } });
-    assert_eq!(*strip_tool_approval_secrets(&result, &[]), result);
-    let context = json!({ "outcome": "approved", "approvalId": "ap-1", "secrets": { "k": "v" }, "pins": { "a": "1" } });
-    assert_eq!(*strip_tool_approval_secrets(&context, &[]), json!({ "outcome": "approved", "approvalId": "ap-1", "pins": { "a": "1" } }));
 }
 
 /// an unknown kind or family is a generic card with a caution and no grant options — never dropped
