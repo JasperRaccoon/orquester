@@ -2,7 +2,6 @@
 import fs from "node:fs";
 export const write = (name, value) => fs.writeFileSync(new URL(`../golden/${name}.json`, import.meta.url), JSON.stringify(value) + "\n");
 let seed = 42;
-export const reseed = (n) => void (seed = n);
 export const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 /** Deterministic randomness (mulberry32), for the generators of the other crates too. */
 export const mulberry = (seed) => () => {
