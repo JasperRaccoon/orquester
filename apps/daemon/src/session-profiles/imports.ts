@@ -48,8 +48,9 @@ import {
   type TakeSessionProfileImportRequest
 } from "@orquester/api";
 import { readSessionProfilePluginSource } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 import type { PluginFetchSource, PluginSourceLocation, PortableItem } from "../agent-profile/adapters/types.ts";
-import { catalogPluginSource } from "../agent-profile/adapters/claude/plugins.ts";
+import { catalogPluginSource, mergeEntryManifest, pluginName } from "../agent-profile/adapters/claude/plugins.ts";
 import { createProfileConverter, droppedKeysNote, mapFrontmatter, type ProfileConverter } from "../agent-profile/convert.ts";
 import { AgentProfileError, profileErrors } from "../agent-profile/errors.ts";
 import { gitClone, type GitCloneFn } from "../agent-profile/import/git-clone.ts";
@@ -103,12 +104,6 @@ const CLONE_TIMEOUT_MS = 60_000;
 const MAX_TRACKED_SCANS = 64;
 
 const label = (agent: SessionProfileAgentId): string => AGENT_PROFILE_AGENT_LABELS[agent];
-
-/** `superpowers@claude-plugins-official` → `superpowers` (Claude lists plugins by id). */
-function pluginName(item: ProfileItem): string {
-  const marketplace = item.meta?.marketplace;
-  return marketplace && item.name.endsWith(`@${marketplace}`) ? item.name.slice(0, -marketplace.length - 1) : item.name;
-}
 
 /** Why a Global item cannot be imported, or `null` (see {@link SessionProfileGlobalItem.unavailable}). */
 function unavailableReason(agent: SessionProfileAgentId, item: ProfileItem): string | null {
@@ -220,8 +215,7 @@ export class SessionProfileImports {
             break;
           }
           case "plugin": {
-            const { dir, temp } = await this.globalPluginDir(agent, item);
-            if (temp !== null) temps.push(temp);
+            const dir = await this.globalPluginDir(agent, item, temps);
             entries.push(this.globalPluginEntry(agent, item, dir));
             break;
           }
@@ -404,8 +398,7 @@ export class SessionProfileImports {
         if (item === undefined) throw errors.invalidItem(`${label(agent)} has no plugin "${source.itemId.slice(0, 120)}".`);
         const reason = unavailableReason(agent, item);
         if (reason !== null) throw errors.invalidItem(`"${item.name}" cannot be added: ${reason}`);
-        const { dir, temp } = await this.globalPluginDir(agent, item);
-        if (temp !== null) temps.push(temp);
+        const dir = await this.globalPluginDir(agent, item, temps);
         entry = this.globalPluginEntry(agent, item, dir);
       } else {
         if (agent === "opencode") throw errors.invalidItem("OpenCode has no marketplaces: add one of its plugin files from Global.");
@@ -535,27 +528,63 @@ export class SessionProfileImports {
 
   /**
    * An installed Global plugin's files: its root directory (Codex: the version directory of its
-   * cache), or — an OpenCode plugin file — a temp directory holding a copy of that one file.
+   * cache; Claude: see {@link stageClaudePlugin}), or — an OpenCode plugin file — a temp directory
+   * holding a copy of that one file.
    */
-  private async globalPluginDir(agent: SessionProfileAgentId, item: ProfileItem): Promise<{ dir: string; temp: string | null }> {
+  private async globalPluginDir(agent: SessionProfileAgentId, item: ProfileItem, temps: string[]): Promise<string> {
     const path = item.path!;
+    let dir: string;
     try {
       if (agent === "opencode") {
         const real = await realpath(path);
         if (!(await lstat(real)).isFile()) throw new Error("it is not a file");
         const temp = await this.tempDir("plugin-file-");
-        const dir = join(temp, "plugin");
+        temps.push(temp);
+        dir = join(temp, "plugin");
         await mkdir(dir, { mode: 0o700 });
         await copyFile(real, join(dir, basename(path)));
-        return { dir, temp };
+        return dir;
       }
-      const dir = agent === "codex" ? await installedPluginRoot(path, item.meta?.version) : await realpath(path);
+      dir = agent === "codex" ? await installedPluginRoot(path, item.meta?.version) : await realpath(path);
       if (!(await lstat(dir)).isDirectory()) throw new Error("it is not a folder");
-      return { dir, temp: null };
     } catch (error) {
       if (error instanceof AgentProfileError) throw error;
       throw errors.invalidItem(`The plugin "${item.name}"'s files cannot be read (${(error as Error).message}).`);
     }
+    if (agent !== "claude") return dir;
+    const marketplace = item.meta?.marketplace;
+    const plugin = pluginName(item);
+    // A marketplace that cannot be read, or lists the plugin no more, declares nothing.
+    const entry = marketplace ? await this.global.pluginSource(agent, marketplace, plugin).then((location) => location.entry, () => undefined) : undefined;
+    return this.stageClaudePlugin(dir, plugin, nonBlank(item.meta?.version), (await readPluginManifest(dir)).claude, entry, temps);
+  }
+
+  /**
+   * `dir`, or a temp copy of it whose manifest holds what the marketplace's catalogue declares of the
+   * plugin: a profile's copy has no marketplace, and Claude loads a plugin directory by its manifest.
+   */
+  private async stageClaudePlugin(
+    dir: string,
+    plugin: string,
+    version: string | undefined,
+    manifest: Record<string, unknown> | undefined,
+    entry: Record<string, unknown> | undefined,
+    temps: string[]
+  ): Promise<string> {
+    const merged = await mergeEntryManifest(dir, manifest, entry);
+    if (merged === null) return dir;
+    const temp = await this.tempDir("plugin-");
+    temps.push(temp);
+    const staged = join(temp, "plugin");
+    await measureTree(dir, PLUGIN_TREE_CAPS, `The plugin "${plugin}"`);
+    await copyItemTree(dir, staged);
+    await mkdir(join(staged, ".claude-plugin"), { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(staged, ".claude-plugin", "plugin.json"),
+      `${JSON.stringify({ name: plugin, ...(version !== undefined ? { version } : {}), ...merged }, null, 2)}\n`,
+      { mode: 0o600 }
+    );
+    return staged;
   }
 
   /** A marketplace plugin's files: in the marketplace's checkout, or cloned (see the module header). */
@@ -591,21 +620,7 @@ export class SessionProfileImports {
     }
     const manifest = await readPluginManifest(dir);
     const version = nonBlank(location.version) ?? manifest.version ?? (commit !== null ? commit.slice(0, 12) : undefined);
-    // Claude loads a plugin directory by its manifest: a catalogue-only (`strict: false`) plugin gets one.
-    if (agent === "claude" && !manifest.claude) {
-      const temp = await this.tempDir("plugin-");
-      temps.push(temp);
-      const staged = join(temp, "plugin");
-      await measureTree(dir, PLUGIN_TREE_CAPS, `The plugin "${plugin}"`);
-      await copyItemTree(dir, staged);
-      await mkdir(join(staged, ".claude-plugin"), { recursive: true, mode: 0o700 });
-      await writeFile(
-        join(staged, ".claude-plugin", "plugin.json"),
-        `${JSON.stringify({ name: plugin, ...(version !== undefined ? { version } : {}) }, null, 2)}\n`,
-        { mode: 0o600 }
-      );
-      dir = staged;
-    }
+    if (agent === "claude") dir = await this.stageClaudePlugin(dir, plugin, version, manifest.claude, location.entry, temps);
     return {
       dir,
       ...(version !== undefined ? { version } : {}),
@@ -685,8 +700,11 @@ async function subFolder(root: string, rel: string): Promise<string> {
   return current;
 }
 
-/** The plugin manifest's version and description (`.claude-plugin`, `.codex-plugin`, `.grok-plugin`, `plugin.json`), if any. */
-async function readPluginManifest(dir: string): Promise<{ claude: boolean; version?: string; description?: string }> {
+/**
+ * The plugin manifest's version and description (`.claude-plugin`, `.codex-plugin`, `.grok-plugin`,
+ * `plugin.json`), if any; `claude`: the whole of Claude's own.
+ */
+async function readPluginManifest(dir: string): Promise<{ claude?: Record<string, unknown>; version?: string; description?: string }> {
   for (const rel of [join(".claude-plugin", "plugin.json"), join(".codex-plugin", "plugin.json"), join(".grok-plugin", "plugin.json"), "plugin.json"]) {
     const path = join(dir, rel);
     const st = await lstat(path).catch(() => null);
@@ -697,7 +715,7 @@ async function readPluginManifest(dir: string): Promise<{ claude: boolean; versi
       const version = nonBlank(doc.version);
       const description = nonBlank(typeof doc.description === "string" ? doc.description.slice(0, 2000) : undefined);
       return {
-        claude: rel.startsWith(".claude-plugin"),
+        ...(rel.startsWith(".claude-plugin") ? { claude: isRecord(doc) ? doc : {} } : {}),
         ...(version !== undefined && version.length <= 100 ? { version } : {}),
         ...(description !== undefined ? { description } : {})
       };
@@ -705,7 +723,7 @@ async function readPluginManifest(dir: string): Promise<{ claude: boolean; versi
       continue;
     }
   }
-  return { claude: false };
+  return {};
 }
 
 async function removeAll(paths: readonly string[]): Promise<void> {

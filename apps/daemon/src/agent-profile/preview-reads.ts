@@ -152,9 +152,9 @@ export async function readGitCommit(dir: string): Promise<string | null> {
   }
 }
 
-/** `./hooks/x.json` / `${CLAUDE_PLUGIN_ROOT}/hooks/x.json` → `hooks/x.json` (the tree's paths). */
+/** `./hooks/x.json` / `${CLAUDE_PLUGIN_ROOT}/hooks/x.json` → `hooks/x.json`; `./extras/` → `extras`; `.` → `""` (the tree's paths). */
 function normalisePluginPath(path: string): string {
-  return path.replace(/^\$\{CLAUDE_PLUGIN_ROOT\}\//, "").replace(/^(\.\/)+/, "").replace(/\/+/g, "/");
+  return path.replace(/^\$\{CLAUDE_PLUGIN_ROOT\}\//, "").replace(/^(\.(\/+|$))+/, "").replace(/\/+/g, "/").replace(/\/$/, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -218,33 +218,59 @@ function distinct<T>(values: readonly T[]): T[] {
 /** Where a plugin keeps its manifest: Claude, Codex, then Grok's two places. */
 const PLUGIN_MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".grok-plugin/plugin.json", "plugin.json"];
 
+/** `path` inside the folder `dir` (`""` is the plugin's root), relative to it; null when it is not. */
+function insideFolder(dir: string, path: string): string | null {
+  if (dir === "") return path;
+  return path.startsWith(`${dir}/`) ? path.slice(dir.length + 1) : null;
+}
+
+const markdownName = (path: string): string => path.slice(path.lastIndexOf("/") + 1, -3);
+
 /**
  * What a plugin ships, from its files (Claude's layout, which Codex and Grok plugins share):
  * `skills/<n>/SKILL.md`, `commands/**.md`, `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the
- * `hooks` / `mcpServers` of its manifests — inline objects, or path strings (one or a list) naming
- * files inside the plugin. Each agent reads another manifest first, so all of them count, and every
+ * fields of its manifests: `hooks` / `mcpServers` are inline objects, or path strings (one or a
+ * list) naming files inside the plugin; `skills`, `commands` and `agents` are such paths, or a map
+ * of commands. Each agent reads another manifest first, so all of them count — as does `entry`,
+ * what the marketplace's catalogue declares ({@link PluginSourceLocation.entry}) — and every
  * distinct definition under one server name is listed.
  */
-export function pluginProvidesOf(tree: ProfilePreviewTree): ProfilePluginPreviewResponse["provides"] {
-  const manifests = PLUGIN_MANIFESTS.map((path) => parseJson(textOf(tree, path))).filter(isRecord);
+export function pluginProvidesOf(tree: ProfilePreviewTree, entry?: Record<string, unknown>): ProfilePluginPreviewResponse["provides"] {
+  const manifests = [...PLUGIN_MANIFESTS.map((path) => parseJson(textOf(tree, path))), entry].filter(isRecord);
   const skills = new Set<string>();
-  const commands: string[] = [];
-  const agents: string[] = [];
+  const commands = new Set<string>();
+  const agents = new Set<string>();
   for (const file of tree.files) {
     const skill = /^skills\/([^/]+)\/SKILL\.md$/i.exec(file.path);
     if (skill) skills.add(skill[1]!);
-    else if (/^commands\/.+\.md$/i.test(file.path)) commands.push(file.path.slice("commands/".length, -3));
-    else if (/^agents\/[^/]+\.md$/i.test(file.path)) agents.push(file.path.slice("agents/".length, -3));
+    else if (/^commands\/.+\.md$/i.test(file.path)) commands.add(file.path.slice("commands/".length, -3));
+    else if (/^agents\/[^/]+\.md$/i.test(file.path)) agents.add(file.path.slice("agents/".length, -3));
   }
-  // A manifest field is an inline object, a path to a JSON file in the plugin, or a list of these.
+  // A manifest field is an inline object, a path in the plugin, or a list of these.
+  const valuesOf = (field: string): unknown[] => manifests.flatMap((manifest) => manifest[field]);
+  const pathsOf = (field: string): string[] => valuesOf(field).filter((value) => typeof value === "string").map(normalisePluginPath);
+  const [skillDirs, commandPaths, agentPaths] = [pathsOf("skills"), pathsOf("commands"), pathsOf("agents")];
+  for (const { path } of tree.files.filter((file) => /\.md$/i.test(file.path))) {
+    for (const dir of skillDirs) {
+      const skill = /^(?:([^/]+)\/)?SKILL\.md$/i.exec(insideFolder(dir, path) ?? "");
+      if (skill) skills.add(skill[1] ?? (dir.split("/").pop() || "SKILL"));
+    }
+    for (const command of commandPaths) {
+      const inside = insideFolder(command, path);
+      if (command === path) commands.add(markdownName(path));
+      else if (inside !== null) commands.add(inside.slice(0, -3));
+    }
+    if (agentPaths.includes(path)) agents.add(markdownName(path));
+  }
+  for (const map of valuesOf("commands").filter(isRecord)) for (const name of Object.keys(map)) commands.add(name);
   const declared = (field: string, defaultPath: string): unknown[] => {
-    const values = manifests.flatMap((manifest) => manifest[field]);
-    const paths = values.filter((value) => typeof value === "string").map(normalisePluginPath);
+    const values = valuesOf(field);
+    const paths = pathsOf(field);
     return [...[...new Set([defaultPath, ...paths])].map((path) => parseJson(textOf(tree, path))), ...values.filter(isRecord)];
   };
   const hooks = distinct(declared("hooks", "hooks/hooks.json").flatMap(hooksOf));
   const mcpServers = distinct(declared("mcpServers", ".mcp.json").flatMap(mcpServersOf));
-  return { skills: [...skills].sort(), commands: commands.sort(), agents: agents.sort(), hooks, mcpServers };
+  return { skills: [...skills].sort(), commands: [...commands].sort(), agents: [...agents].sort(), hooks, mcpServers };
 }
 
 /** A directory that is itself a plugin's root (it holds a manifest). */
@@ -320,9 +346,9 @@ interface InstalledPluginRead {
  * child (each under `<version>/`). A version directory that is a symlink is followed only when its
  * realpath stays inside the plugin cache. Nothing here throws for an unreadable plugin: a missing
  * cache, a permission error, a symlink leading out or a directory with nothing of a plugin in it is
- * `unreadable` (empty files) — enabling such a plugin still cards.
+ * `unreadable` (empty files) — enabling such a plugin still cards. `entry`: see {@link pluginProvidesOf}.
  */
-export async function readInstalledPlugin(path: string, version: string | undefined): Promise<InstalledPluginRead> {
+export async function readInstalledPlugin(path: string, version: string | undefined, entry?: Record<string, unknown>): Promise<InstalledPluginRead> {
   const unreadable = (reason: string): InstalledPluginRead => ({
     tree: { files: [], complete: true },
     provides: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] },
@@ -338,7 +364,7 @@ export async function readInstalledPlugin(path: string, version: string | undefi
     const isRoot = await isPluginRoot(real);
     if (cache === null || isRoot) {
       const tree = await readPreviewTree(real);
-      const provides = pluginProvidesOf(tree);
+      const provides = pluginProvidesOf(tree, entry);
       if (!isRoot && tree.complete && Object.values(provides).every((list) => list.length === 0)) {
         return unreadable(tree.files.length === 0 ? "cache empty" : "no plugin manifest");
       }

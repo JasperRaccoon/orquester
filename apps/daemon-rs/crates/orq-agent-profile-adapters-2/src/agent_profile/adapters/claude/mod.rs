@@ -1386,10 +1386,10 @@ impl ProfileAdapter for ClaudeProfileAdapter {
             let state = self.load().await?;
             let Some(location) = known_marketplace(&state, marketplace)?.install_location.as_deref() else {
                 let source = PluginSource::Remote { description: "a marketplace with no local checkout".to_owned(), fetch: None };
-                return Ok(PluginSourceLocation { marketplace_dir: None, version: None, source });
+                return Ok(PluginSourceLocation { marketplace_dir: None, version: None, entry: None, source });
             };
             let found = claude_plugin_source(location, plugin, None).await.map_err(|error| unreadable_catalog(location, &error))?;
-            Ok(PluginSourceLocation { marketplace_dir: Some(location.to_owned()), version: found.version, source: found.source })
+            Ok(PluginSourceLocation { marketplace_dir: Some(location.to_owned()), version: found.version, entry: found.entry, source: found.source })
         }))
     }
 

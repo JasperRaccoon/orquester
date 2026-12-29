@@ -239,6 +239,14 @@ impl Model {
         self.entries.iter().any(|entry| entry.item.id == id)
     }
 
+    /// Whether another skill or command than item `id` has this name: they share their entry in `[skills] disabled`.
+    fn is_name_shared(&self, name: &str, id: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            let (Ref::Skill(SkillRef { name: other, .. }) | Ref::Command(CommandRef { name: other, .. })) = &entry.r#ref else { return false };
+            other == name && entry.item.id != id
+        })
+    }
+
     /// The parsed hook file, when it exists and parses.
     fn hook_data(&self, file: &str) -> Option<&JsonObject> {
         self.hook_files.get(file)?.data.as_ref()
@@ -1835,7 +1843,7 @@ impl GrokProfileAdapter {
         let edits = [
             Some(TomlEdit::delete(&["mcp_servers", name])),
             Some(TomlEdit::set(&["mcp_servers", &draft.name], next)),
-            rename_in_list(&model.config.doc, &["disabled_mcp_servers"], name, &draft.name)?,
+            rename_in_list(&model.config.doc, &["disabled_mcp_servers"], name, &draft.name, false)?,
         ];
         self.write_config(&model.config, edits).await?;
         Ok(mutated(ProfileItemKind::Mcp, &draft.name, Vec::new()))
@@ -1875,7 +1883,8 @@ impl GrokProfileAdapter {
         if was_off {
             fresh.require_readable()?;
         }
-        self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name)?]).await?;
+        let keep_from = model.is_name_shared(&command.name, &item_id(ProfileItemKind::Command, &command.name));
+        self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name, keep_from)?]).await?;
         Ok(mutated(ProfileItemKind::Command, &name, Vec::new()))
     }
 
@@ -1968,12 +1977,12 @@ impl GrokProfileAdapter {
     }
 }
 
-/// The edit that puts `to` in the off list at `path` for `from`; `None` when `from` is not in it.
-fn rename_in_list(doc: &TomlTable, path: &[&str], from: &str, to: &str) -> Result<Option<TomlEdit>> {
+/// The edit that puts `to` in the off list at `path` for `from`, or beside it (`keep_from`); `None` when `from` is not in it.
+fn rename_in_list(doc: &TomlTable, path: &[&str], from: &str, to: &str, keep_from: bool) -> Result<Option<TomlEdit>> {
     if !strings_in(get_toml_path(doc, path)).contains(&from) {
         return Ok(None);
     }
-    list_edit(doc, path, Some(to), Some(&|entry| entry == from), true)
+    list_edit(doc, path, Some(to), Some(&|entry| !keep_from && entry == from), true)
 }
 
 #[async_trait(?Send)]
@@ -2144,9 +2153,12 @@ impl ProfileAdapter for GrokProfileAdapter {
                 }
                 remove_profile_path(path, &self.write_options()).await?;
                 self.invalidate();
-                // As for a rename: the off list as it is on disk, not as it was before the inspect.
-                let fresh = self.read_config().await;
-                self.write_config(&fresh, [off_list_edit(&fresh.doc, &["skills", "disabled"], name, true)?]).await?;
+                // Its entry in the off list also keeps the others of its name off.
+                if !model.is_name_shared(name, id) {
+                    // As for a rename: the off list as it is on disk, not as it was before the inspect.
+                    let fresh = self.read_config().await;
+                    self.write_config(&fresh, [off_list_edit(&fresh.doc, &["skills", "disabled"], name, true)?]).await?;
+                }
             }
             Ref::HookFile(location) => {
                 let next = model.hook_data(&location.file).and_then(|data| remove_handler(data, location));
@@ -2250,7 +2262,12 @@ impl ProfileAdapter for GrokProfileAdapter {
                 Some(MarketplaceSource::Path { path }) => {
                     let found =
                         catalog_plugin_source(path, plugin).await.map_err(|error| profile_errors::unreadable(path, error.message()))?;
-                    return Ok(PluginSourceLocation { marketplace_dir: Some(path.clone()), version: found.version, source: found.source });
+                    return Ok(PluginSourceLocation {
+                        marketplace_dir: Some(path.clone()),
+                        version: found.version,
+                        entry: found.entry,
+                        source: found.source,
+                    });
                 }
                 Some(MarketplaceSource::Github { repo, ref_ }) => (format!("https://github.com/{repo}.git"), ref_),
                 Some(MarketplaceSource::Git { url, ref_ }) => (url.clone(), ref_),
@@ -2258,7 +2275,7 @@ impl ProfileAdapter for GrokProfileAdapter {
             let description = format!("marketplace {url}");
             let fetch = PluginFetchSource { url, ref_: ref_.clone(), path: None, catalog_plugin: Some(plugin.to_owned()) };
             let source = PluginSource::Remote { description, fetch: Some(fetch) };
-            Ok(PluginSourceLocation { marketplace_dir: None, version: None, source })
+            Ok(PluginSourceLocation { marketplace_dir: None, version: None, entry: None, source })
         }))
     }
 

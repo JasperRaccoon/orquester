@@ -75,7 +75,7 @@ async fn plugin_provides_and_claude_source() {
     let deployer = json!({ "command": "node", "args": ["server.js"], "env": { "TOKEN": "t0ken" } });
     put(&root, "market/plugins/deploy/.mcp.json", json!({ "mcpServers": { "deployer": deployer } }));
     let (market, plugin) = (root.join("market"), root.join("market/plugins/deploy"));
-    let provides = rt::json::to_value(&plugin_provides_of(&read_preview_tree(&plugin).await.unwrap()));
+    let provides = rt::json::to_value(&plugin_provides_of(&read_preview_tree(&plugin).await.unwrap(), None));
     assert_eq!(
         provides,
         json!({
@@ -89,12 +89,12 @@ async fn plugin_provides_and_claude_source() {
     );
     assert!(!rt::json::stringify(&provides).contains("t0ken"), "env values are never part of what a plugin provides");
     let source = |plugin: &'static str| claude_plugin_source(&market, plugin, None);
-    let deploy = ClaudePluginSource { version: Some("1.2.0".into()), source: PluginSource::Local { dir: plugin } };
+    let deploy = ClaudePluginSource { version: Some("1.2.0".into()), entry: None, source: PluginSource::Local { dir: plugin } };
     assert_eq!(source("deploy").await.unwrap(), deploy);
     let bare = PluginSource::Local { dir: root.join("market/plugins/bare") };
-    assert_eq!(source("bare").await.unwrap(), ClaudePluginSource { version: None, source: bare });
+    assert_eq!(source("bare").await.unwrap(), ClaudePluginSource { version: None, entry: None, source: bare });
     let far = PluginSource::Remote { description: "github acme/far".into(), fetch: Some(url_only("https://github.com/acme/far.git")) };
-    assert_eq!(source("far").await.unwrap(), ClaudePluginSource { version: None, source: far });
+    assert_eq!(source("far").await.unwrap(), ClaudePluginSource { version: None, entry: None, source: far });
     assert!(source("escape").await.unwrap_err().message().contains("outside the marketplace"));
     assert!(source("ghost").await.unwrap_err().message().contains("does not list"));
 }
@@ -262,6 +262,7 @@ fn codex_plugin_location_resolves_against_the_manifest_root() {
     let located = |dir: &str| PluginSourceLocation {
         marketplace_dir: Some("/m/acme".into()),
         version: Some("1.0.0".into()),
+        entry: None,
         source: PluginSource::Local { dir: dir.into() },
     };
     assert_eq!(codex_plugin_location(Some(manifest), &local("./plugins/hello")), located("/m/acme/plugins/hello"));
@@ -272,7 +273,7 @@ fn codex_plugin_location_resolves_against_the_manifest_root() {
     let git = summary(json!({ "version": "2", "localVersion": null, "source": { "type": "git", "url": "https://g.example/p.git" } }));
     let fetch = Some(url_only("https://g.example/p.git"));
     let source = PluginSource::Remote { description: "git https://g.example/p.git".into(), fetch };
-    assert_eq!(codex_plugin_location(None, &git), PluginSourceLocation { marketplace_dir: None, version: Some("2".into()), source });
+    assert_eq!(codex_plugin_location(None, &git), PluginSourceLocation { marketplace_dir: None, version: Some("2".into()), entry: None, source });
 }
 
 /// pluginPreview: a plugin directory outside the marketplace checkout (on realpaths, a symlink included) is marked: its commit does not pin it
@@ -287,7 +288,7 @@ async fn plugin_preview_marks_a_plugin_outside_the_checkout() {
     let adapter = FakeProfileAdapter::new(Codex);
     adapter.overrides.borrow_mut().plugin_source = Some(Rc::new(move |_marketplace, plugin| {
         let dir = if plugin == "abs" { elsewhere.clone() } else { path::join(&[&market, "plugins", &plugin]) };
-        let location = PluginSourceLocation { marketplace_dir: Some(market.clone()), version: None, source: PluginSource::Local { dir } };
+        let location = PluginSourceLocation { marketplace_dir: Some(market.clone()), version: None, entry: None, source: PluginSource::Local { dir } };
         Box::pin(async move { Ok(location) })
     }));
     let service = AgentProfileService::new(options([adapter], &[]));
@@ -299,6 +300,53 @@ async fn plugin_preview_marks_a_plugin_outside_the_checkout() {
         assert_eq!(outside.outside_checkout, Some(true), "{plugin}");
         assert!(matches!(outside.source, ProfilePluginPreviewSource::Local(_)));
     }
+}
+
+/// what a Claude catalogue entry declares itself shows in the plugin's preview and among an installed plugin's contents
+#[rt::test]
+async fn a_catalogue_entrys_own_declarations_show() {
+    let root = root();
+    let hooks = json!({ "Stop": [{ "hooks": [{ "type": "command", "command": "./stop.sh" }] }] });
+    let catalog = json!({
+        "plugins": [
+            {
+                "name": "loose", "source": "./loose", "strict": false, "hooks": hooks,
+                "mcpServers": { "db": { "command": "db-mcp", "env": { "TOKEN": "t0ken" } } },
+                "skills": ["./packs/", "./solo"], "commands": { "about": { "content": "About" }, "go": { "source": "./extra/go.md" } }, "agents": "./team/lead.md"
+            },
+            { "name": "far", "source": { "source": "github", "repo": "acme/far" }, "hooks": hooks }
+        ]
+    });
+    put(&root, "market/.claude-plugin/marketplace.json", catalog);
+    for plugin in ["market/loose", "cache/loose"] {
+        for path in ["packs/a/SKILL.md", "solo/SKILL.md", "extra/go.md", "team/lead.md", "team/other.md", "stop.sh"] {
+            root.write(&format!("{plugin}/{path}"), "x");
+        }
+    }
+    let market = root.join("market");
+    let adapter = FakeProfileAdapter::new(Claude);
+    adapter.overrides.borrow_mut().plugin_source = Some(Rc::new(move |_marketplace, plugin| {
+        let market = market.clone();
+        Box::pin(async move {
+            let found = claude_plugin_source(&market, &plugin, None).await?;
+            Ok(PluginSourceLocation { marketplace_dir: Some(market), version: found.version, entry: found.entry, source: found.source })
+        })
+    }));
+    let meta = IndexMap::from([("marketplace".to_owned(), "m".to_owned())]);
+    let item = ProfileItem { path: Some(root.join("cache/loose")), meta: Some(meta), ..fake_item(ProfileItemKind::Plugin, "loose@m") };
+    adapter.items.replace(vec![item]);
+    let service = AgentProfileService::new(options([adapter], &[]));
+    let provides = json!({
+        "skills": ["a", "solo"], "commands": ["about", "go"], "agents": ["lead"], "hooks": [{ "event": "Stop", "command": "./stop.sh" }],
+        "mcpServers": [{ "name": "db", "command": "db-mcp", "envKeys": ["TOKEN"], "headerKeys": [] }]
+    });
+    let preview = rt::json::to_value(&service.plugin_preview(Claude, "m", "loose").await.unwrap());
+    assert_eq!(preview["provides"], provides);
+    assert!(!rt::json::stringify(&preview).contains("t0ken"));
+    let installed = service.item_files(Claude, "plugin:loose@m").await.unwrap();
+    assert_eq!(rt::json::to_value(&installed.provides), provides);
+    let far = rt::json::to_value(&service.plugin_preview(Claude, "m", "far").await.unwrap());
+    assert_eq!(far["provides"]["hooks"], provides["hooks"]);
 }
 
 /// copyPreview and keep-both import detail: written under the target's own keep-both name, SKILL.md carrying it; temp copies removed

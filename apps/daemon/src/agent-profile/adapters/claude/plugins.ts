@@ -7,9 +7,9 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import type { MarketplaceSource } from "@orquester/api";
+import type { MarketplaceSource, ProfileItem } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
-import type { PluginFetchSource } from "../types.ts";
+import type { PluginFetchSource, PluginSourceLocation } from "../types.ts";
 import { readTextIfExists } from "../../infra/index.ts";
 import { parseJsonText } from "./settings.ts";
 
@@ -220,22 +220,85 @@ export async function pluginProvides(
   return counts;
 }
 
+/** `superpowers@claude-plugins-official` → `superpowers` (Claude lists plugins by id). */
+export function pluginName(item: ProfileItem): string {
+  const marketplace = item.meta?.marketplace;
+  return marketplace && item.name.endsWith(`@${marketplace}`) ? item.name.slice(0, -marketplace.length - 1) : item.name;
+}
+
+/** The `plugin.json` fields of a catalogue entry that change what the plugin does. */
+const ENTRY_FIELDS = ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "outputStyles", "userConfig", "channels"];
+
+/** {@link ENTRY_FIELDS} of a catalogue entry with its `strict`; undefined when it declares none. */
+function entryManifest(entry: Record<string, unknown>): Record<string, unknown> | undefined {
+  const declared = ENTRY_FIELDS.filter((field) => entry[field] !== undefined && entry[field] !== null);
+  if (declared.length === 0) return undefined;
+  return Object.fromEntries([...declared, ...(typeof entry.strict === "boolean" ? ["strict"] : [])].map((field) => [field, entry[field]]));
+}
+
+/** What Claude loads for a path field its manifest leaves out, as that field would name it (`skills/` is always scanned). */
+async function defaultPaths(dir: string, field: string): Promise<string[]> {
+  const folder = field === "outputStyles" ? "output-styles" : field;
+  const names = field === "skills" ? [] : (await readdir(join(dir, folder)).catch(() => [])).sort();
+  // `agents` takes files only.
+  if (field === "agents") return names.filter((name) => name.endsWith(".md")).map((name) => `./agents/${name}`);
+  return names.length > 0 ? [`./${folder}/`] : [];
+}
+
+const listOf = (value: unknown): unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
+
+/**
+ * The manifest of the plugin in `dir` with its catalogue `entry`, as Claude combines them: the entry
+ * is the manifest when the plugin has none; else its paths are added to the manifest's and its
+ * hooks replace the manifest's of the same event. Null when the plugin's own `manifest` stands: the
+ * entry declares nothing Claude adds, or is `strict: false` (Claude refuses the two together).
+ */
+export async function mergeEntryManifest(
+  dir: string,
+  manifest: Record<string, unknown> | undefined,
+  entry: Record<string, unknown> = {}
+): Promise<Record<string, unknown> | null> {
+  const { strict, ...fields } = entry;
+  if (manifest === undefined) return fields;
+  if (strict === false) return null;
+  const merged = { ...manifest };
+  for (const field of ["commands", "agents", "skills", "outputStyles"]) {
+    const own = manifest[field];
+    const added = fields[field];
+    if (added === undefined) continue;
+    if (isRecord(own) && isRecord(added)) {
+      merged[field] = { ...own, ...added };
+      continue;
+    }
+    const kept = own === undefined ? await defaultPaths(dir, field) : listOf(own);
+    // A map of commands cannot stand in a list with paths: the plugin's own stay.
+    if (kept.length === 0) merged[field] = added;
+    else if (!isRecord(own) && !isRecord(added)) merged[field] = [...new Set([...kept, ...listOf(added)])];
+  }
+  if (isRecord(fields.hooks)) {
+    const own = manifest.hooks;
+    merged.hooks = own === undefined || isRecord(own) ? { ...own, ...fields.hooks } : [...listOf(own), fields.hooks];
+  }
+  return Object.keys(merged).some((field) => merged[field] !== manifest[field]) ? merged : null;
+}
+
 /**
  * Where `plugin` of a known marketplace lives before it is installed (approval-card previews):
  * the marketplace catalogue entry's `source` — a path inside the checkout (`./plugins/x`, or a
  * bare name under `metadata.pluginRoot`), else a source the CLI fetches at install (`github`,
- * `url`, `git-subdir`, …). Throws an `Error` when the catalogue cannot be read or does not list it.
+ * `url`, `git-subdir`, …) — with what the entry declares of the plugin itself. Throws an `Error` when the catalogue cannot be read or does not list it.
  */
 export async function claudePluginSource(
   installLocation: string,
   plugin: string,
   catalogFile = join(".claude-plugin", "marketplace.json")
-): Promise<{ version?: string; source: { type: "local"; dir: string } | { type: "remote"; description: string; fetch?: PluginFetchSource } }> {
+): Promise<Omit<PluginSourceLocation, "marketplaceDir">> {
   const doc: unknown = JSON.parse(await readFile(join(installLocation, catalogFile), "utf8"));
   if (!isRecord(doc) || !Array.isArray(doc.plugins)) throw new Error("marketplace.json has no plugins list");
   const entry = doc.plugins.find((candidate) => isRecord(candidate) && candidate.name === plugin);
   if (!isRecord(entry)) throw new Error(`the marketplace does not list ${plugin}`);
-  const version = typeof entry.version === "string" ? { version: entry.version } : {};
+  const declared = entryManifest(entry);
+  const head = { ...(typeof entry.version === "string" ? { version: entry.version } : {}), ...(declared ? { entry: declared } : {}) };
   const source = entry.source;
   if (typeof source === "string") {
     const pluginRoot = isRecord(doc.metadata) && typeof doc.metadata.pluginRoot === "string" ? doc.metadata.pluginRoot : "";
@@ -243,13 +306,13 @@ export async function claudePluginSource(
     const root = resolve(installLocation);
     const dir = resolve(root, relative);
     if (dir !== root && !dir.startsWith(`${root}${sep}`)) throw new Error("the plugin's source lies outside the marketplace");
-    return { ...version, source: { type: "local", dir } };
+    return { ...head, source: { type: "local", dir } };
   }
   if (isRecord(source)) {
     const kind = typeof source.source === "string" ? source.source : "unknown";
     const where = [source.repo, source.url, source.path, source.ref].filter((part): part is string => typeof part === "string").join(" ");
     const fetch = claudePluginFetch(source);
-    return { ...version, source: { type: "remote", description: `${kind}${where ? ` ${where}` : ""}`, ...(fetch ? { fetch } : {}) } };
+    return { ...head, source: { type: "remote", description: `${kind}${where ? ` ${where}` : ""}`, ...(fetch ? { fetch } : {}) } };
   }
   throw new Error("the plugin has no source");
 }
@@ -289,7 +352,7 @@ const CATALOG_FILES = [join(".claude-plugin", "marketplace.json"), join(".grok-p
 export async function catalogPluginSource(
   root: string,
   plugin: string
-): Promise<Awaited<ReturnType<typeof claudePluginSource>>> {
+): ReturnType<typeof claudePluginSource> {
   for (const file of CATALOG_FILES) {
     const text = await readTextIfExists(join(root, file)).catch(() => null);
     if (text === null) continue;

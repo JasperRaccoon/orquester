@@ -1831,7 +1831,7 @@ pub fn codex_plugin_location(manifest_path: Option<&str>, summary: &CodexPluginS
             PluginSource::Remote { description, fetch: json::non_empty(url).map(|url| PluginFetchSource { url: url.to_owned(), ..Default::default() }) }
         }
     };
-    PluginSourceLocation { marketplace_dir: root, version, source }
+    PluginSourceLocation { marketplace_dir: root, version, entry: None, source }
 }
 
 /// The checkout a marketplace manifest belongs to: `<root>/.agents/plugins/marketplace.json` → `<root>`;

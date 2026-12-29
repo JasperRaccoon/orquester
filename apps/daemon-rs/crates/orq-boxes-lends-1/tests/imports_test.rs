@@ -33,8 +33,8 @@ use orq_session_profiles_3::session_profiles::service::{SessionProfileService, S
 use rt::date::Date;
 use rt::fs::{self, CpOptions, MkdirOptions};
 use rt::json::{self, Value};
-use rt::path::{dirname, join};
-use rt::testing::{TempDir, temp_dir};
+use rt::path::join;
+use rt::testing::{TempDir, temp_dir, write};
 use rt::{Env, Error, Result, crypto, re};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -57,13 +57,8 @@ fn now() -> Rc<dyn Fn() -> Date> {
     Rc::new(|| Date::parse("2026-10-18T12:00:00.000Z"))
 }
 
-async fn write(path: &str, text: impl AsRef<[u8]>) {
-    fs::mkdir(&dirname(path), MkdirOptions::new().recursive(true)).await.unwrap();
-    fs::write_file(path, text.as_ref()).await.unwrap();
-}
-
 async fn write_json(path: &str, value: Value) {
-    write(path, format!("{}\n", json::stringify_pretty(&value, 2))).await;
+    write(path, format!("{}\n", json::stringify_pretty(&value, 2)));
 }
 
 async fn read(path: &str) -> String {
@@ -176,11 +171,11 @@ async fn harness_with(make_global: MakeGlobal) -> Harness {
     // A small Claude Global: a skill with a reference file, commands, an MCP server with a secret, a user hook, instructions, an installed plugin and a
     // local marketplace.
     let review = "---\nname: review\ndescription: Review the diff\nwhen_to_use: On PRs\nallowed-tools: Read\n---\nReview carefully.\n";
-    write(&claude_file(&["skills", "review", "SKILL.md"]), review).await;
-    write(&claude_file(&["skills", "review", "references", "checklist.md"]), "- tests\n").await;
+    write(&claude_file(&["skills", "review", "SKILL.md"]), review);
+    write(&claude_file(&["skills", "review", "references", "checklist.md"]), "- tests\n");
     let pr = "---\ndescription: Open a PR\nargument-hint: <title>\n---\nOpen a PR titled $ARGUMENTS\n";
-    write(&claude_file(&["commands", "git", "pr.md"]), pr).await;
-    write(&claude_file(&["CLAUDE.md"]), "# Global rules\n\nBe brief.\n").await;
+    write(&claude_file(&["commands", "git", "pr.md"]), pr);
+    write(&claude_file(&["CLAUDE.md"]), "# Global rules\n\nBe brief.\n");
     let servers = json!({ "mcpServers": {
         "github": { "type": "stdio", "command": "gh-mcp", "args": ["--stdio"], "env": { "GITHUB_TOKEN": SECRET } },
         "remote": { "type": "http", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": HEADER_SECRET } },
@@ -191,8 +186,8 @@ async fn harness_with(make_global: MakeGlobal) -> Harness {
     let installed = claude_file(&["plugins", "cache", "acme", "superpowers", "2.0.0"]);
     let manifest = json!({ "name": "superpowers", "version": "2.0.0", "description": "Core skills" });
     write_json(&join(&[&installed, ".claude-plugin", "plugin.json"]), manifest).await;
-    write(&join(&[&installed, "skills", "brainstorm", "SKILL.md"]), "---\nname: brainstorm\ndescription: Think\n---\nBody\n").await;
-    write(&join(&[&installed, "hooks", "start.sh"]), "#!/bin/sh\necho hi\n").await;
+    write(&join(&[&installed, "skills", "brainstorm", "SKILL.md"]), "---\nname: brainstorm\ndescription: Think\n---\nBody\n");
+    write(&join(&[&installed, "hooks", "start.sh"]), "#!/bin/sh\necho hi\n");
     let plugins = json!({ "superpowers@acme": [{ "scope": "user", "installPath": installed, "version": "2.0.0" }] });
     write_json(&claude_file(&["plugins", "installed_plugins.json"]), json!({ "version": 2, "plugins": plugins })).await;
     let market = claude_file(&["plugins", "marketplaces", "acme"]);
@@ -206,15 +201,15 @@ async fn harness_with(make_global: MakeGlobal) -> Harness {
     write_json(&join(&[&market, ".claude-plugin", "marketplace.json"]), json!({ "name": "acme", "plugins": catalogue })).await;
     let local_plug = json!({ "name": "local-plug", "version": "1.1.0" });
     write_json(&join(&[&market, "plugins", "local-plug", ".claude-plugin", "plugin.json"]), local_plug).await;
-    write(&join(&[&market, "plugins", "local-plug", "commands", "go.md"]), "Go.\n").await;
-    write(&join(&[&market, "plugins", "loose-plug", "skills", "s", "SKILL.md"]), "---\nname: s\ndescription: d\n---\n").await;
-    write(&join(&[&market, ".git", "HEAD"]), "fedcba9876543210fedcba9876543210fedcba98\n").await;
+    write(&join(&[&market, "plugins", "local-plug", "commands", "go.md"]), "Go.\n");
+    write(&join(&[&market, "plugins", "loose-plug", "skills", "s", "SKILL.md"]), "---\nname: s\ndescription: d\n---\n");
+    write(&join(&[&market, ".git", "HEAD"]), "fedcba9876543210fedcba9876543210fedcba98\n");
     let known = json!({ "acme": { "source": { "source": "github", "repo": "acme/marketplace" }, "installLocation": market } });
     write_json(&claude_file(&["plugins", "known_marketplaces.json"]), known).await;
 
     let remote_plug = join(&[&root, "remotes", "remote-plug"]);
     write_json(&join(&[&remote_plug, ".claude-plugin", "plugin.json"]), json!({ "name": "remote-plug", "version": "0.3.0" })).await;
-    write(&join(&[&remote_plug, "skills", "r", "SKILL.md"]), "---\nname: r\ndescription: remote\n---\n").await;
+    write(&join(&[&remote_plug, "skills", "r", "SKILL.md"]), "---\nname: r\ndescription: remote\n---\n");
     let remotes: Remotes = Rc::default();
     remotes.borrow_mut().insert("https://github.com/acme/remote-plug.git".into(), remote_plug);
 
@@ -464,9 +459,9 @@ async fn import_from_global_refuses_a_missing_agent_and_unavailable_items() {
 async fn a_repository_scan_belongs_to_its_profile_and_is_taken_once() {
     let h = harness().await;
     let repo = h.path(&["remotes", "skills-repo"]);
-    write(&join(&[&repo, "skills", "lint", "SKILL.md"]), "---\nname: lint\ndescription: Lint it\n---\nLint.\n").await;
-    write(&join(&[&repo, "skills", "lint", "rules.md"]), "rules\n").await;
-    write(&join(&[&repo, "commands", "git", "ship.md"]), "---\ndescription: Ship\n---\nShip it.\n").await;
+    write(&join(&[&repo, "skills", "lint", "SKILL.md"]), "---\nname: lint\ndescription: Lint it\n---\nLint.\n");
+    write(&join(&[&repo, "skills", "lint", "rules.md"]), "rules\n");
+    write(&join(&[&repo, "commands", "git", "ship.md"]), "---\ndescription: Ship\n---\nShip it.\n");
     h.remotes.borrow_mut().insert("https://github.com/acme/skills-repo".into(), repo);
     let profile = h.create("Git").await;
     let mine = json!({ "kind": "skill", "document": { "name": "lint", "frontmatter": { "description": "Mine" }, "body": "" } });
@@ -514,7 +509,7 @@ async fn an_upload_is_scanned_and_a_hostile_archive_refused() {
         zip_entry("pack/SKILL.md", "---\nname: pack\ndescription: Packed\n---\nBody\n", 0o644),
         zip_entry("commands/hello.md", "Hello\n", 0o644),
     ];
-    write(&zip, build_zip(&entries, None).unwrap()).await;
+    write(&zip, build_zip(&entries, None).unwrap());
     let scan = h.service.scan_upload(&profile.id, "upload.zip", &zip).await.unwrap();
     let mut found: Vec<_> = scan.candidates.iter().map(|candidate| format!("{}:{}", candidate.kind, candidate.name)).collect();
     found.sort();
@@ -524,13 +519,13 @@ async fn an_upload_is_scanned_and_a_hostile_archive_refused() {
     assert_eq!(taken.item_ids.len(), 2);
 
     let md = h.path(&["deploy.md"]);
-    write(&md, "---\ndescription: Deploy\n---\nDeploy.\n").await;
+    write(&md, "---\ndescription: Deploy\n---\nDeploy.\n");
     let md_scan = h.service.scan_upload(&profile.id, "deploy.md", &md).await.unwrap();
     let found: Vec<_> = md_scan.candidates.iter().map(|candidate| format!("{}:{}", candidate.kind, candidate.name)).collect();
     assert_eq!(found, ["command:deploy"]);
 
     let evil = h.path(&["evil.zip"]);
-    write(&evil, build_zip(&[zip_entry("../evil/SKILL.md", "x", 0o644)], None).unwrap()).await;
+    write(&evil, build_zip(&[zip_entry("../evil/SKILL.md", "x", 0o644)], None).unwrap());
     let escapes = re!("leaves the archive|invalid relative path");
     refused(h.service.scan_upload(&profile.id, "evil.zip", &evil).await, Some("IMPORT_FAILED"), Some(escapes));
     let mut link = build_zip(&[zip_entry("s/SKILL.md", "/etc/passwd", 0o777)], None).unwrap();
@@ -538,7 +533,7 @@ async fn an_upload_is_scanned_and_a_hostile_archive_refused() {
     let central = link.windows(4).position(|bytes| bytes == [0x50, 0x4b, 0x01, 0x02]).unwrap();
     let attributes = (0o120_777_u32 << 16).to_le_bytes();
     link[central + 38..central + 42].copy_from_slice(&attributes);
-    write(&evil, link).await;
+    write(&evil, link);
     refused(h.service.scan_upload(&profile.id, "evil.zip", &evil).await, None, Some(re!("symlink")));
 }
 
@@ -652,12 +647,62 @@ async fn claude_plugins_land_in_the_profiles_own_cache() {
     assert_eq!(fs::readdir(&join(&[&cache, "acme"])).await.unwrap(), ["superpowers"]);
 }
 
+/// "Claude: what the catalogue entry declares of a plugin is in the manifest of the profile's copy, from its marketplace or from Global"
+#[rt::test]
+async fn a_catalogue_entrys_own_declarations_are_kept_in_the_copy() {
+    let h = harness().await;
+    let plugins = join(&[&h.claude_dir, "plugins"]);
+    let market = join(&[&plugins, "marketplaces", "acme"]);
+    let hook = |command: &str| json!([{ "hooks": [{ "type": "command", "command": command }] }]);
+    let with = |base: &Value, patch: Value| {
+        let mut all = base.as_object().unwrap().clone();
+        all.extend(patch.as_object().unwrap().clone());
+        Value::Object(all)
+    };
+    let declared = json!({ "hooks": { "Stop": hook("entry") }, "mcpServers": { "db": { "command": "db-mcp" } }, "skills": ["./packs/"] });
+    let entry = |name: &str, patch: Value| with(&with(&declared, json!({ "name": name, "source": format!("./plugins/{name}") })), patch);
+    let catalogue = json!([
+        entry("loose-plug", json!({ "strict": false })),
+        entry("local-plug", json!({ "commands": "./extra/x.md", "agents": "./more.md" })),
+        entry("own-plug", json!({ "strict": false })),
+        entry("superpowers", json!({})),
+    ]);
+    write_json(&join(&[&market, ".claude-plugin", "marketplace.json"]), json!({ "plugins": catalogue })).await;
+    let own = json!({ "name": "local-plug", "skills": "./own/", "hooks": { "Stop": hook("own"), "Start": hook("own") } });
+    write_json(&join(&[&market, "plugins", "local-plug", ".claude-plugin", "plugin.json"]), own.clone()).await;
+    write(&join(&[&market, "plugins", "local-plug", "agents", "lead.md"]), "x");
+    let own_plug = with(&own, json!({ "name": "own-plug" }));
+    write_json(&join(&[&market, "plugins", "own-plug", ".claude-plugin", "plugin.json"]), own_plug.clone()).await;
+    fs::rm(&join(&[&plugins, "cache", "acme", "superpowers", "2.0.0", ".claude-plugin"]), fs::RmOptions::RECURSIVE_FORCE).await.unwrap();
+
+    let profile = h.create("Declared").await;
+    let global = json!({ "type": "global", "itemId": h.item_id_of(ProfileItemKind::Plugin, "superpowers").await });
+    // With a manifest of its own the entry's paths are added and its hooks replace the same event's; its MCP servers do not apply.
+    let merged = json!({
+        "name": "local-plug", "version": "fedcba987654", "skills": ["./own/", "./packs/"], "hooks": { "Stop": hook("entry"), "Start": hook("own") },
+        "commands": ["./commands/", "./extra/x.md"], "agents": ["./agents/lead.md", "./more.md"]
+    });
+    let mut revision = "1".to_owned();
+    for (name, source, expected) in [
+        ("loose-plug", marketplace("acme", "loose-plug"), with(&declared, json!({ "name": "loose-plug", "version": "fedcba987654" }))),
+        ("local-plug", marketplace("acme", "local-plug"), merged),
+        // A strict: false entry adds nothing to a manifest.
+        ("own-plug", marketplace("acme", "own-plug"), own_plug),
+        ("superpowers", global, with(&declared, json!({ "name": "superpowers", "version": "2.0.0" }))),
+    ] {
+        let added = h.add_plugin(&profile.id, &revision, Claude, source).await.unwrap();
+        revision.clone_from(&added.profile.revision);
+        let cache = h.layout(&profile.id).plugin_cache_dir(&by_name(&added.profile, "plugin", name).id);
+        assert_eq!(json::parse(&read(&join(&[&cache, ".claude-plugin", "plugin.json"])).await).unwrap(), expected, "{name}");
+    }
+}
+
 /// "a plugin at the root of its marketplace's checkout comes without the checkout's .git, nor does an export hold one"
 #[rt::test]
 async fn a_checkouts_git_directory_never_enters_a_profile() {
     let h = harness().await;
     let market = join(&[&h.claude_dir, "plugins", "marketplaces", "acme"]);
-    write(&join(&[&market, ".git", "config"]), "[remote]\n").await;
+    write(&join(&[&market, ".git", "config"]), "[remote]\n");
     fs::symlink("HEAD", &join(&[&market, ".git", "ORIG_HEAD"])).await.unwrap();
     // The catalogue alone describes it, then a manifest of its own does.
     for manifest in [false, true] {
@@ -674,10 +719,10 @@ async fn a_checkouts_git_directory_never_enters_a_profile() {
         names.sort();
         assert_eq!(names, [".claude-plugin", "plugins"]);
 
-        write(&join(&[&cache, ".git", "config"]), "[remote]\n").await;
+        write(&join(&[&cache, ".git", "config"]), "[remote]\n");
         let exported = h.service.export_profile(&profile.id).await.unwrap();
         let zip_path = h.path(&[&exported.file_name]);
-        write(&zip_path, &exported.data).await;
+        write(&zip_path, &exported.data);
         let entries = read_zip_entries(&zip_path).await;
         assert!(!entries.iter().any(|entry| entry.path.contains(".git/")));
     }
@@ -758,7 +803,7 @@ impl SessionProfileGlobalConfig for OtherAgents {
         self.claude.export_item(agent, id).await
     }
     async fn plugin_source(&self, agent: SessionProfileAgentId, marketplace: &str, plugin: &str) -> Result<PluginSourceLocation> {
-        let found = |source| Ok(PluginSourceLocation { marketplace_dir: None, version: None, source });
+        let found = |source| Ok(PluginSourceLocation { marketplace_dir: None, version: None, entry: None, source });
         if agent == Grok {
             let url = "https://github.com/acme/grok-market.git".to_owned();
             let fetch = PluginFetchSource { url, ref_: Some("main".into()), path: None, catalog_plugin: Some(plugin.into()) };
@@ -779,19 +824,19 @@ async fn codex_grok_and_opencode_plugins_land_in_the_profiles_own_cache() {
     let h = harness_with(Box::new(move |claude| Rc::new(OtherAgents { claude, fixtures: shared }))).await;
     let codex_cache = h.path(&["codex-home", "plugins", "cache", "openai", "tools"]);
     write_json(&join(&[&codex_cache, "1.2.0", ".codex-plugin", "plugin.json"]), json!({ "name": "tools", "version": "1.2.0" })).await;
-    write(&join(&[&codex_cache, "1.2.0", "skills", "t", "SKILL.md"]), "---\nname: t\ndescription: d\n---\n").await;
+    write(&join(&[&codex_cache, "1.2.0", "skills", "t", "SKILL.md"]), "---\nname: t\ndescription: d\n---\n");
     write_json(&join(&[&codex_cache, "0.9.0", ".codex-plugin", "plugin.json"]), json!({ "name": "tools", "version": "0.9.0" })).await;
     let grok_repo = h.path(&["remotes", "grok-market"]);
     let catalogue = json!({ "plugins": [{ "name": "gp", "source": "./plugins/gp" }] });
     write_json(&join(&[&grok_repo, ".claude-plugin", "marketplace.json"]), catalogue).await;
     let manifest = json!({ "name": "gp", "version": "4.0.0", "description": "Grok plugin" });
     write_json(&join(&[&grok_repo, "plugins", "gp", ".grok-plugin", "plugin.json"]), manifest).await;
-    write(&join(&[&grok_repo, "plugins", "gp", "skills", "g", "SKILL.md"]), "---\nname: g\ndescription: d\n---\n").await;
+    write(&join(&[&grok_repo, "plugins", "gp", "skills", "g", "SKILL.md"]), "---\nname: g\ndescription: d\n---\n");
     h.remotes.borrow_mut().insert("https://github.com/acme/grok-market.git".into(), grok_repo);
     let opencode_file = h.path(&["oc", "plugin", "notify.js"]);
-    write(&opencode_file, "export const Notify = async () => ({});\n").await;
+    write(&opencode_file, "export const Notify = async () => ({});\n");
     let link_plug = h.path(&["linked"]);
-    write(&join(&[&link_plug, "real.md"]), "x").await;
+    write(&join(&[&link_plug, "real.md"]), "x");
     fs::symlink("/etc/passwd", &join(&[&link_plug, "leak"])).await.unwrap();
     fixtures.replace(Fixtures { codex_cache, opencode_file, link_plug });
 
@@ -847,7 +892,7 @@ async fn an_export_holds_no_secret_and_builds_a_new_profile() {
     let exported = h.service.export_profile(&profile.id).await.unwrap();
     assert_eq!(exported.file_name, "exported.agent-profile.zip");
     let zip_path = h.path(&[&exported.file_name]);
-    write(&zip_path, &exported.data).await;
+    write(&zip_path, &exported.data);
     for entry in read_zip_entries(&zip_path).await {
         no_secrets_in(&String::from_utf8_lossy(&entry.data));
     }
@@ -907,7 +952,7 @@ async fn an_export_redacts_what_looks_like_a_credential_and_says_which() {
     }
     let exported = h.service.export_profile(&profile.id).await.unwrap();
     let zip_path = h.path(&[&exported.file_name]);
-    write(&zip_path, &exported.data).await;
+    write(&zip_path, &exported.data);
     let entries = read_zip_entries(&zip_path).await;
     let text = entries.iter().map(|entry| String::from_utf8_lossy(&entry.data)).collect::<Vec<_>>().join("\n");
     let secrets = [
@@ -947,6 +992,47 @@ async fn an_export_redacts_what_looks_like_a_credential_and_says_which() {
     assert!(says.test(&imported.notes.join(" ")), "{:?}", imported.notes);
 }
 
+/// "redacts a credential in every shape a command line or an advanced setting gives it"
+#[rt::test]
+async fn an_export_redacts_every_shape_of_a_credential() {
+    let h = harness().await;
+    let profile = h.create("Shapes").await;
+    let mut revision = profile.revision.clone();
+    let commands = [
+        ("(TOKEN=s3cret run)", "(TOKEN=REDACTED run)"),
+        ("cd x;TOKEN=s3cret run", "cd x;TOKEN=REDACTED run"),
+        ("docker run --env FOO=1,TOKEN=s3cret img", "docker run --env FOO=1,TOKEN=REDACTED img"),
+        (r#"TOKEN=x"y s3cret" run "a b""#, r#"TOKEN=REDACTED run "a b""#),
+        (r#"run --token x's3cret z' "a b""#, r#"run --token REDACTED "a b""#),
+        ("run --token \\\n  s3cret --fast", "run --token \\\n  REDACTED --fast"),
+        (r#"curl -d '{"token":"s3cret","n":1}' x"#, r#"curl -d '{"token":"REDACTED","n":1}' x"#),
+        (r#"curl -d "{\"token\": \"s3cret\"}" x"#, r#"curl -d "{\"token\": \"REDACTED\"}" x"#),
+        (r#"curl -u "user:s3cret x" y"#, r#"curl -u "user:REDACTED" y"#),
+        ("curl -su user:s3cret --proxy-user=me:s3cret y", "curl -su user:REDACTED --proxy-user=me:REDACTED y"),
+        ("curl 'https://h.test/x?a=1&token=s3cret&team=eng' -u me", "curl 'https://h.test/x?a=1&token=REDACTED&team=eng' -u me"),
+    ];
+    let args = json!({ "args": ["--token", "s3cret", ["-u", "me:s3cret"], { "apiKey": "s3cret" }, "--port", "80"] });
+    let hook = |(index, (command, _)): (usize, &(&str, &str))| {
+        json!({ "kind": "hook", "agents": ["claude"], "name": format!("h{index}"), "hook": { "event": "Stop", "command": command } })
+    };
+    let mut drafts: Vec<Value> = commands.iter().enumerate().map(hook).collect();
+    let server = json!({ "name": "server", "transport": "stdio", "command": "run", "advanced": args });
+    drafts.push(json!({ "kind": "mcp", "agents": "all", "mcp": server }));
+    for draft in drafts {
+        revision = h.service.create_item(&profile.id, &revision, req(draft)).await.unwrap().profile.revision.clone();
+    }
+    let exported = h.service.export_profile(&profile.id).await.unwrap();
+    let zip_path = h.path(&[&exported.file_name]);
+    write(&zip_path, &exported.data);
+    let manifest = json_entry(&read_zip_entries(&zip_path).await, "profile.json");
+    let record = |name: &str| manifest["items"].as_array().unwrap().iter().find(|item| item["name"] == name).unwrap();
+    for (index, (_, redacted)) in commands.iter().enumerate() {
+        assert_eq!(record(&format!("h{index}"))["hook"]["command"], *redacted);
+    }
+    let args = json!({ "args": ["--token", "REDACTED", ["-u", "me:REDACTED"], { "apiKey": "REDACTED" }, "--port", "80"] });
+    assert_eq!(record("server")["mcp"]["advanced"], args);
+}
+
 /// "imports the export of a profile with thousands of files"
 #[rt::test]
 async fn an_export_with_thousands_of_files_imports() {
@@ -960,11 +1046,11 @@ async fn an_export_with_thousands_of_files_imports() {
     };
     let many = files_of(&added.profile);
     for i in 0..5001 {
-        write(&join(&[&many, &format!("{i}.txt")]), "").await;
+        write(&join(&[&many, &format!("{i}.txt")]), "");
     }
     let exported = h.service.export_profile(&profile.id).await.unwrap();
     let zip_path = h.path(&[&exported.file_name]);
-    write(&zip_path, &exported.data).await;
+    write(&zip_path, &exported.data);
     let imported = h.service.import_profile(&exported.file_name, &zip_path).await.unwrap();
     assert_eq!(fs::readdir(&files_of(&imported.profile)).await.unwrap().len(), 5001);
 }
@@ -975,7 +1061,7 @@ async fn an_import_never_makes_a_managed_profile_nor_exports_one() {
     let h = harness().await;
     let profile = h.create("Plain").await;
     let good = h.path(&["plain.zip"]);
-    write(&good, h.service.export_profile(&profile.id).await.unwrap().data).await;
+    write(&good, h.service.export_profile(&profile.id).await.unwrap().data);
     let mut entries = read_zip_entries(&good).await;
     let mut forged = json_entry(&entries, "profile.json");
     forged["managed"] = "knowledge-indexer".into();
@@ -986,7 +1072,7 @@ async fn an_import_never_makes_a_managed_profile_nor_exports_one() {
     entries.retain(|entry| entry.path != "profile.json");
     entries.push(zip_entry("profile.json", json::stringify(&forged), 0o644));
     let zip_path = h.path(&["forged.zip"]);
-    write(&zip_path, build_zip(&entries, None).unwrap()).await;
+    write(&zip_path, build_zip(&entries, None).unwrap());
     let imported = h.service.import_profile("forged.zip", &zip_path).await.unwrap();
     let listed = h.service.list().await.unwrap().profiles;
     assert!(listed.iter().any(|listed| listed.id == imported.profile.id), "the imported profile is the user's: listed");
@@ -1014,7 +1100,7 @@ async fn a_zip_that_is_not_exactly_an_export_is_refused() {
     let h = harness().await;
     let profile = h.create("Strict").await;
     let good = h.path(&["good.zip"]);
-    write(&good, h.service.export_profile(&profile.id).await.unwrap().data).await;
+    write(&good, h.service.export_profile(&profile.id).await.unwrap().data);
     let manifest_with = |item: Value| {
         let manifest = json!({ "version": 1, "id": "x", "name": "N", "revision": 1, "createdAt": "t", "updatedAt": "t", "items": [item] });
         zip_entry("profile.json", json::stringify(&manifest), 0o644)
@@ -1035,7 +1121,7 @@ async fn a_zip_that_is_not_exactly_an_export_is_refused() {
         entries.retain(|entry| Some(entry.path.as_str()) != drop);
         entries.extend(extra);
         let path = h.path(&[&format!("bad-{n}.zip")]);
-        write(&path, build_zip(&entries, None).unwrap()).await;
+        write(&path, build_zip(&entries, None).unwrap());
         refused(h.service.import_profile("bad.zip", &path).await, Some("IMPORT_FAILED"), Some(says));
     }
     assert_eq!(h.service.list().await.unwrap().profiles.len(), 1);

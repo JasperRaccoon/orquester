@@ -59,6 +59,7 @@ import {
   type ProfileConflictPolicy,
   type ProfileImportScanResponse,
   type ProfileInstructionsResponse,
+  type ProfileItem,
   type ProfileItemDetail,
   type ProfileItemDraft,
   type ProfileItemKind,
@@ -81,6 +82,7 @@ import type { ProfileConverter } from "./convert.ts";
 import type { ProfileImports } from "./import.ts";
 import { assertCommandName, assertMcpServerName, assertSkillName, contentHash, parseItemId, parseMarkdownDocument, serializeMarkdownDocument } from "./infra/index.ts";
 import type { McpCandidate } from "./daemon-mcp.ts";
+import { pluginName } from "./adapters/claude/plugins.ts";
 import { pluginProvidesOf, readGitCommit, readInstalledPlugin, readPreviewTree } from "./preview-reads.ts";
 import type {
   ProfileCopyPreviewResponse,
@@ -309,7 +311,7 @@ export class AgentProfileService {
     try {
       if (item.kind === "plugin") {
         // Codex reports the unversioned cache directory; the files are in its version directory.
-        const installed = await readInstalledPlugin(item.path, item.meta?.version);
+        const installed = await readInstalledPlugin(item.path, item.meta?.version, await this.catalogueEntry(agent, item));
         const { provides, unreadable } = installed;
         // A plugin that is one file goes by its own name: the stash keeps it as `payload`.
         const files = provides ? installed.tree.files : installed.tree.files.map((file) => ({ ...file, path: item.name }));
@@ -320,6 +322,17 @@ export class AgentProfileService {
     } catch (error) {
       throw profileErrors.unreadable(item.path, errorText(error));
     }
+  }
+
+  /**
+   * What the catalogue entry of an installed Claude plugin declares of it ({@link PluginSourceLocation.entry}):
+   * Claude reads it from the marketplace's checkout, not from the installed files. Undefined when its
+   * marketplace cannot be read or lists it no more.
+   */
+  private async catalogueEntry(agent: AgentProfileAgentId, item: ProfileItem): Promise<Record<string, unknown> | undefined> {
+    const marketplace = item.meta?.marketplace;
+    if (agent !== "claude" || !marketplace) return undefined;
+    return this.pluginSource(agent, marketplace, pluginName(item)).then((location) => location.entry, () => undefined);
   }
 
   /** An open import scan in full (its source, commit and every candidate's files). */
@@ -433,7 +446,7 @@ export class AgentProfileService {
     const location = await adapter.pluginSource(marketplace, plugin);
     const commit = location.marketplaceDir !== null ? await readGitCommit(location.marketplaceDir) : null;
     const head = { marketplace, plugin, ...(location.version !== undefined ? { version: location.version } : {}), commit };
-    if (location.source.type === "remote") return { ...head, source: location.source, provides };
+    if (location.source.type === "remote") return { ...head, source: location.source, provides: pluginProvidesOf({ files: [], complete: true }, location.entry) };
     // The commit pins the plugin only when its directory really lies in the checkout (realpaths).
     if (location.marketplaceDir === null || !(await realpathInside(location.marketplaceDir, location.source.dir))) {
       Object.assign(head, { outsideCheckout: true });
@@ -444,7 +457,7 @@ export class AgentProfileService {
     } catch (error) {
       throw profileErrors.unreadable(location.source.dir, errorText(error));
     }
-    return { ...head, source: { type: "local", ...tree }, provides: pluginProvidesOf(tree) };
+    return { ...head, source: { type: "local", ...tree }, provides: pluginProvidesOf(tree, location.entry) };
   }
 
   /**

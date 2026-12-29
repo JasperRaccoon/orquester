@@ -168,11 +168,12 @@ pub async fn read_git_commit(dir: &str) -> Option<String> {
     None
 }
 
-/// `./hooks/x.json` / `${CLAUDE_PLUGIN_ROOT}/hooks/x.json` → `hooks/x.json` (the tree's paths).
+/// `./hooks/x.json` / `${CLAUDE_PLUGIN_ROOT}/hooks/x.json` → `hooks/x.json`; `./extras/` → `extras`; `.` → `""` (the tree's paths).
 fn normalise_plugin_path(path: &str) -> String {
     let path = rt::re!(r"^\$\{CLAUDE_PLUGIN_ROOT\}\/").replace(path, "");
-    let path = rt::re!(r"^(\.\/)+").replace(&path, "");
-    rt::re!(r"\/+", "g").replace(&path, "/")
+    let path = rt::re!(r"^(\.(\/+|$))+").replace(&path, "");
+    let path = rt::re!(r"\/+", "g").replace(&path, "/");
+    path.strip_suffix('/').map(str::to_owned).unwrap_or(path)
 }
 
 fn text_of<'t>(tree: &'t ProfilePreviewTree, path: &str) -> Option<&'t str> {
@@ -223,12 +224,20 @@ fn mcp_servers_of(map: Option<&Value>) -> Vec<ProfilePluginMcpServer> {
         .collect()
 }
 
-/// What a field of the manifests declares (an inline object, a path to a JSON file in the plugin, or a list of these), after the default file.
-fn declared(tree: &ProfilePreviewTree, manifests: &[Value], field: &str, default_path: &str) -> Vec<Value> {
+/// What a field of the manifests holds: an inline object, a path in the plugin, or a list of these.
+fn values_of<'m>(manifests: &'m [Value], field: &str) -> Vec<&'m Value> {
     let values = manifests.iter().filter_map(|manifest| manifest.get(field));
-    let values: Vec<&Value> = values.flat_map(|value| value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice)).collect();
+    values.flat_map(|value| value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice)).collect()
+}
+fn paths_of(manifests: &[Value], field: &str) -> Vec<String> {
+    values_of(manifests, field).into_iter().filter_map(Value::as_str).map(normalise_plugin_path).collect()
+}
+
+/// What a field of the manifests declares (a path names a JSON file in the plugin), after the default file.
+fn declared(tree: &ProfilePreviewTree, manifests: &[Value], field: &str, default_path: &str) -> Vec<Value> {
+    let values = values_of(manifests, field);
     let mut paths = IndexSet::from([default_path.to_owned()]);
-    paths.extend(values.iter().filter_map(|value| value.as_str()).map(normalise_plugin_path));
+    paths.extend(paths_of(manifests, field));
     let files = paths.iter().filter_map(|path| parse_json(text_of(tree, path)));
     files.chain(values.into_iter().filter(|value| is_record(value)).cloned()).collect()
 }
@@ -245,24 +254,54 @@ fn add_distinct<T: PartialEq>(all: &mut Vec<T>, own: Vec<T>) {
 /// Where a plugin keeps its manifest: Claude, Codex, then Grok's two places.
 const PLUGIN_MANIFESTS: [&str; 4] = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".grok-plugin/plugin.json", "plugin.json"];
 
+/// `path` inside the folder `dir` (`""` is the plugin's root), relative to it; `None` when it is not.
+fn inside_folder<'p>(dir: &str, path: &'p str) -> Option<&'p str> {
+    if dir.is_empty() { Some(path) } else { path.strip_prefix(dir)?.strip_prefix('/') }
+}
+
 /// What a plugin ships, from its files (Claude's layout, which Codex and Grok plugins share): `skills/<n>/SKILL.md`, `commands/**.md`,
-/// `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the `hooks` / `mcpServers` of its manifests: inline objects, or path strings (one
-/// or a list) naming files inside the plugin. Each agent reads another manifest first, so all of them count, and every distinct definition
-/// under one server name is listed.
-pub fn plugin_provides_of(tree: &ProfilePreviewTree) -> ProfilePluginProvides {
-    let manifests: Vec<Value> = PLUGIN_MANIFESTS.iter().filter_map(|path| parse_json(text_of(tree, path))).filter(is_record).collect();
-    let mut skills: IndexSet<&str> = IndexSet::new();
-    let (mut commands, mut agents) = (Vec::new(), Vec::new());
+/// `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the fields of its manifests: `hooks` / `mcpServers` are inline objects, or path
+/// strings (one or a list) naming files inside the plugin; `skills`, `commands` and `agents` are such paths, or a map of commands. Each
+/// agent reads another manifest first, so all of them count (as does `entry`, what the marketplace's catalogue declares:
+/// `PluginSourceLocation::entry`), and every distinct definition under one server name is listed.
+pub fn plugin_provides_of(tree: &ProfilePreviewTree, entry: Option<&Map<String, Value>>) -> ProfilePluginProvides {
+    let mut manifests: Vec<Value> = PLUGIN_MANIFESTS.iter().filter_map(|path| parse_json(text_of(tree, path))).filter(is_record).collect();
+    manifests.extend(entry.cloned().map(Value::Object));
+    let mut skills: IndexSet<String> = IndexSet::new();
+    let (mut commands, mut agents) = (IndexSet::new(), IndexSet::new());
     let stem = |path: &str, folder: &str| str16::slice(path, folder.len() as i64, -3).into_owned();
     for file in &tree.files {
         if let Some(skill) = rt::re!(r"^skills\/([^/]+)\/SKILL\.md$", "i").exec(&file.path) {
-            skills.insert(skill.str(1));
+            skills.insert(skill.str(1).to_owned());
         } else if rt::re!(r"^commands\/.+\.md$", "i").test(&file.path) {
-            commands.push(stem(&file.path, "commands/"));
+            commands.insert(stem(&file.path, "commands/"));
         } else if rt::re!(r"^agents\/[^/]+\.md$", "i").test(&file.path) {
-            agents.push(stem(&file.path, "agents/"));
+            agents.insert(stem(&file.path, "agents/"));
         }
     }
+    let paths = |field| paths_of(&manifests, field);
+    let (skill_dirs, command_paths, agent_paths) = (paths("skills"), paths("commands"), paths("agents"));
+    let last = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
+    let markdown = tree.files.iter().map(|file| file.path.as_str()).filter(|path| rt::re!(r"\.md$", "i").test(path));
+    for path in markdown {
+        for dir in &skill_dirs {
+            let Some(skill) = rt::re!(r"^(?:([^/]+)\/)?SKILL\.md$", "i").exec(inside_folder(dir, path).unwrap_or_default()) else { continue };
+            // A path that is itself the skill's folder names it; the plugin's root has no name.
+            let own = if dir.is_empty() { "SKILL".to_owned() } else { last(dir) };
+            skills.insert(skill.get(1).map_or(own, str::to_owned));
+        }
+        for command in &command_paths {
+            if command == path {
+                commands.insert(stem(&last(path), ""));
+            } else if let Some(inside) = inside_folder(command, path) {
+                commands.insert(stem(inside, ""));
+            }
+        }
+        if agent_paths.iter().any(|agent| agent == path) {
+            agents.insert(stem(&last(path), ""));
+        }
+    }
+    commands.extend(values_of(&manifests, "commands").into_iter().filter_map(Value::as_object).flat_map(keys).map(str::to_owned));
     let (mut hooks, mut mcp_servers) = (Vec::new(), Vec::new());
     for doc in declared(tree, &manifests, "hooks", "hooks/hooks.json") {
         add_distinct(&mut hooks, hooks_of(Some(&doc)));
@@ -270,11 +309,12 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree) -> ProfilePluginProvides {
     for doc in declared(tree, &manifests, "mcpServers", ".mcp.json") {
         add_distinct(&mut mcp_servers, mcp_servers_of(Some(&doc)));
     }
-    let mut skills: Vec<String> = skills.into_iter().map(str::to_owned).collect();
-    sort::sort(&mut skills);
-    sort::sort(&mut commands);
-    sort::sort(&mut agents);
-    ProfilePluginProvides { skills, commands, agents, hooks, mcp_servers }
+    let sorted = |names: IndexSet<String>| {
+        let mut names: Vec<String> = names.into_iter().collect();
+        sort::sort(&mut names);
+        names
+    };
+    ProfilePluginProvides { skills: sorted(skills), commands: sorted(commands), agents: sorted(agents), hooks, mcp_servers }
 }
 
 /// A directory that is itself a plugin's root (it holds a manifest).
@@ -319,8 +359,8 @@ pub struct InstalledPluginRead {
     pub unreadable: Option<String>,
 }
 impl InstalledPluginRead {
-    fn of(tree: ProfilePreviewTree) -> Self {
-        Self { provides: Some(plugin_provides_of(&tree)), tree, unreadable: None }
+    fn of(tree: ProfilePreviewTree, entry: Option<&Map<String, Value>>) -> Self {
+        Self { provides: Some(plugin_provides_of(&tree, entry)), tree, unreadable: None }
     }
     fn unreadable(reason: &str) -> Self {
         let tree = ProfilePreviewTree { files: Vec::new(), complete: true };
@@ -368,12 +408,12 @@ async fn version_dirs(real: &str, cache: &str) -> rt::Result<VersionDirs> {
 /// whose children are its installed versions. Then the version the agent reports is read, else the only child, else every child (each under
 /// `<version>/`). A version directory that is a symlink is followed only when its realpath stays inside the plugin cache. An unreadable
 /// plugin is never an error: a missing cache, a permission error, a symlink leading out or a directory with nothing of a plugin in it is
-/// `unreadable` (empty files), and enabling such a plugin still cards.
-pub async fn read_installed_plugin(path: &str, version: Option<&str>) -> InstalledPluginRead {
-    try_read_installed_plugin(path, version).await.unwrap_or_else(|error| InstalledPluginRead::unreadable(&unreadable_reason(&error)))
+/// `unreadable` (empty files), and enabling such a plugin still cards. `entry`: see [`plugin_provides_of`].
+pub async fn read_installed_plugin(path: &str, version: Option<&str>, entry: Option<&Map<String, Value>>) -> InstalledPluginRead {
+    try_read_installed_plugin(path, version, entry).await.unwrap_or_else(|error| InstalledPluginRead::unreadable(&unreadable_reason(&error)))
 }
 
-async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Result<InstalledPluginRead> {
+async fn try_read_installed_plugin(path: &str, version: Option<&str>, entry: Option<&Map<String, Value>>) -> rt::Result<InstalledPluginRead> {
     let real = realpath(path).await?;
     if !lstat(&real).await?.is_directory() {
         // Any other file is the agent's config that lists the plugin (it may hold secrets), not the plugin.
@@ -384,7 +424,7 @@ async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Res
     }
     let is_root = is_plugin_root(&real).await;
     let Some(cache) = versioned_plugin_cache(path).filter(|_| !is_root) else {
-        let read = InstalledPluginRead::of(read_preview_tree(&real).await?);
+        let read = InstalledPluginRead::of(read_preview_tree(&real).await?, entry);
         if !is_root && read.tree.complete && read.provides == Some(ProfilePluginProvides::default()) {
             return Ok(InstalledPluginRead::unreadable(if read.tree.files.is_empty() { "cache empty" } else { "no plugin manifest" }));
         }
@@ -393,7 +433,7 @@ async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Res
     let VersionDirs { children, outside } = version_dirs(&real, &cache).await?;
     // The version the agent reports, else every child there is (one, usually).
     if let Some(dir) = version.and_then(|version| children.get(version)) {
-        return Ok(InstalledPluginRead::of(read_preview_tree(dir).await?));
+        return Ok(InstalledPluginRead::of(read_preview_tree(dir).await?, None));
     }
     if let Some(name) = outside.iter().find(|name| version == Some(name.as_str())).or(outside.first()) {
         return Ok(InstalledPluginRead::unreadable(&format!("the version directory \"{name}\" leads outside the plugin cache")));
@@ -402,7 +442,7 @@ async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Res
     sort::sort_by(&mut versions, |a, b| str16::compare(a.0, b.0));
     match versions.as_slice() {
         [] => Ok(InstalledPluginRead::unreadable("cache empty")),
-        [(_, dir)] => Ok(InstalledPluginRead::of(read_preview_tree(dir).await?)),
+        [(_, dir)] => Ok(InstalledPluginRead::of(read_preview_tree(dir).await?, None)),
         _ => read_versions(&versions).await,
     }
 }
@@ -439,7 +479,7 @@ async fn read_versions(versions: &[(&str, &str)]) -> rt::Result<InstalledPluginR
     let mut provides = ProfilePluginProvides::default();
     for (child, dir) in versions {
         let own_tree = read_preview_tree(dir).await?;
-        let own = plugin_provides_of(&own_tree);
+        let own = plugin_provides_of(&own_tree, None);
         tree.complete &= own_tree.complete;
         tree.files.extend(own_tree.files.into_iter().map(|file| ProfilePreviewFile { path: format!("{child}/{}", file.path), ..file }));
         add_distinct(&mut provides.skills, own.skills);

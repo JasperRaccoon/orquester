@@ -219,6 +219,42 @@ test("pluginProvidesOf: what each of several manifests declares is listed, every
   assert.deepEqual(provides.mcpServers.map((server) => [server.name, server.command]), [["a", "one"], ["a", "two"]]);
 });
 
+test("what a Claude catalogue entry declares itself shows in the plugin's preview and among an installed plugin's contents", async (t) => {
+  const root = await tempRoot(t);
+  const market = join(root, "market");
+  const hooks = { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] };
+  await write(join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({
+    plugins: [
+      {
+        name: "loose", source: "./loose", strict: false, hooks, mcpServers: { db: { command: "db-mcp", env: { TOKEN: "t0ken" } } },
+        skills: ["./packs/", "./solo"], commands: { about: { content: "About" }, go: { source: "./extra/go.md" } }, agents: "./team/lead.md"
+      },
+      { name: "far", source: { source: "github", repo: "acme/far" }, hooks }
+    ]
+  }));
+  const installed = join(root, "cache", "loose");
+  for (const plugin of [join(market, "loose"), installed]) {
+    for (const path of ["packs/a/SKILL.md", "solo/SKILL.md", "extra/go.md", "team/lead.md", "team/other.md", "stop.sh"]) await write(join(plugin, path), "x");
+  }
+  class Adapter extends FakeProfileAdapter {
+    async pluginSource(_marketplace: string, plugin: string) {
+      return { marketplaceDir: market, ...(await claudePluginSource(market, plugin)) };
+    }
+  }
+  const adapter = new Adapter("claude");
+  adapter.items = [fakeItem("plugin", "loose@m", { path: installed, meta: { marketplace: "m" } })];
+  const service = new AgentProfileService({ adapters: { claude: adapter }, agentInfo: () => ({ installed: true }), converter: (item) => ({ item, notes: [] }), logger: { warn: () => undefined, error: () => undefined } });
+  const provides = {
+    skills: ["a", "solo"], commands: ["about", "go"], agents: ["lead"], hooks: [{ event: "Stop", command: "./stop.sh" }],
+    mcpServers: [{ name: "db", command: "db-mcp", envKeys: ["TOKEN"], headerKeys: [] }]
+  };
+  const preview = await service.pluginPreview("claude", "m", "loose");
+  assert.deepEqual(preview.provides, provides);
+  assert.ok(!JSON.stringify(preview).includes("t0ken"));
+  assert.deepEqual((await service.itemFiles("claude", "plugin:loose@m")).provides, provides);
+  assert.deepEqual((await service.pluginPreview("claude", "m", "far")).provides.hooks, provides.hooks);
+});
+
 test("ProfileImportStore.inspect shows picks as they will be imported: frontmatter mapped, a Codex command made a skill", async (t) => {
   const root = await tempRoot(t);
   const store = new ProfileImportStore({

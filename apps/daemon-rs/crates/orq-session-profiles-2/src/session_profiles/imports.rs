@@ -26,7 +26,7 @@ use orq_agent_profile_1::agent_profile::convert::{
 };
 use orq_agent_profile_1::agent_profile::import::{ImportTarget, ProfileImportStore, ProfileImportTake};
 use orq_agent_profile_1::agent_profile::preview_reads::{installed_plugin_root, read_git_commit};
-use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::catalog_plugin_source;
+use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::{catalog_plugin_source, merge_entry_manifest, plugin_name};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::{GitCloneFn, GitCloneOptions, default_git_clone};
 use orq_agent_profile_import_1::agent_profile::import::git_url::parse_git_import_url;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
@@ -167,12 +167,6 @@ fn meta_text(item: &ProfileItem, key: &str) -> Option<String> {
     meta(item, key).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
-/// `superpowers@claude-plugins-official` → `superpowers` (Claude lists plugins by id).
-fn plugin_name(item: &ProfileItem) -> String {
-    let bare = meta_text(item, "marketplace").and_then(|marketplace| item.name.strip_suffix(&format!("@{marketplace}")));
-    bare.unwrap_or(&item.name).to_owned()
-}
-
 /// Why a Global item cannot be imported, or `None` (see [`SessionProfileGlobalItem::unavailable`]).
 fn unavailable_reason(agent: SessionProfileAgentId, item: &ProfileItem) -> Option<String> {
     match item.source.r#type {
@@ -220,12 +214,6 @@ fn scope_is_other(scope: &SessionProfileAgentScope, source: SessionProfileAgentI
 struct Conversion {
     from: SessionProfileAgentId,
     to: SessionProfileAgentId,
-}
-
-/// A Global plugin's files, and the temp directory to remove once they are copied.
-struct GlobalPluginDir {
-    dir: String,
-    temp: Option<String>,
 }
 
 struct MarketplacePlugin {
@@ -291,7 +279,7 @@ impl SessionProfileImports {
                 continue;
             }
             let Some(kind) = profile_kind(item.kind) else { continue };
-            let name = if kind == SessionProfileItemKind::Plugin { plugin_name(item) } else { item.name.clone() };
+            let name = if kind == SessionProfileItemKind::Plugin { plugin_name(item).to_owned() } else { item.name.clone() };
             let unavailable = unavailable_reason(agent, item);
             items.push(SessionProfileGlobalItem {
                 id: item.id.clone(),
@@ -370,8 +358,7 @@ impl SessionProfileImports {
                     });
                 }
                 SessionProfileItemKind::Plugin => {
-                    let GlobalPluginDir { dir, temp } = self.global_plugin_dir(agent, item).await?;
-                    temps.extend(temp);
+                    let dir = self.global_plugin_dir(agent, item, temps).await?;
                     entries.push(self.global_plugin_entry(agent, item, dir)?);
                 }
             }
@@ -608,8 +595,7 @@ impl SessionProfileImports {
                 if let Some(reason) = unavailable_reason(agent, item) {
                     return Err(errors::invalid_item(format!("\"{}\" cannot be added: {reason}", item.name)).into());
                 }
-                let GlobalPluginDir { dir, temp } = self.global_plugin_dir(agent, item).await?;
-                temps.extend(temp);
+                let dir = self.global_plugin_dir(agent, item, temps).await?;
                 self.global_plugin_entry(agent, item, dir)?
             }
             SessionProfilePluginSourceRequest::Marketplace { marketplace, plugin } => {
@@ -746,7 +732,7 @@ impl SessionProfileImports {
             agent: agent.as_str().to_owned(),
             enabled: None,
             plugin: SessionProfilePluginDraft {
-                name: plugin_name(item),
+                name: plugin_name(item).to_owned(),
                 marketplace,
                 version: meta_text(item, "version").and_then(non_blank),
                 description: item.description.as_deref().and_then(|text| non_blank(str16::slice(text, 0, 2000).into_owned())),
@@ -756,18 +742,59 @@ impl SessionProfileImports {
         })
     }
 
-    /// An installed Global plugin's files: its root directory (Codex: the version directory of its cache), or, for an OpenCode plugin file, a
-    /// temp directory holding a copy of that one file.
-    async fn global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem) -> rt::Result<GlobalPluginDir> {
-        self.read_global_plugin_dir(agent, item).await.map_err(|error| {
+    /// An installed Global plugin's files: its root directory (Codex: the version directory of its cache; Claude: see
+    /// [`Self::stage_claude_plugin`]), or, for an OpenCode plugin file, a temp directory holding a copy of that one file.
+    async fn global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem, temps: &mut Vec<String>) -> rt::Result<String> {
+        let dir = self.read_global_plugin_dir(agent, item, temps).await.map_err(|error| {
             if error.is::<AgentProfileError>() {
                 return error;
             }
-            errors::invalid_item(format!("The plugin \"{}\"'s files cannot be read ({}).", item.name, error.message())).into()
-        })
+            Error::from(errors::invalid_item(format!("The plugin \"{}\"'s files cannot be read ({}).", item.name, error.message())))
+        })?;
+        if agent != SessionProfileAgentId::Claude {
+            return Ok(dir);
+        }
+        let plugin = plugin_name(item);
+        // A marketplace that cannot be read, or lists the plugin no more, declares nothing.
+        let entry = match meta_text(item, "marketplace") {
+            Some(marketplace) => self.global.plugin_source(agent, &marketplace, plugin).await.ok().and_then(|location| location.entry),
+            None => None,
+        };
+        let version = meta_text(item, "version").and_then(non_blank);
+        let manifest = read_plugin_manifest(&dir).await.claude;
+        self.stage_claude_plugin(dir, plugin, version.as_deref(), manifest.as_ref(), entry.as_ref(), temps).await
     }
 
-    async fn read_global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem) -> rt::Result<GlobalPluginDir> {
+    /// `dir`, or a temp copy of it whose manifest holds what the marketplace's catalogue declares of the plugin: a profile's copy has no
+    /// marketplace, and Claude loads a plugin directory by its manifest.
+    async fn stage_claude_plugin(
+        &self,
+        dir: String,
+        plugin: &str,
+        version: Option<&str>,
+        manifest: Option<&Map<String, Value>>,
+        entry: Option<&Map<String, Value>>,
+        temps: &mut Vec<String>,
+    ) -> rt::Result<String> {
+        let Some(merged) = merge_entry_manifest(&dir, manifest, entry).await else { return Ok(dir) };
+        let temp = self.temp_dir("plugin-").await?;
+        temps.push(temp.clone());
+        let staged = join(&[&temp, "plugin"]);
+        measure_tree(&dir, PLUGIN_TREE_CAPS, &format!("The plugin \"{plugin}\"")).await?;
+        copy_item_tree(&dir, &staged).await?;
+        fs::mkdir(&join(&[&staged, ".claude-plugin"]), MkdirOptions::RECURSIVE.mode(0o700)).await?;
+        let mut document = Map::new();
+        document.insert("name".to_owned(), plugin.into());
+        if let Some(version) = version {
+            document.insert("version".to_owned(), version.into());
+        }
+        document.extend(merged);
+        let text = format!("{}\n", json::stringify_pretty(&document, 2));
+        fs::write_file_with(&join(&[&staged, ".claude-plugin", "plugin.json"]), text, WriteFileOptions::new().mode(0o600)).await?;
+        Ok(staged)
+    }
+
+    async fn read_global_plugin_dir(&self, agent: SessionProfileAgentId, item: &ProfileItem, temps: &mut Vec<String>) -> rt::Result<String> {
         // `unavailable_reason` refused a plugin without one.
         let path = item.path.as_deref().unwrap_or_default();
         if agent == SessionProfileAgentId::Opencode {
@@ -776,10 +803,11 @@ impl SessionProfileImports {
                 return Err(Error::new("it is not a file"));
             }
             let temp = self.temp_dir("plugin-file-").await?;
+            temps.push(temp.clone());
             let dir = join(&[&temp, "plugin"]);
             fs::mkdir(&dir, MkdirOptions::new().mode(0o700)).await?;
             fs::copy_file(&real, &join(&[&dir, &basename(path)]), 0).await?;
-            return Ok(GlobalPluginDir { dir, temp: Some(temp) });
+            return Ok(dir);
         }
         let dir = if agent == SessionProfileAgentId::Codex {
             installed_plugin_root(path, meta(item, "version")).await?
@@ -789,7 +817,7 @@ impl SessionProfileImports {
         if !fs::lstat(&dir).await?.is_directory() {
             return Err(Error::new("it is not a folder"));
         }
-        Ok(GlobalPluginDir { dir, temp: None })
+        Ok(dir)
     }
 
     /// A marketplace plugin's files: in the marketplace's checkout, or cloned (see the module header).
@@ -824,22 +852,8 @@ impl SessionProfileImports {
         let manifest = read_plugin_manifest(&dir).await;
         let version =
             location.version.and_then(non_blank).or(manifest.version).or_else(|| commit.as_deref().map(|commit| str16::slice(commit, 0, 12).into_owned()));
-        // Claude loads a plugin directory by its manifest: a catalogue-only (`strict: false`) plugin gets one.
-        if agent == SessionProfileAgentId::Claude && !manifest.claude {
-            let temp = self.temp_dir("plugin-").await?;
-            temps.push(temp.clone());
-            let staged = join(&[&temp, "plugin"]);
-            measure_tree(&dir, PLUGIN_TREE_CAPS, &format!("The plugin \"{plugin}\"")).await?;
-            copy_item_tree(&dir, &staged).await?;
-            fs::mkdir(&join(&[&staged, ".claude-plugin"]), MkdirOptions::RECURSIVE.mode(0o700)).await?;
-            let mut document = Map::new();
-            document.insert("name".to_owned(), plugin.into());
-            if let Some(version) = &version {
-                document.insert("version".to_owned(), version.as_str().into());
-            }
-            let text = format!("{}\n", json::stringify_pretty(&document, 2));
-            fs::write_file_with(&join(&[&staged, ".claude-plugin", "plugin.json"]), text, WriteFileOptions::new().mode(0o600)).await?;
-            dir = staged;
+        if agent == SessionProfileAgentId::Claude {
+            dir = self.stage_claude_plugin(dir, plugin, version.as_deref(), manifest.claude.as_ref(), location.entry.as_ref(), temps).await?;
         }
         Ok(MarketplacePlugin { dir, version, description: manifest.description, commit, url, r#ref })
     }
@@ -950,8 +964,8 @@ async fn sub_folder(root: &str, rel: &str) -> rt::Result<String> {
 
 #[derive(Default)]
 struct PluginManifest {
-    /// It is Claude's own (`.claude-plugin/plugin.json`).
-    claude: bool,
+    /// The whole of Claude's own (`.claude-plugin/plugin.json`).
+    claude: Option<Map<String, Value>>,
     version: Option<String>,
     description: Option<String>,
 }
@@ -972,7 +986,7 @@ async fn read_plugin_manifest(dir: &str) -> PluginManifest {
         };
         let field = |key: &str| doc.get(key).and_then(Value::as_str);
         return PluginManifest {
-            claude: rel.starts_with(".claude-plugin"),
+            claude: rel.starts_with(".claude-plugin").then(|| doc.as_object().cloned().unwrap_or_default()),
             version: field("version").filter(|version| str16::len(version) <= 100).map(str::to_owned).and_then(non_blank),
             description: field("description").and_then(|text| non_blank(str16::slice(text, 0, 2000).into_owned())),
         };

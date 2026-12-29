@@ -33,6 +33,7 @@ use orq_agent_profile_1::agent_profile::import::{ProfileImportTake, ProfileImpor
 use orq_agent_profile_1::agent_profile::preview_reads::{
     InstalledPluginRead, plugin_provides_of, read_git_commit, read_installed_plugin, read_preview_tree,
 };
+use orq_agent_profile_adapters_2::agent_profile::adapters::claude::plugins::plugin_name;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
     AdapterMutationResult, AdapterSnapshot, AgentHomes, KeepBothRequest, KeepBothTaken, PluginSource, PluginSourceLocation, PortableItem, ProfileAdapter,
 };
@@ -46,7 +47,7 @@ use orq_api_5::api_pkg::{
     AgentProfileAgentSummary, AgentProfileChangedPayload, AgentProfileErrorCode, AgentProfileOverviewResponse, AgentProfileSnapshot, MCP_TRANSPORTS,
     MarketplacePluginEntry, McpTransport, PROFILE_COPYABLE_KINDS, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy, ProfileCopyPreviewResponse,
     ProfileCopyableKind, ProfileDocumentKind, ProfileImportDetailResponse, ProfileImportScanResponse, ProfileInstructionsInfo,
-    ProfileInstructionsResponse, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
+    ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
     ProfilePluginPreviewResponse, ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewTree, ProfileTakenNames,
 };
 use orq_root_1::keyed_queue::KeyedQueue;
@@ -56,7 +57,7 @@ use rt::console::Logger;
 use rt::date::Date;
 use rt::events::Emitter;
 use rt::fs::{RmOptions, WatchOptions};
-use rt::json::Value;
+use rt::json::{Map, Value};
 use rt::time::{Timer, set_timeout};
 use rt::{Deferred, LocalBoxFuture, Promise, path, str16};
 use serde_json::json;
@@ -340,14 +341,15 @@ impl AgentProfileService {
         self.installed_adapter(agent)?;
         let item = self.snapshot(agent).await?.items.into_iter().find(|entry| entry.id == id).ok_or_else(|| profile_errors::not_found(id))?;
         let readable = matches!(item.kind, ProfileItemKind::Skill | ProfileItemKind::Command | ProfileItemKind::Plugin);
-        let Some(path) = item.path.filter(|_| readable) else {
+        let Some(path) = item.path.clone().filter(|_| readable) else {
             return Err(profile_errors::invalid("Only a skill's, a command's or an installed plugin's files can be read.").into());
         };
-        let head = ProfileItemFilesResponse { item_id: id.to_owned(), revision: item.revision, ..Default::default() };
+        let head = ProfileItemFilesResponse { item_id: id.to_owned(), revision: item.revision.clone(), ..Default::default() };
         if item.kind == ProfileItemKind::Plugin {
+            let entry = self.catalogue_entry(agent, &item).await;
             // Codex reports the unversioned cache directory; the files are in its version directory.
             let version = item.meta.as_ref().and_then(|meta| meta.get("version"));
-            let InstalledPluginRead { mut tree, provides, unreadable } = read_installed_plugin(&path, version.map(String::as_str)).await;
+            let InstalledPluginRead { mut tree, provides, unreadable } = read_installed_plugin(&path, version.map(String::as_str), entry.as_ref()).await;
             if provides.is_none() {
                 // A plugin that is one file goes by its own name: the stash keeps it as `payload`.
                 tree.files.iter_mut().for_each(|file| file.path.clone_from(&item.name));
@@ -356,6 +358,16 @@ impl AgentProfileService {
         }
         let tree = read_preview_tree(&path).await.map_err(|error| profile_errors::unreadable(&path, error.message()))?;
         Ok(ProfileItemFilesResponse { tree, ..head })
+    }
+
+    /// What the catalogue entry of an installed Claude plugin declares of it ([`PluginSourceLocation::entry`]): Claude reads it from the
+    /// marketplace's checkout, not from the installed files. `None` when its marketplace cannot be read or lists it no more.
+    async fn catalogue_entry(&self, agent: AgentProfileAgentId, item: &ProfileItem) -> Option<Map<String, Value>> {
+        let marketplace = item.meta.as_ref()?.get("marketplace").filter(|marketplace| !marketplace.is_empty())?;
+        if agent != AgentProfileAgentId::Claude {
+            return None;
+        }
+        self.plugin_source(agent, marketplace, plugin_name(item)).await.ok()?.entry
     }
 
     /// An open import scan in full (its source, commit and every candidate's files). TS defaults: `Fail`, an empty order.
@@ -491,7 +503,8 @@ impl AgentProfileService {
         let dir = match location.source {
             PluginSource::Remote { description, fetch } => {
                 let fetch = fetch.as_ref().map(rt::json::to_value);
-                return Ok(ProfilePluginPreviewResponse { source: ProfilePluginPreviewSource::Remote { description, fetch }, ..head });
+                let provides = plugin_provides_of(&ProfilePreviewTree { files: Vec::new(), complete: true }, location.entry.as_ref());
+                return Ok(ProfilePluginPreviewResponse { source: ProfilePluginPreviewSource::Remote { description, fetch }, provides, ..head });
             }
             PluginSource::Local { dir } => dir,
         };
@@ -504,7 +517,7 @@ impl AgentProfileService {
             head.outside_checkout = Some(true);
         }
         let tree = read_preview_tree(&dir).await.map_err(|error| profile_errors::unreadable(&dir, error.message()))?;
-        let provides: ProfilePluginProvides = plugin_provides_of(&tree);
+        let provides: ProfilePluginProvides = plugin_provides_of(&tree, location.entry.as_ref());
         Ok(ProfilePluginPreviewResponse { source: ProfilePluginPreviewSource::Local(tree), provides, ..head })
     }
 

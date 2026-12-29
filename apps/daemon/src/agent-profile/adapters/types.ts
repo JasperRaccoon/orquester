@@ -140,6 +140,11 @@ export interface PluginSourceLocation {
   /** The marketplace's checkout (its commit is pinned on the card); null for a remote-only catalog. */
   marketplaceDir: string | null;
   version?: string;
+  /**
+   * What the marketplace's catalogue entry declares of the plugin itself: `plugin.json` fields, and
+   * its `strict` (Claude: `mergeEntryManifest`). May hold secrets (an inline server's `env`).
+   */
+  entry?: Record<string, unknown>;
   source: { type: "local"; dir: string } | { type: "remote"; description: string; fetch?: PluginFetchSource };
 }
 
