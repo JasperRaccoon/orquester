@@ -201,6 +201,8 @@ pub fn to_safe_tool_error(err: &rt::Error) -> SafeToolError {
             "NOT_FOUND"
         } else if status == 409.0 {
             "CONFLICT"
+        } else if status == 503.0 {
+            "UNAVAILABLE"
         } else {
             "INVALID_ARGUMENT"
         }

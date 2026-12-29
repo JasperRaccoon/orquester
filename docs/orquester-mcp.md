@@ -359,7 +359,8 @@ fixes the problem. The codes include:
   `EXCHANGE_LIMIT`, …) are the in-chat audience's: an external call never meets
   a card.
 - **The stores' codes**: the todo store's `NOT_FOUND` (`No todo list with id "<id>"; list_todos
-  shows the ids.`) and `CONFLICT`; the workflow, agent-profile and desktop codes of §12–§14.
+  shows the ids.`), `CONFLICT` and `UNAVAILABLE` (its file cannot be read, so the lists are
+  read-only); the workflow, agent-profile and desktop codes of §12–§14.
 
 An argument the tool's schema refuses gets the same envelope: `INVALID_ARGUMENT` with one line,
 `Invalid arguments for <tool>: <field>: <reason>; …`. It names at most five bad fields, each in at

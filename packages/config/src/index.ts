@@ -3369,14 +3369,43 @@ export const todoRecordSchema = z.object({
 });
 export type TodoRecord = z.infer<typeof todoRecordSchema>;
 
-export const todosConfigSchema = z.object({
-  version: z.literal(1).default(1),
-  todos: z.array(todoRecordSchema).default([])
-});
-export type TodosConfig = z.infer<typeof todosConfigSchema>;
+/** A read `todos.json`: the lists, plus what this build cannot use, kept verbatim so every rewrite puts it back. */
+export interface TodosFile {
+  version: 1;
+  todos: TodoRecord[];
+  /** The `todos` entries that fail the record schema or repeat an earlier id, exactly as found, in file order. */
+  rejected: unknown[];
+  /** Every top-level key but `version` and `todos`, exactly as found. */
+  extra: Record<string, unknown>;
+}
 
-export function parseTodosConfig(raw: unknown): TodosConfig {
-  return todosConfigSchema.parse(raw);
+/** Entry-wise tolerant, like `parseSavedPromptsConfig`: only the OUTER shape throws, and the daemon then moves the file aside. */
+export function parseTodosConfig(raw: unknown): TodosFile {
+  const outer = z
+    .object({ version: z.literal(1).default(1), todos: z.array(z.unknown()).default([]) })
+    .safeParse(raw);
+  if (!outer.success) {
+    const issue = outer.error.issues[0];
+    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
+    throw new Error(`Not a version-1 todos file (${where}: ${issue?.message ?? "invalid"})`);
+  }
+  const todos: TodoRecord[] = [];
+  const rejected: unknown[] = [];
+  const ids = new Set<string>();
+  for (const entry of outer.data.todos) {
+    const parsed = todoRecordSchema.safeParse(entry);
+    if (parsed.success && !ids.has(parsed.data.id)) {
+      ids.add(parsed.data.id);
+      todos.push(parsed.data);
+    } else {
+      rejected.push(entry);
+    }
+  }
+  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
+  const extra = Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "todos")
+  );
+  return { version: 1, todos, rejected, extra };
 }
 
 // recent-projects.json — the daemon-owned "recently interacted with" list, so

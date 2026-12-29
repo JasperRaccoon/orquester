@@ -43,6 +43,7 @@ test("TodoError maps its status to a code and keeps its (safe) message", () => {
   assert.equal(notFound.content[0].text, "NOT_FOUND: todo not found");
   assert.equal(toSafeToolError(new TodoError(400, "bad")).structuredContent.code, "INVALID_ARGUMENT");
   assert.equal(toSafeToolError(new TodoError(409, "clash")).structuredContent.code, "CONFLICT");
+  assert.equal(toSafeToolError(new TodoError(503, "read-only")).structuredContent.code, "UNAVAILABLE");
 });
 
 test("an error message is capped whatever it echoes: at most 4_000 code points, a cut one ending in …", () => {

@@ -67,6 +67,7 @@ fn todo_error_maps_its_status_to_a_code_and_keeps_its_message() {
     assert_eq!(not_found.text(), "NOT_FOUND: todo not found");
     assert_eq!(of(400, "bad").structured_content.code, "INVALID_ARGUMENT");
     assert_eq!(of(409, "clash").structured_content.code, "CONFLICT");
+    assert_eq!(of(503, "read-only").structured_content.code, "UNAVAILABLE");
 }
 
 /// "an error message is capped whatever it echoes: at most 4_000 code points, a cut one ending in …"

@@ -419,8 +419,7 @@ zod::schema! {
         ("updatedAt", z::string()),
     ]);
 
-    pub static TODOS_CONFIG_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("todos", z::array(TODO_RECORD_SCHEMA.clone()).default(json!([])))]);
+    static TODOS_OUTER_SCHEMA = z::object([("version", z::literal(1).default(1)), ("todos", z::array(z::unknown()).default(json!([])))]);
 }
 
 /// One to-do list.
@@ -436,19 +435,23 @@ pub struct TodoRecord {
     pub updated_at: String,
 }
 
-/// `todos.json`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TodosConfig {
+/// A read `todos.json`: the lists, plus what this build cannot use, kept verbatim so every rewrite puts it back.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TodosFile {
     /// Always 1.
-    #[serde(with = "rt::serde_ext::int")]
     pub version: i64,
     pub todos: Vec<TodoRecord>,
+    /// The `todos` entries that fail the record schema or repeat an earlier id, exactly as found, in file order.
+    pub rejected: Vec<Value>,
+    /// Every top-level key but `version` and `todos`, exactly as found.
+    pub extra: Map,
 }
 
-/// `todos.json`, validated; a `ZodError` otherwise.
-pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosConfig> {
-    TODOS_CONFIG_SCHEMA.parse_as(raw)
+/// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
+pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosFile> {
+    let outer = TODOS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| not_version_1("todos", &error))?;
+    let (todos, rejected) = first_of_each_id(&outer["todos"], &TODO_RECORD_SCHEMA, |record: &TodoRecord| &record.id);
+    Ok(TodosFile { version: 1, todos, rejected, extra: keys_but(raw, &["version", "todos"]) })
 }
 
 // recent-projects.json: the daemon-owned "recently interacted with" list. The filesystem stays the source of truth for which

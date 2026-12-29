@@ -161,7 +161,7 @@ export function toSafeToolError(err: unknown): { content: [TextContent]; structu
     message = "Path is not allowed (outside the sandbox).";
   } else if (isTodoError(err)) {
     // The todo store's own messages ("todo not found", "invalid scope") carry no path or stack.
-    code = err.status === 404 ? "NOT_FOUND" : err.status === 409 ? "CONFLICT" : "INVALID_ARGUMENT";
+    code = err.status === 404 ? "NOT_FOUND" : err.status === 409 ? "CONFLICT" : err.status === 503 ? "UNAVAILABLE" : "INVALID_ARGUMENT";
     message = err.message;
   } else {
     console.error("[mcp] unexpected tool error", err);
