@@ -13,7 +13,6 @@ use ::jsonc::{
     print_parse_error_code,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
-use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_agent_profile_infra_2::agent_profile::infra::stable_stringify;
 use orq_api_5::api_pkg::AgentProfileErrorCode;
 use rt::json::{self, Map, Value};
@@ -40,11 +39,6 @@ const FORMATTING: FormattingOptions = FormattingOptions {
 
 /// TS `Record<string, unknown>` of a config file. Remove keys with `shift_remove`: `remove` does not keep their order.
 pub type JsonObject = Map<String, Value>;
-
-/// `key in object`: what every JS object inherits counts too.
-pub(super) fn has_key(object: &JsonObject, key: &str) -> bool {
-    object.contains_key(key) || is_inherited_key(key)
-}
 
 /// TS `{ok: true, value} | {ok: false, error}`: the error is a message for the owner, not a thrown error.
 pub type JsoncParseResult = Result<JsonObject, String>;
@@ -465,7 +459,7 @@ pub fn replace_jsonc_object(text: &str, path: &[Segment], before: Option<&JsonOb
     };
     let mut next = text.to_owned();
     for key in before.keys() {
-        if !has_key(after, key) {
+        if !after.contains_key(key) {
             next = set_jsonc(&next, &child_path(path, key), None)?;
         }
     }

@@ -112,27 +112,27 @@ function resolveSecrets(
   current: Record<string, string>
 ): Record<string, string> | undefined {
   if (drafts === undefined || drafts.length === 0) return undefined;
-  const out: Record<string, string> = {};
+  const out = new Map<string, string>();
   for (const draft of drafts) {
     if (!isRecord(draft) || typeof draft.key !== "string" || draft.key.trim().length === 0) {
       throw profileErrors.invalidItem(`Every ${label} entry needs a name.`);
     }
     const key = draft.key;
-    if (key in out) {
+    if (out.has(key)) {
       throw profileErrors.invalidItem(`${label} "${key}" is listed twice.`);
     }
     if ("keep" in draft && draft.keep === true) {
-      if (!(key in current)) {
+      if (!Object.hasOwn(current, key)) {
         throw profileErrors.invalidItem(`${label} "${key}" has no current value to keep; enter one.`);
       }
-      out[key] = current[key]!;
+      out.set(key, current[key]!);
     } else if ("value" in draft && typeof draft.value === "string") {
-      out[key] = draft.value;
+      out.set(key, draft.value);
     } else {
       throw profileErrors.invalidItem(`${label} "${key}" needs a value.`);
     }
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 function positiveInt(value: unknown): number {

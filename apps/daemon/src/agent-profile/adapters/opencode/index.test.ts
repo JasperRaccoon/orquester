@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { AgentProfileErrorCode, ProfileItem } from "@orquester/api";
+import type { AgentProfileErrorCode, ProfileItem, ProfileItemDraft, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileImportsDir, agentProfileStashDir } from "@orquester/config";
 import { write as put } from "../../../fs-testing.ts";
 import { AgentProfileError } from "../../errors.ts";
@@ -535,6 +535,24 @@ test("renaming a skill keeps it off and moves its permission rule", async (t) =>
   await rejectsWith(rename("last", "again"), "CONFIG_UNREADABLE");
 });
 
+test("renaming a skill whose config write fails leaves the old one off under its own name", async (t) => {
+  const env = await setup(t, { config: null });
+  // No room for a temp file's name beside it: every write of the config is refused.
+  const real = join(env.root, `${"c".repeat(240)}.jsonc`);
+  const text = '{ "permission": { "skill": { "review": "deny" } } }';
+  await put(real, text);
+  await symlink(real, env.config);
+  await put(join(env.dir, "skills", "review", "SKILL.md"), "---\nname: review\ndescription: d\n---\n");
+  const review = await env.item("skill:review");
+  await assert.rejects(
+    env.adapter.update(review.id, review.revision, { kind: "skill", document: { name: "code-review", frontmatter: {}, body: "" } }),
+    { code: "ENAMETOOLONG" }
+  );
+  assert.equal((await env.item("skill:review")).enabled, false);
+  assert.ok(!(await env.items()).some((item) => item.id === "skill:code-review"));
+  assert.equal(await env.read(env.config), text);
+});
+
 test("skill switches write permission.skill (absent permission)", async (t) => {
   const env = await setup(t);
   const handoff = await env.item("skill:handoff");
@@ -624,6 +642,34 @@ test("deleting an own skill drops its permission rule", async (t) => {
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
+
+test("a server, a command and an env key named like an Object.prototype member are there only when the config has them", async (t) => {
+  const env = await setup(t, {
+    config: '{ "command": { "constructor": { "template": "x" }, "other": { "template": "y" } }, "mcp": {} }'
+  });
+  const server = (env: SecretEntryDraft[]): ProfileItemDraft => ({
+    kind: "mcp",
+    mcp: { name: "constructor", transport: "stdio", command: "x", env }
+  });
+  await put(join(env.dir, "opencode.json"), '{ "mcp": {}, "command": {} }');
+  await rejectsWith(env.adapter.create(server([{ key: "toString", keep: true }]), { onConflict: "fail" }), "INVALID_ITEM");
+  await env.adapter.create(server([{ key: "toString", value: "1" }]), { onConflict: "fail" });
+  const created = await env.item("mcp:constructor");
+  assert.deepEqual(created.warnings, []);
+  await env.adapter.update(created.id, created.revision, server([{ key: "A", value: "2" }]));
+  assert.deepEqual((jsonc(await env.read(env.config)).mcp as Record<string, unknown>).constructor, {
+    type: "local",
+    command: ["x"],
+    environment: { A: "2" }
+  });
+
+  for (const enabled of [false, true]) {
+    const command = await env.item("command:constructor");
+    assert.deepEqual(command.warnings, []);
+    await env.adapter.setEnabled(command.id, command.revision, enabled);
+  }
+  assert.deepEqual(Object.keys(jsonc(await env.read(env.config)).command as object), ["constructor", "other"]);
+});
 
 test("command frontmatter is validated strictly before anything is written", async (t) => {
   const env = await setup(t);

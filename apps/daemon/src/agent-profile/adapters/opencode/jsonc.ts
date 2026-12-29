@@ -426,7 +426,7 @@ export function replaceJsoncObject(text: string, path: JSONPath, before: unknown
   }
   let next = text;
   for (const key of Object.keys(before)) {
-    if (!(key in after) || after[key] === undefined) {
+    if (!Object.hasOwn(after, key) || after[key] === undefined) {
       next = setJsonc(next, [...path, key], undefined);
     }
   }

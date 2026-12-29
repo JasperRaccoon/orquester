@@ -316,7 +316,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     const targetMcp = isRecord(config.targetValue?.mcp) ? config.targetValue.mcp : {};
     for (const [name, effective] of Object.entries(servers)) {
       if (!isRecord(effective)) continue;
-      const files = config.files.filter((file) => isRecord(file.value?.mcp) && name in (file.value.mcp as JsonObject));
+      const files = config.files.filter((file) => isRecord(file.value?.mcp) && Object.hasOwn(file.value.mcp, name));
       const definedIn = files.filter((file) => mcpEntryType((file.value!.mcp as JsonObject)[name]) !== null);
       const elsewhere = files.filter((file) => file.path !== config.targetPath);
       const definition = mcpEntryType(effective) !== null;
@@ -489,7 +489,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
         continue;
       }
       const elsewhere = config.files.filter(
-        (file) => file.path !== config.targetPath && isRecord(file.value?.command) && name in (file.value.command as JsonObject)
+        (file) => file.path !== config.targetPath && isRecord(file.value?.command) && Object.hasOwn(file.value.command, name)
       );
       const onlyInTarget = elsewhere.length === 0;
       const warnings: ProfileItemWarning[] = [];
@@ -1081,11 +1081,15 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
     this.requireConfig(model.config);
     const text = this.renamedSkillRules(model.config, entry, document.name);
     const copied = await copyTree(entry.skill.dir, newDir, { refuseSymlinks: false });
-    await writeSkill(root, { name: document.name, frontmatter: { ...merged, name: document.name }, body: document.body }, this.markdownOptions);
-    await removeProfilePath(entry.skill.dir, { backups: this.backups, agent: AGENT });
-    if (text !== model.config.targetText) {
-      await this.writeConfig(model.config, text);
+    try {
+      await writeSkill(root, { name: document.name, frontmatter: { ...merged, name: document.name }, body: document.body }, this.markdownOptions);
+      if (text !== model.config.targetText) await this.writeConfig(model.config, text);
+    } catch (error) {
+      // The old skill and its rule are untouched: only the copy goes.
+      await rm(newDir, { recursive: true, force: true });
+      throw error;
     }
+    await removeProfilePath(entry.skill.dir, { backups: this.backups, agent: AGENT });
     const notes = copied.skipped.length > 0 ? [`Left out while renaming (symlinks): ${copied.skipped.join(", ")}.`] : [];
     return mutation([itemId("skill", document.name)], [...notes, ...this.skillNotes(mergedWithTarget(model.config, text), document.name)]);
   }
@@ -1388,7 +1392,7 @@ export class OpenCodeProfileAdapter implements ProfileAdapter {
       if (!isRecord(fragment.entry) || typeof fragment.name !== "string") {
         throw profileErrors.invalidItem(`The turned-off copy of "${item.name}" cannot be read.`);
       }
-      if (isRecord(target.command) && fragment.name in target.command) {
+      if (isRecord(target.command) && Object.hasOwn(target.command, fragment.name)) {
         throw profileErrors.stashConflict(`command.${fragment.name} in ${model.config.targetPath}`);
       }
       const keys = Object.keys(isRecord(target.command) ? target.command : {});

@@ -15,7 +15,6 @@ use super::jsonc::JsonObject;
 use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
-use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_api_5::api_pkg::{McpServerDraft, McpServerView, McpTransport, SecretEntryDraft, SecretEntryView};
 use rt::json::{self, Value};
 use rt::str16;
@@ -125,8 +124,7 @@ fn resolve_secrets(label: &str, drafts: Option<&[SecretEntryDraft]>, current: &I
         if str16::trim(key).is_empty() {
             return Err(profile_errors::invalid_item(format!("Every {label} entry needs a name.")).into());
         }
-        // TS asks `key in out`, which also finds what every object inherits.
-        if out.contains_key(key) || is_inherited_key(key) {
+        if out.contains_key(key) {
             return Err(profile_errors::invalid_item(format!("{label} \"{key}\" is listed twice.")).into());
         }
         let value = match draft {

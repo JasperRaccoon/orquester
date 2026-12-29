@@ -24,7 +24,7 @@ use async_trait::async_trait;
 use config::{CONFIG_FILE_NAMES, ConfigFile, ConfigState, agents_overriding_skill, merged_with_target, permission_config, read_config_state, skill_allowed};
 use indexmap::{IndexMap, IndexSet};
 use jsonc::{
-    BOM, JSONPath, JsonObject, Segment, assert_jsonc_object, has_key, insert_jsonc_array_item, insert_jsonc_member, jsonc_value_text,
+    BOM, JSONPath, JsonObject, Segment, assert_jsonc_object, insert_jsonc_array_item, insert_jsonc_member, jsonc_value_text,
     parse_jsonc_object, replace_jsonc_object, set_jsonc,
 };
 use mcp::{mcp_entry_from_draft, mcp_entry_from_portable, mcp_entry_type, mcp_meta, mcp_portable, mcp_view};
@@ -278,7 +278,7 @@ fn load_mcp(config: &ConfigState, secrets: &SecretDigester, entries: &mut Entrie
     let target_mcp = object_at(config.target_value.as_ref(), "mcp");
     for (name, effective) in object_at(Some(&config.merged), "mcp").into_iter().flatten() {
         let Value::Object(effective) = effective else { continue };
-        let files: Vec<_> = config.files.iter().filter(|file| section(file, "mcp").is_some_and(|mcp| has_key(mcp, name))).collect();
+        let files: Vec<_> = config.files.iter().filter(|file| section(file, "mcp").is_some_and(|mcp| mcp.contains_key(name))).collect();
         let defines = |file: &ConfigFile| object_at(section(file, "mcp"), name).and_then(mcp_entry_type).is_some();
         let defined_in = files.iter().rfind(|file| defines(file)).or(files.last());
         let elsewhere: Vec<_> = files.iter().copied().filter(|file| file.path != config.target_path).collect();
@@ -404,7 +404,7 @@ fn load_config_commands(config: &ConfigState, entries: &mut Entries) {
             existing.item.warnings.push(warning("opencode-command-duplicate", message));
             continue;
         }
-        let sets = |file: &ConfigFile| section(file, "command").is_some_and(|commands| has_key(commands, name));
+        let sets = |file: &ConfigFile| section(file, "command").is_some_and(|commands| commands.contains_key(name));
         let elsewhere: Vec<_> = config.files.iter().filter(|file| file.path != config.target_path && sets(file)).collect();
         let mut warnings = Vec::new();
         if !elsewhere.is_empty() {
@@ -1046,11 +1046,19 @@ impl OpenCodeProfileAdapter {
         let text = renamed_skill_rules(&model.config, item, skill, &name)?;
         let copied = copy_tree(&skill.dir, &new_dir, CopyTreeOptions { refuse_symlinks: false }).await?;
         frontmatter.insert("name".to_owned(), (&name).into());
-        write_skill(&root, MarkdownItemDraft { name: name.clone(), frontmatter, body }, &self.markdown_options()).await?;
-        remove_profile_path(&skill.dir, &self.write_options()).await?;
-        if text != model.config.target_text {
-            self.write_config(&model.config, &text).await?;
+        let write = async {
+            write_skill(&root, MarkdownItemDraft { name: name.clone(), frontmatter, body }, &self.markdown_options()).await?;
+            if text != model.config.target_text {
+                self.write_config(&model.config, &text).await?;
+            }
+            rt::Result::Ok(())
+        };
+        if let Err(error) = write.await {
+            // The old skill and its rule are untouched: only the copy goes.
+            fs::rm(&new_dir, RmOptions::RECURSIVE_FORCE).await?;
+            return Err(error);
         }
+        remove_profile_path(&skill.dir, &self.write_options()).await?;
         let mut notes = Vec::new();
         if !copied.skipped.is_empty() {
             notes.push(format!("Left out while renaming (symlinks): {}.", copied.skipped.join(", ")));
@@ -1247,7 +1255,7 @@ impl OpenCodeProfileAdapter {
                 return Err(unreadable_stash(item));
             };
             let commands = object_at(config.target_value.as_ref(), "command");
-            if commands.is_some_and(|commands| has_key(commands, name)) {
+            if commands.is_some_and(|commands| commands.contains_key(name)) {
                 return Err(profile_errors::stash_conflict(&format!("command.{name} in {}", config.target_path)).into());
             }
             let keys = commands.map(json::keys).unwrap_or_default();

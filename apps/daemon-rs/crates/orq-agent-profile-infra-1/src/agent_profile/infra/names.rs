@@ -10,25 +10,6 @@ use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
 
 pub use orq_api_5::api_pkg::{is_valid_command_name, is_valid_mcp_server_name, is_valid_skill_name};
 
-/// A name `Object.prototype` has: JavaScript's `key in object` finds it in every object.
-pub fn is_inherited_key(key: &str) -> bool {
-    matches!(
-        key,
-        "constructor"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "hasOwnProperty"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "isPrototypeOf"
-            | "propertyIsEnumerable"
-            | "toString"
-            | "valueOf"
-            | "__proto__"
-            | "toLocaleString"
-    )
-}
-
 /// The first of `name-2`, `name-3`, … that is not `taken`.
 pub fn unique_name(name: &str, mut taken: impl FnMut(&str) -> bool) -> String {
     let mut n = 2;
