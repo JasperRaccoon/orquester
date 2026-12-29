@@ -69,9 +69,12 @@ export class BoxConfigChangeStore {
     this.path = boxConfigChangesPath(appdir);
   }
 
-  /** Read the file once (concurrent callers share the read). */
+  /** Read the file once (concurrent callers share the read, and its failure; the next call after a failure reads again). */
   load(): Promise<void> {
-    this.loading ??= this.read();
+    this.loading ??= this.read().catch((error: unknown) => {
+      this.loading = null;
+      throw error;
+    });
     return this.loading;
   }
 

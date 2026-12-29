@@ -107,14 +107,20 @@ impl BoxConfigChangeStore {
             loading: RefCell::default(),
         })
     }
-    /// Read the file once (concurrent callers share the read, and its failure).
+    /// Read the file once (concurrent callers share the read, and its failure; the next call after a failure reads again).
     pub fn load(self: &Rc<Self>) -> Promise<Result<()>> {
         let loading = self.loading.borrow().clone();
         if let Some(loading) = loading {
             return loading;
         }
         let this = self.clone();
-        let loading = rt::spawn(async move { this.read().await });
+        let loading = rt::spawn(async move {
+            let read = this.read().await;
+            if read.is_err() {
+                this.loading.replace(None);
+            }
+            read
+        });
         self.loading.replace(Some(loading.clone()));
         loading
     }

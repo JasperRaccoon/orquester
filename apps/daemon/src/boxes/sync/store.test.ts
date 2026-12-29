@@ -44,6 +44,20 @@ test("an unreadable config-changes.json is moved aside, not overwritten", async 
   assert.equal(await readFile(join(dirname(path), backup), "utf8"), "{ not json");
 });
 
+test("config-changes.json is read again after a read that failed", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "orq-sync-store-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const path = boxConfigChangesPath(appdir);
+  await mkdir(path, { recursive: true });
+  const store = new BoxConfigChangeStore(appdir);
+  await assert.rejects(store.load(), { code: "EISDIR" });
+  await rm(path, { recursive: true });
+  const set = { id: "c1", boxId: "b1", createdAt: "2026-10-20T00:00:00.000Z", state: "pending", files: [] };
+  await writeFile(path, JSON.stringify({ version: 1, changes: [set] }));
+  await store.load();
+  assert.deepEqual(store.list().map((entry) => entry.id), ["c1"]);
+});
+
 test("baselines survive a fresh store and disappear when their box is forgotten", async (t) => {
   const appdir = await mkdtemp(join(tmpdir(), "orq-sync-store-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));
