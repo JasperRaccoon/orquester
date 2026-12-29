@@ -33,7 +33,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::events::Subscription;
 use rt::{Error, LocalBoxFuture, Promise, Result};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 /// [`create_test_host`]'s options. Every one absent by default.
@@ -333,6 +333,7 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
         launch_profile: Some(launch_profile),
         secrets: options.secrets,
         ownership: options.ownership,
+        on_event_taken: None,
         on_thread_released: options.on_thread_released,
         stop_foreign_provider_processes: options.stop_foreign_provider_processes,
     });
@@ -355,6 +356,21 @@ pub fn domain_event(event_id: &str, thread_id: &str, at: &str, r#type: &str, pay
     let read: DomainEvent = serde_json::from_value(event).unwrap();
     assert!(read.event_type().is_some(), "{type}: {}", rt::json::stringify(&read));
     read
+}
+
+/// A session state the provider reported, through the sink. Nothing is settled after it.
+pub async fn session_set<S: ?Sized>(host: &TestHost<S>, thread_id: &str, session: Value) {
+    thread_local!(static SEQ: Cell<i64> = const { Cell::new(0) });
+    SEQ.set(SEQ.get() + 1);
+    let event_id = format!("thread-event-{}", SEQ.get());
+    let event = domain_event(&event_id, thread_id, &host.clock.now_iso(), "thread.session-set", json!({ "session": session }));
+    host.orchestrator.ingestion_sink(thread_id, vec![event]).await.unwrap();
+}
+
+/// The provider finished its turn: a session leaving `running` settles every unsettled turn; the child stays live. Then a drain.
+pub async fn complete_turn<S: ?Sized>(host: &TestHost<S>, thread_id: &str) {
+    session_set(host, thread_id, json!({ "status": "ready", "activeTurnId": null })).await;
+    host.settle().await.unwrap();
 }
 
 /// An activity row through the sink: `activity`'s fields over an info row of no turn, made now.

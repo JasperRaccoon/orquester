@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_recording_logger, create_scripted_adapter, create_test_host, domain_event, translate_turns,
+    complete_turn, create_recording_logger, create_scripted_adapter, create_test_host, domain_event, session_set, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, ForkConversationResult, GoalCommandResult, HostGoalCommand, StopSessionOptions};
 use orq_agent_host_index_1::agent_host::index::{ThreadIndexOptions, create_thread_index};
@@ -50,10 +50,6 @@ fn claude() -> (Rc<ScriptedAdapter>, Live) {
     let running = live.clone();
     adapter.overrides.background_task_live.set(Rc::new(move |_, task_id| Some(running.borrow().contains(task_id))));
     (adapter, live)
-}
-
-fn session_payload(status: &str, active_turn_id: Option<&str>) -> Value {
-    json!({ "session": { "status": status, "activeTurnId": active_turn_id } })
 }
 
 /// The rows a runtime event makes, as ingestion appends them.
@@ -346,16 +342,6 @@ async fn push_goal(orchestrator: &Rc<dyn Orchestrator>, thread_id: &str, payload
     orchestrator.ingestion_sink(thread_id, rows_of(&event, &format!("ingest-retire-goal-{n}"), at)).await.unwrap();
 }
 
-async fn session_set(host: &TestHost, thread_id: &str, status: &str, active_turn_id: Option<&str>, turn_id: Option<&str>) {
-    let mut payload = session_payload(status, active_turn_id);
-    if let Some(turn_id) = turn_id {
-        payload["turn"] = json!({ "turnId": turn_id });
-    }
-    let event = domain_event(&format!("retire-session-{}", next_event()), thread_id, &host.clock.now_iso(), "thread.session-set", payload);
-    sink(host, thread_id, vec![event]).await;
-    host.settle().await.unwrap();
-}
-
 /// A Codex stand-in whose pause and resume land in the fold, as Codex's own goal update does. A pause waits for `land_pause` first, when there is one.
 fn codex_host(options: TestHostOptions, land_pause: Option<Promise<()>>) -> TestHost {
     let slot: HostSlot = Rc::default();
@@ -435,7 +421,7 @@ async fn an_unretire_during_the_release_resumes_the_held_goal() {
     }));
     let ended = {
         let (host, thread_id) = (host.clone(), thread_id.clone());
-        rt::spawn(async move { session_set(&host, &thread_id, "ready", None, None).await })
+        rt::spawn(async move { complete_turn(&host, &thread_id).await })
     };
     in_close.await;
     let unretired = host.orchestrator.unretire();
@@ -460,7 +446,7 @@ async fn holds_the_goal_and_the_adopter_resumes_it() {
     assert!(held_for_handover(&host, &thread_id), "marked for the next host");
     assert_eq!(host.orchestrator.owned_thread_ids().unwrap(), ["goal"], "its turn still runs here");
 
-    session_set(&host, &thread_id, "ready", None, None).await;
+    complete_turn(&host, &thread_id).await;
     assert!(host.orchestrator.owned_thread_ids().unwrap().is_empty(), "released at the turn boundary");
     assert!(held_for_handover(&host, &thread_id), "the mark went with it");
     host.stop().await.unwrap();
@@ -516,7 +502,8 @@ async fn a_continuation_waiting_to_retry_keeps_its_thread() {
     host.boot().await;
     assert_eq!(continuation_sends(&host), 0, "the first start timed out; a retry is armed");
     // The failed start's own end reads as a stopped session: nothing else says work is coming.
-    session_set(&host, "retrying", "stopped", None, None).await;
+    session_set(&host, "retrying", json!({ "status": "stopped", "activeTurnId": null })).await;
+    host.settle().await.unwrap();
 
     assert_eq!(host.orchestrator.retire().await.unwrap(), ["retrying"], "the retry is a turn on its way");
     rt::time::advance(30_000).await;
@@ -532,7 +519,7 @@ async fn a_late_goal_pause_keeps_its_thread_until_it_lands() {
     let land_pause = Deferred::<()>::new();
     let host = codex_host(TestHostOptions::default(), Some(land_pause.promise()));
     let thread_id = goal_thread(&host, "late").await;
-    session_set(&host, &thread_id, "ready", None, None).await;
+    complete_turn(&host, &thread_id).await;
 
     let retired = host.orchestrator.retire();
     // The hold's pause is asked for, and runs out of time…
@@ -602,7 +589,7 @@ async fn a_thread_being_forked_while_the_host_retires_stays() {
     let host = create_test_host(TestHostOptions { adapters: only(&adapter), ..Default::default() });
     create(&host, "parent", "claude").await;
     turn(&host, "parent", "the question").await;
-    session_set(&host, "parent", "ready", None, None).await;
+    complete_turn(&host, "parent").await;
 
     let forking = host.orchestrator.fork_thread("parent", fork_request("child"));
     // The provider is forking: the child's runtime is loaded, still headless.
@@ -721,7 +708,8 @@ async fn an_adopted_marked_turn_is_continued_from_the_marker() {
     turn(&first, "handed", "long job").await;
     assert_eq!(first.orchestrator.mark_threads_for_continuation().await.unwrap(), ["handed"]);
     // The teardown's rows: the turn interrupted, the session stopped.
-    session_set(&first, "handed", "stopped", None, Some("turn-1")).await;
+    session_set(&first, "handed", json!({ "status": "stopped", "activeTurnId": null })).await;
+    first.settle().await.unwrap();
     first.stop().await.unwrap();
     let host = create_test_host(TestHostOptions {
         store: Some(first.store.clone()),
@@ -765,7 +753,7 @@ async fn forks_a_foreign_parent_by_reading_it_in_place() {
     let first = create_test_host(TestHostOptions::default());
     create(&first, "parent", "claude").await;
     turn(&first, "parent", "the parent's question").await;
-    session_set(&first, "parent", "ready", None, None).await;
+    complete_turn(&first, "parent").await;
     first.stop().await.unwrap();
     let store = first.store.clone();
     let before = stored(&store, "parent");

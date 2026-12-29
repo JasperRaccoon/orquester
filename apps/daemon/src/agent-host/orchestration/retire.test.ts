@@ -22,12 +22,14 @@ import { AGENT_HOST_DEADLINES, DeadlineExceededError } from "../support/deadline
 import { isAgentChatCommandError } from "./errors.ts";
 import { createThreadOwnership } from "./ownership.ts";
 import {
+  completeTurn,
   continuationSends,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
   HOST_GOALS,
   pushGoal,
+  sessionSet,
   translateTurns,
   type FakeThreadStore,
   type ScriptedAdapter,
@@ -275,29 +277,6 @@ describe("a retiring host releases each thread at its first idle moment", () => 
 // A continuing goal (hold, reused)
 // ---------------------------------------------------------------------------
 
-async function sessionSet(
-  host: TestHost,
-  threadId: string,
-  status: "ready" | "running" | "stopped",
-  activeTurnId: string | null,
-  turnId?: string
-): Promise<void> {
-  eventSeq += 1;
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `retire-session-${eventSeq}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status, activeTurnId }, ...(turnId !== undefined ? { turn: { turnId } } : {}) } as never,
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
-  await host.settle();
-}
-
 /** A Codex stand-in whose pause and resume land in the fold, as Codex's own goal update does. */
 function codexHost(options: Omit<TestHostOptions, "adapters"> & { store?: FakeThreadStore } = {}): TestHost {
   let host: TestHost | undefined;
@@ -342,7 +321,7 @@ describe("a retiring host hands a continuing goal over held", () => {
         await stopSession(id, options);
       };
     });
-    const ended = sessionSet(host, threadId, "ready", null);
+    const ended = completeTurn(host, threadId);
     await inClose;
     const unretired = host.orchestrator.unretire();
     closeSession();
@@ -371,7 +350,7 @@ describe("a retiring host hands a continuing goal over held", () => {
     assert.equal(host.store.heads.get(threadId)?.goalHeldForHandover, true, "marked for the next host");
     assert.deepEqual(host.orchestrator.ownedThreadIds(), ["goal"], "its turn still runs here");
 
-    await sessionSet(host, threadId, "ready", null);
+    await completeTurn(host, threadId);
     assert.deepEqual(host.orchestrator.ownedThreadIds(), [], "released at the turn boundary");
     assert.equal(host.store.heads.get(threadId)?.goalHeldForHandover, true, "the mark went with it");
     await host.stop();
@@ -416,7 +395,8 @@ describe("nothing that is still on its way is released", () => {
     await host.settle();
     assert.equal(continuationSends(host).length, 0, "the first start timed out; a retry is armed");
     // The failed start's own end reads as a stopped session: nothing else says work is coming.
-    await sessionSet(host, "retrying", "stopped", null);
+    await sessionSet(host, { status: "stopped", activeTurnId: null }, "retrying");
+    await host.settle();
 
     assert.deepEqual(await host.orchestrator.retire(), ["retrying"], "the retry is a turn on its way");
     t.mock.timers.tick(30_000);
@@ -451,7 +431,7 @@ describe("nothing that is still on its way is released", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "work" });
     await host.settle();
     await pushGoal(host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
-    await sessionSet(host, threadId, "ready", null);
+    await completeTurn(host, threadId);
 
     const retired = host.orchestrator.retire();
     // The hold's pause is asked for, and runs out of time…
@@ -511,7 +491,7 @@ describe("nothing that is still on its way is released", () => {
     await host.createThread({ threadId: "parent" });
     await host.orchestrator.command("parent", "turn", { commandId: cmd(), input: "the question" });
     await host.settle();
-    await sessionSet(host, "parent", "ready", null);
+    await completeTurn(host, "parent");
 
     const forking = host.orchestrator.forkThread("parent", {
       threadId: "child",
@@ -618,7 +598,8 @@ describe("foreign threads are untouchable until adopted", () => {
     await first.settle();
     assert.deepEqual(await first.orchestrator.markThreadsForContinuation(), ["handed"]);
     // The teardown's rows: the turn interrupted, the session stopped.
-    await sessionSet(first, "handed", "stopped", null, "turn-1");
+    await sessionSet(first, { status: "stopped", activeTurnId: null }, "handed");
+    await first.settle();
     await first.stop();
     const host = createTestHost({
       store: first.store,
@@ -657,7 +638,7 @@ describe("foreign threads are untouchable until adopted", () => {
     await first.createThread({ threadId: "parent" });
     await first.orchestrator.command("parent", "turn", { commandId: cmd(), input: "the parent's question" });
     await first.settle();
-    await sessionSet(first, "parent", "ready", null);
+    await completeTurn(first, "parent");
     await first.stop();
     const store = first.store;
     const before = JSON.stringify({

@@ -17,7 +17,8 @@ pub use fakes::{
     create_test_clock, create_test_id_gen, translate_turns,
 };
 pub use harness::{
-    TestHost, TestHostOptions, TestThreadInput, create_test_host, create_test_host_on, domain_event, history_events, open_approval, push_activity,
+    TestHost, TestHostOptions, TestThreadInput, complete_turn, create_test_host, create_test_host_on, domain_event, history_events, open_approval,
+    push_activity, session_set,
 };
 pub use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
 pub use scripted_adapter::{ScriptedAdapter, ScriptedAdapterOptions, ScriptedCall, ScriptedCallKind, ScriptedFailure, count_calls, create_scripted_adapter};
