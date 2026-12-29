@@ -19,6 +19,7 @@ import type { Duplex } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { type RawData, WebSocket } from "ws";
 import type { DesktopAudioStateMessage } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 import { toBuffer, tokenOf } from "../ws-data.ts";
 import { desktopAudioState, type DesktopAudioHub, type DesktopAudioSink, type DesktopAudioSpawn } from "./audio.ts";
 import { filterVoxlClientText } from "./voxl.ts";
@@ -54,10 +55,7 @@ const NOT_RUNNING = "desktop not running";
 
 function parseControl(data: RawData): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(toBuffer(data).toString("utf8"));
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
+    return asRecord(JSON.parse(toBuffer(data).toString("utf8")));
   } catch {
     return null;
   }
