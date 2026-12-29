@@ -348,14 +348,11 @@ pub fn head_from_thread_read(read: DaemonResponse, query: Option<&IndexMap<Strin
     DaemonResponse { status: read.status, body: json::to_value(&thread_head_of(&snapshot, &query)) }
 }
 
-/// [`serve_workflow_references`]' optional arguments.
+/// [`serve_workflow_references`]' optional argument.
 #[derive(Clone, Default)]
 pub struct ServeWorkflowReferencesOptions {
     /// The records the store cannot read. Default: none.
     pub unreadable: Option<Rc<dyn Fn() -> Vec<Value>>>,
-    /// An existing project's workspace, as the daemon's wired `project_path_filter` names it (`None`: unknown). Default: the name of
-    /// the project's parent directory.
-    pub workspace_of_path: Option<Rc<dyn Fn(&str) -> Option<String>>>,
 }
 
 /// The workflow reference index's routes (`workflow_references` / `prompt_references`), answered as the daemon answers them: by a REAL
@@ -367,7 +364,7 @@ pub fn serve_workflow_references(
 ) -> Rc<FakeDaemonApi> {
     const WORKFLOWS: &str = "/api/workflow-references/workflows/";
     const PROMPTS: &str = "/api/workflow-references/prompts/";
-    let ServeWorkflowReferencesOptions { unreadable, workspace_of_path } = options;
+    let ServeWorkflowReferencesOptions { unreadable } = options;
     let index = Rc::new(move || {
         let built = WorkflowReferenceIndex::new();
         let unreadable = unreadable.as_ref().map(|unreadable| unreadable()).unwrap_or_default();
@@ -380,10 +377,7 @@ pub fn serve_workflow_references(
         let workspace = match &entry.project {
             WorkflowProject::Temp { workspace, .. } => Some(workspace.clone()),
             WorkflowProject::Other(_) => None,
-            WorkflowProject::Existing { project_path, .. } => match &workspace_of_path {
-                Some(workspace_of_path) => workspace_of_path(project_path),
-                None => Some(basename(&dirname(project_path))),
-            },
+            WorkflowProject::Existing { project_path, .. } => Some(basename(&dirname(project_path))),
         };
         let mut value = value;
         if let Some(workspace) = workspace.filter(|workspace| !workspace.is_empty()) {

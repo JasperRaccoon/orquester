@@ -69,7 +69,7 @@ import {
 } from "@orquester/config";
 
 import { daemonRoutesForHost } from "../../agent-host/host-protocol.ts";
-import { gateSessionCreateBody, principalOf, registerLineageRoutes, registerReplySubscriptionRoutes } from "../../agent-chat/lineage-routes.ts";
+import { registerLineageRoutes, registerReplySubscriptionRoutes } from "../../agent-chat/lineage-routes.ts";
 import { LineageService } from "../../agent-chat/lineage.ts";
 import { ReplyRouter } from "../../agent-chat/replies.ts";
 import { createdChildLineage } from "../../agent-chat/service.ts";
@@ -169,8 +169,6 @@ export interface ChatSeed {
 export interface SettleOptions {
   tokenUsage?: Turn["tokenUsage"];
   totalCostUsd?: number;
-  model?: string;
-  state?: Turn["state"];
 }
 
 /**
@@ -183,8 +181,6 @@ export class FakeHost {
   readonly threads = new Map<string, FakeThread>();
   /** Every accepted turn post, in order. */
   readonly posts: { sessionId: string; body: Record<string, any> }[] = [];
-  /** Manifests pushed to the host (applied in-session). */
-  readonly pushes: { threadId: string; tools: string[]; deny: string[] }[] = [];
   private readonly receipts = new Map<string, { status: number; body: unknown }>();
   private readonly postWaiters = new Map<string, (() => void)[]>();
   private ids = 0;
@@ -284,11 +280,10 @@ export class FakeHost {
   settle(id: string, reply: string, opts: SettleOptions = {}): void {
     const t = this.threads.get(id)!;
     const turn = this.active(t)!;
-    turn.state = opts.state ?? "completed";
+    turn.state = "completed";
     turn.completedAt = "t";
     if (opts.tokenUsage) turn.tokenUsage = opts.tokenUsage;
     if (opts.totalCostUsd !== undefined) turn.totalCostUsd = opts.totalCostUsd;
-    if (opts.model) turn.model = opts.model;
     t.items.push({ kind: "message", id: `a-${turn.turnId}`, role: "assistant", text: reply, turnId: turn.turnId, streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
     t.seq += 1;
     this.touch(id);
@@ -305,7 +300,6 @@ export class FakeHost {
     return this.posts.filter((post) => post.sessionId === id).map((post) => post.body);
   }
 
-  /** The daemon's session and chat-proxy routes, answered from the host's memory. */
   /**
    * `AgentChatService.createSession`'s Agent Profile check: a create naming a
    * profile the store does not hold is refused `PROFILE_NOT_FOUND`; `notReady` names profiles whose
@@ -313,6 +307,7 @@ export class FakeHost {
    */
   profiles: { exists: (profileId: string) => Promise<boolean>; notReady: Map<string, string> } | null = null;
 
+  /** The daemon's session and chat-proxy routes, answered from the host's memory. */
   register(app: FastifyInstance, deps: { providers: () => unknown; closed: (id: string) => void }): void {
     const notFound = (reply: FastifyReply) => reply.code(404).send({ error: { code: "THREAD_NOT_FOUND", message: "No chat session with that id." } });
     app.get<{ Querystring: { projectPath?: string } }>("/api/sessions", async (request) =>
@@ -322,8 +317,6 @@ export class FakeHost {
     // first; this stands in for `AgentChatService.createSession`'s lineage stamping.
     app.post("/api/sessions", async (request, reply) => {
       const body = request.body as Record<string, any>;
-      // Defence in depth: the real route's gate already ran in the preHandler.
-      gateSessionCreateBody(body, principalOf(request));
       if (body.kind !== "agent-chat") return reply.code(400).send({ code: "SESSION_UNAVAILABLE", message: "Only chat tabs in scenarios." });
       if (!body.projectPath || !existsSync(body.projectPath)) return reply.code(400).send({ code: "SESSION_UNAVAILABLE", message: "No such project." });
       const fields = body.chat ?? {};
@@ -442,8 +435,6 @@ export interface CardWatch {
 }
 
 export interface ScenarioWorld {
-  root: string;
-  workspacesDir: string;
   appdir: string;
   homes: AgentHomes;
   /** Canonical project paths by `workspace/project`. */
@@ -457,10 +448,7 @@ export interface ScenarioWorld {
   savedPrompts: SavedPromptsService;
   workflows: { service: WorkflowService; runStore: FileRunStore; secrets: WorkflowSecretsService; daemon: WorkflowDaemon };
   agentProfile: AgentProfileService;
-  sessionProfiles: SessionProfileService;
   lineage: LineageService;
-  router: ReplyRouter;
-  refresher: SessionToolsRefresher;
   usageTokens: UsageTokensScanner;
   /** The quota snapshot `GET /api/usage` answers. */
   quota: UsageResponse;
@@ -660,10 +648,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     openThreads: () => [...host.tabs.keys()],
     catalog: () => catalogFor("chat"),
     api: () => internalApi,
-    pushToHost: async (threadId, manifest) => {
-      host.pushes.push({ threadId, tools: [...manifest.tools], deny: [...manifest.deny] });
-      return { applied: "live" } as never;
-    },
+    pushToHost: async () => ({ applied: "live" }) as never,
     logger: quiet
   });
 
@@ -827,8 +812,8 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
 
   let closed = false;
   return {
-    root, workspacesDir, appdir, homes, project, host, local, remote, internalApi, runtime, savedPrompts,
-    workflows: { service, runStore, secrets, daemon }, agentProfile, sessionProfiles, lineage, router, refresher, usageTokens,
+    appdir, homes, project, host, local, remote, internalApi, runtime, savedPrompts,
+    workflows: { service, runStore, secrets, daemon }, agentProfile, lineage, usageTokens,
     get quota() { return world.quota; },
     set quota(value: UsageResponse) { world.quota = value; },
     get agentAccounts() { return world.agentAccounts; },

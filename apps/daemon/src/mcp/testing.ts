@@ -151,16 +151,14 @@ export function headFromThreadRead(read: DaemonResponse, query?: Record<string, 
 export function serveWorkflowReferences(
   api: FakeDaemonApi,
   workflows: () => readonly Workflow[],
-  unreadable: () => readonly unknown[] = () => [],
-  /** An existing project's workspace, as the daemon's wired `projectPathFilter` names it (none: unknown). */
-  workspaceOfPath: (projectPath: string) => string | undefined = (projectPath) => basename(dirname(projectPath))
+  unreadable: () => readonly unknown[] = () => []
 ): FakeDaemonApi {
   const index = (): WorkflowReferenceIndex => {
     const built = new WorkflowReferenceIndex();
     built.rebuild({ workflows: workflows(), unreadable: unreadable() });
     return built;
   };
-  const workspaceOf = (project: WorkflowProject): string | undefined => (project.kind === "temp" ? project.workspace : workspaceOfPath(project.projectPath));
+  const workspaceOf = (project: WorkflowProject): string | undefined => (project.kind === "temp" ? project.workspace : basename(dirname(project.projectPath)));
   const withWorkspace = <T extends { project: WorkflowProject }>(entry: T): T & { workspace?: string } => {
     const workspace = workspaceOf(entry.project);
     return { ...entry, ...(workspace ? { workspace } : {}) };

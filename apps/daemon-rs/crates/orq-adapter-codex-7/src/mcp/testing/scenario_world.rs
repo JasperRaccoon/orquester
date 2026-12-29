@@ -20,7 +20,7 @@ use mcp_sdk::types::CallToolResult;
 use orq_agent_chat_1::agent_chat::lineage::{LineageService, LineageServiceOptions, LineageSessions};
 use orq_agent_chat_5::agent_chat::service::{CreatedChildLink, created_child_lineage};
 use orq_agent_chat_6::agent_chat::lineage_routes::{
-    LineageRouteDeps, ReplySubscriptionRouteDeps, gate_session_create_body, principal_of, register_lineage_routes, register_reply_subscription_routes,
+    LineageRouteDeps, ReplySubscriptionRouteDeps, register_lineage_routes, register_reply_subscription_routes,
 };
 use orq_agent_chat_6::agent_chat::replies::{ReplyRouter, ReplyRouterOptions};
 use orq_agent_host_support_1::agent_host::host_protocol::{SessionToolsRefreshApplied, SessionToolsRefreshResponse, daemon_routes_for_host};
@@ -199,9 +199,6 @@ pub struct ChatSeed {
 pub struct SettleOptions {
     pub token_usage: Option<TurnTokenUsage>,
     pub total_cost_usd: Option<f64>,
-    pub model: Option<String>,
-    /// Default: completed.
-    pub state: Option<TurnState>,
 }
 
 /// A turn posted to a chat.
@@ -209,14 +206,6 @@ pub struct SettleOptions {
 pub struct FakePost {
     pub session_id: String,
     pub body: Value,
-}
-
-/// A manifest pushed to the host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FakePush {
-    pub thread_id: String,
-    pub tools: Vec<String>,
-    pub deny: Vec<String>,
 }
 
 /// `AgentChatService::create_session`'s Agent Profile check: a create naming a profile the store does not hold is refused
@@ -252,8 +241,6 @@ pub struct FakeHost {
     pub unattended: RefCell<IndexSet<String>>,
     /// Every accepted turn post, in order.
     pub posts: RefCell<Vec<FakePost>>,
-    /// Manifests pushed to the host (applied in-session).
-    pub pushes: RefCell<Vec<FakePush>>,
     /// Set by the world.
     pub profiles: RefCell<Option<Rc<FakeHostProfiles>>>,
     receipts: RefCell<IndexMap<String, FakeReceipt>>,
@@ -269,7 +256,6 @@ impl FakeHost {
             threads: RefCell::default(),
             unattended: RefCell::default(),
             posts: RefCell::default(),
-            pushes: RefCell::default(),
             profiles: RefCell::default(),
             receipts: RefCell::default(),
             post_waiters: RefCell::default(),
@@ -457,16 +443,13 @@ impl FakeHost {
             let mut threads = self.threads.borrow_mut();
             let thread = &mut threads[id];
             let turn = thread.turns.iter_mut().find(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending)).expect("a running turn");
-            turn.state = opts.state.unwrap_or(TurnState::Completed);
+            turn.state = TurnState::Completed;
             turn.completed_at = Some("t".to_owned());
             if opts.token_usage.is_some() {
                 turn.token_usage = opts.token_usage;
             }
             if opts.total_cost_usd.is_some() {
                 turn.total_cost_usd = opts.total_cost_usd;
-            }
-            if let Some(model) = opts.model.filter(|model| !model.is_empty()) {
-                turn.model = Some(model);
             }
             let turn_id = turn.turn_id.clone();
             let item = json!({
@@ -509,8 +492,7 @@ impl FakeHost {
         app.post("/api/sessions", move |request, reply| {
             let this = this.clone();
             async move {
-                // Defence in depth: the real route's gate already ran in the preHandler.
-                let body = gate_session_create_body(request.body_value().unwrap_or_default(), principal_of(&request).as_ref());
+                let body = request.body_value().unwrap_or_default();
                 this.create_session(&body, &reply).await
             }
         });
@@ -900,7 +882,6 @@ pub struct ScenarioWorld {
     pub saved_prompts: Rc<SavedPromptsService>,
     pub workflows: ScenarioWorkflows,
     pub agent_profile: Rc<AgentProfileService>,
-    pub session_profiles: Rc<SessionProfileService>,
     pub lineage: Rc<LineageService>,
     pub router: Rc<ReplyRouter>,
     pub refresher: Rc<SessionToolsRefresher>,
@@ -1597,13 +1578,7 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         secrets_available: None,
         knowledge_for_session: None,
         api: internal.clone(),
-        push_to_host: {
-            let host = host.clone();
-            Rc::new(move |thread_id, manifest| {
-                host.pushes.borrow_mut().push(FakePush { thread_id, tools: manifest.tools, deny: manifest.deny });
-                Box::pin(async { Ok(Some(SessionToolsRefreshResponse { applied: SessionToolsRefreshApplied::Live })) })
-            })
-        },
+        push_to_host: Rc::new(|_, _| Box::pin(async { Ok(Some(SessionToolsRefreshResponse { applied: SessionToolsRefreshApplied::Live })) })),
         now: None,
         pointing_read_timeout_ms: None,
         sessions_read_timeout_ms: None,
@@ -1644,7 +1619,7 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         workflows: ScenarioWorkflows { service, run_store, secrets, daemon: daemon.clone() },
         catalog_ref,
         agent_profile: agent_profile.clone(),
-        session_profiles: session_profiles.clone(),
+        session_profiles,
         imports_dir: agent_profile_imports_dir(&appdir),
         detector,
     };
@@ -1725,7 +1700,6 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
         saved_prompts,
         workflows: shared.workflows,
         agent_profile,
-        session_profiles,
         lineage,
         router,
         refresher,
