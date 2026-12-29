@@ -16,6 +16,7 @@ use orq_adapter_grok_1::agent_host::adapters::grok::tool_output::tool_content_te
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeEvent, RuntimeEventBody, RuntimeEventRaw, RuntimeTaskCompletedStatus, RuntimeTaskStatus, RuntimeTaskUsage,
     RuntimeWarningPayload, TaskAgentLinkage, TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload,
+    non_blank,
 };
 use rt::str16;
 use serde_json::{Map, Value};
@@ -302,7 +303,7 @@ fn launch_subagent(
     // start. A launch that opens no run (a `resume_from` of an agent still live, which the CLI refuses: "must be completed") carries none:
     // its words would head the running run with a prompt its agent never received.
     let raw_prompt = input.and_then(|input| input.get("prompt")).and_then(Value::as_str);
-    let prompt = raw_prompt.filter(|prompt| !str16::trim(prompt).is_empty());
+    let prompt = non_blank(raw_prompt);
     let existing = subagent_track(state, &task_id);
     let opens_run = !existing.as_ref().is_some_and(|track| track.borrow().live);
     let active_turn_id = (state.deps.active_turn_id)();

@@ -42,7 +42,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeWarningPayload, TaskAgentLinkage, TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload,
     ThreadMetadataUpdatedPayload, ThreadStateChangedPayload, ThreadTokenUsage, ThreadTokenUsageUpdatedPayload, ToolLifecycleItemType,
     TurnPlanUpdatedPayload, TurnStartedPayload, UserInputQuestion, UserInputQuestionOption, UserInputRequestedPayload,
-    UserInputResolvedPayload, parse_session_tool_name,
+    UserInputResolvedPayload, non_blank, parse_session_tool_name,
 };
 use rt::date::{self, Date};
 use rt::json::{get_str, record};
@@ -1824,7 +1824,7 @@ fn claim_reply(state: &mut OpenCodeSessionState, info: &OpenCodeMessageInfo, raw
 fn resolve_assistant_ownership(state: &mut OpenCodeSessionState, message_id: &str, parent_id: Option<&str>) -> Vec<OpenCodeStepUsage> {
     use OpenCodeAssistantOwnership::{Other, Owned, Unknown};
     let Some(usage) = &mut state.turn_token_usage else { return vec![] };
-    let observed = match parent_id.filter(|id| !str16::trim(id).is_empty()) {
+    let observed = match non_blank(parent_id) {
         None => Unknown,
         Some(id) if usage.prompt_message_ids.contains(id) => Owned,
         Some(_) => Other,

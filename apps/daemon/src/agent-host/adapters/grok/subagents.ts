@@ -9,11 +9,12 @@
  * over the normaliser's state (`normalizer-state.ts`).
  */
 
-import type {
-  RuntimeEvent,
-  RuntimeEventRaw,
-  RuntimeTaskStatus,
-  RuntimeTaskUsage
+import {
+  nonBlank,
+  type RuntimeEvent,
+  type RuntimeEventRaw,
+  type RuntimeTaskStatus,
+  type RuntimeTaskUsage
 } from "@orquester/api/agent-chat";
 
 import type { SessionUpdate, ToolCallStatus } from "./acp/_generated/schema.ts";
@@ -386,8 +387,7 @@ function launchSubagent(
   // the CLI refuses ("must be completed") — carries none: its words would
   // head the running run with a prompt its agent never received.
   const rawPrompt = input?.["prompt"];
-  const prompt =
-    typeof rawPrompt === "string" && rawPrompt.trim().length > 0 ? rawPrompt : undefined;
+  const prompt = nonBlank(rawPrompt);
   const existing = state.subagents.get(taskId);
   const opensRun = existing?.live !== true;
   const title = description ?? role ?? "Subagent";

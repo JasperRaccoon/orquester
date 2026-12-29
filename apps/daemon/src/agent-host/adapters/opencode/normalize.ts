@@ -41,7 +41,7 @@ import type {
   ToolLifecycleItemType,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { parseSessionToolName } from "@orquester/api/agent-chat";
+import { nonBlank, parseSessionToolName } from "@orquester/api/agent-chat";
 
 import {
   KNOWN_IGNORED_EVENT_TYPES,
@@ -2236,8 +2236,7 @@ function resolveAssistantOwnership(
   if (usage === undefined) {
     return [];
   }
-  const parentMessageId =
-    typeof parentID === "string" && parentID.trim().length > 0 ? parentID : undefined;
+  const parentMessageId = nonBlank(parentID);
   const observed =
     parentMessageId === undefined
       ? "unknown"

@@ -4,8 +4,8 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ACTIVE_SUBAGENT_STATUSES, AgentPanelPhaseState, AttachmentRef, CALL_ROW_KINDS, CheckpointFile, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND,
     RuntimeSubagent, RuntimeSubagentAgentKind, RuntimeSubagentKind, StartedTurn, ThreadActivityItem, ThreadActivityTone, ThreadItem, ThreadMessageKind,
     ThreadMessageRole, ThreadSnapshotPayload, agent_call_owners_of, anchors_call, command_display_detail, compaction_marker_state,
-    derive_agent_panel_model, is_agent_owned_activity, is_compaction_activity, is_hidden_goal_change, is_plan_implementation_message, non_blank, parse_goal_updated_payload,
-    re_emitted_assistant_copies, repairs_re_emitted_assistant_copies, started_turns,
+    derive_agent_panel_model, is_agent_owned_activity, is_compaction_activity, is_hidden_goal_change, is_plan_implementation_message, non_blank,
+    parse_goal_updated_payload, re_emitted_assistant_copies, repairs_re_emitted_assistant_copies, started_turns,
 };
 use orq_mcp_1::mcp::result::{cap_text, clip_text, fit_json_bytes, json_bytes, result_bytes};
 use rt::json::{self, Map, Value};

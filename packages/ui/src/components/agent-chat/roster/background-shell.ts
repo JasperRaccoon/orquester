@@ -32,7 +32,7 @@
  * joined the shell's whole output again every time.
  */
 
-import type { ThreadActivityItem, ThreadItem } from "@orquester/api/agent-chat";
+import { nonBlank, type ThreadActivityItem, type ThreadItem } from "@orquester/api/agent-chat";
 
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../lib/agent-chat/contracts";
 import { itemsForAgent, sameItems, workLogEntryFromActivity } from "../../../lib/agent-chat/entries.logic";
@@ -63,8 +63,7 @@ const TASK_KINDS: ReadonlySet<string> = new Set([
  */
 function commandFromToolInput(payload: Record<string, unknown> | null): string | undefined {
   const input = asRecord(asRecord(payload?.data)?.input);
-  const command = input?.command;
-  return typeof command === "string" && command.trim().length > 0 ? command : undefined;
+  return nonBlank(input?.command);
 }
 
 /**

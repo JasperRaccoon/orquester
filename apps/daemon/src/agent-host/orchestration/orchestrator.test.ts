@@ -2939,13 +2939,7 @@ function assertLossless(
   window: readonly ThreadItem[],
   pages: readonly ThreadHistoryPage[]
 ): void {
-  const everyActivity = new Set(
-    host.store.logs
-      .get(threadId)!
-      .flatMap((event) =>
-        event.type === "thread.activity-appended" ? [event.payload.activity.id] : []
-      )
-  );
+  const everyActivity = new Set(activities(host, threadId).map((row) => row.id));
   const windowActivities = activityIds(window);
   const paged = pages.flatMap((page) => activityIds(page.items));
   assert.equal(new Set(paged).size, paged.length, "no activity on two pages");
@@ -3737,11 +3731,7 @@ describe("orchestrator — attachment delivery", () => {
     await host.settle();
 
     assert.equal(sentTurns(host).length, 0);
-    const refused = (host.store.logs.get(threadId) ?? []).filter(
-      (event) =>
-        event.type === "thread.activity-appended" &&
-        event.payload.activity.activityKind === "provider.turn.start.failed"
-    );
+    const refused = activities(host, threadId).filter((row) => row.activityKind === "provider.turn.start.failed");
     assert.equal(refused.length, 1);
     await host.stop();
   });

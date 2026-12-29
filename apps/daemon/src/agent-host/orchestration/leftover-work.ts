@@ -27,7 +27,7 @@
  *
  * **A message still `streaming: true` is left as the log has it**: a settle appended here would
  * stretch an old message's span in the thread index to the end of the log, and rows in between would
- * be on no history page. Its readers decide instead (`isMessageStreaming`).
+ * be on no history page. The clients decide instead (`isMessageStreaming`).
  *
  * **A first load also names the launches an older OpenCode, Codex or Grok host never wrote**
  * ({@link legacyLaunchStarts}).
