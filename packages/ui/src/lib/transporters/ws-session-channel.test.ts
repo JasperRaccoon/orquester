@@ -79,3 +79,34 @@ test("a server reset clears that terminal only", () => {
   socket.receive({ t: "reset", id: "unknown" });
   assert.deepEqual(calls, ["reset:b"]);
 });
+
+test("a dropped socket is redialled, and each terminal is reset before it is subscribed again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { channel, socket, calls } = connect();
+  channel.openOutput("s", {
+    onData: () => {},
+    onEnd: () => {},
+    onReset: () => calls.push(`reset after ${FakeWebSocket.last!.sent.length} frames`)
+  });
+  socket.close();
+  socket.onclose?.();
+  t.mock.timers.runAll();
+  const redialled = FakeWebSocket.last!;
+  assert.notEqual(redialled, socket);
+  redialled.open();
+  assert.deepEqual(calls, ["reset after 0 frames"]);
+  assert.deepEqual(redialled.sent, [{ t: "sub", id: "s" }]);
+});
+
+test("a wake whose ping is not answered redials once", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { channel, socket } = connect();
+  channel.wake();
+  assert.deepEqual(socket.sent, [{ t: "ping" }]);
+  t.mock.timers.tick(2500);
+  const redialled = FakeWebSocket.last!;
+  assert.notEqual(redialled, socket);
+  socket.onclose?.();
+  t.mock.timers.runAll();
+  assert.equal(FakeWebSocket.last, redialled, "the replaced socket's own close dials nothing");
+});
