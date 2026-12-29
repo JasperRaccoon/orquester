@@ -380,7 +380,8 @@ times (250 ms · 2ⁿ) before the error reaches you.
 MCP results). The tools that could return more bound themselves and say so: `read_transcript` (to
 `maxChars`; `truncated`), `list_agents` (the options of non-default models, then whole non-default
 models, largest catalogue first; `optionsOmitted`, `modelsTruncated`, `modelCount`),
-`list_conversations` (the oldest rows; `truncated`, `omitted`), `search_sessions` (the lowest-ranked
+`list_projects` (the last rows of the list; `truncated`, `omitted`), `list_conversations` (the
+oldest rows; `truncated`, `omitted`), `search_sessions` (the lowest-ranked
 hits, once each hit's title and snippet are cut to 300 characters; `truncated`, `omittedHits`),
 every session detail (its subagent rows, settled ones first; `subagentsTruncated`), `get_session`'s
 lineage (at most 50 children, `childrenOmitted`), `get_turn_diff` (the diff is cut at the end,
@@ -582,7 +583,7 @@ it can answer with `respond_to_request`; anything else it asks its user about.
 
 | Tool | Input | Returns | GUI equivalent |
 |---|---|---|---|
-| `list_projects` | `workspace?`, `query?`, `includeArchived? = false` | `{projects: [{workspace, name, path, isArchived, lastInteractedAt?, openSessions, repoId?}], workspaces: [{name, isArchived?, gitAccount: {label, login, provider} \| null}], warnings?}` | The sidebar's workspaces and projects; the recent-projects list |
+| `list_projects` | `workspace?`, `query?`, `includeArchived? = false` | `{projects: [{workspace, name, path, isArchived, lastInteractedAt?, openSessions, repoId?}], workspaces: [{name, isArchived?, gitAccount: {label, login, provider} \| null}], truncated?, omitted?, warnings?}` | The sidebar's workspaces and projects; the recent-projects list |
 | `list_agents` | `agent?`, `model?` (with `agent`), `query?`, `includeLegacy? = false` | `{agents: AgentView[], profiles?: ProfileView[], profilesOmitted?}` — with `model`, that agent alone, `models` holding just that model | The `+` menu and the composer's model, effort, permission and account chips; the Agent Profiles picker |
 | `list_conversations` | `project`, `agent?`, `limit? = 20` (≤ 200) | `{conversations: [{id, agent, title, preview?, updatedAt, home, accountId?, resumable}], truncated?, omitted?}` | The project's conversation history (resume picker) |
 
@@ -595,6 +596,8 @@ it can answer with `respond_to_request`; anything else it asks its user about.
   one names the workspaces). `warnings` appears only when there is something to say: a workspace
   whose projects cannot be read is left out and named there rather than failing the whole list,
   and naming an archived workspace without `includeArchived` says why the list is empty.
+  A list over the size cap loses its last projects, and the workspaces with none left in it:
+  `truncated` and `omitted` say so, and `workspace` or `query` reaches them.
 - **`list_agents`** — the composer's model picker, agent by agent, enabled or not (`enabled`).
   Call it before `create_session` and `update_session`: it has every valid model, option value,
   permission mode and account, and `isDefault` marks what a launch naming no model gets. `query`
@@ -755,7 +758,8 @@ it can answer with `respond_to_request`; anything else it asks its user about.
   instead of falling back to Global. The result's `profile` is the one it got.
   With `prompt`, the first message goes out at once, as `send_message` sends it: `reply: "none"`
   (the default) returns as soon as it is sent, `reply: "wait"` returns the reply of that turn (or
-  at `timeoutSeconds`); `firstTurn` carries the send's `outcome`, `seq`, `turnId`, `reply`. If the
+  at `timeoutSeconds`); `firstTurn` carries the send's `outcome`, `seq`, `turnId`, `reply` — for a
+  `/goal` Codex runs, `outcome: "goal"` or `"failed"` with its `answer`, as `send_message`. If the
   tab was created but could not be read back — or its first message could not be sent — the
   error's `detail` carries `sessionId` and `created: true`: use that id and do not create again.
   An empty `agent`, `model` or `cwd` is refused (`INVALID_ARGUMENT`), never read as the default;
