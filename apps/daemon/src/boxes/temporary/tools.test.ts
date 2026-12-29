@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { EventEmitter, once } from "node:events";
+import { once } from "node:events";
 import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -15,7 +15,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { createServer, connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
-import { PassThrough, Readable } from "node:stream";
+import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
 
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
@@ -23,7 +23,7 @@ import type { StoredBox } from "@orquester/config";
 
 import type { BoxProcess, BoxRegistry } from "../contracts.ts";
 import { boxDiskConnection, fakeBoxRegistry, type BoxDiskConnection } from "../remote/fs/test-box.ts";
-import { localBoxConnection, type LocalBoxConnection } from "../testing.ts";
+import { localBoxConnection, type LocalBoxConnection, ScriptedProcess } from "../testing.ts";
 import { ProjectBoxForwards } from "./project-forwards.ts";
 import { boxSummary, FakeForwardingHub, FakeTemporaryBoxes, ManualClock } from "./testing.ts";
 import { boxPathFor, EXEC_STDOUT_TAIL_BYTES, KILL_GRACE_MS, shellArgv, TemporaryBoxTools } from "./tools.ts";
@@ -418,14 +418,13 @@ test("background jobs: one that finished while the daemon was down shows its out
       ? [{ procId: "job-old", pid: null, running: false, exitCode: 3, signal: null, outputBytes: 9, bufferStart: 0 }]
       : await request(method as "proc.release", params)) as typeof connection.request;
   connection.attach = (procId, fromOffset) => {
-    const stdout = new PassThrough();
-    const process = Object.assign(new EventEmitter(), { procId, stdout, stderr: new PassThrough() });
+    const process = new ScriptedProcess(null, procId);
     // The channel opens later: the replayed output, then the exit.
     setImmediate(() => {
-      stdout.write("all done\n".slice(fromOffset));
+      process.stdout.write("all done\n".slice(fromOffset));
       setImmediate(() => process.emit("exit", 3, null));
     });
-    return process as unknown as BoxProcess;
+    return process;
   };
   const read = await tools.jobOutput("box-a", "job-old", 0, { principal: agent() });
   assert.ok(read.ok);

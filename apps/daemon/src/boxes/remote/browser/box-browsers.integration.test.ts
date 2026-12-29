@@ -23,7 +23,7 @@ import type { BoxDetachedProcInfo, BrowserSummary } from "@orquester/api";
 
 import { BrowserManager, VM_DEVTOOLS_REFUSED } from "../../../browsers.ts";
 import type { BoxExecOptions, BoxHostForward, BoxProcess } from "../../contracts.ts";
-import { localBoxConnection, type LocalBoxConnection } from "../../testing.ts";
+import { localBoxConnection, type LocalBoxConnection, ScriptedProcess } from "../../testing.ts";
 import { boxRecord, fakeBoxes } from "../exec/testing.ts";
 import { BoxBrowsers, type BoxBrowserInstaller } from "./box-browsers.ts";
 
@@ -75,27 +75,15 @@ class WatchingProcess extends EventEmitter implements BoxProcess {
 }
 
 /** A process that writes Chromium's sandbox failure and exits, like a box without user namespaces. */
-class SandboxFailure extends EventEmitter implements BoxProcess {
-  readonly stdin = new PassThrough();
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  readonly pid = null;
-  exitCode: number | null = null;
-  readonly signalCode = null;
-  readonly killed = false;
-  constructor(readonly procId: string) {
-    super();
-    setImmediate(() => {
-      this.stderr.end("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
-      this.stdout.end();
-      this.exitCode = 1;
-      this.emit("exit", 1, null);
-    });
-  }
-  kill(): boolean {
-    return false;
-  }
-  resize(): void {}
+function sandboxFailure(procId: string): BoxProcess {
+  const fake = new ScriptedProcess(null, procId);
+  setImmediate(() => {
+    fake.stderr.end("[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! Update your kernel.\n");
+    fake.stdout.end();
+    fake.exitCode = 1;
+    fake.emit("exit", 1, null);
+  });
+  return fake;
 }
 
 function detachedLocalBox(dataDir: string): DetachedLocalBox {
@@ -121,7 +109,7 @@ function detachedLocalBox(dataDir: string): DetachedLocalBox {
       if (spec.command === CHROME && sandboxFailures > 0) {
         if (!box.connected) throw notConnected();
         sandboxFailures -= 1;
-        const fake = new SandboxFailure(procId);
+        const fake = sandboxFailure(procId);
         const entry: Detached = { proc: fake, exited: false };
         detached.set(procId, entry);
         fake.once("exit", () => (entry.exited = true));

@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { access, constants, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { PassThrough, Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { type TestContext, test } from "node:test";
 
 import { type BoxPathMap, type TsCheckerEngine, TS_RUST_PLUGIN_ID, boxPathMapFor } from "@orquester/api";
@@ -21,7 +21,7 @@ import { createTsRustToolingPlugin, type TsRustToolingState } from "../../plugin
 import { NPM_REGISTRY, TS_CHECKER_ENGINE_SPECS } from "../../plugins/ts-rust/installer.ts";
 import { type FixtureTarball, makeTsRustTarball, tempRoot } from "../../plugins/testing.ts";
 import type { BoxConnection, BoxExecOptions, BoxHub } from "../contracts.ts";
-import { type LocalBoxConnection, localBoxConnection, localSysInfo } from "../testing.ts";
+import { type LocalBoxConnection, localBoxConnection, localSysInfo, ScriptedProcess } from "../testing.ts";
 import { boxToolingEnv } from "../remote/exec/env.ts";
 import { TOOLING_INSTALL_MARKER } from "./install.ts";
 import { type BoxToolingProvisionerHandle, createBoxToolingProvisioner } from "./provisioner.ts";
@@ -485,18 +485,7 @@ function scriptedWindowsBox() {
     },
     exec(options: BoxExecOptions) {
       execs.push({ command: options.command, args: options.args ?? [], cwd: options.cwd });
-      const proc = Object.assign(new EventEmitter(), {
-        stdin: new PassThrough(),
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-        pid: 1,
-        procId: null,
-        exitCode: null,
-        signalCode: null,
-        killed: false,
-        kill: () => false,
-        resize: () => undefined
-      });
+      const proc = new ScriptedProcess(1);
       setImmediate(() => {
         if (options.command === "tar.exe") {
           files.set(`${options.cwd}\\extract\\package\\lib\\tsc.exe`, Buffer.from("MZ"));

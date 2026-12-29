@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import test, { type TestContext } from "node:test";
 
 import { USER_PRINCIPAL } from "@orquester/api/agent-chat";
 
 import type { BoxConnection, BoxExecOptions } from "../boxes/contracts.ts";
+import { ScriptedProcess } from "../boxes/testing.ts";
 import { createMasker, SecretRuns, type SecretRunMachinesPort } from "./runs.ts";
 import { SecretsError, SecretsService } from "./service.ts";
 
@@ -90,38 +89,21 @@ test("cancel stops a running run; its chat closing stops it too", async (t) => {
 // A paired machine
 // ---------------------------------------------------------------------------
 
-class FakeProcess extends EventEmitter {
-  readonly stdin = new PassThrough();
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  readonly pid = 42;
-  readonly procId: string | null = null;
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  killed = false;
-  readonly signals: string[] = [];
-  kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
-    this.signals.push(signal);
-    return true;
-  }
-  resize(): void {}
-}
-
 function fakeMachine() {
-  const execs: { options: BoxExecOptions; process: FakeProcess }[] = [];
-  const attaches: { procId: string; from: number; process: FakeProcess }[] = [];
+  const execs: { options: BoxExecOptions; process: ScriptedProcess }[] = [];
+  const attaches: { procId: string; from: number; process: ScriptedProcess }[] = [];
   const status = new Set<(connected: boolean) => void>();
   const connection = {
     connected: true,
     sys: { os: "linux" },
     exec(options: BoxExecOptions) {
-      const process = new FakeProcess();
+      const process = new ScriptedProcess(42);
       execs.push({ options, process });
       queueMicrotask(() => process.emit("spawn"));
       return process;
     },
     attach(procId: string, from: number) {
-      const process = new FakeProcess();
+      const process = new ScriptedProcess(42);
       attaches.push({ procId, from, process });
       return process;
     },
@@ -147,7 +129,7 @@ test("a machine run of a project secret: env only, detached, re-followed from th
 
   const started = await runs.start({ threadId: "t-1", projectPath: project, body: { secrets: ["KS_PASS"], command, machineId: "ts:pc", cwd: "/home/jasper/arcade" } });
   assert.equal(started.machineName, "jasper-pc");
-  const [{ options, process }] = machine.execs as [{ options: BoxExecOptions; process: FakeProcess }];
+  const [{ options, process }] = machine.execs as [{ options: BoxExecOptions; process: ScriptedProcess }];
   assert.equal(options.env?.KS_PASS, VALUE);
   assert.ok(!JSON.stringify([options.command, options.args]).includes(VALUE));
   assert.equal(options.detach?.procId, started.runId);
@@ -206,12 +188,12 @@ test("a stop sent while the machine's link is down reaches the process when the 
     connected: true,
     sys: { os: "linux" },
     exec: () => {
-      const process = new FakeProcess();
+      const process = new ScriptedProcess(42);
       queueMicrotask(() => process.emit("spawn"));
       return process;
     },
     attach: (procId: string) => {
-      const handle = new FakeProcess();
+      const handle = new ScriptedProcess(42);
       attached.set(procId, handle);
       return handle;
     },
@@ -226,7 +208,7 @@ test("a stop sent while the machine's link is down reaches the process when the 
       return undefined;
     }
   };
-  const attached = new Map<string, FakeProcess>();
+  const attached = new Map<string, ScriptedProcess>();
   const listed: { procId: string; running: boolean; outputBytes: number }[] = [];
   const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }) };
   const root = await mkdtemp(join(tmpdir(), "orquester-secret-runs-"));

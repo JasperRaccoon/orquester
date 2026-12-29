@@ -117,6 +117,26 @@ class LocalBoxProcess extends EventEmitter implements BoxProcess {
   }
 }
 
+/** A process without a program: a test writes its output, sets its pid and exit code and emits its events. `kill` does nothing. */
+export class ScriptedProcess extends EventEmitter implements BoxProcess {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  exitCode: number | null = null;
+  readonly signalCode = null;
+  readonly killed = false;
+  constructor(
+    public pid: number | null = null,
+    readonly procId: string | null = null
+  ) {
+    super();
+  }
+  kill(): boolean {
+    return false;
+  }
+  resize(): void {}
+}
+
 export interface LocalBoxConnectionOptions {
   boxId?: string;
   sys?: Partial<BoxSysInfo>;

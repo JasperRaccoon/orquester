@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import test from "node:test";
 
-import type { BoxExecOptions, BoxProcess } from "../boxes/contracts.ts";
+import type { BoxExecOptions } from "../boxes/contracts.ts";
+import { ScriptedProcess } from "../boxes/testing.ts";
 import { restartMachine, type RestartLink } from "./restart.ts";
 
 const JASPER = { id: "ts:nJASPER", name: "jasper", os: "linux" as const };
@@ -16,13 +15,13 @@ function link(sys: { isRoot: boolean; canElevate: boolean }, exit: { code: numbe
     sys: { user: "jasper", ...sys } as RestartLink["sys"],
     exec(options) {
       ran.push(options);
-      const proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+      const proc = new ScriptedProcess();
       queueMicrotask(() => {
         proc.stderr.end(exit.stderr ?? "");
         proc.stdout.end();
         proc.emit("exit", exit.code, exit.signal);
       });
-      return proc as unknown as BoxProcess;
+      return proc;
     }
   };
   return { fake, ran };

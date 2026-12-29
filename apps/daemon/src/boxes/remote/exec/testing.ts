@@ -12,7 +12,7 @@ import type { BoxDetachedProcInfo, BoxSummary, BoxSysInfo } from "@orquester/api
 import type { StoredBox } from "@orquester/config";
 
 import type { BoxConnection, BoxExecOptions, BoxHub, BoxProcess, BoxRegistry, ProjectLocation } from "../../contracts.ts";
-import { localBoxConnection, type LocalBoxConnection } from "../../testing.ts";
+import { localBoxConnection, type LocalBoxConnection, ScriptedProcess } from "../../testing.ts";
 
 export function boxRecord(id: string, overrides: Partial<StoredBox> = {}): StoredBox {
   return {
@@ -459,18 +459,7 @@ export function fakeAgentConnection(
 
 /** A process as the link reports one that is over at once: `spawn`, its output and `exit` in one read, with no turn between. */
 export function shortProcess(output: string, code: number): BoxProcess {
-  const proc = Object.assign(new EventEmitter(), {
-    pid: null as number | null,
-    procId: null,
-    exitCode: null as number | null,
-    signalCode: null,
-    killed: false,
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    kill: () => false,
-    resize: () => undefined
-  });
+  const proc = new ScriptedProcess();
   setImmediate(() => {
     proc.pid = 4321;
     proc.emit("spawn");
@@ -479,5 +468,5 @@ export function shortProcess(output: string, code: number): BoxProcess {
     proc.exitCode = code;
     proc.emit("exit", code, null);
   });
-  return proc as BoxProcess;
+  return proc;
 }
