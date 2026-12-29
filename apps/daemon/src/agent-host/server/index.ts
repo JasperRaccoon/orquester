@@ -12,14 +12,7 @@ export {
   type AgentHostServerOptions
 } from "./http-server.ts";
 export {
-  createThreadStream,
-  type ThreadStream,
-  type ThreadStreamOptions
-} from "./stream.ts";
-export {
   agentHostExtraRoutes,
   type AgentHostPendingRequest,
-  type AgentHostThreadSummary,
-  type AgentHostThreadUsageLimits,
-  type AttachmentPathResponse
+  type AgentHostThreadUsageLimits
 } from "./extra-routes.ts";

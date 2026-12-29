@@ -24,8 +24,8 @@
 
 import { AgentChatCommandError } from "./errors.ts";
 
-/** A thread id the host's routes accept (`server/http-server.ts`): a directory name, never a path. */
-const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** A thread id as the host's routes, its foreign-threads file and its store take it: a directory name, never a path. */
+export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
  * The foreign-threads file, `{ "threadIds": string[] }`. Anything else throws — a host

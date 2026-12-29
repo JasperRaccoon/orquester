@@ -136,7 +136,7 @@ export interface ThreadStreamOptions {
    */
   subscribe(
     listener: (events: DomainEvent[]) => void,
-    onHistoryImport?: (progress: HistoryImportProgress) => void
+    onHistoryImport: (progress: HistoryImportProgress) => void
   ): Promise<() => void>;
   /**
    * Reads the snapshot or the replay. Runs **after** the live tail is attached
@@ -164,8 +164,6 @@ export interface ThreadStream {
   /** Close from the host side (shutdown). */
   close(reason?: "client" | "budget" | "host"): void;
   readonly closed: boolean;
-  /** {@link ThreadStreamOptions.agentRows}' id, or undefined for a stream without it. */
-  readonly streamId: string | undefined;
   /**
    * Write the agents' {@link AgentRowsFrame}s into this stream, ONE PER AGENT,
    * in order: each after the tool updates still in their coalescing window
@@ -228,19 +226,13 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     heartbeatHandle = null;
     unsubscribe?.();
     unsubscribe = null;
-    try {
-      response.end();
-    } catch {
-      // The socket may already be gone.
-    }
+    response.end();
     options.onClose?.(reason);
   };
 
   /**
-   * `charge: false` is for the read's own frames (the snapshot or the replay): written whole and
-   * never counted. They are bounded by the thread itself, and one can be past the budget on its
-   * own (a subagent fleet's single turn); charging it closed the stream before its first row on
-   * every attempt, so the chat never loaded. The budget bounds the live backlog behind them.
+   * `charge: false`: the read's own frames, written whole and uncounted. The thread itself bounds
+   * them, and one alone can exceed the budget, which bounds only the live backlog behind them.
    */
   const writeLine = (line: string, charge = true): void => {
     if (closed) return;
@@ -253,14 +245,10 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     if (chargedBytes > AGENT_CHAT_STREAM_BUFFER_LIMIT_BYTES) {
       // A slow client is cut and told to resume by cursor; it is never allowed
       // to grow host memory.
-      try {
-        // Not an `AgentChatStreamFrame`: a client that does not know this
-        // shape must skip it rather than fail to decode. It is the last line
-        // before the close, and the close itself is the signal.
-        response.write(`${JSON.stringify(STREAM_OVERFLOW_FRAME)}\n`);
-      } catch {
-        // Nothing more to say on a socket we are closing anyway.
-      }
+      // The overflow line is not an `AgentChatStreamFrame`: a client that does
+      // not know this shape must skip it rather than fail to decode. It is the
+      // last line before the close, and the close itself is the signal.
+      response.write(`${JSON.stringify(STREAM_OVERFLOW_FRAME)}\n`);
       close("budget");
       return;
     }
@@ -292,13 +280,9 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
 
   const emitEvents = (events: readonly DomainEvent[]): void => {
     for (const event of events) {
-      // The full payload is persisted, and slimming runs before anything
-      // goes on the wire. It happens HERE, before `writeFrame` measures the
-      // line, so the per-stream byte budget is charged the wire size rather
-      // than the multi-MB persisted one — otherwise ordinary tool output cuts
-      // a client on a slow link with "the live event buffer is full", and
-      // `payload.truncated` never reaches the UI so "load full output" can
-      // never appear. `readItem` stays unslimmed: it IS that fetch.
+      // Persisted whole, slimmed here, before `writeFrame` measures the line, so
+      // the budget is charged the wire size and `payload.truncated` reaches the
+      // UI. `readItem` stays unslimmed: it is the "load full output" fetch.
       writeFrame({ kind: "event", seq: event.seq, event: slimActivityEvent(event) });
     }
   };
@@ -446,9 +430,8 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
       writeFrame(frame, false);
     }
 
-    // The heartbeat starts as soon as the headers are out: a very large
-    // snapshot can take longer than a proxy's idle timeout to write, and the
-    // stream would be cut before it ever reached `synchronized`.
+    // Armed only once the read's frames are written; while the read runs, the
+    // daemon's own `:hb` keeps the client's connection alive.
     const beat = (): void => {
       if (closed) return;
       writeLine(AGENT_CHAT_HEARTBEAT_LINE);
@@ -493,9 +476,6 @@ export function createThreadStream(options: ThreadStreamOptions): ThreadStream {
     requestAgentRows,
     get closed() {
       return closed;
-    },
-    get streamId() {
-      return options.agentRows?.streamId;
     }
   };
 }

@@ -316,8 +316,7 @@ impl ThreadStream {
             self.write_frame(frame, false);
         }
 
-        // The heartbeat starts as soon as the headers are out: a very large snapshot can take longer than a proxy's idle timeout to write,
-        // and the stream would be cut before it ever reached `synchronized`.
+        // Armed only once the read's frames are written; while the read runs, the daemon's own `:hb` keeps the client's connection alive.
         self.arm_heartbeat();
 
         // Everything buffered during the read, then the marker, through the same path, so the client is never told it is caught up early.
@@ -391,9 +390,8 @@ impl ThreadStream {
         self.pump_agent_rows()
     }
 
-    /// `charge: false` is for the read's own frames (the snapshot or the replay): written whole and never counted. They are bounded by the
-    /// thread itself, and one can be past the budget on its own (a subagent fleet's single turn); charging it closed the stream before its
-    /// first row on every attempt, so the chat never loaded. The budget bounds the live backlog behind them.
+    /// `charge: false`: the read's own frames, written whole and uncounted. The thread itself bounds them, and one alone can exceed the budget,
+    /// which bounds only the live backlog behind them.
     fn write_line(self: &Rc<Self>, line: &str, charge: bool) {
         if self.closed.get() {
             return;
@@ -443,10 +441,8 @@ impl ThreadStream {
 
     fn emit_events(self: &Rc<Self>, events: Vec<Rc<DomainEvent>>) {
         for event in events {
-            // The full payload is persisted, and slimming runs before anything goes on the wire. It happens HERE, before the line is
-            // measured, so the per-stream byte budget is charged the wire size rather than the multi-MB persisted one; otherwise ordinary
-            // tool output cuts a client on a slow link with "the live event buffer is full", and `payload.truncated` never reaches the UI,
-            // so "load full output" can never appear. `read_item` stays unslimmed: it IS that fetch.
+            // Persisted whole, slimmed here, before the line is measured, so the budget is charged the wire size and `payload.truncated` reaches the
+            // UI. `read_item` stays unslimmed: it is the "load full output" fetch.
             let slimmed = match slim_activity_event(&event) {
                 Cow::Borrowed(_) => None,
                 Cow::Owned(slimmed) => Some(Rc::new(slimmed)),

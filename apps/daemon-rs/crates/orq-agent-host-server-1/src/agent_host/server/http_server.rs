@@ -20,7 +20,7 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::errors::{AgentCha
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
     HostThreadStore, Orchestrator, ThreadReadOptions, ThreadSubscription, TurnDiffOptions, UpdateThreadInput,
 };
-use orq_agent_host_store_1::agent_host::orchestration::ownership::EnterThreadOptions;
+use orq_agent_host_store_1::agent_host::orchestration::ownership::{EnterThreadOptions, is_thread_id};
 use orq_agent_host_support_1::agent_host::host_protocol::{
     AGENT_HOST_AUTH_HEADER, AGENT_HOST_CAPABILITIES, AGENT_HOST_PROTOCOL_VERSION, AdoptThreadResponse, AgentHostHealthResponse,
     AgentHostHoldGoalsResponse, AgentHostProfileLeasesResponse, AgentHostRecycleOpenCodeResponse, AgentHostResumeGoalSessionsResponse,
@@ -213,7 +213,7 @@ fn send_refusal(response: &ServerResponse, status: i64, code: AgentChatErrorCode
 /// with its own trust boundary, and `[^/]+` in the route regex happily matches a percent-encoded `..`. One guard at the boundary is cheaper than
 /// trusting every future caller.
 fn is_safe_thread_id(value: &str) -> bool {
-    rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").test(value) && !value.split(['/', '\\']).any(|part| part == "..")
+    is_thread_id(value) && !value.split(['/', '\\']).any(|part| part == "..")
 }
 
 /// An integer query parameter clamped to `[min, max]`. Absent or unparseable answers `fallback`: a page size is a preference, never a reason to
@@ -408,12 +408,8 @@ impl ServerState {
         if let Some(refused) = error.downcast_ref::<AgentChatCommandError>() {
             return send_json(response, status_for_code(refused.code), &refused.to_envelope());
         }
-        // A deadline is a REFUSAL, not an internal fault. Falling through to the 500 below told the client `COMMAND_REJECTED` with a status
-        // that gives no retry rule for, so a slow first provider probe looked like a host bug.
-        //
-        // Which refusal depends on why we were waiting. Before the command gate opens, the host is still booting: it answers `HOST_UNAVAILABLE`,
-        // whose contract is "retry the same `commandId` once the host is back", and whose rejection is deliberately NOT recorded as a receipt.
-        // After the gate, the host is up and this one step ran out of time, which is a 409 the client may surface and retry as a new command.
+        // A deadline is a refusal, not a fault. Before the command gate opens the host is still booting: HOST_UNAVAILABLE, so the client retries the
+        // same `commandId` and no receipt is recorded. After it, this step ran out of time: a 409 the client may retry as a new command.
         if error.is::<DeadlineExceededError>() {
             let code = if self.host_ready.get() { AgentChatErrorCode::CommandRejected } else { AgentChatErrorCode::HostUnavailable };
             let mut refusal = AgentChatErrorEnvelope::new(code, self.redact_message(error.message()));
@@ -422,8 +418,7 @@ impl ServerState {
             return send_json(response, status_for_code(code), &refusal);
         }
         self.options.logger.error("agent-host: unhandled request failure", Some(error.into()));
-        // An unexpected `ENOENT … '/var/lib/orquester/daemon/agent/threads/<id>/meta.json'` would otherwise reach the browser verbatim: the stderr
-        // path collapses home paths and masks token shapes, and this is the one place the redaction boundary was asymmetric.
+        // A raw fs error names host paths (`ENOENT … '/var/lib/orquester/…'`), and this message reaches the browser.
         send_refusal(response, 500, AgentChatErrorCode::CommandRejected, self.redact_message(error.message()))
     }
 
@@ -751,14 +746,9 @@ impl ServerState {
             return send_json(response, 200, &orchestrator.read_history(thread_id, query).await?);
         }
 
-        // The thread's own prompts, newest first (the right rail's History), only once the index holds the thread's whole log. Otherwise 200
-        // `indexed: false` (with `catchingUp: true` while a catch-up will close the gap: ask again shortly; without it when there is no usable
-        // index or the thread will not be caught up before the host restarts) and the client lists the prompts it holds. A read that failed is a
-        // 503 `INDEX_UNAVAILABLE`, retryable: never an answer the client would keep. `before` is opaque and passed through; the index reads a
-        // malformed one as a first-page request. A page may hold fewer than `limit` prompts (none, even) with a `before` when its scan budget ran
-        // out; `before` null alone says there is nothing older. The user messages a revert drops go by the fold's own rule, over the whole log
-        // (the live fold counts its restoring pass over its retained window, and a log with no started turn, numbered by checkpoints, keeps none
-        // of them here).
+        // The thread's own prompts, newest first. 200 `indexed: false` when the index cannot answer for the whole log (`catchingUp: true`: ask again
+        // shortly); a failed read is a retryable 503 `INDEX_UNAVAILABLE`. `before` is opaque; only `before: null` means nothing older, as a page may
+        // hold fewer than `limit`.
         if rest == "/prompts" && method == "GET" {
             let query = ThreadPromptsQuery {
                 before: non_empty_param(params, "before"),

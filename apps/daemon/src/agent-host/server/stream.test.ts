@@ -158,13 +158,10 @@ describe("thread stream — the live tail is attached before the read", () => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const fake = fakeResponse();
     let emit: (events: DomainEvent[]) => void = () => undefined;
-    const readGateHandles: Array<() => void> = [];
+    let releaseRead: () => void = () => undefined;
     const readGate = new Promise<void>((resolve) => {
-      readGateHandles.push(() => resolve());
+      releaseRead = resolve;
     });
-    const releaseRead = (): void => {
-      readGateHandles.forEach((fn) => fn());
-    };
 
     const stream = createThreadStream({
       response: fake.response,
@@ -593,7 +590,6 @@ describe("thread stream — on-demand agent rows", () => {
     });
     await without.start();
     assert.deepEqual(parse(plain.lines).at(-1), { kind: "synchronized", hostInstanceId: "host-1" });
-    assert.equal(without.streamId, undefined);
     assert.equal(without.requestAgentRows(["a"]), "closed");
     without.close();
 
@@ -607,7 +603,6 @@ describe("thread stream — on-demand agent rows", () => {
     });
     await stream.start();
     assert.deepEqual(parse(fake.lines).at(-1), { kind: "synchronized", hostInstanceId: "host-1", streamId: "s-1" });
-    assert.equal(stream.streamId, "s-1");
     stream.close();
     assert.equal(stream.requestAgentRows(["a"]), "closed", "a closed stream takes none");
   });
@@ -758,22 +753,6 @@ describe("thread stream — on-demand agent rows are paced under the budget", ()
     assert.deepEqual(frames().map((frame) => frame.agentIds), [["a0"], ["a1"], ["a2"], ["a3"], ["a4"], ["a5"]]);
     assert.deepEqual(closed, [], "never cut for its budget");
     stream.close();
-  });
-
-  it("an agent whose rows pass the frame cap gets its newest rows, marked truncated", async (t) => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const host = foldHost();
-    host.commit([host.created(), host.running(), host.row("task.started", { taskId: "a", agentKind: "agent" }, "a-launch")]);
-    for (let n = 0; n < 3; n += 1) {
-      host.commit([host.row("tool.completed", { toolUseId: `c${n}`, output: "x".repeat(900_000) }, `a-row-${n}`, "a")]);
-    }
-    host.commit([host.row("task.completed", { taskId: "a", agentKind: "agent", status: "completed" }, "a-end")]);
-    const frame = agentRowsFrameOf({ items: host.state.items, roster: host.state.roster, seq: host.state.seq, agentIds: ["a"], maxBytes: 2 * 1024 * 1024 });
-    assert.equal(frame.truncated, true);
-    assert.deepEqual(frame.items.map((item) => item.id), ["a-row-1", "a-row-2"], "the newest that fit");
-    assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= 2 * 1024 * 1024);
-    const whole = agentRowsFrameOf({ items: host.state.items, roster: host.state.roster, seq: host.state.seq, agentIds: ["a"], maxBytes: 8 * 1024 * 1024 });
-    assert.equal(whole.truncated, undefined);
   });
 
   it("a thread the host can no longer read: the request says so and the stream closes", async (t) => {

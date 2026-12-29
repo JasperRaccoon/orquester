@@ -37,8 +37,8 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// A thread id the host's routes accept (`server/http_server.rs`): a directory name, never a path.
-fn is_thread_id(id: &str) -> bool {
+/// A thread id as the host's routes, its foreign-threads file and its store take it: a directory name, never a path.
+pub fn is_thread_id(id: &str) -> bool {
     rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").test(id)
 }
 
@@ -318,9 +318,6 @@ impl ThreadStore for Guarded<dyn AgentThreadStore> {
     }
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
         self.store.last_seq(thread_id)
-    }
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
-        self.store.log_length(thread_id)
     }
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
         self.store.load_fold_snapshot(thread_id)

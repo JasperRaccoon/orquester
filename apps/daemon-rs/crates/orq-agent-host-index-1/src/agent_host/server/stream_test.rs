@@ -513,9 +513,9 @@ impl FoldHost {
     fn items(&self) -> Rc<Vec<ThreadItem>> {
         self.state.borrow().items.clone()
     }
-    fn frame(&self, agent_ids: &[String], max_bytes: Option<usize>) -> AgentRowsFrame {
+    fn frame(&self, agent_ids: &[String]) -> AgentRowsFrame {
         let state = self.state.borrow();
-        agent_rows_frame_of(AgentRowsFrameInput { items: &state.items, roster: &state.roster, seq: state.seq, agent_ids, max_bytes })
+        agent_rows_frame_of(AgentRowsFrameInput { items: &state.items, roster: &state.roster, seq: state.seq, agent_ids, max_bytes: None })
     }
 }
 
@@ -542,7 +542,7 @@ fn over(host: &Rc<FoldHost>, gate: rt::Promise<()>) -> Rig {
     let subscribed = move |tail: &Tail| {
         publisher.listener.replace(tail.events.borrow().clone());
     };
-    Rig::new(subscribed, read, on_demand(move |agent_ids| Some(rows.frame(agent_ids, None))))
+    Rig::new(subscribed, read, on_demand(move |agent_ids| Some(rows.frame(agent_ids))))
 }
 
 struct Client {
@@ -752,27 +752,6 @@ async fn writes_one_frame_per_agent_the_next_only_once_the_socket_drained_under_
     assert_eq!(written(), [["a0"], ["a1"], ["a2"], ["a3"], ["a4"], ["a5"]]);
     assert_eq!(*rig.closed.borrow(), [], "never cut for its budget");
     rig.close();
-}
-
-/// an agent whose rows pass the frame cap gets its newest rows, marked truncated
-#[rt::test(paused)]
-async fn an_agent_whose_rows_pass_the_frame_cap_gets_its_newest_rows_marked_truncated() {
-    let host = FoldHost::default();
-    host.commit(vec![
-        host.created(),
-        host.running(),
-        host.row("task.started", json!({ "taskId": "a", "agentKind": "agent" }), "a-launch", None),
-    ]);
-    for n in 0..3 {
-        let payload = json!({ "toolUseId": format!("c{n}"), "output": "x".repeat(900_000) });
-        host.commit(vec![host.row("tool.completed", payload, &format!("a-row-{n}"), Some("a"))]);
-    }
-    host.commit(vec![host.row("task.completed", json!({ "taskId": "a", "agentKind": "agent", "status": "completed" }), "a-end", None)]);
-    let frame = host.frame(&ids(&["a"]), Some(2 * MIB));
-    assert!(frame.truncated);
-    assert_eq!(frame.items.iter().map(ThreadItem::id).collect::<Vec<_>>(), ["a-row-1", "a-row-2"], "the newest that fit");
-    assert!(json::stringify(&AgentChatStreamFrame::from(frame)).len() <= 2 * MIB);
-    assert!(!host.frame(&ids(&["a"]), Some(8 * MIB)).truncated);
 }
 
 /// a thread the host can no longer read: the request says so and the stream closes

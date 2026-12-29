@@ -89,6 +89,7 @@ import { isAgentAdapterId } from "../adapters/index.ts";
 import { redactStderr } from "../support/stderr.ts";
 import { DeadlineExceededError, withDeadline } from "../support/deadline.ts";
 import type { Orchestrator } from "../orchestration/orchestrator.ts";
+import { THREAD_ID_PATTERN } from "../orchestration/ownership.ts";
 import { isMcpAppOperation } from "../mcp-apps.ts";
 import {
   type AgentHostThreadSummary,
@@ -213,6 +214,15 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
   response.end(payload);
 }
 
+function sendRefusal(
+  response: ServerResponse,
+  status: number,
+  code: AgentChatErrorCode,
+  message: string
+): void {
+  sendJson(response, status, { error: { code, message } });
+}
+
 function sendError(
   response: ServerResponse,
   error: unknown,
@@ -224,16 +234,10 @@ function sendError(
     sendJson(response, statusForCode(error.code), error.toEnvelope());
     return;
   }
-  // A deadline is a REFUSAL, not an internal fault. Falling through to the
-  // 500 below told the client `COMMAND_REJECTED` with a status that gives
-  // no retry rule for, so a slow first provider probe looked like a host bug.
-  //
-  // Which refusal depends on why we were waiting. Before the command gate
-  // opens, the host is still booting: it answers `HOST_UNAVAILABLE`, whose
-  // contract is "retry the same `commandId` once the host is back", and whose
-  // rejection is deliberately NOT recorded as a receipt. After the gate, the
-  // host is up and this one step ran out of time, which is a 409 the client
-  // may surface and retry as a new command.
+  // A deadline is a refusal, not a fault. Before the command gate opens the
+  // host is still booting: HOST_UNAVAILABLE, so the client retries the same
+  // `commandId` and no receipt is recorded. After it, this step ran out of
+  // time: a 409 the client may retry as a new command.
   if (error instanceof DeadlineExceededError) {
     const code = hostReady() ? "COMMAND_REJECTED" : "HOST_UNAVAILABLE";
     sendJson(response, statusForCode(code), {
@@ -247,19 +251,20 @@ function sendError(
     return;
   }
   logger.error("agent-host: unhandled request failure", error);
-  sendJson(response, 500, {
-    error: {
-      code: "COMMAND_REJECTED",
-      // An unexpected `ENOENT … '/var/lib/orquester/daemon/agent/threads/<id>/
-      // meta.json'` would otherwise reach the browser verbatim: the stderr path
-      // collapses home paths and masks token shapes, and this is the one place
-      // the redaction boundary was asymmetric.
-      message: redact(error instanceof Error ? error.message : "Internal host error.")
-    }
-  });
+  // A raw fs error names host paths (`ENOENT … '/var/lib/orquester/…'`), and
+  // this message reaches the browser.
+  sendRefusal(
+    response,
+    500,
+    "COMMAND_REJECTED",
+    redact(error instanceof Error ? error.message : "Internal host error.")
+  );
 }
 
 const COMMAND_NAMES: ReadonlySet<string> = new Set(AGENT_CHAT_COMMAND_NAMES);
+
+/** `POST /goals/resume-sessions`: more threads than any host serves at once. */
+const MAX_RESUME_GOAL_SESSIONS = 1_000;
 
 /**
  * A thread id becomes a directory name (`threads/<id>/`), the target of a
@@ -270,11 +275,6 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set(AGENT_CHAT_COMMAND_NAMES);
  * percent-encoded `..`. One guard at the boundary is cheaper than trusting
  * every future caller.
  */
-const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/** `POST /goals/resume-sessions`: more threads than any host serves at once. */
-const MAX_RESUME_GOAL_SESSIONS = 1_000;
-
 function isSafeThreadId(value: string): boolean {
   return THREAD_ID_PATTERN.test(value) && !value.split(/[/\\]/).includes("..");
 }
@@ -298,15 +298,6 @@ function clampedIntParam(
 
 /** `GET /search` without a `limit`. */
 const DEFAULT_SEARCH_RESULTS = 20;
-
-/**
- * `GET /threads/:id/prompts/:messageId`'s 404: the thread has no such prompt
- * — no such message, or not one the user sent. A code of its own for the
- * reason `ITEM_NOT_FOUND` has one: a host that predates the route answers the
- * miss as its generic 404 `THREAD_NOT_FOUND`. It is a read's answer, never a
- * command's.
- */
-const PROMPT_NOT_FOUND = "PROMPT_NOT_FOUND" satisfies AgentChatErrorCode;
 
 /** `?agentRows=on-demand` ({@link AGENT_ROWS_QUERY_PARAM}); any other value asks for nothing. */
 function parseAgentRows(url: URL): AgentRowsMode | undefined {
@@ -402,8 +393,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       ...(options.homeDirs !== undefined ? { homeDirs: options.homeDirs } : {}),
       ...(options.secretLiterals !== undefined ? { literals: options.secretLiterals } : {})
     });
-  const streams = new Set<ThreadStream>();
-  /** The thread each open stream follows (a release ends them). */
+  /** The open streams, and the thread each follows (a release ends them). */
   const streamThreads = new Map<ThreadStream, string>();
   /** The open streams that opted into on-demand agent rows, by their `streamId`. */
   const agentRowStreams = new Map<string, { threadId: string; stream: ThreadStream }>();
@@ -480,7 +470,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const header = Array.isArray(provided) ? provided[0] : provided;
     if (typeof header !== "string" || !constantTimeEquals(header, expectedAuth)) {
       // One identical answer for every failure mode.
-      sendJson(response, 401, { error: { code: "COMMAND_REJECTED", message: "Unauthorized." } });
+      sendRefusal(response, 401, "COMMAND_REJECTED", "Unauthorized.");
       return;
     }
 
@@ -497,14 +487,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           label: "agent-host/health"
         });
       } catch (error) {
-        sendJson(response, 503, {
-          error: {
-            code: "HOST_UNAVAILABLE",
-            message: redactMessage(
-              error instanceof Error ? error.message : "The agent host is not ready."
-            )
-          }
-        });
+        sendRefusal(
+          response,
+          503,
+          "HOST_UNAVAILABLE",
+          redactMessage(error instanceof Error ? error.message : "The agent host is not ready.")
+        );
         return;
       }
       const body: AgentHostHealthResponse = {
@@ -654,9 +642,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     if (refreshMatch && method === "POST") {
       const adapterId = decodeURIComponent(refreshMatch[1]!);
       if (!isAgentAdapterId(adapterId)) {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `Unknown adapter '${adapterId}'.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `Unknown adapter '${adapterId}'.`);
         return;
       }
       const requestBody = (await readJsonBody(request)) as { cwd?: unknown };
@@ -687,16 +673,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
 
     const threadMatch = /^\/threads\/([^/]+)(\/.*)?$/.exec(path);
     if (!threadMatch) {
-      sendJson(response, 404, {
-        error: { code: "THREAD_NOT_FOUND", message: `No route for ${method} ${path}.` }
-      });
+      sendRefusal(response, 404, "THREAD_NOT_FOUND", `No route for ${method} ${path}.`);
       return;
     }
     const threadId = decodeURIComponent(threadMatch[1]!);
     if (!isSafeThreadId(threadId)) {
-      sendJson(response, 400, {
-        error: { code: "INVALID_COMMAND", message: "Malformed thread id." }
-      });
+      sendRefusal(response, 400, "INVALID_COMMAND", "Malformed thread id.");
       return;
     }
     const rest = threadMatch[2] ?? "";
@@ -750,18 +732,13 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       }
     }
 
-    // The account switch. Not in `COMMAND_NAMES`: the daemon owns the
-    // client-facing route and calls this with an identity it has already
-    // resolved, so nothing here re-reads the accounts store.
     // Thread lineage: `threadId` is the PARENT; the body
     // names the child and the fork point.
     if (rest === "/fork" && method === "POST") {
       const body = (await readJsonBody(request)) as ForkHostThreadRequest;
       // The child's id becomes a directory name, as the parent's does.
       if (typeof body?.threadId !== "string" || !isSafeThreadId(body.threadId)) {
-        sendJson(response, 400, {
-          error: { code: "INVALID_COMMAND", message: "Malformed thread id." }
-        });
+        sendRefusal(response, 400, "INVALID_COMMAND", "Malformed thread id.");
         return;
       }
       const result: ForkHostThreadResponse = await orchestrator.forkThread(threadId, body);
@@ -769,6 +746,9 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
+    // The account switch. Not in `COMMAND_NAMES`: the daemon owns the
+    // client-facing route and calls this with an identity it has already
+    // resolved, so nothing here re-reads the accounts store.
     if (rest === "/identity" && method === "POST") {
       const body = (await readJsonBody(request)) as SetThreadIdentityRequest;
       const receipt = await orchestrator.setIdentity(threadId, body);
@@ -801,7 +781,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       });
       const problem = threadHeadQueryProblem(query);
       if (problem !== null) {
-        sendJson(response, 400, { error: { code: "INVALID_COMMAND", message: problem } });
+        sendRefusal(response, 400, "INVALID_COMMAND", problem);
         return;
       }
       const body: ThreadHeadResponse = await orchestrator.readThreadHead(threadId, query);
@@ -830,20 +810,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    // The thread's own prompts, newest first (the right rail's History), only
-    // once the index holds the thread's whole log. Otherwise 200
-    // `indexed: false` — with `catchingUp: true` while a catch-up will close
-    // the gap (ask again shortly), without it when there is no usable index or
-    // the thread will not be caught up before the host restarts — and the
-    // client lists the prompts it holds. A read that failed is a 503
-    // `INDEX_UNAVAILABLE`, retryable: never an answer the client would keep.
-    // `before` is opaque and passed through; the index reads a malformed one
-    // as a first-page request. A page may hold fewer than `limit` prompts —
-    // none, even — with a `before` when its scan budget ran out; `before`
-    // null alone says there is nothing older. The user messages a revert
-    // drops go by the fold's own rule, over the whole log (the live fold
-    // counts its restoring pass over its retained window, and a log with no
-    // started turn — numbered by checkpoints — keeps none of them here).
+    // The thread's own prompts, newest first. 200 `indexed: false` when the
+    // index cannot answer for the whole log (`catchingUp: true`: ask again
+    // shortly); a failed read is a retryable 503 `INDEX_UNAVAILABLE`. `before`
+    // is opaque; only `before: null` means nothing older, as a page may hold
+    // fewer than `limit`.
     if (rest === "/prompts" && method === "GET") {
       const before = url.searchParams.get("before");
       const limit = clampedIntParam(url, "limit", {
@@ -874,12 +845,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         messageId
       );
       if (!body) {
-        sendJson(response, 404, {
-          error: {
-            code: PROMPT_NOT_FOUND,
-            message: `No prompt '${messageId}' in this thread: no such message, or not one the user sent.`
-          }
-        });
+        sendRefusal(
+          response,
+          404,
+          "PROMPT_NOT_FOUND",
+          `No prompt '${messageId}' in this thread: no such message, or not one the user sent.`
+        );
         return;
       }
       sendJson(response, 200, body);
@@ -905,9 +876,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         throw new AgentChatCommandError("THREAD_NOT_FOUND", `Thread '${threadId}' was not found.`);
       }
       if (outcome === "closed") {
-        sendJson(response, 404, {
-          error: { code: "STREAM_NOT_FOUND", message: "That stream is no longer open; ask on the next one." }
-        });
+        sendRefusal(response, 404, "STREAM_NOT_FOUND", "That stream is no longer open; ask on the next one.");
         return;
       }
       const body: AgentRowsResponse = { ok: true };
@@ -938,9 +907,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       const ignoreWhitespace = flag === "1" || flag === "true";
       const result = await orchestrator.readTurnDiff(threadId, turnCount, { ignoreWhitespace });
       if (!result) {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `No checkpoint for turn ${turnCount}.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `No checkpoint for turn ${turnCount}.`);
         return;
       }
       const body: TurnDiffResponse = result;
@@ -953,9 +920,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       const itemId = decodeURIComponent(itemMatch[1]!);
       const item = await orchestrator.readItem(threadId, itemId);
       if (!item) {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `No item '${itemId}'.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `No item '${itemId}'.`);
         return;
       }
       const body: ThreadItemResponse = { item };
@@ -981,12 +946,12 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           ? await orchestrator.readToolOutput(threadId, itemId)
           : await orchestrator.readToolOutputWindow(threadId, itemId, window);
       if (!body) {
-        sendJson(response, 404, {
-          error: {
-            code: "ITEM_NOT_FOUND",
-            message: `No tool call behind item '${itemId}': no such item, or it is not a tool call.`
-          }
-        });
+        sendRefusal(
+          response,
+          404,
+          "ITEM_NOT_FOUND",
+          `No tool call behind item '${itemId}': no such item, or it is not a tool call.`
+        );
         return;
       }
       sendJson(response, 200, body);
@@ -1047,9 +1012,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         };
         sendJson(response, 200, body);
       } catch {
-        sendJson(response, 404, {
-          error: { code: "THREAD_NOT_FOUND", message: `No attachment '${attachmentId}'.` }
-        });
+        sendRefusal(response, 404, "THREAD_NOT_FOUND", `No attachment '${attachmentId}'.`);
       }
       return;
     }
@@ -1062,9 +1025,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       return;
     }
 
-    sendJson(response, 404, {
-      error: { code: "THREAD_NOT_FOUND", message: `No route for ${method} ${path}.` }
-    });
+    sendRefusal(response, 404, "THREAD_NOT_FOUND", `No route for ${method} ${path}.`);
   };
 
   /**
@@ -1083,11 +1044,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
     const stream = createThreadStream({
       response,
       hostInstanceId,
-      subscribe: (listener, onHistoryImport) =>
-        orchestrator.subscribe(threadId, {
-          onEvents: listener,
-          ...(onHistoryImport ? { onHistoryImport } : {})
-        }),
+      subscribe: (onEvents, onHistoryImport) => orchestrator.subscribe(threadId, { onEvents, onHistoryImport }),
       ...(streamId !== undefined
         ? { agentRows: { streamId, frame: (agentIds) => orchestrator.agentRowsFrame(threadId, agentIds) } }
         : {}),
@@ -1105,13 +1062,11 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
         }));
       },
       onClose: () => {
-        streams.delete(stream);
         streamThreads.delete(stream);
         if (streamId !== undefined) agentRowStreams.delete(streamId);
         releaseWatcher?.();
       }
     });
-    streams.add(stream);
     streamThreads.set(stream, threadId);
     if (streamId !== undefined) agentRowStreams.set(streamId, { threadId, stream });
     await stream.start();
@@ -1133,11 +1088,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
   const server = createServer((request, response) => {
     void route(request, response).catch((error: unknown) => {
       if (response.headersSent) {
-        try {
-          response.end();
-        } catch {
-          // Already gone.
-        }
+        response.end();
         logger.warn("agent-host: request failed after headers were sent", error);
         return;
       }
@@ -1169,8 +1120,7 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
       // perms (`srwxr-xr-x` at the usual 022) and another local user can
       // `connect()`. They would still need the 0600 token, but the window is
       // avoidable: create it under a 0077 umask and restore afterwards.
-      const previousUmask =
-        typeof process.umask === "function" ? process.umask(0o077) : undefined;
+      const previousUmask = process.umask(0o077);
       try {
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject);
@@ -1180,19 +1130,16 @@ export function createAgentHostServer(options: AgentHostServerOptions): AgentHos
           });
         });
       } finally {
-        if (previousUmask !== undefined) {
-          process.umask(previousUmask);
-        }
+        process.umask(previousUmask);
       }
       if (!socketPath.startsWith("\\\\.\\pipe\\")) {
         await chmod(socketPath, 0o600).catch(() => undefined);
       }
     },
     async close(): Promise<void> {
-      for (const stream of [...streams]) {
+      for (const stream of [...streamThreads.keys()]) {
         stream.close("host");
       }
-      streams.clear();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         // Long-lived NDJSON responses would otherwise hold `close()` open, the
