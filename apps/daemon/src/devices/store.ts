@@ -11,7 +11,7 @@
  *
  * {@link DeviceSettingsStore}: `devices.json`. {@link DeviceLeaseStore}: `device-leases.json`, the
  * durable record of every live lease (the service rebuilds its view from it after a restart).
- * {@link DevicePoolStore}: `device-pool.json`, the pool's spend, rentals, learned capacity, drains
+ * {@link DevicePoolStore}: `device-pool.json`, the pool's rentals, learned capacity, drains
  * and cache warms.
  */
 
@@ -219,7 +219,7 @@ export class DeviceLeaseStore extends TolerantJsonStore {
 }
 
 /**
- * `device-pool.json`: the pool's own record (spend, rentals, learned capacity, drains, cache warms).
+ * `device-pool.json`: the pool's own record (rentals, learned capacity, drains, cache warms).
  * `file: null` keeps it in memory only (a service built without one).
  */
 export class DevicePoolStore extends TolerantJsonStore {

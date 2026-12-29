@@ -317,11 +317,6 @@ impl DevicePoolStore {
         self.base.queue_write(move || serialize_device_pool_state_file(&this.file.borrow()))
     }
 
-    /// Why writes are refused this run, or `None`.
-    pub fn read_only_reason(&self) -> Option<String> {
-        self.base.read_only_reason.borrow().clone()
-    }
-
     /// Resolves once every queued write has run.
     pub fn flush(&self) -> Promise<()> {
         self.base.flush()
