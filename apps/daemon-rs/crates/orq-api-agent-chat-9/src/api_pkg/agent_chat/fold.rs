@@ -737,11 +737,9 @@ fn retain_messages_after_revert<'a>(
             .copied()
             .filter(|message| {
                 message.role == role
+                    && message.turn_id.is_none()
                     && !retained.contains(message.id.as_str())
-                    && match &message.turn_id {
-                        None => !prompts.dropped.contains(message.id.as_str()),
-                        Some(turn_id) => retained_turn_ids.contains(turn_id.as_str()),
-                    }
+                    && !prompts.dropped.contains(message.id.as_str())
             })
             .collect();
         rt::sort::sort_by(&mut fallback, |left, right| {

@@ -906,10 +906,9 @@ function retainMessagesAfterRevert(
       .filter(
         (message) =>
           message.role === role &&
+          message.turnId === null &&
           !retained.has(message.id) &&
-          (message.turnId === null
-            ? !prompts.dropped.has(message.id)
-            : retainedTurnIds.has(message.turnId))
+          !prompts.dropped.has(message.id)
       )
       .slice()
       .sort(byCreatedAt)
