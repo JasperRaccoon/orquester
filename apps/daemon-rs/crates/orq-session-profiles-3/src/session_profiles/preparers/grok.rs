@@ -96,7 +96,7 @@ fn grok_mcp_table(server: &ResolvedMcpServer) -> TomlTable {
 /// The Global `config.toml`, parsed; empty when there is none. Fails when it does not parse.
 async fn read_global_config(path: &str) -> rt::Result<TomlTable> {
     let Some(text) = read_text_or_null(path).await? else { return Ok(TomlTable::new()) };
-    toml_patch::parse(&text).map_err(|error| Error::new(format!("The Global Grok config ({path}) does not parse: {}", error.message())))
+    toml_patch::parse(&text).map_err(|error| Error::new(format!("The Global Grok config ({path}) does not parse: {}", toml_patch::error_text(&error))))
 }
 
 /// The name Grok gives the plugin at `root`: its manifest's `name`, else `fallback`.

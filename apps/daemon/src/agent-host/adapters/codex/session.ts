@@ -69,7 +69,7 @@ import type {
 } from "@orquester/api/agent-chat";
 import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
-import { errorText } from "../../../error-text.ts";
+import { errorText, tomlErrorText } from "../../../error-text.ts";
 import type {
   AdapterContext,
   AdapterMcpTool,
@@ -1835,7 +1835,7 @@ export class CodexSession {
     } catch (error) {
       this.options.context.logger.warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", {
         threadId: this.threadId,
-        error: errorText(error)
+        error: tomlErrorText(error)
       });
       return {};
     }

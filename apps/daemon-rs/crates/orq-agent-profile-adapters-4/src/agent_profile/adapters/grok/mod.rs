@@ -274,30 +274,29 @@ fn text_of(value: &JsonObject, field: &str) -> Option<String> {
     value.get(field)?.as_str().map(str::to_owned)
 }
 
-/// A parser's complaint without the text it quotes: TOML and JSON errors echo the offending line, which can hold a secret (an MCP env
-/// value).
-fn safe_parse_error(kind: &str, error: &rt::Error) -> String {
+/// [`toml_patch::error_text`](::toml_patch::error_text) for a JSON parse, whose errors quote the text around the fault too.
+fn json_error_text(error: &rt::Error) -> String {
     let text = error.message();
-    if let Some(at) = rt::re!(r"\((\d+), (\d+)\)").exec(text).or_else(|| rt::re!(r"line (\d+) column (\d+)", "i").exec(text)) {
-        return format!("Not valid {kind} (line {}, column {}).", at.str(1), at.str(2));
+    if let Some(at) = rt::re!(r"line (\d+) column (\d+)", "i").exec(text) {
+        return format!("Not valid JSON (line {}, column {}).", at.str(1), at.str(2));
     }
     match rt::re!(r"position (\d+)").exec(text) {
-        Some(position) => format!("Not valid {kind} (at character {}).", position.str(1)),
-        None => format!("Not valid {kind}."),
+        Some(position) => format!("Not valid JSON (at character {}).", position.str(1)),
+        None => "Not valid JSON.".to_owned(),
     }
 }
 
-/// [`safe_parse_error`] of a JSON syntax error; any other error's own message.
+/// [`json_error_text`] of a JSON syntax error; any other error's own message.
 fn json_error(error: &rt::Error) -> String {
-    if error.name() == "SyntaxError" { safe_parse_error("JSON", error) } else { error.message().to_owned() }
+    if error.name() == "SyntaxError" { json_error_text(error) } else { error.message().to_owned() }
 }
 
 fn verify_toml(text: &str) -> Result<()> {
-    parse_toml(text).map(drop).map_err(|error| rt::Error::new(safe_parse_error("TOML", &error)))
+    parse_toml(text).map(drop).map_err(|error| rt::Error::new(::toml_patch::error_text(&error)))
 }
 
 fn verify_hook_file(text: &str) -> Result<()> {
-    parse_hook_file(text).map(drop).map_err(|error| rt::Error::new(safe_parse_error("JSON", &error)))
+    parse_hook_file(text).map(drop).map_err(|error| rt::Error::new(json_error_text(&error)))
 }
 
 /// `{ …entries }` without the undefined ones.
@@ -1048,7 +1047,7 @@ impl GrokProfileAdapter {
         match text.as_deref().map(parse_toml) {
             None => ConfigState { path, ..Default::default() },
             Some(Ok(doc)) => ConfigState { path, text, doc, error: None },
-            Some(Err(error)) => ConfigState { path, text, error: Some(safe_parse_error("TOML", &error)), ..Default::default() },
+            Some(Err(error)) => ConfigState { path, text, error: Some(::toml_patch::error_text(&error)), ..Default::default() },
         }
     }
 
@@ -1227,7 +1226,7 @@ impl GrokProfileAdapter {
         let path = &self.ctx.homes.claude_json;
         let parsed = match read_text_if_exists(path).await {
             Ok(None) => return IndexMap::new(),
-            Ok(Some(text)) => json::parse(&text).map_err(|error| safe_parse_error("JSON", &error)),
+            Ok(Some(text)) => json::parse(&text).map_err(|error| json_error_text(&error)),
             Err(error) => Err(error.message().to_owned()),
         };
         match parsed {

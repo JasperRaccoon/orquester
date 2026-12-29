@@ -294,7 +294,8 @@ impl ProfileStash {
         };
         let manifest = match fs::read_file_to_string(&path::join(&[dir, MANIFEST])).await.and_then(|text| json::parse(&text)) {
             Ok(value) => parse_manifest(&value),
-            Err(error) => return skip(error.message()),
+            // A JSON error's message can quote the text, a stashed MCP server's env value included.
+            Err(error) => return skip(if error.name() == "SyntaxError" { "not JSON" } else { error.message() }),
         };
         let Some(manifest) = manifest else { return skip("the manifest is not a stash manifest") };
         if manifest.agent != agent || manifest.kind != kind {

@@ -171,7 +171,9 @@ async fn put_protect_archived(ctx: Rc<ServerContext>, request: Request, reply: R
         let persisted = match read_daemon_config(path, enabled).await {
             Ok(persisted) => persisted,
             Err(error) => {
-                console::error(&format!("Failed to read daemon config; refusing to overwrite it {error:?}"));
+                // A JSON error's message can quote the text, a hand-written password included.
+                let detail = if error.name() == "SyntaxError" { "not JSON".to_owned() } else { format!("{error:?}") };
+                console::error(&format!("Failed to read daemon config; refusing to overwrite it {detail}"));
                 return Ok(false);
             }
         };

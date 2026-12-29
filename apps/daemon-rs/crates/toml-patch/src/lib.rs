@@ -48,7 +48,7 @@ mod writer;
 pub use cst::{Node, NodeType};
 pub use date_format::{DateKind, TomlDate};
 pub use location::{Location, Position};
-pub use parse_error::ParseError;
+pub use parse_error::{ParseError, error_text};
 pub use to_js::{IntegersAsBigInt, ParseOptions};
 pub use toml_document::TomlDocument;
 pub use toml_format::{FormatArg, MultilineContainerMode, NewLine, PartialTomlFormat, TomlFormat};

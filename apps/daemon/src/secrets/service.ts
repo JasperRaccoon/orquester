@@ -196,7 +196,7 @@ export class SecretsService {
       }
       this.data = parseSecretsFile(raw);
     } catch (error) {
-      // A JSON parse error names a position only: it never quotes a value.
+      // Without a JSON error's message: it can quote the text, a secret included.
       const detail = error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : "invalid";
       const aside = `${this.options.file}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
       try {

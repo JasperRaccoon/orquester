@@ -48,6 +48,7 @@ import { commandToSkillDocument } from "../../agent-profile/convert.ts";
 import { copyTree, isValidSkillName, parseMarkdownDocument, serializeMarkdownDocument } from "../../agent-profile/infra/index.ts";
 import { CODEX_MANAGED_HOOK_EVENTS, agentHookScriptPath, codexManagedHookGroup, ensureAgentHookScript } from "../../agent-hooks.ts";
 import { CODEX_STATE_DB_FILE, codexRuntimeConfig, codexStateDbPresent, seedCodexHome } from "../../agent-isolation/index.ts";
+import { tomlErrorText } from "../../error-text.ts";
 import { lexists } from "../../path-probes.ts";
 import type { CodexPreparedSection } from "../manifest/codex.ts";
 import type { SessionProfilePrepareContext, SessionProfilePreparer } from "../preparer.ts";
@@ -161,7 +162,7 @@ async function readGlobalConfig(ctx: CodexPrepareContext): Promise<Doc> {
   try {
     return parseToml(text);
   } catch (error) {
-    throw new Error(`The Global Codex config.toml does not parse: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`The Global Codex config.toml does not parse: ${tomlErrorText(error)}`);
   }
 }
 

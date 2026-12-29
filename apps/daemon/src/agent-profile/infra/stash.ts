@@ -284,7 +284,8 @@ export class ProfileStash {
     try {
       manifest = parseManifest(JSON.parse(await readFile(join(dir, MANIFEST), "utf8")));
     } catch (error) {
-      return warn(error instanceof Error ? error.message : String(error));
+      // A JSON error's message can quote the text, a stashed MCP server's env value included.
+      return warn(error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : String(error));
     }
     if (manifest === null) {
       return warn("the manifest is not a stash manifest");

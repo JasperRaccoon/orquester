@@ -238,14 +238,14 @@ async fn an_empty_profile_gets_only_the_recipe() {
     );
 }
 
-/// fails with the reason when the Global config does not parse
+/// fails with the reason when the Global config does not parse, and quotes none of it
 #[rt::test]
 async fn fails_when_the_global_config_does_not_parse() {
     let root = Root::new("orq-grok-preparer-", &[]);
     let fixture = make_grok_profile_fixture(&root.path, FIXTURE_SETTINGS).await.unwrap();
-    fs::write_file(&join(&[&fixture.global_home, "config.toml"]), "[cli\n").await.unwrap();
+    fs::write_file(&join(&[&fixture.global_home, "config.toml"]), "[mcp_servers.x.env]\nTOKEN = sekret-value\n").await.unwrap();
     let staging_dir = root.join("staging");
     fs::mkdir(&staging_dir, MkdirOptions::new()).await.unwrap();
     let error = GrokPreparer.prepare(&fixture.context(&staging_dir, "/x/v-3")).await.unwrap_err();
-    crate::assert_matches_re!(error.message(), r"Global Grok config .* does not parse");
+    crate::assert_matches_re!(error.message(), r"^The Global Grok config .* does not parse: Not valid TOML \(line 2, column \d+\)\.$");
 }

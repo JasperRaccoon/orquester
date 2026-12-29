@@ -100,7 +100,8 @@ export class SecondFactorStore {
     try {
       this.state = parseAuthSecondFactorFile(JSON.parse(text));
     } catch (error) {
-      this.markUnavailable(`does not parse (${error instanceof Error ? error.message : String(error)})`);
+      // A JSON error's message can quote the text, the authenticator secret included.
+      this.markUnavailable(`does not parse (${error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : String(error)})`);
       return;
     }
     if (this.state.unreadableRecoveryCodes.length > 0) {

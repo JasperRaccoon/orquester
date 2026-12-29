@@ -152,7 +152,7 @@ impl CodexSession {
                 servers.map(|(name, definition)| (name.clone(), plain_definition(definition))).collect()
             }
             Err(error) => {
-                self.log_warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", &error);
+                self.log_warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", &Error::new(toml_patch::error_text(&error)));
                 Map::new()
             }
         }

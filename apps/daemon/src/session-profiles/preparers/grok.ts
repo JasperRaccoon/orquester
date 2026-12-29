@@ -42,6 +42,7 @@ import { copyEntry } from "../../agent-profile/infra/tree.ts";
 import { readJsonObject } from "../../agent-isolation/claude-names.ts";
 import { grokSkillIgnoreList, renderGrokProfileConfigToml } from "../../agent-isolation/grok.ts";
 import { grokRuntimeConfig } from "../../agent-isolation/runtime-settings.ts";
+import { tomlErrorText } from "../../error-text.ts";
 import { lexists } from "../../path-probes.ts";
 import type { GrokPreparedSection } from "../manifest/grok.ts";
 import type { SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer } from "../preparer.ts";
@@ -91,7 +92,7 @@ async function readGlobalConfig(path: string): Promise<Doc> {
     const parsed: unknown = parseToml(text);
     return isRecord(parsed) ? parsed : {};
   } catch (error) {
-    throw new Error(`The Global Grok config (${path}) does not parse: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`The Global Grok config (${path}) does not parse: ${tomlErrorText(error)}`);
   }
 }
 

@@ -258,7 +258,7 @@ impl Logger for Lines {
     }
 }
 
-/// The log says why the factor is unusable, in the words of `second-factor.ts`.
+/// an unreadable file is logged without quoting it
 #[rt::test]
 async fn an_unusable_file_is_logged() {
     let (_dir, file) = temp_file();
@@ -267,7 +267,7 @@ async fn an_unusable_file_is_logged() {
     fs::mkdir(&file, fs::MkdirOptions::default()).await.unwrap();
     at(file.clone()).load().await;
     fs::rmdir(&file).await.unwrap();
-    for text in ["{ not json", "[]", r#"{"version":2}"#, r#"{"version":1,"recoveryCodes":["x"]}"#] {
+    for text in [r#"{"version":1,"totp":{"secret":JBSWY3DPEHPK3PXP}}"#, "[]", r#"{"version":2}"#, r#"{"version":1,"recoveryCodes":["x"]}"#] {
         fs::write_file(&file, text).await.unwrap();
         at(file.clone()).load().await;
     }
@@ -279,7 +279,7 @@ async fn an_unusable_file_is_logged() {
     };
     let expected = [
         unusable("could not be read (EISDIR)"),
-        unusable("does not parse (Expected property name or '}' in JSON at position 2 (line 1 column 3))"),
+        unusable("does not parse (not JSON)"),
         unusable("does not parse (Not a second-factor file (not an object))"),
         unusable("does not parse (Not a version-1 second-factor file (version 2))"),
         "warn auth-second-factor.json: 1 recovery code record(s) this build cannot read are never accepted; they stay in the file.".to_owned(),

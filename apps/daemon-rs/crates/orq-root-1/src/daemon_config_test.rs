@@ -60,12 +60,13 @@ async fn an_emptied_daemon_json_is_restored() {
 #[rt::test]
 async fn an_unreadable_daemon_json_without_a_copy_fails_the_boot() {
     let (_dir, paths) = appdir();
-    write_config(&paths, "{");
+    let typo = r#"{"transports":{"http":{"password":hunter22}}}"#;
+    write_config(&paths, typo);
 
     let error = load_daemon_config(&paths, &env()).await.unwrap_err();
 
-    assert!(error.message().contains("daemon.json is unreadable"), "{error}");
-    assert_eq!(text(&paths.config_path), "{");
+    assert!(error.message().contains("daemon.json is unreadable (not JSON)"), "{error}");
+    assert_eq!(text(&paths.config_path), typo);
 }
 
 /// a plaintext password's hash is set behind what the file had (`http.passwordHash = …`); the next boot writes the schema's order (not in

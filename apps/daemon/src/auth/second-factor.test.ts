@@ -54,6 +54,16 @@ test("no file is off; enabling persists the secret and only digests of the recov
   assert.equal(off.isEnabled(), false);
 });
 
+test("an unreadable file is logged without quoting it", async (t) => {
+  const file = await tempFile(t);
+  await writeFile(file, '{"version":1,"totp":{"secret":JBSWY3DPEHPK3PXP}}');
+  const lines: string[] = [];
+  const store = new SecondFactorStore({ file, logger: { warn: () => undefined, error: (line: string) => void lines.push(line) } });
+  await store.load();
+  assert.equal(store.status().unavailable, true);
+  assert.match(lines.join("\n"), /^auth-second-factor\.json does not parse \(not JSON\); /);
+});
+
 test("enabling needs a current code for the pending secret", async (t) => {
   const time = clock();
   const store = new SecondFactorStore({ file: await tempFile(t), now: time.now, logger: quiet });

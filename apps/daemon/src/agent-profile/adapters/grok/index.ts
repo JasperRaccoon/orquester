@@ -77,7 +77,7 @@ import {
 } from "@orquester/api";
 import { agentProfileImportsDir } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
-import { errorText } from "../../../error-text.ts";
+import { errorText, tomlErrorText } from "../../../error-text.ts";
 import { AgentProfileError, profileErrors } from "../../errors.ts";
 import {
   type AgentCliResult,
@@ -239,25 +239,22 @@ interface GrokProfileAdapterDeps {
   runCli?: typeof runAgentCliOrThrow;
 }
 
-/**
- * A parser's complaint without the text it quotes: TOML and JSON errors
- * echo the offending line, which can hold a secret (an MCP env value).
- */
-function safeParseError(kind: "TOML" | "JSON", error: unknown): string {
+/** {@link tomlErrorText} for `JSON.parse`, whose errors quote the text around the fault too. */
+function jsonErrorText(error: unknown): string {
   const text = errorText(error);
-  const at = /\((\d+), (\d+)\)/.exec(text) ?? /line (\d+) column (\d+)/i.exec(text);
+  const at = /line (\d+) column (\d+)/i.exec(text);
   if (at !== null) {
-    return `Not valid ${kind} (line ${at[1]}, column ${at[2]}).`;
+    return `Not valid JSON (line ${at[1]}, column ${at[2]}).`;
   }
   const position = /position (\d+)/.exec(text);
-  return position !== null ? `Not valid ${kind} (at character ${position[1]}).` : `Not valid ${kind}.`;
+  return position !== null ? `Not valid JSON (at character ${position[1]}).` : "Not valid JSON.";
 }
 
 function verifyToml(text: string): void {
   try {
     parseToml(text);
   } catch (error) {
-    throw new Error(safeParseError("TOML", error));
+    throw new Error(tomlErrorText(error));
   }
 }
 
@@ -265,7 +262,7 @@ function verifyHookFile(text: string): void {
   try {
     parseHookFile(text);
   } catch (error) {
-    throw new Error(safeParseError("JSON", error));
+    throw new Error(jsonErrorText(error));
   }
 }
 
@@ -656,7 +653,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       return { path, text, doc: parseToml(text) };
     } catch (error) {
-      return { path, text, doc: {}, error: safeParseError("TOML", error) };
+      return { path, text, doc: {}, error: tomlErrorText(error) };
     }
   }
 
@@ -681,7 +678,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       try {
         states.set(name, { path, text, data: parseHookFile(text) });
       } catch (error) {
-        const detail = error instanceof SyntaxError ? safeParseError("JSON", error) : errorText(error);
+        const detail = error instanceof SyntaxError ? jsonErrorText(error) : errorText(error);
         states.set(name, { path, text, data: null, error: detail });
       }
     }
@@ -861,7 +858,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     try {
       parsed = JSON.parse(text);
     } catch (error) {
-      fileErrors?.push({ path, message: safeParseError("JSON", error) });
+      fileErrors?.push({ path, message: jsonErrorText(error) });
       return {};
     }
     const servers = isRecord(parsed) && isRecord(parsed.mcpServers) ? parsed.mcpServers : {};
@@ -1247,7 +1244,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
         if (text === null) continue;
         parsed = JSON.parse(text);
       } catch (error) {
-        if (own) fileErrors.push({ path, message: error instanceof SyntaxError ? safeParseError("JSON", error) : errorText(error) });
+        if (own) fileErrors.push({ path, message: error instanceof SyntaxError ? jsonErrorText(error) : errorText(error) });
         continue;
       }
       const extra = isRecord(parsed) && isRecord(parsed.extraKnownMarketplaces) ? parsed.extraKnownMarketplaces : {};

@@ -284,7 +284,7 @@ impl SecretsService {
         match raw.and_then(|raw| parse_secrets_file(&raw)) {
             Ok(data) => *self.data.borrow_mut() = Rc::new(data),
             Err(error) => {
-                // A JSON parse error names a position only: it never quotes a value.
+                // Without a JSON error's message: it can quote the text, a secret included.
                 let detail = if error.name() == "SyntaxError" { "not JSON" } else { error.message() };
                 let aside = format!("{file}.corrupt-{}", rt::re!(r"[:.]", "g").replace(&date::now_iso(), "-"));
                 if let Err(move_error) = fs::rename(file, &aside).await {

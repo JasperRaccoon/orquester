@@ -176,13 +176,16 @@ describe("Grok preparer", () => {
     ]);
   });
 
-  it("fails with the reason when the Global config does not parse", async () => {
+  it("fails with the reason when the Global config does not parse, and quotes none of it", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "orq-grok-preparer-")));
     roots.push(root);
     const fixture = await makeGrokProfileFixture(root);
-    await writeFile(join(fixture.globalHome, "config.toml"), "[cli\n");
+    await writeFile(join(fixture.globalHome, "config.toml"), "[mcp_servers.x.env]\nTOKEN = sekret-value\n");
     const stagingDir = join(root, "staging");
     await mkdir(stagingDir);
-    await assert.rejects(grokPreparer.prepare(fixture.context({ stagingDir, preparedDir: "/x/v-3" })), /Global Grok config .* does not parse/);
+    await assert.rejects(
+      grokPreparer.prepare(fixture.context({ stagingDir, preparedDir: "/x/v-3" })),
+      /^Error: The Global Grok config .* does not parse: Not valid TOML \(line 2, column \d+\)\.$/
+    );
   });
 });

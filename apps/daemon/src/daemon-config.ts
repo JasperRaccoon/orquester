@@ -64,7 +64,8 @@ export async function loadDaemonConfig(paths: DaemonPaths, env: NodeJS.ProcessEn
     try {
       config = parseFromDisk(raw, defaults);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      // A JSON error's message can quote the text, a hand-written password included.
+      const reason = error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : String(error);
       const restored = await readLastGood(lastGood, defaults);
       if (!restored) {
         throw new Error(`daemon.json is unreadable (${reason}) and ${lastGood} is missing or unreadable; fix daemon.json by hand.`);

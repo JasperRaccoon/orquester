@@ -146,7 +146,7 @@ async fn read_global_config(ctx: &SessionProfilePrepareContext) -> rt::Result<To
             return Err(Error::new(format!("The Global Codex config.toml could not be read ({}).", error.code().unwrap_or("error"))));
         }
     };
-    parse_toml(&text).map_err(|error| Error::new(format!("The Global Codex config.toml does not parse: {}", error.message())))
+    parse_toml(&text).map_err(|error| Error::new(format!("The Global Codex config.toml does not parse: {}", toml_patch::error_text(&error))))
 }
 
 fn table(entries: impl IntoIterator<Item = (&'static str, TomlValue)>) -> TomlTable {

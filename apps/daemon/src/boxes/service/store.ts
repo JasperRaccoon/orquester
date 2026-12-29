@@ -379,7 +379,7 @@ export class BoxStore implements BoxRecordStore {
       data = JSON.parse(text);
       if (!valid(data)) detail = "not a valid store";
     } catch {
-      // JSON.parse names a position only, never the content.
+      // Without the parser's message: it can quote the text, a secret included.
       detail = "not JSON";
     }
     if (detail === null) {

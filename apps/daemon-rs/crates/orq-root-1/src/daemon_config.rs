@@ -55,7 +55,8 @@ pub async fn load_daemon_config(paths: &DaemonPaths, env: &Env) -> rt::Result<Da
         Some(raw) => match parse_from_disk(raw, &defaults) {
             Ok(config) => config,
             Err(error) => {
-                let reason = error.message();
+                // A JSON error's message can quote the text, a hand-written password included.
+                let reason = if error.name() == "SyntaxError" { "not JSON" } else { error.message() };
                 let Some(restored) = read_last_good(&last_good, &defaults).await else {
                     return Err(Error::new(format!("daemon.json is unreadable ({reason}) and {last_good} is missing or unreadable; fix daemon.json by hand.")));
                 };
