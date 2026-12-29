@@ -1274,16 +1274,15 @@ test("forwards in a box project: after a reconnect, one the project box could no
   const kept = await tools.forwardPort("box-a", keptPort, { principal: agent() });
   assert.ok(lost.ok && kept.ok);
   hub.drop();
-  // Another process takes the port while the project box is away: its welcome's listen fails unseen.
-  const squatter = createServer((socket) => socket.end("someone else"));
-  await new Promise<void>((resolve) => squatter.listen(lost.value.projectBoxPort!, "127.0.0.1", resolve));
-  t.after(() => squatter.close());
+  // Another process has the port when the project box is back: its welcome's listen fails unseen. The hub refuses the port
+  // instead of a socket taking it, which another test's listener could hold.
+  hub.refusing.set(lost.value.projectBoxPort!, "EADDRINUSE");
   await hub.welcome();
 
   const again = await tools.forwardPort("box-a", lostPort, { principal: agent() });
   assert.ok(again.ok, again.ok ? "" : again.message);
   assert.notEqual(again.value.projectBoxPort, lost.value.projectBoxPort);
-  assert.equal(await fetchPort(again.value.projectBoxPort!), "hello from the box", "not the other process");
+  assert.equal(await fetchPort(again.value.projectBoxPort!), "hello from the box");
   const same = await tools.forwardPort("box-a", keptPort, { principal: agent() });
   assert.ok(same.ok);
   assert.equal(same.value.projectBoxPort, kept.value.projectBoxPort);
