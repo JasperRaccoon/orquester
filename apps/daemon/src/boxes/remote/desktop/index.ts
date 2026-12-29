@@ -118,11 +118,11 @@ export class BoxDesktops implements DesktopBoxes {
     return { ...status, voxl };
   }
 
-  async ensure(boxId: string, onProgress: (line: string) => void): Promise<DesktopHostStatus> {
+  async ensure(boxId: string, onProgress: (line: string) => void, signal?: AbortSignal): Promise<DesktopHostStatus> {
     const connection = this.connection(boxId);
     if (!(await this.unixChannels(boxId))) throw new DesktopError(409, DESKTOP_UNAVAILABLE_CODE, AGENT_TOO_OLD, AGENT_TOO_OLD_HINT);
     try {
-      return await this.deps.installer.ensureDesktop(connection, { onProgress });
+      return await this.deps.installer.ensureDesktop(connection, { onProgress, ...(signal ? { signal } : {}) });
     } catch (error) {
       const refused = guiRefusal(error);
       if (refused) throw new DesktopError(409, DESKTOP_UNAVAILABLE_CODE, refused.message, refused.hint);

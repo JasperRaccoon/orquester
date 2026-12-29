@@ -17,6 +17,7 @@ use orq_config_3::config_pkg::desktop_runtime_dir;
 use orq_desktops_x11_1::desktops::windows::DesktopWindowTrackerOptions;
 use orq_html_preview_1::plugins::session_env::session_node_options;
 use orq_root_5::tmux::{session_env_base, session_path};
+use rt::abort::AbortSignal;
 use rt::env::Env;
 use rt::events::Subscription;
 use rt::fs::{self, FsWatcher, MkdirOptions, RmOptions, WatchOptions, WriteFileOptions};
@@ -398,8 +399,8 @@ pub trait DesktopBoxes {
     /// The desktop stack in the box as it is now (never installs).
     async fn status(&self, box_id: &str) -> Result<DesktopHostStatus>;
     /// Install what the box is missing (once per box), then its status; `on_progress` gets its output's lines. Fails with a `DesktopError`
-    /// (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot.
-    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>) -> Result<DesktopHostStatus>;
+    /// (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot. `signal` gives up the wait; the install ends with the last one waiting for it.
+    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>, signal: Option<AbortSignal>) -> Result<DesktopHostStatus>;
     /// A box connected, dropped its link, or changed state (destroyed included): `listener(box_id)`. The subscription's `off()` ends it.
     fn on_change(&self, listener: Rc<dyn Fn(&str)>) -> Subscription;
 }

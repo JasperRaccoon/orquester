@@ -14,6 +14,7 @@ use orq_config_3::config_pkg::StoredBox;
 use orq_desktops_1::desktops::desktop_host::{DesktopAppEnvOptions, DesktopGroupOwner};
 use orq_desktops_1::desktops::host_env::DesktopLayout;
 use orq_desktops_1::desktops::manager::{DesktopTmux, NewServiceSessionOptions, NewServiceWindowOptions, ServiceWindow};
+use rt::abort::AbortController;
 use rt::fs::{self, MkdirOptions, WriteFileOptions, sync};
 use rt::process::{SpawnSyncOptions, spawn_sync};
 use rt::testing::temp_dir;
@@ -119,16 +120,16 @@ async fn a_box_going_away_drops_its_host() {
 #[rt::test]
 async fn installer_refusals_become_409() {
     let refused = ensuring(|_| Err(BoxGuiUnavailableError::new("No sudo in this VM.").with_hint("Run the VM as root.").into()));
-    let error = desktop_error(refused.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(refused.desktops.ensure("b1", quiet(), None).await);
     assert_eq!(error.status, 409);
     assert_eq!(error.code, DESKTOP_UNAVAILABLE_CODE);
     assert_eq!(error.message, "No sudo in this VM.");
     assert_eq!(error.hint.as_deref(), Some("Run the VM as root."));
     let broken = ensuring(|_| Err(Error::new("apt-get exited 100")));
-    let error = desktop_error(broken.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(broken.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str()), (500, "DESKTOP_INSTALL_FAILED"));
     broken.connection.set_connected(false);
-    let error = desktop_error(broken.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(broken.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str()), (409, "DESKTOP_BOX_UNREACHABLE"));
     assert_eq!(desktop_error(broken.desktops.status("b1").await).code, "DESKTOP_BOX_UNREACHABLE");
     let windows = harness_with(Some(&|_| {}), BoxOs::Win32, Rc::new(|_| Ok(ready())));
@@ -145,16 +146,20 @@ async fn a_vm_destroyed_while_its_status_is_read_is_refused() {
     assert_eq!((error.status, error.code.as_str()), (409, DESKTOP_UNAVAILABLE_CODE));
 }
 
-/// progress lines reach the caller
+/// progress lines reach the caller, and its signal the installer
 #[rt::test]
 async fn progress_lines_reach_the_caller() {
     let lines: Rc<RefCell<Vec<String>>> = Rc::default();
+    let gives_up = AbortController::new();
     let h = ensuring(|options| {
+        assert!(options.signal.unwrap().aborted());
         options.on_progress.unwrap()("Unpacking openbox…");
         Ok(ready())
     });
     let told = lines.clone();
-    assert_eq!(h.desktops.ensure("b1", Rc::new(move |line| told.borrow_mut().push(line.to_owned()))).await.unwrap(), ready());
+    gives_up.abort();
+    let on_progress = Rc::new(move |line: &str| told.borrow_mut().push(line.to_owned()));
+    assert_eq!(h.desktops.ensure("b1", on_progress, Some(gives_up.signal())).await.unwrap(), ready());
     assert_eq!(*lines.borrow(), ["Unpacking openbox…"]);
 }
 
@@ -162,7 +167,7 @@ async fn progress_lines_reach_the_caller() {
 #[rt::test]
 async fn a_refusal_is_read_off_its_code_too() {
     let h = ensuring(|_| Err(Error::new("Unsupported distro.").with_code("BOX_GUI_UNAVAILABLE").with_prop("hint", serde_json::Value::Null)));
-    let error = desktop_error(h.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(h.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str(), error.message.as_str(), error.hint), (409, DESKTOP_UNAVAILABLE_CODE, "Unsupported distro.", None));
 }
 
@@ -458,7 +463,7 @@ async fn an_agent_without_unix_channels_is_told_apart() {
     assert!(!status.available);
     assert!(status.warnings.first().is_some_and(|warning| warning.contains("orq-agent is too old for desktops")), "{status:?}");
     assert!(status.install_hint.as_ref().is_some_and(|hint| hint.contains("recreate the VM")), "{status:?}");
-    let error = desktop_error(old.desktops.ensure("b1", quiet()).await);
+    let error = desktop_error(old.desktops.ensure("b1", quiet(), None).await);
     assert_eq!((error.status, error.code.as_str()), (409, DESKTOP_UNAVAILABLE_CODE));
     assert!(error.message.contains("updates itself once"), "{}", error.message);
 }

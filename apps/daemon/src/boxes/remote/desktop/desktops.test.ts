@@ -104,17 +104,19 @@ test("a VM that starts being destroyed while its status is read is refused like 
   await assert.rejects(h.desktops.status("b1"), { status: 409, code: DESKTOP_UNAVAILABLE_CODE });
 });
 
-test("progress lines reach the caller", async () => {
+test("progress lines reach the caller, and its signal the installer", async () => {
   const lines: string[] = [];
+  const { signal } = new AbortController();
   const h = harness({
     installer: {
       ensureDesktop: async (_connection, options) => {
+        assert.equal(options?.signal, signal);
         options?.onProgress?.("Unpacking openbox…");
         return HOST;
       }
     }
   });
-  assert.deepEqual(await h.desktops.ensure("b1", (line) => lines.push(line)), HOST);
+  assert.deepEqual(await h.desktops.ensure("b1", (line) => lines.push(line), signal), HOST);
   assert.deepEqual(lines, ["Unpacking openbox…"]);
 });
 

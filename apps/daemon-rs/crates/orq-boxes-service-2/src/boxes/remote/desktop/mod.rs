@@ -15,6 +15,7 @@ use orq_boxes_remote_1::boxes::remote::desktop::suggestions::box_desktop_refusal
 use orq_desktops_1::desktops::desktop_host::{DesktopBoxes, DesktopHost, DesktopVoxlOptions};
 use orq_desktops_1::desktops::manager::DesktopError;
 use orq_desktops_1::desktops::voxl::ReadVoxlStatus;
+use rt::abort::AbortSignal;
 use rt::{Error, Result};
 use rt::events::Subscription;
 use std::cell::RefCell;
@@ -158,12 +159,12 @@ impl DesktopBoxes for BoxDesktops {
         });
         Ok(DesktopHostStatus { voxl: Some(voxl), ..status })
     }
-    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>) -> Result<DesktopHostStatus> {
+    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>, signal: Option<AbortSignal>) -> Result<DesktopHostStatus> {
         let connection = self.connection(box_id)?;
         if !self.unix_channels(box_id).await? {
             return Err(DesktopError::new(409, DESKTOP_UNAVAILABLE_CODE, AGENT_TOO_OLD).with_hint(Some(AGENT_TOO_OLD_HINT.into())).into());
         }
-        let options = BoxGuiInstallOptions { signal: None, on_progress: Some(on_progress) };
+        let options = BoxGuiInstallOptions { signal, on_progress: Some(on_progress) };
         let error = match self.deps.installer.ensure_desktop(connection.clone(), options).await {
             Ok(status) => return Ok(status),
             Err(error) => error,

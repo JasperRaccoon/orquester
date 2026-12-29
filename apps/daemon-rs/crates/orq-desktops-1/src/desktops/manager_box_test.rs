@@ -43,9 +43,10 @@ impl DesktopTmux for LocalTmux {
 #[derive(Clone, Debug)]
 struct Signalled {
     pgid: i64,
+    signal: Signal,
     owner: Option<DesktopGroupOwner>,
 }
-type Ensure = Rc<dyn Fn(Rc<dyn Fn(&str)>) -> LocalBoxFuture<'static, Result<DesktopHostStatus>>>;
+type Ensure = Rc<dyn Fn(Rc<dyn Fn(&str)>, AbortSignal) -> LocalBoxFuture<'static, Result<DesktopHostStatus>>>;
 
 struct FakeBox {
     this: Weak<FakeBox>,
@@ -60,10 +61,14 @@ struct FakeBox {
     ensure: RefCell<Ensure>,
     /// The box's live desktop sessions (its tmux). A "reboot" clears them without any exit file.
     sessions: RefCell<IndexSet<String>>,
+    /// Windows its sessions have besides the host's.
+    app_windows: RefCell<Vec<String>>,
     /// Sessions killed, in order.
     killed: RefCell<Vec<String>>,
     /// Every group signal sent into the box, with the owner check it carried.
     signals: RefCell<Vec<Signalled>>,
+    /// Resolved when a signal is lost: sent while the link is down.
+    signal_lost: RefCell<Option<Deferred<()>>>,
     /// The host does not write `ready` on its own (a slow start).
     slow_host: Cell<bool>,
     /// Runs once, right after a host session starts.
@@ -91,10 +96,12 @@ impl FakeBox {
             watches: Rc::default(),
             ensure_calls: Cell::new(0),
             status: RefCell::new(READY),
-            ensure: RefCell::new(Rc::new(|_| Box::pin(async { Ok(READY) }))),
+            ensure: RefCell::new(Rc::new(|_, _| Box::pin(async { Ok(READY) }))),
             sessions: RefCell::default(),
+            app_windows: RefCell::default(),
             killed: RefCell::default(),
             signals: RefCell::default(),
+            signal_lost: RefCell::default(),
             slow_host: Cell::new(false),
             on_host_started: RefCell::default(),
             on_signal: RefCell::default(),
@@ -130,7 +137,35 @@ impl FakeBox {
         (listed, release)
     }
     fn ensures(&self, ensure: impl Fn(Rc<dyn Fn(&str)>) -> LocalBoxFuture<'static, Result<DesktopHostStatus>> + 'static) {
-        self.ensure.replace(Rc::new(ensure));
+        self.ensure.replace(Rc::new(move |on_progress, _| ensure(on_progress)));
+    }
+    /// The next install runs until it is given up: that it has begun.
+    fn installs_until_given_up(&self) -> Promise<()> {
+        let started = Deferred::new();
+        let begun = started.promise();
+        self.ensure.replace(Rc::new(move |_, signal| {
+            started.resolve(());
+            let given_up = Deferred::new();
+            let ended = given_up.promise();
+            signal.on_abort(move |_| _ = given_up.resolve(()));
+            Box::pin(async move {
+                ended.await;
+                Err(rt::Error::new("aborted"))
+            })
+        }));
+        begun
+    }
+    /// The next signal to arrive: its group and name.
+    fn next_signal(&self) -> Promise<(i64, Signal)> {
+        let arrived = Deferred::new();
+        let arrives = arrived.promise();
+        let this = self.this.clone();
+        self.on_signal.replace(Some(Rc::new(move |pgid| {
+            let sent = this.upgrade().and_then(|this| this.signals.borrow().last().cloned()).unwrap();
+            arrived.resolve((pgid, sent.signal));
+            Box::pin(async {})
+        })));
+        arrives
     }
     fn refuses_install(&self, message: &str, hint: &str) {
         let refused = DesktopError::new(409, DESKTOP_UNAVAILABLE_CODE, message).with_hint(Some(hint.into()));
@@ -182,7 +217,12 @@ impl DesktopTmux for FakeBox {
         Ok(self.sessions.borrow().iter().cloned().collect())
     }
     async fn list_service_windows(&self, session: &str) -> Result<Vec<ServiceWindow>> {
-        Ok(self.sessions.borrow().contains(session).then(|| ServiceWindow { name: "host".into(), pane_pid: 4242 }).into_iter().collect())
+        if !self.sessions.borrow().contains(session) {
+            return Ok(Vec::new());
+        }
+        let apps = self.app_windows.borrow().clone();
+        let host = ServiceWindow { name: "host".into(), pane_pid: 4242 };
+        Ok([host].into_iter().chain(apps.into_iter().map(|name| ServiceWindow { name, pane_pid: 4243 })).collect())
     }
     async fn kill_service_session(&self, name: &str) -> Result<()> {
         self.killed.borrow_mut().push(name.into());
@@ -260,8 +300,14 @@ impl DesktopHost for FakeBox {
         self.watches.borrow_mut().push(on_change.clone());
         Ok(Rc::new(BoxWatch { watches: self.watches.clone(), on_change, local }))
     }
-    async fn signal_group(&self, pgid: i64, _signal: Signal, owner: Option<DesktopGroupOwner>) -> Result<()> {
-        self.signals.borrow_mut().push(Signalled { pgid, owner });
+    async fn signal_group(&self, pgid: i64, signal: Signal, owner: Option<DesktopGroupOwner>) -> Result<()> {
+        if !self.up.get() {
+            if let Some(lost) = self.signal_lost.take() {
+                lost.resolve(());
+            }
+            return Ok(());
+        }
+        self.signals.borrow_mut().push(Signalled { pgid, signal, owner });
         let handled = self.on_signal.borrow().as_ref().map(|on_signal| on_signal(pgid));
         if let Some(handled) = handled {
             handled.await;
@@ -297,10 +343,10 @@ impl DesktopBoxes for FakeBox {
     async fn status(&self, _box_id: &str) -> Result<DesktopHostStatus> {
         Ok(self.status.borrow().clone())
     }
-    async fn ensure(&self, _box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>) -> Result<DesktopHostStatus> {
+    async fn ensure(&self, _box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>, signal: Option<AbortSignal>) -> Result<DesktopHostStatus> {
         self.ensure_calls.set(self.ensure_calls.get() + 1);
         let ensure = self.ensure.borrow().clone();
-        ensure(on_progress).await
+        ensure(on_progress, signal.unwrap()).await
     }
     fn on_change(&self, listener: Rc<dyn Fn(&str)>) -> Subscription {
         self.listeners.on(move |box_id| listener(box_id))
@@ -314,15 +360,16 @@ struct Setup {
 }
 impl Setup {
     async fn new() -> Self {
-        Self::with(None).await
+        Self::with(None, None).await
     }
-    async fn with(ready_timeout_ms: Option<i64>) -> Self {
+    async fn with(ready_timeout_ms: Option<i64>, stop_grace_ms: Option<i64>) -> Self {
         let temp = temp_dir("orq-desktop-box-");
         rt::fs::mkdir(&temp.join("box-home"), rt::fs::MkdirOptions::RECURSIVE).await.unwrap();
         let r#box = FakeBox::new(temp.path());
         let manager = DesktopManager::new(DesktopManagerOptions {
             boxes: Some(r#box.clone()),
             ready_timeout_ms,
+            stop_grace_ms,
             ..options(temp.path(), Rc::new(LocalTmux))
         });
         manager.load().await;
@@ -513,6 +560,38 @@ async fn a_stop_while_the_vm_installs_holds() {
     s.manager.shutdown().await;
 }
 
+/// a stop or a close while the VM installs gives up the install
+#[rt::test]
+async fn a_stop_or_a_close_gives_up_the_install() {
+    let s = Setup::new().await;
+    s.r#box.status.replace(missing());
+    let started = s.r#box.installs_until_given_up();
+    let manager = s.manager.clone();
+    let creating = rt::spawn(async move { manager.create(in_box()).await });
+    started.await;
+    let id = s.manager.list(None, None)[0].id.clone();
+    assert!(is_stopped(&s.manager.stop(&id).await.unwrap()));
+    assert!(is_stopped(&creating.await.unwrap()));
+
+    // A restart installs inside the desktop's queue, where the stop would wait for it.
+    let restart = || {
+        let (started, manager, id) = (s.r#box.installs_until_given_up(), s.manager.clone(), id.clone());
+        (started, rt::spawn(async move { manager.restart(&id).await }))
+    };
+    let (started, restarting) = restart();
+    started.await;
+    assert!(is_stopped(&s.manager.stop(&id).await.unwrap()));
+    assert_eq!(restarting.await.unwrap().error, None);
+
+    let (started, again) = restart();
+    started.await;
+    s.manager.close(&id).await.unwrap();
+    again.await.unwrap();
+    assert!(s.manager.list(None, None).is_empty());
+    assert!(s.r#box.sessions.borrow().is_empty());
+    s.manager.shutdown().await;
+}
+
 /// a link blip while the VM installs leaves the install in charge: the desktop then starts
 #[rt::test]
 async fn a_link_blip_while_the_vm_installs_changes_nothing() {
@@ -672,7 +751,7 @@ async fn a_link_blip_leaves_the_desktop_running() {
 /// a host that came up after its start timed out on a dropped link is killed on the next connect; the desktop stays failed
 #[rt::test]
 async fn a_host_that_came_up_too_late_is_killed_on_the_next_connect() {
-    let s = Setup::with(Some(300)).await;
+    let s = Setup::with(Some(300), None).await;
     s.r#box.slow_host.set(true);
     let r#box = s.r#box.clone();
     s.r#box.on_host_started.replace(Some(Box::new(move || r#box.set_connected(false))));
@@ -691,6 +770,56 @@ async fn a_host_that_came_up_too_late_is_killed_on_the_next_connect() {
     assert!(!s.r#box.sessions.borrow().contains(&session));
     assert_eq!(s.manager.get(&desktop.id).unwrap().status, DesktopStatus::Error);
     assert_eq!(s.r#box.signalled(4242).unwrap().owner, Some(DesktopGroupOwner::Argument(dir)));
+    s.manager.shutdown().await;
+}
+
+/// a stop asked for before the app's pgid is known is applied when the reconcile finds the pgid
+#[rt::test]
+async fn a_stop_before_the_pgid_is_known_survives_the_reconcile() {
+    let s = Setup::new().await;
+    let id = s.create().await.id;
+    let launch = LaunchAppInput { command: "sleep 600".into(), cwd: "/ws/p".into(), env: Env::new() };
+    let app_id = s.manager.launch_app(&id, launch).await.unwrap().id;
+    s.r#box.app_windows.borrow_mut().push(format!("app-{app_id}"));
+    s.manager.shutdown().await;
+
+    // The next daemon run reads the VM while the app still starts.
+    let boxes = Some(s.r#box.clone() as Rc<dyn DesktopBoxes>);
+    let next = DesktopManager::new(DesktopManagerOptions { boxes, ..options(s.temp.path(), Rc::new(LocalTmux)) });
+    next.load().await;
+    let (listed, release) = s.r#box.holds_list();
+    next.reattach().await.unwrap();
+    listed.await;
+    next.stop_app(&id, &app_id, true).unwrap();
+    atomic_write(&format!("{}/apps/{app_id}.pgid", s.r#box.dir_of(&id)), "911\n").await.unwrap();
+    let signalled = s.r#box.next_signal();
+    release.resolve(());
+    assert_eq!(signalled.await, (911, SIGKILL));
+    next.shutdown().await;
+}
+
+/// the SIGKILL due after an app's stop, lost with the VM's link, is sent once the VM is back
+#[rt::test]
+async fn a_kill_lost_with_the_link_is_sent_once_the_vm_is_back() {
+    let s = Setup::with(None, Some(1)).await;
+    let id = s.create().await.id;
+    let app_id = s.running_app(&id, 912).await;
+    s.r#box.app_windows.borrow_mut().push(format!("app-{app_id}"));
+    let lost = Deferred::new();
+    let was_lost = lost.promise();
+    s.r#box.signal_lost.replace(Some(lost));
+    // The link drops right after the SIGTERM.
+    let box_away = s.r#box.clone();
+    s.r#box.on_signal.replace(Some(Rc::new(move |_| {
+        box_away.set_connected(false);
+        Box::pin(async {})
+    })));
+    s.manager.stop_app(&id, &app_id, false).unwrap();
+    was_lost.await;
+    let signalled = s.r#box.next_signal();
+    s.r#box.set_connected(true);
+    assert_eq!(signalled.await, (912, SIGKILL));
+    assert_eq!(s.manager.get(&id).unwrap().status, DesktopStatus::Running);
     s.manager.shutdown().await;
 }
 

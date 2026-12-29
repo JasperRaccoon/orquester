@@ -181,7 +181,7 @@ interface Runtime {
   appsWatcher: DesktopWatch | null;
   /** SIGKILL timers of apps asked to stop gracefully. */
   killTimers: Map<string, NodeJS.Timeout>;
-  /** Stops asked for before the app's pgid was known (appId → force). */
+  /** Stops owed to an app: asked for before its pgid was known, or a kill the VM's link dropped under (appId → force). */
   pendingStops: Map<string, boolean>;
   /** Lifecycle operations run one at a time per desktop. */
   queue: Promise<unknown>;
@@ -203,6 +203,8 @@ interface Runtime {
   statusDetail?: string;
   /** boxes: the pending coalesced `updated` for install progress. */
   progressTimer: NodeJS.Timeout | null;
+  /** boxes: ends the wait for the VM's install when the desktop is stopped or closed. */
+  install: AbortController | null;
 }
 
 /** A desktop to reconcile, as it was before its machine was read: what an operation changed meanwhile is not undone. */
@@ -469,7 +471,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   async create(input: CreateDesktopInput): Promise<DesktopSummary> {
     const boxId = input.boxId ?? null;
     const machine = boxId === null ? this.local : this.boxHost(boxId);
-    let host = boxId === null ? await this.options.hostStatus() : await this.boxHostStatus(boxId);
+    const host = boxId === null ? await this.options.hostStatus() : await this.boxHostStatus(boxId);
     if (boxId === null && !host.available) throw unavailable(host);
     this.requireWritable();
     const id = this.newId();
@@ -501,8 +503,10 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     // A stop (or close) while the VM installs bumps this: the start is then off.
     const generation = rt.generation;
     if (boxId !== null && needsInstall(host)) {
+      rt.install = new AbortController();
+      let installed: DesktopHostStatus | null;
       try {
-        host = await this.installInBox(rt, boxId);
+        installed = await this.installInBox(rt, boxId, rt.install.signal);
       } catch (error) {
         if (this.isCurrent(rt)) {
           this.desktops.delete(id);
@@ -511,7 +515,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
         }
         throw error;
       }
-      rt.record.audio = host.audioAvailable;
+      if (installed) rt.record.audio = installed.audioAvailable;
     }
     await this.enqueue(rt, async () => {
       // (Closed or stopped while its VM was installing.)
@@ -529,6 +533,8 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Stop the host and every app, keeping the record as `stopped` (the tab stays, offering Restart). */
   async stop(id: string): Promise<DesktopSummary> {
     const rt = this.mustGet(id);
+    // Before the queue, where a restart may be waiting for the install (a stop out of reach is refused below).
+    if (this.hostOf(rt)?.connected) rt.install?.abort();
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       // A VM desktop is stopped in its VM, so the VM must be reachable (close works without).
@@ -607,19 +613,25 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   private async restartInBox(rt: Runtime, boxId: string): Promise<void> {
     this.reachable(rt);
     this.requireWritable();
-    let host = await this.boxHostStatus(boxId);
+    const { signal } = (rt.install = new AbortController());
+    let host: DesktopHostStatus | null = await this.boxHostStatus(boxId);
     rt.status = "starting";
     rt.error = undefined;
     this.emitUpdated(rt);
     if (needsInstall(host)) {
       try {
-        host = await this.installInBox(rt, boxId);
+        host = await this.installInBox(rt, boxId, signal);
       } catch (error) {
         const hint = error instanceof DesktopError && error.hint ? `\n${error.hint}` : "";
         rt.status = "error";
         rt.error = `${errorText(error)}${hint}`;
         this.emitUpdated(rt);
         throw error;
+      }
+      if (!host) {
+        rt.status = "stopped";
+        this.emitUpdated(rt);
+        return;
       }
     }
     rt.record.audio = host.audioAvailable;
@@ -629,9 +641,10 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /**
    * boxes: install the VM's missing desktop packages for a `starting` desktop,
    * its progress in `statusDetail` (coalesced updates). Resolves with the VM's
-   * status once complete; throws a DesktopError when the VM cannot get them.
+   * status once complete, with null when a stop or a close gave it up (`signal`);
+   * throws a DesktopError when the VM cannot get them.
    */
-  private async installInBox(rt: Runtime, boxId: string): Promise<DesktopHostStatus> {
+  private async installInBox(rt: Runtime, boxId: string, signal: AbortSignal): Promise<DesktopHostStatus | null> {
     const boxes = this.options.boxes;
     if (!boxes) throw new DesktopError(409, DESKTOP_UNAVAILABLE_CODE, "VM desktops are not available on this daemon.");
     rt.statusDetail = "Checking the desktop packages in the VM…";
@@ -647,9 +660,12 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
           if (rt.status === "starting") this.emitUpdated(rt);
         }, PROGRESS_EMIT_MS);
         rt.progressTimer.unref?.();
-      });
+      }, signal);
       if (!host.available) throw unavailable(host, "in the VM");
       return host;
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
     } finally {
       if (rt.progressTimer) clearTimeout(rt.progressTimer);
       rt.progressTimer = null;
@@ -660,6 +676,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Stop everything and drop the record and its directory (tab close, project delete). */
   async close(id: string): Promise<void> {
     const rt = this.mustGet(id);
+    rt.install?.abort();
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       await this.teardown(rt);
@@ -1372,8 +1389,8 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   }
 
   /**
-   * Apply what app-run.sh reported: `.pgid` → running (and any stop asked for
-   * meanwhile), `.exit` → exited with its status. Coalesced: one pass at a time.
+   * Apply what app-run.sh reported: `.pgid` → running, `.exit` → exited with its
+   * status; and signal the apps a stop is owed to. Coalesced: one pass at a time.
    */
   private syncApps(rt: Runtime): void {
     if (rt.syncing) {
@@ -1399,12 +1416,12 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
                 app.pgid = pgid;
                 app.status = "running";
                 changed = true;
-                const force = rt.pendingStops.get(app.id);
-                if (force !== undefined) {
-                  rt.pendingStops.delete(app.id);
-                  this.signalApp(rt, app, force);
-                }
               }
+            }
+            const force = rt.pendingStops.get(app.id);
+            if (force !== undefined && app.pgid !== null && machine.connected) {
+              rt.pendingStops.delete(app.id);
+              this.signalApp(rt, app, force);
             }
             const exitPath = appFile(layout, app.id, "exit");
             if (await exists(machine, exitPath)) {
@@ -1495,13 +1512,26 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   private signalApp(rt: Runtime, app: DesktopAppRecord, force: boolean): void {
     const machine = this.hostOf(rt);
     const owner = appOwner(this.layout(rt.record));
-    if (app.pgid === null || !machine) return;
-    void machine.signalGroup(app.pgid, force ? "SIGKILL" : "SIGTERM", owner);
-    if (force || rt.killTimers.has(app.id)) return;
-    const pgid = app.pgid;
+    const { pgid } = app;
+    if (pgid === null || !machine) return;
+    // A SIGKILL sent into a link that is down, or drops under it, stays owed to the app.
+    const oweIfAway = (): void => {
+      if (!machine.connected && app.status !== "exited") rt.pendingStops.set(app.id, true);
+    };
+    const kill = async (): Promise<void> => {
+      oweIfAway();
+      await machine.signalGroup(pgid, "SIGKILL", owner);
+      oweIfAway();
+    };
+    if (force) {
+      void kill();
+      return;
+    }
+    void machine.signalGroup(pgid, "SIGTERM", owner);
+    if (rt.killTimers.has(app.id)) return;
     const timer = setTimeout(() => {
       rt.killTimers.delete(app.id);
-      if (app.status !== "exited") void machine.signalGroup(pgid, "SIGKILL", owner);
+      if (app.status !== "exited") void kill();
     }, this.stopGraceMs);
     timer.unref?.();
     rt.killTimers.set(app.id, timer);
@@ -1773,7 +1803,8 @@ function newRuntime(record: DesktopRecord): Runtime {
     awaitingBox: false,
     linkDown: false,
     reconcilePending: false,
-    progressTimer: null
+    progressTimer: null,
+    install: null
   };
 }
 

@@ -31,13 +31,17 @@ interface FakeBox {
   setConnected(up: boolean): void;
   ensureCalls: number;
   status: DesktopHostStatus;
-  ensure: (onProgress: (line: string) => void) => Promise<DesktopHostStatus>;
+  ensure: (onProgress: (line: string) => void, signal: AbortSignal) => Promise<DesktopHostStatus>;
   /** The box's live desktop sessions (its tmux). A "reboot" clears them without any exit file. */
   sessions: Set<string>;
+  /** Windows its sessions have besides the host's. */
+  appWindows: string[];
   /** Sessions killed, in order. */
   killed: string[];
   /** Every group signal sent into the box, with the owner check it carried. */
   signals: Array<{ pgid: number; signal: string; owner?: DesktopGroupOwner }>;
+  /** Runs when a signal is lost: sent while the link is down. */
+  onSignalLost: (() => void) | null;
   /** The host does not write `ready` on its own (a slow start). */
   slowHost: boolean;
   /** Runs right after a host session starts. */
@@ -67,7 +71,7 @@ function fakeBox(appdir: string): FakeBox {
       await fake.beforeList?.();
       return [...fake.sessions];
     },
-    listServiceWindows: async (session) => (fake.sessions.has(session) ? [{ name: "host", panePid: 4242 }] : []),
+    listServiceWindows: async (session) => (fake.sessions.has(session) ? [{ name: "host", panePid: 4242 }, ...fake.appWindows.map((name) => ({ name, panePid: 4243 }))] : []),
     killServiceSession: async (name) => {
       fake.killed.push(name);
       if (fake.sessions.delete(name)) await atomicWrite(join(dirOf(name.slice("orqsvc-desktop-".length)), "host.exit"), "143\n");
@@ -106,6 +110,7 @@ function fakeBox(appdir: string): FakeBox {
       };
     },
     signalGroup: async (pgid, signal, owner) => {
+      if (!up) return fake.onSignalLost?.();
       const entry = { pgid, signal, ...(owner ? { owner } : {}) };
       fake.signals.push(entry);
       await fake.onSignal?.(entry);
@@ -124,8 +129,10 @@ function fakeBox(appdir: string): FakeBox {
     status: HOST,
     ensure: async () => HOST,
     sessions: new Set(),
+    appWindows: [],
     killed: [],
     signals: [],
+    onSignalLost: null,
     slowHost: false,
     onHostStarted: null,
     onSignal: null,
@@ -140,9 +147,9 @@ function fakeBox(appdir: string): FakeBox {
     boxes: {
       host: (boxId) => (boxId === "b1" ? host : null),
       status: async () => fake.status,
-      ensure: (_boxId, onProgress) => {
+      ensure: (_boxId, onProgress, signal) => {
         fake.ensureCalls += 1;
-        return fake.ensure(onProgress);
+        return fake.ensure(onProgress, signal!);
       },
       onChange: (listener) => {
         listeners.add(listener);
@@ -153,7 +160,7 @@ function fakeBox(appdir: string): FakeBox {
   return fake;
 }
 
-async function setup(t: TestContext, options: { readyTimeoutMs?: number } = {}) {
+async function setup(t: TestContext, options: { readyTimeoutMs?: number; stopGraceMs?: number } = {}) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-box-"));
   await mkdir(join(appdir, "box-home"), { recursive: true });
   const box = fakeBox(appdir);
@@ -164,7 +171,7 @@ async function setup(t: TestContext, options: { readyTimeoutMs?: number } = {}) 
     hostStatus: async () => HOST,
     createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
     boxes: box.boxes,
-    ...(options.readyTimeoutMs ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
+    ...options,
     tmpDir: appdir,
     logger: { warn: () => {}, error: () => {} }
   });
@@ -322,6 +329,40 @@ test("a stop while the VM installs is not undone when the install ends", async (
   assert.equal(result.status, "stopped");
   assert.equal(manager.get(id)?.status, "stopped");
   assert.equal(box.sessions.size, 0, "no host was started after the stop");
+});
+
+test("a stop or a close while the VM installs gives up the install", async (t) => {
+  const { box, manager } = await setup(t);
+  box.status = MISSING;
+  const installing = () =>
+    new Promise<void>((resolve) => {
+      box.ensure = (_onProgress, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          resolve();
+        });
+    });
+  let started = installing();
+  const creating = manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  await started;
+  const id = manager.list()[0]!.id;
+  assert.equal((await manager.stop(id)).status, "stopped");
+  assert.equal((await creating).status, "stopped");
+
+  // A restart installs inside the desktop's queue, where the stop would wait for it.
+  started = installing();
+  const restarting = manager.restart(id);
+  await started;
+  assert.equal((await manager.stop(id)).status, "stopped");
+  assert.equal((await restarting).error, undefined);
+
+  started = installing();
+  const again = manager.restart(id);
+  await started;
+  await manager.close(id);
+  await again;
+  assert.deepEqual(manager.list(), []);
+  assert.equal(box.sessions.size, 0);
 });
 
 test("a link blip while the VM installs leaves the install in charge: the desktop then starts", async (t) => {
@@ -491,6 +532,60 @@ test("a host that came up after its start timed out on a dropped link is killed 
   assert.equal(box.sessions.has(session), false);
   assert.equal(manager.get(desktop.id)?.status, "error");
   assert.deepEqual(box.signals.find((s) => s.pgid === 4242)?.owner, { argument: join(appdir, "box-home", ".orquester", "desktops", desktop.id) });
+});
+
+test("a stop asked for before the app's pgid is known is applied when the reconcile finds the pgid", async (t) => {
+  const { appdir, box, manager } = await setup(t);
+  const { id } = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  const app = await manager.launchApp(id, { command: "sleep 600", cwd: "/ws/p", env: {} });
+  box.appWindows = [`app-${app.id}`];
+  await manager.shutdown();
+
+  // The next daemon run reads the VM while the app still starts.
+  const next = new DesktopManager({
+    baseDir: appdir,
+    indexFile: desktopsIndexPath(appdir),
+    tmux,
+    hostStatus: async () => HOST,
+    createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
+    boxes: box.boxes,
+    tmpDir: appdir,
+    logger: { warn: () => {}, error: () => {} }
+  });
+  t.after(() => next.shutdown());
+  await next.load();
+  let release!: () => void;
+  const listed = new Promise<void>((listing) => {
+    box.beforeList = () => {
+      box.beforeList = null;
+      listing();
+      return new Promise<void>((resolve) => (release = resolve));
+    };
+  });
+  await next.reattach();
+  await listed;
+  next.stopApp(id, app.id, true);
+  await atomicWrite(join(appdir, "box-home", ".orquester", "desktops", id, "apps", `${app.id}.pgid`), "911\n");
+  const signalled = new Promise<{ pgid: number; signal: string }>((resolve) => (box.onSignal = resolve));
+  release();
+  const { pgid, signal } = await signalled;
+  assert.deepEqual([pgid, signal], [911, "SIGKILL"]);
+});
+
+test("the SIGKILL due after an app's stop, lost with the VM's link, is sent once the VM is back", async (t) => {
+  const { appdir, box, manager } = await setup(t, { stopGraceMs: 1 });
+  const { id } = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  const appId = await runningApp(appdir, manager, id, 912);
+  box.appWindows = [`app-${appId}`];
+  const lost = new Promise<void>((resolve) => (box.onSignalLost = resolve));
+  manager.stopApp(id, appId);
+  box.setConnected(false);
+  await lost;
+  const signalled = new Promise<{ pgid: number; signal: string }>((resolve) => (box.onSignal = resolve));
+  box.setConnected(true);
+  const { pgid, signal } = await signalled;
+  assert.deepEqual([pgid, signal], [912, "SIGKILL"]);
+  assert.equal(manager.get(id)?.status, "running");
 });
 
 test("every signal into a VM carries the owner check: app stops, teardown, the host's group", async (t) => {

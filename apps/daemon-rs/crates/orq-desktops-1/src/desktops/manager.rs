@@ -37,7 +37,7 @@ use orq_desktops_x11_1::desktops::x11::connection::x11_socket_path;
 use orq_desktops_x11_1::desktops::x11::xauth::new_xauthority;
 use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_5::tmux::Tmux;
-use rt::abort::AbortSignal;
+use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::date::Date;
 use rt::env::Env;
@@ -217,7 +217,7 @@ struct Runtime {
     apps_watcher: RefCell<Option<Rc<dyn DesktopWatch>>>,
     /// SIGKILL timers of apps asked to stop gracefully.
     kill_timers: RefCell<IndexMap<String, Timer>>,
-    /// Stops asked for before the app's pgid was known (app id → force).
+    /// Stops owed to an app: asked for before its pgid was known, or a kill the VM's link dropped under (app id → force).
     pending_stops: RefCell<IndexMap<String, bool>>,
     /// Lifecycle operations run one at a time per desktop.
     queue: RefCell<Promise<()>>,
@@ -237,6 +237,8 @@ struct Runtime {
     status_detail: RefCell<Option<String>>,
     /// boxes: the pending coalesced `updated` for install progress.
     progress_timer: RefCell<Option<Timer>>,
+    /// boxes: ends the wait for the VM's install when the desktop is stopped or closed.
+    install: RefCell<AbortController>,
 }
 
 /// A desktop to reconcile, as it was before its machine was read: what an operation changed meanwhile is not undone.
@@ -335,7 +337,19 @@ impl Runtime {
             reconcile_pending: Cell::new(false),
             status_detail: RefCell::default(),
             progress_timer: RefCell::default(),
+            install: RefCell::default(),
         })
+    }
+    /// The signal of a new install wait; [`Self::give_up_install`] aborts it.
+    fn install_signal(&self) -> AbortSignal {
+        let install = AbortController::new();
+        let signal = install.signal();
+        self.install.replace(install);
+        signal
+    }
+    fn give_up_install(&self) {
+        let install = self.install.borrow().clone();
+        install.abort();
     }
 
     fn id(&self) -> String {
@@ -661,7 +675,7 @@ impl DesktopManager {
             None => self.local.clone() as Rc<dyn DesktopHost>,
             Some(box_id) => self.box_host(box_id)?,
         };
-        let mut host = match &box_id {
+        let host = match &box_id {
             None => (self.options.host_status)().await?,
             Some(box_id) => self.box_host_status(box_id).await?,
         };
@@ -709,8 +723,8 @@ impl DesktopManager {
         if let Some(box_id) = &box_id
             && needs_install(&host)
         {
-            host = match self.install_in_box(&desk, box_id).await {
-                Ok(host) => host,
+            let installed = match self.install_in_box(&desk, box_id, desk.install_signal()).await {
+                Ok(installed) => installed,
                 Err(error) => {
                     if self.is_current(&desk) {
                         self.desktops.borrow_mut().shift_remove(&id);
@@ -720,7 +734,9 @@ impl DesktopManager {
                     return Err(error);
                 }
             };
-            desk.record.borrow_mut().audio = Some(host.audio_available);
+            if let Some(host) = installed {
+                desk.record.borrow_mut().audio = Some(host.audio_available);
+            }
         }
         let (this, starting) = (self.clone(), desk.clone());
         self.enqueue(&desk, async move {
@@ -743,6 +759,10 @@ impl DesktopManager {
     /// Stop the host and every app, keeping the record as `stopped` (the tab stays, offering Restart).
     pub async fn stop(&self, id: &str) -> Result<DesktopSummary> {
         let desk = self.must_get(id)?;
+        // Before the queue, where a restart may be waiting for the install (a stop out of reach is refused below).
+        if self.connected_host_of(&desk).is_some() {
+            desk.give_up_install();
+        }
         let (this, stopping) = (self.rc(), desk.clone());
         self.enqueue(&desk, async move {
             if !this.is_current(&stopping) {
@@ -832,13 +852,19 @@ impl DesktopManager {
     async fn restart_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str) -> Result<()> {
         self.reachable(desk)?;
         self.require_writable()?;
+        let signal = desk.install_signal();
         let mut host = self.box_host_status(box_id).await?;
         desk.status.set(DesktopStatus::Starting);
         desk.set_error(None);
         self.emit_updated(desk);
         if needs_install(&host) {
-            host = match self.install_in_box(desk, box_id).await {
-                Ok(host) => host,
+            host = match self.install_in_box(desk, box_id, signal).await {
+                Ok(Some(host)) => host,
+                Ok(None) => {
+                    desk.status.set(DesktopStatus::Stopped);
+                    self.emit_updated(desk);
+                    return Ok(());
+                }
                 Err(error) => {
                     let hint = error.downcast_ref::<DesktopError>().and_then(|refused| refused.hint.as_deref()).filter(|hint| !hint.is_empty());
                     let hint = hint.map(|hint| format!("\n{hint}")).unwrap_or_default();
@@ -854,8 +880,9 @@ impl DesktopManager {
     }
 
     /// boxes: install the VM's missing desktop packages for a `starting` desktop, its progress in `status_detail` (coalesced updates). Resolves
-    /// with the VM's status once complete; fails with a [`DesktopError`] when the VM cannot get them.
-    async fn install_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str) -> Result<DesktopHostStatus> {
+    /// with the VM's status once complete, with `None` when a stop or a close gave it up (`signal`); fails with a [`DesktopError`] when the VM
+    /// cannot get them.
+    async fn install_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str, signal: AbortSignal) -> Result<Option<DesktopHostStatus>> {
         let boxes = self.require_boxes()?;
         desk.set_status_detail(Some("Checking the desktop packages in the VM…".into()));
         self.emit_updated(desk);
@@ -880,16 +907,17 @@ impl DesktopManager {
             });
             installing.progress_timer.replace(Some(timer.unref()));
         };
-        let host = boxes.ensure(box_id, Rc::new(on_progress)).await;
-        let host = host.and_then(|host| if host.available { Ok(host) } else { Err(unavailable(&host, "in the VM").into()) });
+        let host = boxes.ensure(box_id, Rc::new(on_progress), Some(signal.clone())).await;
+        let host = host.and_then(|host| if host.available { Ok(Some(host)) } else { Err(unavailable(&host, "in the VM").into()) });
         desk.clear_progress_timer();
         desk.set_status_detail(None);
-        host
+        if host.is_err() && signal.aborted() { Ok(None) } else { host }
     }
 
     /// Stop everything and drop the record and its directory (tab close, project delete).
     pub async fn close(&self, id: &str) -> Result<()> {
         let desk = self.must_get(id)?;
+        desk.give_up_install();
         let (this, closing, id) = (self.rc(), desk.clone(), id.to_owned());
         self.enqueue(&desk, async move {
             if !this.is_current(&closing) {
@@ -1748,8 +1776,8 @@ impl DesktopManager {
         }
     }
 
-    /// Apply what app-run.sh reported: `.pgid` → running (and any stop asked for meanwhile), `.exit` → exited with its status. Coalesced: one
-    /// pass at a time.
+    /// Apply what app-run.sh reported: `.pgid` → running, `.exit` → exited with its status; and signal the apps a stop is owed to. Coalesced:
+    /// one pass at a time.
     fn sync_apps(&self, desk: &Rc<Runtime>) {
         if desk.syncing.replace(true) {
             desk.sync_again.set(true);
@@ -1785,6 +1813,10 @@ impl DesktopManager {
                         app.status = DesktopAppRecordStatus::Running;
                     });
                     changed = true;
+                }
+                // (As it is now: a reconcile may have read the pgid meanwhile.)
+                let Some(app) = desk.app(&app.id) else { continue };
+                if app.pgid.is_some() && machine.connected() {
                     let force = desk.pending_stops.borrow_mut().shift_remove(&app.id);
                     if let Some(force) = force {
                         self.signal_app(desk, &app, force);
@@ -1908,9 +1940,23 @@ impl DesktopManager {
     fn signal_app(&self, desk: &Rc<Runtime>, app: &DesktopAppRecord, force: bool) {
         let owner = app_owner(&self.layout(desk));
         let (Some(machine), Some(pgid)) = (self.host_of(desk), app.pgid) else { return };
+        let (stopping, app_id) = (Rc::downgrade(desk), app.id.clone());
         let signal = move |signal| {
-            let (machine, owner) = (machine.clone(), owner.clone());
-            rt::spawn(async move { machine.signal_group(pgid, signal, Some(owner)).await }).detach();
+            let (machine, owner, stopping, app_id) = (machine.clone(), owner.clone(), stopping.clone(), app_id.clone());
+            // A SIGKILL sent into a link that is down, or drops under it, stays owed to the app.
+            let away = machine.clone();
+            let owe_if_away = move || {
+                let Some(desk) = stopping.upgrade().filter(|_| signal == SIGKILL && !away.connected()) else { return };
+                if desk.app(&app_id).is_some_and(|app| app.status != DesktopAppRecordStatus::Exited) {
+                    desk.pending_stops.borrow_mut().insert(app_id.clone(), true);
+                }
+            };
+            owe_if_away();
+            rt::spawn(async move {
+                let _ = machine.signal_group(pgid, signal, Some(owner)).await;
+                owe_if_away();
+            })
+            .detach();
         };
         signal(if force { SIGKILL } else { SIGTERM });
         if force || desk.kill_timers.borrow().contains_key(&app.id) {

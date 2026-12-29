@@ -321,9 +321,10 @@ export interface DesktopBoxes {
   status(boxId: string): Promise<DesktopHostStatus>;
   /**
    * Install what the box is missing (once per box), then its status. Throws a
-   * `DesktopError` (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot.
+   * `DesktopError` (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot. `signal`
+   * gives up the wait; the install ends with the last one waiting for it.
    */
-  ensure(boxId: string, onProgress: (line: string) => void): Promise<DesktopHostStatus>;
+  ensure(boxId: string, onProgress: (line: string) => void, signal?: AbortSignal): Promise<DesktopHostStatus>;
   /** A box connected, dropped its link, or changed state (destroyed included). Returns the unsubscribe. */
   onChange(listener: (boxId: string) => void): () => void;
 }
