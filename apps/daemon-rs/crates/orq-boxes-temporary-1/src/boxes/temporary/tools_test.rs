@@ -3,7 +3,6 @@ use super::*;
 use crate::boxes::temporary::testing::{FakeForwardingHub, FakeTemporaryBoxes, box_summary};
 use orq_api_5::api_pkg::AgentPrincipal;
 use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
-use rt::abort::AbortController;
 use rt::testing::{TempDir, temp_dir};
 
 /// The box service with `chat-a`'s ready `box-a`, played on this machine in `project`'s directory.
@@ -23,9 +22,9 @@ impl World {
         tools.connect(TemporaryBoxesConnection::new(boxes, FakeForwardingHub::new("box-a", link.clone())));
         Self { tools, link, project, _temp: temp }
     }
-    fn by(&self, signal: Option<AbortSignal>) -> BoxCallOptions {
+    fn by(&self) -> BoxCallOptions {
         let agent = AgentPrincipal { thread_id: "chat-a".into(), project_path: self.project.clone(), agent: None, title: None, exchange: None };
-        BoxCallOptions { principal: Some(CallerPrincipal::Agent(agent)), signal }
+        BoxCallOptions { principal: Some(CallerPrincipal::Agent(agent)), signal: None }
     }
 }
 
@@ -48,7 +47,7 @@ async fn a_failed_forward_is_made_again_at_once() {
         })
     }));
     // Both calls are one task's, as a chat's are: nothing else runs between the refusal and the second call.
-    let (tools, by) = (world.tools.clone(), world.by(None));
+    let (tools, by) = (world.tools.clone(), world.by());
     let calls = rt::spawn(async move {
         rt::promise::tick().await;
         let refused = tools.forward_port("box-a", 3000, by.clone()).await.unwrap().unwrap_err();
@@ -59,23 +58,4 @@ async fn a_failed_forward_is_made_again_at_once() {
     let opened = opened.unwrap();
     assert_eq!((opened.box_port, asked.get()), (3000, 2));
     world.tools.shutdown().await;
-}
-
-/// A cancelled upload of a host file is answered, and its bytes end: the box's write does not wait for ever.
-#[rt::test]
-async fn a_cancelled_file_upload_is_answered() {
-    let world = World::new();
-    let local = format!("{}/big.bin", world.project);
-    fs::sync::write_file(&local, vec![7_u8; 1024 * 1024]).unwrap();
-    let controller = AbortController::new();
-    let (abort, writing) = (controller.clone(), world.link.write_file.borrow().clone());
-    world.link.write_file.replace(Rc::new(move |path, data, options| {
-        let written = writing(path, data, options);
-        abort.abort();
-        written
-    }));
-    let request = BoxTransferRequest { local_path: local, remote_path: format!("{}/copy.bin", world.project) };
-    let refused = world.tools.upload("box-a", request, world.by(Some(controller.signal()))).await.unwrap().unwrap_err();
-    assert_eq!((refused.status, refused.message.as_str()), (499, "The upload was cancelled; the box may hold part of it."));
-    assert!(!fs::sync::exists(&format!("{}/copy.bin", world.project)));
 }

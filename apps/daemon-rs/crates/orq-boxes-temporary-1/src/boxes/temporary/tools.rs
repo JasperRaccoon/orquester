@@ -585,6 +585,10 @@ pub fn shell_argv(shell: BoxShell, os: BoxOs, command: &str) -> Option<BoxShellA
 
 // Jobs and forwards
 
+/// Why a job ended here when the box tools closed.
+const JOB_UNFOLLOWED: &str =
+    "The daemon stopped following the job (the box tools were turned off, or the daemon is stopping); it may still be running in its box.";
+
 /// A background job this daemon follows.
 struct Job {
     job_id: String,
@@ -598,8 +602,6 @@ struct Job {
     started_at: Option<String>,
     finished_at: RefCell<Option<String>>,
     lost: RefCell<Option<String>>,
-    /// Whether the box's buffer was released after the exit was seen.
-    released: Cell<bool>,
     /// Woken on every output chunk and on the exit.
     waiters: Emitter<()>,
     /// Undoes the current process's listeners and any reconnect subscription.
@@ -618,7 +620,6 @@ impl Job {
             started_at,
             finished_at: RefCell::default(),
             lost: RefCell::default(),
-            released: Cell::new(false),
             waiters: Emitter::new(),
             detach: RefCell::new(Rc::new(|| {})),
         }
@@ -1083,13 +1084,9 @@ impl TemporaryBoxTools {
                 let source = fs::create_read_stream(&local, ReadStreamOptions::default());
                 let reading = source.clone();
                 abort_with(signal, move || reading.destroy_with(Error::new("cancelled")));
-                // `pipe` passes no error on, and TS had no listener for one: a cancel or a read error ended the daemon. Here it fails
-                // the write, which would otherwise never end.
-                let sending = counter.stream.clone();
-                source.on_error(move |error| sending.destroy_with(error.clone()));
-                source.pipe(&counter.stream);
+                let (link, to, output) = (connection.clone(), remote.clone(), counter.output());
                 let write = BoxWriteFileOptions { mkdirs: Some(true), mode: Some(stats.mode & 0o777) };
-                connection.write_file(&remote, counter.output().into(), write).await?;
+                relay(&source, &counter.stream, rt::spawn(async move { link.write_file(&to, output.into(), write).await })).await?;
                 return Ok(BoxTransferKind::File);
             }
             if stats.is_directory() {
@@ -1883,6 +1880,8 @@ impl TemporaryBoxTools {
         };
         let started_at = rt::date::iso(self.clock.now());
         let job = Rc::new(Job::new(job_id.clone(), box_id, Some(started_at.clone())));
+        // Held from here on: starts made meanwhile count it, and it is lost with its box like any other.
+        self.jobs.borrow_mut().insert(job_id.clone(), job.clone());
         // The spawn report (or an immediate failure) decides the answer; a box that never reports one is taken as started after a
         // deadline (the job then shows what happened).
         let reported: Deferred<Option<Error>> = Deferred::new();
@@ -1913,9 +1912,9 @@ impl TemporaryBoxTools {
         self.follow(&job, connection, &process);
         if let Some(failure) = reported.promise().await {
             job.detach();
+            self.jobs.borrow_mut().shift_remove(&job_id);
             return Err(not_started(&command, &failure));
         }
-        self.jobs.borrow_mut().insert(job_id.clone(), job);
         Ok(BoxExecResult::Background(BoxBackgroundResult { shell, job_id, started_at }))
     }
 
@@ -2004,9 +2003,6 @@ impl TemporaryBoxTools {
 
     /// The box's buffer of a finished job is freed once its exit is seen here (its tail stays on the host).
     fn release_job(self: &Rc<Self>, job: &Job, connection: &Rc<dyn BoxConnection>) {
-        if job.released.replace(true) {
-            return;
-        }
         let (tools, connection, proc_id) = (self.clone(), connection.clone(), job.job_id.clone());
         rt::spawn(async move {
             if let Err(error) = connection.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id }, Default::default()).await {
@@ -2031,7 +2027,7 @@ impl TemporaryBoxTools {
         let from = info.buffer_start.max(info.output_bytes.saturating_sub(JOB_OUTPUT_TAIL_BYTES as i64));
         let job = Rc::new(Job::new(job_id.to_owned(), box_id, None));
         job.received.set(from);
-        job.running.set(info.running);
+        // Running until its exit is seen here, behind the replayed output.
         job.exit_code.set(info.exit_code);
         job.signal.replace(info.signal);
         let process = match connection.attach(job_id, from) {
@@ -2042,9 +2038,9 @@ impl TemporaryBoxTools {
         job.tail.borrow_mut().total = from;
         self.follow(&job, &connection, &process);
         self.jobs.borrow_mut().insert(job_id.to_owned(), job.clone());
-        // The buffered output replays first: wait for it (bounded) so this answer shows it.
-        let (replaying, output_bytes) = (job.clone(), info.output_bytes);
-        let replayed = Rc::new(move || replaying.received.get() >= output_bytes || !replaying.running.get());
+        // The buffered output replays first, then a finished job's exit: wait for them (bounded) so this answer shows them.
+        let (replaying, running, output_bytes) = (job.clone(), info.running, info.output_bytes);
+        let replayed = Rc::new(move || !replaying.running.get() || (running && replaying.received.get() >= output_bytes));
         self.wait_for(&job, replayed, JOB_REPLAY_MS, None).await;
         Ok(job)
     }
@@ -2125,14 +2121,7 @@ impl TemporaryBoxTools {
 
     async fn clean_up_box(self: Rc<Self>, box_id: String) {
         let jobs: Vec<Rc<Job>> = self.jobs.borrow().values().filter(|job| job.box_id == box_id).cloned().collect();
-        for job in jobs {
-            job.detach();
-            if job.running.get() {
-                job.lose("The box was destroyed.".into());
-            }
-            job.wake();
-            self.jobs.borrow_mut().shift_remove(&job.job_id);
-        }
+        jobs.iter().for_each(|job| self.forget_job(job, "The box was destroyed."));
         let on_host = self.forwards.borrow_mut().shift_remove(&box_id).unwrap_or_default();
         let in_project_boxes = self.project_forwards.borrow_mut().shift_remove(&box_id).unwrap_or_default();
         // A forward that never opened, or one already closed: nothing to close.
@@ -2154,13 +2143,22 @@ impl TemporaryBoxTools {
         rt::promise::all_settled(closings).await;
     }
 
+    /// Stop following a job and answer whoever waits for it; `lost` says why, unless it had ended.
+    fn forget_job(&self, job: &Job, lost: &str) {
+        job.detach();
+        if job.running.get() {
+            job.lose(lost.to_owned());
+        }
+        job.wake();
+        self.jobs.borrow_mut().shift_remove(&job.job_id);
+    }
+
     async fn close_everything(self: Rc<Self>) {
         let mut box_ids: IndexSet<String> = self.forwards.borrow().keys().cloned().collect();
         box_ids.extend(self.project_forwards.borrow().keys().cloned());
         let jobs = self.jobs.borrow().clone();
         box_ids.extend(jobs.values().map(|job| job.box_id.clone()));
-        jobs.values().for_each(|job| job.detach());
-        self.jobs.borrow_mut().clear();
+        jobs.values().for_each(|job| self.forget_job(job, JOB_UNFOLLOWED));
         let closings: Vec<Promise<()>> = box_ids.iter().map(|box_id| self.box_gone(box_id)).collect();
         rt::promise::all_settled(closings).await;
     }
@@ -2438,7 +2436,7 @@ fn abort_with(signal: Option<&AbortSignal>, f: impl Fn() + 'static) {
     }
 }
 
-/// How a `tar` ended: its exit code and its stderr (for the message).
+/// How a `tar` ended: its exit code and the start of its stderr (for the message).
 #[derive(Clone, Debug)]
 struct TarExit {
     code: Option<i64>,
@@ -2461,7 +2459,7 @@ fn tar_exit(code: Option<i64>, stderr: &RefCell<Vec<u8>>) -> TarExit {
     TarExit { code, stderr: str16::trim(&buffer::to_utf8(&stderr.borrow())).to_owned() }
 }
 
-/// A child's exit code and the end of its stderr (for the message).
+/// A child's exit code and the start of its stderr (for the message).
 fn process_exit(child: &ChildProcess) -> Promise<Result<TarExit>> {
     let exited: Deferred<Result<TarExit>> = Deferred::new();
     let stderr = collect_stderr(&child.stderr());

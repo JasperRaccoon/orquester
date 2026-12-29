@@ -9,7 +9,8 @@ use orq_api_5::api_pkg::{
     BoxSetupStepState, BoxState, BoxSummary, BoxSysInfo, CallerPrincipal, TemporaryBoxDestroyReason,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxConnection, BoxForwardOutcome, BoxHostForward, BoxHub, BoxProcess, BoxRawRequestHandler, BoxRegistry,
+    BoxChannelHandler, BoxConnection, BoxFileData, BoxForwardOutcome, BoxHostForward, BoxHub, BoxProcess, BoxProcessEvents, BoxRawRequestHandler,
+    BoxRegistry,
     BoxSetForwardsOptions, BoxWaitConnectedOptions, ProjectLocation,
 };
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection, local_sys_info};
@@ -30,9 +31,9 @@ use rt::events::{Emitter, Subscription};
 use rt::fs::sync;
 use rt::fs::{MkdirOptions, WatchOptions, WriteFileOptions};
 use rt::net::{ServerOptions, Socket, connected, create_server};
-use rt::process::{SIGKILL, SpawnSyncOptions, exec_file_sync, exec_file_sync_bytes};
+use rt::process::{SIGKILL, Signal, SpawnSyncOptions, exec_file_sync, exec_file_sync_bytes};
 use rt::promise::Deferred;
-use rt::stream::{Bytes, Readable, generator};
+use rt::stream::{Bytes, PassThrough, Readable, Writable, generator};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Promise, Result};
 use serde_json::{Value, json};
@@ -641,6 +642,109 @@ async fn a_background_job_goes_with_its_box() {
     // The local double runs real processes: the one left behind is killed at the end (`started`).
 }
 
+/// "background jobs: turning the box tools off answers a call that waits for one"
+#[rt::test]
+async fn a_waiting_call_is_answered_when_the_tools_go_off() {
+    let w = unconnected_world(Dirs::new());
+    let hub = GetHub(HashMap::from([("box-a", w.connection.clone() as Rc<dyn BoxConnection>)]));
+    let connected = w.tools.connect(TemporaryBoxesConnection::new(w.boxes.clone(), Rc::new(hub)));
+    let job_id = background(w.exec(sh("exec sleep 600", 600, true), by(w.agent())).await).job_id;
+    let (tools, options) = (w.tools.clone(), by(w.agent()));
+    let waiting = rt::spawn(async move { tools.job_output("box-a", &job_id, 600_000, options).await });
+    connected.off();
+    let result = waiting.await.unwrap();
+    assert!(!result.running);
+    let lost = result.lost.unwrap_or_default();
+    assert!(lost.starts_with("The daemon stopped following the job"), "{lost}");
+}
+
+/// "background jobs: starts made at once share the box's limit"
+#[rt::test]
+async fn starts_made_at_once_share_the_limit() {
+    let w = world();
+    let starts: Vec<_> = (0..17).map(|_| w.exec(sh("exec sleep 600", 600, true), by(w.agent()))).collect();
+    let mut refusals = Vec::new();
+    for start in starts {
+        refusals.extend(start.await.err().map(|refusal| refusal.code));
+    }
+    assert_eq!(refusals, ["JOB_LIMIT"]);
+}
+
+/// A job's replay from the box's buffer.
+struct Replay {
+    stdin: PassThrough,
+    stdout: PassThrough,
+    stderr: PassThrough,
+    events: BoxProcessEvents,
+}
+impl BoxProcess for Replay {
+    fn stdin(&self) -> Writable {
+        self.stdin.clone().into()
+    }
+    fn stdout(&self) -> Readable {
+        self.stdout.clone().into()
+    }
+    fn stderr(&self) -> Readable {
+        self.stderr.clone().into()
+    }
+    fn pid(&self) -> Option<i64> {
+        None
+    }
+    fn proc_id(&self) -> Option<&str> {
+        Some("job-old")
+    }
+    fn exit_code(&self) -> Option<i64> {
+        None
+    }
+    fn signal_code(&self) -> Option<String> {
+        None
+    }
+    fn killed(&self) -> bool {
+        false
+    }
+    fn kill(&self, _: Option<Signal>) -> bool {
+        false
+    }
+    fn resize(&self, _: i64, _: i64) {}
+    fn events(&self) -> &BoxProcessEvents {
+        &self.events
+    }
+}
+
+/// "background jobs: one that finished while the daemon was down shows its output at the first read"
+#[rt::test]
+async fn a_job_that_finished_meanwhile_shows_its_output() {
+    let w = world();
+    let request = w.connection.request.borrow().clone();
+    w.connection.request.replace(Rc::new(move |method, params, options| {
+        if method != "proc.list" {
+            return request(method, params, options);
+        }
+        let listed = json!([{ "procId": "job-old", "pid": null, "running": false, "exitCode": 3, "signal": null, "outputBytes": 9, "bufferStart": 0 }]);
+        Box::pin(async move { Ok(listed) })
+    }));
+    w.connection.attach.replace(Rc::new(|_, from_offset| {
+        let replay = Rc::new(Replay {
+            stdin: PassThrough::new(),
+            stdout: PassThrough::new(),
+            stderr: PassThrough::new(),
+            events: BoxProcessEvents::new(),
+        });
+        // The channel opens later: the replayed output, then the exit.
+        let opening = replay.clone();
+        rt::spawn(async move {
+            rt::promise::after_microtasks(4).await;
+            opening.stdout.write(&"all done\n"[from_offset as usize..]);
+            rt::promise::after_microtasks(4).await;
+            opening.events.emit_exit(Some(3), None);
+        })
+        .detach();
+        Ok(replay)
+    }));
+    let read = w.tools.job_output("box-a", "job-old", 0, by(w.agent())).await.unwrap();
+    assert_eq!((read.running, read.exit_code, read.output.text.as_str()), (false, Some(3), "all done\n"));
+}
+
 // Files
 
 fn file(bytes: i64, local: &str, remote: &str) -> BoxTransferResult {
@@ -666,6 +770,63 @@ async fn upload_streams_a_file_and_a_directory() {
     assert!(sent.bytes > 0);
     assert_eq!(read(&w.at_box("copy/a.txt")), "A");
     assert_eq!(read(&w.at_box("copy/deep/b.txt")), "B");
+}
+
+/// "upload: a cancelled upload of a host file is a refusal, and the box's write ends"
+#[rt::test]
+async fn a_cancelled_file_upload_is_answered() {
+    let w = world();
+    let local = w.at_project("big.bin");
+    sync::write_file(&local, vec![7_u8; 1024 * 1024]).unwrap();
+    let controller = AbortController::new();
+    let (abort, writing) = (controller.clone(), w.connection.write_file.borrow().clone());
+    w.connection.write_file.replace(Rc::new(move |path, data, options| {
+        let written = writing(path, data, options);
+        abort.abort();
+        written
+    }));
+    let request = BoxTransferRequest { local_path: local, remote_path: "cancelled.bin".into() };
+    let by = BoxCallOptions { principal: Some(w.agent()), signal: Some(controller.signal()) };
+    let refusal = refused(w.tools.upload("box-a", request, by).await.unwrap(), "CANCELLED");
+    assert_eq!(refusal.status, 499);
+    assert!(!sync::exists(&w.at_box("cancelled.bin")));
+}
+
+/// "upload: a host file the box refuses is closed again"
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn a_refused_file_upload_closes_the_file() {
+    let w = world();
+    let local = w.at_project("refused.bin");
+    sync::write_file(&local, vec![7_u8; 1024 * 1024]).unwrap();
+    let (path, held) = (local.clone(), Rc::new(Cell::new(false)));
+    let is_open = move || {
+        let fds = sync::readdir("/proc/self/fd").unwrap();
+        fds.iter().any(|fd| sync::readlink(&format!("/proc/self/fd/{fd}")).is_ok_and(|target| target == path))
+    };
+    let (seen, opened) = (held.clone(), is_open.clone());
+    w.connection.write_file.replace(Rc::new(move |_, data, _| {
+        let (seen, opened) = (seen.clone(), opened.clone());
+        Box::pin(async move {
+            let BoxFileData::Stream(data) = data else { panic!("not a stream") };
+            let readable: Deferred<()> = Deferred::new();
+            let ready = readable.clone();
+            data.once_readable(move || {
+                ready.resolve(());
+            });
+            readable.promise().await;
+            seen.set(opened());
+            data.destroy();
+            Err(Error::new("permission denied"))
+        })
+    }));
+    let refusal = refused(w.upload(&local, "refused.bin").await, "BOX_TRANSFER_FAILED");
+    assert_eq!(refusal.message, "The upload failed: permission denied");
+    assert!(held.get(), "the file is open during the upload");
+    // A destroyed stream closes its file off this thread.
+    while is_open() {
+        rt::fs::stat(&local).await.unwrap();
+    }
 }
 
 /// "files move only between the box and the calling chat's own project (after realpath)"

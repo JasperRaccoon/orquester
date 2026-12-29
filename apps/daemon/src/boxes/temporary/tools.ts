@@ -465,8 +465,6 @@ interface Job {
   startedAt: string | null;
   finishedAt: string | null;
   lost: string | null;
-  /** Whether the box's buffer was released after the exit was seen. */
-  released: boolean;
   /** Woken on every output chunk and on the exit. */
   readonly waiters: Set<() => void>;
   /** Undoes the current process's listeners and any reconnect subscription. */
@@ -767,14 +765,14 @@ export class TemporaryBoxTools {
       if (stats.isFile()) {
         const source = createReadStream(local.value);
         abortWith(options.signal, () => source.destroy(new Error("cancelled")));
-        await connection.writeFile(remote, source.pipe(counter.stream), { mkdirs: true, mode: stats.mode & 0o777 });
+        await relay(source, counter.stream, connection.writeFile(remote, counter.stream, { mkdirs: true, mode: stats.mode & 0o777 }));
         return done({ kind: "file", bytes: counter.bytes(), localPath: local.value, remotePath: remote });
       }
       if (stats.isDirectory()) {
         // The directory's CONTENTS: unpacked into `remote`, which becomes the copy.
         // COPYFILE_DISABLE: macOS bsdtar would add AppleDouble `._*` entries for extended attributes.
         const tar = spawn("tar", ["-cf", "-", "-C", local.value, "."], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COPYFILE_DISABLE: "1" } });
-        const exited = processExit(tar);
+        const exited = tarExit(tar, tar.stderr, "close");
         abortWith(options.signal, () => tar.kill("SIGTERM"));
         try {
           await connection.writeTar(remote, tar.stdout.pipe(counter.stream));
@@ -851,7 +849,7 @@ export class TemporaryBoxTools {
       // Unpacked by the host's tar into a fresh, private directory (tar refuses members that climb
       // out with `..` or absolute names, and links cannot redirect writes into existing paths there).
       const tar = spawn("tar", ["-xf", "-", "-C", staging, "--no-same-owner"], { stdio: ["pipe", "ignore", "pipe"] });
-      const exited = processExit(tar);
+      const exited = tarExit(tar, tar.stderr, "close");
       // Tar may stop at its end markers before the box finishes the stream. Keep reading and
       // counting that tail: a later box error or an oversized stream must still fail the download.
       const input = new PassThrough();
@@ -1195,7 +1193,7 @@ export class TemporaryBoxTools {
           ...(os === "darwin" ? { env: { COPYFILE_DISABLE: "1" } } : {})
         });
         tar.stdin.end();
-        const exited = boxProcessExit(tar);
+        const exited = tarExit(tar, tar.stderr, "exit");
         abortWith(signal, () => {
           tar.kill("SIGTERM");
           counter.stream.destroy(new Error("cancelled"));
@@ -1425,24 +1423,18 @@ export class TemporaryBoxTools {
     const ended = await new Promise<{ code: number | null; signal: string | null } | { error: Error }>((resolve) => {
       let exit: { code: number | null; signal: string | null } | null = null;
       let open = 2;
-      let settled = false;
-      const settle = (value: { code: number | null; signal: string | null } | { error: Error }): void => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
       const streamEnded = (): void => {
         open -= 1;
-        if (open === 0 && exit) settle(exit);
+        if (open === 0 && exit) resolve(exit);
       };
       process.stdout.once("end", streamEnded);
       process.stderr.once("end", streamEnded);
-      process.once("error", (error) => settle({ error }));
+      process.once("error", (error) => resolve({ error }));
       process.once("exit", (code, exitSignal) => {
         exit = { code, signal: exitSignal };
-        if (open === 0) return settle(exit);
+        if (open === 0) return resolve(exit);
         // Output streams that never end must not hold the answer.
-        timers.push(this.clock.setTimer(() => settle(exit!), OUTPUT_DRAIN_MS));
+        timers.push(this.clock.setTimer(() => resolve(exit!), OUTPUT_DRAIN_MS));
       });
     });
     for (const timer of timers) this.clock.clearTimer(timer);
@@ -1484,10 +1476,11 @@ export class TemporaryBoxTools {
       startedAt,
       finishedAt: null,
       lost: null,
-      released: false,
       waiters: new Set(),
       detach: () => {}
     };
+    // Held from here on: starts made meanwhile count it, and it is lost with its box like any other.
+    this.jobs.set(jobId, job);
     // The spawn report (or an immediate failure) decides the answer; a box that never reports one is
     // taken as started after a deadline (the job then shows what happened).
     const failure = await new Promise<Error | null>((resolve) => {
@@ -1510,9 +1503,9 @@ export class TemporaryBoxTools {
     });
     if (failure) {
       job.detach();
+      this.jobs.delete(jobId);
       return refuse(502, "BOX_EXEC_FAILED", `${argv.command} could not be started in the box: ${clip(failure.message, 300)}`);
     }
-    this.jobs.set(jobId, job);
     return done({ background: true, shell, jobId, startedAt });
   }
 
@@ -1581,8 +1574,6 @@ export class TemporaryBoxTools {
 
   /** The box's buffer of a finished job is freed once its exit is seen here (its tail stays on the host). */
   private releaseJob(job: Job, connection: BoxConnection): void {
-    if (job.released) return;
-    job.released = true;
     void connection.request("proc.release", { procId: job.jobId }).catch((error: unknown) => {
       this.deps.logger?.warn?.("boxes: a finished job's buffer could not be released", errorName(error));
     });
@@ -1607,13 +1598,13 @@ export class TemporaryBoxTools {
       boxId,
       tail: new OutputTail(JOB_OUTPUT_TAIL_BYTES),
       received: from,
-      running: info.running,
+      // Until its exit is seen here, behind the replayed output.
+      running: true,
       exitCode: info.exitCode,
       signal: info.signal,
       startedAt: null,
       finishedAt: null,
       lost: null,
-      released: false,
       waiters: new Set(),
       detach: () => {}
     };
@@ -1627,8 +1618,8 @@ export class TemporaryBoxTools {
     job.tail.total = from;
     this.follow(job, connection, process);
     this.jobs.set(jobId, job);
-    // The buffered output replays first: wait for it (bounded) so this answer shows it.
-    await this.waitFor(job, () => job.received >= info.outputBytes || !job.running, JOB_REPLAY_MS, undefined);
+    // The buffered output replays first, then a finished job's exit: wait for them (bounded) so this answer shows them.
+    await this.waitFor(job, () => !job.running || (info.running && job.received >= info.outputBytes), JOB_REPLAY_MS, undefined);
     return done(job);
   }
 
@@ -1671,15 +1662,8 @@ export class TemporaryBoxTools {
   }
 
   private async cleanUpBox(boxId: string): Promise<void> {
-    for (const [jobId, job] of this.jobs) {
-      if (job.boxId !== boxId) continue;
-      job.detach();
-      if (job.running) {
-        job.running = false;
-        job.lost = "The box was destroyed.";
-      }
-      wake(job);
-      this.jobs.delete(jobId);
+    for (const job of this.jobs.values()) {
+      if (job.boxId === boxId) this.forgetJob(job, "The box was destroyed.");
     }
     const perBox = this.forwards.get(boxId) ?? new Map();
     this.forwards.delete(boxId);
@@ -1696,10 +1680,20 @@ export class TemporaryBoxTools {
     );
   }
 
+  /** Stop following a job and answer whoever waits for it; `lost` says why, unless it had ended. */
+  private forgetJob(job: Job, lost: string): void {
+    job.detach();
+    if (job.running) {
+      job.running = false;
+      job.lost = lost;
+    }
+    wake(job);
+    this.jobs.delete(job.jobId);
+  }
+
   private async closeEverything(): Promise<void> {
     const boxIds = new Set([...this.forwards.keys(), ...this.projectForwards.keys(), ...[...this.jobs.values()].map((job) => job.boxId)]);
-    for (const job of this.jobs.values()) job.detach();
-    this.jobs.clear();
+    for (const job of this.jobs.values()) this.forgetJob(job, JOB_UNFOLLOWED);
     await Promise.all([...boxIds].map((boxId) => this.boxGone(boxId)));
   }
 
@@ -1737,6 +1731,9 @@ export class TemporaryBoxTools {
 // ---------------------------------------------------------------------------
 
 const ignore = (): void => {};
+
+/** Why a job ended here when the box tools closed. */
+const JOB_UNFOLLOWED = "The daemon stopped following the job (the box tools were turned off, or the daemon is stopping); it may still be running in its box.";
 
 function jobSnapshot(job: Job): BoxJobOutput {
   return {
@@ -1818,19 +1815,25 @@ function abortWith(signal: AbortSignal | undefined, fn: () => void): void {
   else signal.addEventListener("abort", fn, { once: true });
 }
 
-/** A child's exit code and the end of its stderr (for the message). */
-function processExit(child: ReturnType<typeof spawn>): Promise<{ code: number | null; stderr: string }> {
+/** How a `tar` ended (event `ended`; a box's link drop ends its with SIGHUP): its exit code and the start of its stderr (for the message). */
+function tarExit(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  tar: { once(event: string, listener: (...args: any[]) => void): unknown },
+  stderr: Readable,
+  ended: "close" | "exit"
+): Promise<{ code: number | null; stderr: string }> {
   const exited = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-    const stderr: Buffer[] = [];
+    const chunks: Buffer[] = [];
     let held = 0;
-    child.stderr?.on("data", (chunk: Buffer) => {
+    stderr.on("data", (chunk: Buffer | string) => {
       if (held < 4096) {
-        stderr.push(chunk);
-        held += chunk.length;
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        chunks.push(bytes);
+        held += bytes.length;
       }
     });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stderr: Buffer.concat(stderr).toString("utf8").trim() }));
+    tar.once("error", reject);
+    tar.once(ended, (code: number | null) => resolve({ code, stderr: Buffer.concat(chunks).toString("utf8").trim() }));
   });
   // Awaited later, after the stream it feeds: a spawn failure meanwhile must not be an unhandled rejection.
   exited.catch(() => undefined);
@@ -1852,25 +1855,6 @@ async function relay(source: Readable, through: Transform, write: Promise<void>)
     through.destroy();
     throw error;
   }
-}
-
-/** A box process's exit (a link drop ends it with SIGHUP) and the start of its stderr (for the message). */
-function boxProcessExit(process: BoxProcess): Promise<{ code: number | null; stderr: string }> {
-  const exited = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-    const stderr: Buffer[] = [];
-    let held = 0;
-    process.stderr.on("data", (chunk: Buffer | string) => {
-      if (held < 4096) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        stderr.push(bytes);
-        held += bytes.length;
-      }
-    });
-    process.once("error", reject);
-    process.once("exit", (code) => resolve({ code, stderr: Buffer.concat(stderr).toString("utf8").trim() }));
-  });
-  exited.catch(() => undefined);
-  return exited;
 }
 
 /** The project box cannot be reached: the refusal names the chat's project box, not the temporary one. */
