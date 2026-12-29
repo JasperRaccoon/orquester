@@ -133,25 +133,6 @@ zod::schema! {
         ("testedAt", iso_string().optional()),
     ])
     .passthrough();
-
-    pub static BOX_PROVIDER_SETTINGS_SCHEMA = z::object([
-        ("status", z::string().optional()),
-        ("error", z::string().nullable().optional()),
-        ("checkedAt", iso_string().optional()),
-        (
-            "windowsImage",
-            z::object([
-                ("state", z::string()),
-                ("imageId", z::string().optional()),
-                ("region", z::string().optional()),
-                ("message", z::string().nullable().optional()),
-                ("updatedAt", iso_string().optional()),
-            ])
-            .passthrough()
-            .optional(),
-        ),
-    ])
-    .passthrough();
 }
 
 /// One step of a box's setup.
@@ -373,42 +354,6 @@ pub struct BlacksmithSettings {
     /// Last successful test run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tested_at: Option<String>,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map,
-}
-
-/// Prepared Windows image (snapshot) for providers that need one.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoxProviderWindowsImage {
-    pub state: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub region: Option<String>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
-    pub message: Option<Option<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map,
-}
-
-/// `z.infer<typeof boxProviderSettingsSchema>` (the box store's `BoxProviderSettingsRecord`).
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoxProviderSettings {
-    /// Validation result of the stored credentials.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
-    pub error: Option<Option<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checked_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub windows_image: Option<BoxProviderWindowsImage>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,

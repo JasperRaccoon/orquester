@@ -173,26 +173,6 @@ export const blacksmithSettingsSchema = z
   })
   .passthrough();
 
-export const boxProviderSettingsSchema = z
-  .object({
-    /** Validation result of the stored credentials. */
-    status: z.string().optional(),
-    error: z.string().nullable().optional(),
-    checkedAt: isoString.optional(),
-    /** Prepared Windows image (snapshot) for providers that need one. */
-    windowsImage: z
-      .object({
-        state: z.string(),
-        imageId: z.string().optional(),
-        region: z.string().optional(),
-        message: z.string().nullable().optional(),
-        updatedAt: isoString.optional()
-      })
-      .passthrough()
-      .optional()
-  })
-  .passthrough();
-
 /**
  * This appdir's installation id: {@link BOX_INSTALLATION_ID_PATTERN}, written once. New boxes carry
  * it in their `orquester-install` tag and their `orq-<installationId>-<boxId>` name, so the
