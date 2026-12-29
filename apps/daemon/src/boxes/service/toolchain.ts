@@ -169,6 +169,31 @@ function packageManagerOf(text: string | undefined): string | null {
   }
 }
 
+/** Sets `$SUDO` for the commands after it: empty as root, `sudo -n` where that works, else the script says `message` and exits. */
+function sudoOr(message: string, exitCode: number): string {
+  return [
+    'SUDO=""',
+    'if [ "$(id -u)" != 0 ]; then',
+    `  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo '${message}'; exit ${exitCode}; fi`,
+    "fi"
+  ].join("\n");
+}
+
+/** Installs `packages` (their names per package manager) with the first package manager the box has; `otherwise` runs when it has none. */
+function installPackages(packages: { apt: string; rpm: string; apk: string; zypper: string; pacman: string }, otherwise: string): string {
+  const apt = `$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q ${packages.apt}`;
+  return [
+    "if command -v apt-get >/dev/null 2>&1; then",
+    `  ${apt} || { $SUDO apt-get update -q && ${apt}; }`,
+    `elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q ${packages.rpm}`,
+    `elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q ${packages.rpm}`,
+    `elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache ${packages.apk}`,
+    `elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install ${packages.zypper}`,
+    `elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed ${packages.pacman}`,
+    `else ${otherwise}; fi`
+  ].join("\n");
+}
+
 /**
  * Install bubblewrap (Codex's Linux sandbox) where it is missing: as root or through passwordless
  * sudo, with whichever package manager the box has. Exits 0 when it cannot (no root, no package
@@ -177,18 +202,11 @@ function packageManagerOf(text: string | undefined): string | null {
 export function bubblewrapScript(): string {
   return [
     "command -v bwrap >/dev/null 2>&1 && { echo 'bubblewrap is installed.'; exit 0; }",
-    'SUDO=""',
-    'if [ "$(id -u)" != 0 ]; then',
-    "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped bubblewrap.'; exit 0; fi",
-    "fi",
-    "if command -v apt-get >/dev/null 2>&1; then",
-    "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap; }",
-    "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q bubblewrap",
-    "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q bubblewrap",
-    "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache bubblewrap",
-    "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install bubblewrap",
-    "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed bubblewrap",
-    "else echo 'No package manager: skipped bubblewrap.'; fi"
+    sudoOr("No root access: skipped bubblewrap.", 0),
+    installPackages(
+      { apt: "bubblewrap", rpm: "bubblewrap", apk: "bubblewrap", zypper: "bubblewrap", pacman: "bubblewrap" },
+      "echo 'No package manager: skipped bubblewrap.'"
+    )
   ].join("\n");
 }
 
@@ -207,10 +225,7 @@ export function swapScript(sizeGiB: number, path = "/swapfile", fstab = "/etc/fs
   const size = Math.max(1, Math.floor(sizeGiB));
   return [
     "[ -n \"$(swapon --noheadings 2>/dev/null)\" ] && { echo 'Swap is already on.'; exit 0; }",
-    'SUDO=""',
-    'if [ "$(id -u)" != 0 ]; then',
-    "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped adding swap.'; exit 0; fi",
-    "fi",
+    sudoOr("No root access: skipped adding swap.", 0),
     `avail=$(df -Pk "$(dirname '${path}')" | awk 'NR==2{print $4}')`,
     `[ "\${avail:-0}" -ge ${size * 3 * 1024 * 1024} ] || { echo 'Less than ${size * 3} GiB free on disk: skipped adding swap.'; exit 0; }`,
     `$SUDO fallocate -l ${size}G '${path}' && $SUDO chmod 600 '${path}' && $SUDO mkswap '${path}' >/dev/null && $SUDO swapon '${path}' || { echo 'Adding swap failed.'; $SUDO rm -f '${path}'; exit 1; }`,
@@ -226,18 +241,11 @@ export function swapScript(sizeGiB: number, path = "/swapfile", fstab = "/etc/fs
  */
 const LIBATOMIC_INSTALL = [
   "(",
-  'SUDO=""',
-  'if [ "$(id -u)" != 0 ]; then',
-  "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped libatomic.'; exit 0; fi",
-  "fi",
-  "if command -v apt-get >/dev/null 2>&1; then",
-  "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1; }",
-  "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q libatomic",
-  "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q libatomic",
-  "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache libatomic",
-  "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install libatomic1",
-  "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed gcc-libs",
-  "else echo 'No package manager: skipped libatomic.'; fi",
+  sudoOr("No root access: skipped libatomic.", 0),
+  installPackages(
+    { apt: "--no-install-recommends libatomic1", rpm: "libatomic", apk: "libatomic", zypper: "libatomic1", pacman: "gcc-libs" },
+    "echo 'No package manager: skipped libatomic.'"
+  ),
   ")"
 ].join("\n");
 
@@ -269,19 +277,12 @@ export function nodeScript(options: { systemPackages: boolean }): string {
 export function gitClientScript(): string {
   return [
     "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
-    'SUDO=""',
-    'if [ "$(id -u)" != 0 ]; then',
-    "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'git or ssh is missing and there is no root access to install them.'; exit 1; fi",
-    "fi",
+    sudoOr("git or ssh is missing and there is no root access to install them.", 1),
     "echo 'Installing git and the SSH client.'",
-    "if command -v apt-get >/dev/null 2>&1; then",
-    "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client; }",
-    "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q git openssh-clients",
-    "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q git openssh-clients",
-    "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache git openssh-client",
-    "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install git openssh-clients",
-    "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed git openssh",
-    "else echo 'git or ssh is missing and the box has no known package manager.'; exit 1; fi",
+    installPackages(
+      { apt: "--no-install-recommends git openssh-client", rpm: "git openssh-clients", apk: "git openssh-client", zypper: "git openssh-clients", pacman: "git openssh" },
+      "echo 'git or ssh is missing and the box has no known package manager.'; exit 1"
+    ),
     "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
     "echo 'Installing git and the SSH client failed.'",
     "exit 1"

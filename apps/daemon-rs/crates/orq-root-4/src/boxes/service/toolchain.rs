@@ -183,24 +183,56 @@ fn has_package_manager(text: Option<&str>) -> bool {
     text.and_then(|text| json::parse(text).ok()).is_some_and(|parsed| json::get_str(&parsed, &["packageManager"]).is_some_and(|v| !v.is_empty()))
 }
 
+/// Sets `$SUDO` for the commands after it: empty as root, `sudo -n` where that works, else the script says `message` and exits.
+fn sudo_or(message: &str, exit_code: i32) -> String {
+    [
+        r#"SUDO="""#,
+        r#"if [ "$(id -u)" != 0 ]; then"#,
+        &format!(
+            "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo '{message}'; exit {exit_code}; fi"
+        ),
+        "fi",
+    ]
+    .join("\n")
+}
+
+/// The names of what [`install_packages`] installs, per package manager.
+struct PackageNames {
+    apt: &'static str,
+    rpm: &'static str,
+    apk: &'static str,
+    zypper: &'static str,
+    pacman: &'static str,
+}
+
+/// Installs `packages` with the first package manager the box has; `otherwise` runs when it has none.
+fn install_packages(packages: PackageNames, otherwise: &str) -> String {
+    let PackageNames { apt, rpm, apk, zypper, pacman } = packages;
+    let apt = format!("$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q {apt}");
+    [
+        "if command -v apt-get >/dev/null 2>&1; then",
+        &format!("  {apt} || {{ $SUDO apt-get update -q && {apt}; }}"),
+        &format!("elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q {rpm}"),
+        &format!("elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q {rpm}"),
+        &format!("elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache {apk}"),
+        &format!("elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install {zypper}"),
+        &format!("elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed {pacman}"),
+        &format!("else {otherwise}; fi"),
+    ]
+    .join("\n")
+}
+
 /// Install bubblewrap (Codex's Linux sandbox) where it is missing: as root or through passwordless sudo, with whichever package
 /// manager the box has. Exits 0 when it cannot (no root, no package manager: a container): the caller treats a failure as a note,
 /// never a failed step.
 pub fn bubblewrap_script() -> String {
     [
         "command -v bwrap >/dev/null 2>&1 && { echo 'bubblewrap is installed.'; exit 0; }",
-        r#"SUDO="""#,
-        r#"if [ "$(id -u)" != 0 ]; then"#,
-        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped bubblewrap.'; exit 0; fi",
-        "fi",
-        "if command -v apt-get >/dev/null 2>&1; then",
-        "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap; }",
-        "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q bubblewrap",
-        "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q bubblewrap",
-        "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache bubblewrap",
-        "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install bubblewrap",
-        "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed bubblewrap",
-        "else echo 'No package manager: skipped bubblewrap.'; fi",
+        &sudo_or("No root access: skipped bubblewrap.", 0),
+        &install_packages(
+            PackageNames { apt: "bubblewrap", rpm: "bubblewrap", apk: "bubblewrap", zypper: "bubblewrap", pacman: "bubblewrap" },
+            "echo 'No package manager: skipped bubblewrap.'",
+        ),
     ]
     .join("\n")
 }
@@ -222,10 +254,7 @@ pub fn swap_script(size_gib: i64, path: &str, fstab: &str) -> String {
     let size = size_gib.max(1);
     [
         r#"[ -n "$(swapon --noheadings 2>/dev/null)" ] && { echo 'Swap is already on.'; exit 0; }"#.to_owned(),
-        r#"SUDO="""#.into(),
-        r#"if [ "$(id -u)" != 0 ]; then"#.into(),
-        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped adding swap.'; exit 0; fi".into(),
-        "fi".into(),
+        sudo_or("No root access: skipped adding swap.", 0),
         format!(r#"avail=$(df -Pk "$(dirname '{path}')" | awk 'NR==2{{print $4}}')"#),
         format!(
             r#"[ "${{avail:-0}}" -ge {} ] || {{ echo 'Less than {} GiB free on disk: skipped adding swap.'; exit 0; }}"#,
@@ -243,22 +272,19 @@ pub fn swap_script(size_gib: i64, path: &str, fstab: &str) -> String {
 
 /// Node.js 26's builds do not start without libatomic.so.1, which minimal images (Hetzner's Ubuntu) lack. Best effort, in a subshell
 /// so its exits end only this part: an image may have it already, and a failed Node.js install says what it missed.
-const LIBATOMIC_INSTALL: &[&str] = &[
-    "(",
-    r#"SUDO="""#,
-    r#"if [ "$(id -u)" != 0 ]; then"#,
-    "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'No root access: skipped libatomic.'; exit 0; fi",
-    "fi",
-    "if command -v apt-get >/dev/null 2>&1; then",
-    "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1; }",
-    "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q libatomic",
-    "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q libatomic",
-    "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache libatomic",
-    "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install libatomic1",
-    "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed gcc-libs",
-    "else echo 'No package manager: skipped libatomic.'; fi",
-    ")",
-];
+fn libatomic_install() -> String {
+    [
+        "(",
+        &sudo_or("No root access: skipped libatomic.", 0),
+        &install_packages(
+            PackageNames { apt: "--no-install-recommends libatomic1", rpm: "libatomic", apk: "libatomic", zypper: "libatomic1", pacman: "gcc-libs" },
+            "echo 'No package manager: skipped libatomic.'",
+        ),
+        ")",
+    ]
+    .join("\n")
+}
+
 /// Options of [`node_script`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeScriptOptions {
@@ -273,7 +299,7 @@ pub fn node_script(options: NodeScriptOptions) -> String {
     let mut lines =
         vec!["command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && { echo 'Node.js is installed.'; exit 0; }".to_owned()];
     if options.system_packages {
-        lines.push(LIBATOMIC_INSTALL.join("\n"));
+        lines.push(libatomic_install());
     }
     lines.extend(["echo 'Installing Node.js LTS with mise.'".to_owned(), ENSURE_MISE.into(), "mise use -g node@lts".into()]);
     lines.extend(persist_line(SHIMS_MARKER, SHIMS_LINE));
@@ -288,19 +314,18 @@ pub fn node_script(options: NodeScriptOptions) -> String {
 pub fn git_client_script() -> String {
     [
         "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
-        r#"SUDO="""#,
-        r#"if [ "$(id -u)" != 0 ]; then"#,
-        "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo 'git or ssh is missing and there is no root access to install them.'; exit 1; fi",
-        "fi",
+        &sudo_or("git or ssh is missing and there is no root access to install them.", 1),
         "echo 'Installing git and the SSH client.'",
-        "if command -v apt-get >/dev/null 2>&1; then",
-        "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client || { $SUDO apt-get update -q && $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git openssh-client; }",
-        "elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y -q git openssh-clients",
-        "elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y -q git openssh-clients",
-        "elif command -v apk >/dev/null 2>&1; then $SUDO apk add --no-cache git openssh-client",
-        "elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive install git openssh-clients",
-        "elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --noconfirm --needed git openssh",
-        "else echo 'git or ssh is missing and the box has no known package manager.'; exit 1; fi",
+        &install_packages(
+            PackageNames {
+                apt: "--no-install-recommends git openssh-client",
+                rpm: "git openssh-clients",
+                apk: "git openssh-client",
+                zypper: "git openssh-clients",
+                pacman: "git openssh",
+            },
+            "echo 'git or ssh is missing and the box has no known package manager.'; exit 1",
+        ),
         "command -v git >/dev/null 2>&1 && command -v ssh >/dev/null 2>&1 && exit 0",
         "echo 'Installing git and the SSH client failed.'",
         "exit 1",
