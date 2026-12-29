@@ -1,6 +1,6 @@
 //! `%YAML` and `%TAG` directives and the document markers.
 use crate::js;
-use crate::node::{Node, Visit, truthy};
+use crate::node::{Node, truthy};
 use crate::tags::PREFIX;
 use indexmap::IndexMap;
 
@@ -159,7 +159,6 @@ impl Directives {
                 if let Some(tag) = node.base().and_then(|b| truthy(&b.tag)) {
                     names.push(tag);
                 }
-                Visit::Continue
             });
             for (handle, prefix) in custom {
                 if names.iter().any(|n| n.starts_with(prefix.as_str())) {

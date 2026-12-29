@@ -20,7 +20,7 @@
 //! - A document that contains itself (`&a [*a]`) parses, but `to_js` fails as `JSON.stringify` does on the original's result.
 //! - The value of a `!!merge` scalar is the string `<<`, a `Symbol` in the original.
 //! - Not here, since nothing in the daemon uses it: `reviver`/`replacer` functions, `intAsBigInt`, `keepSourceTokens`,
-//!   `version: null`, a function for `uniqueKeys`, `parseAllDocuments`, editing a document, and the CST and `Lexer`/`Parser` classes.
+//!   `version: null`, a function for `uniqueKeys`, `parseAllDocuments`, editing or visiting a document, and the CST and `Lexer`/`Parser` classes.
 //! - Strings are UTF-8: a lone surrogate (`"\ud800"`) becomes U+FFFD. Offsets, columns and widths are UTF-16 units.
 
 mod compose;
@@ -44,7 +44,7 @@ pub mod value;
 pub use directives::Directives;
 pub use document::Document;
 pub use errors::{LinePos, YAMLError, YAMLParseError, YAMLWarning, set_warning_handler};
-pub use node::{Alias, Collection, CollectionKind, Node, NodeBase, Pair, Scalar, ScalarType, Visit};
+pub use node::{Alias, Collection, CollectionKind, Node, NodeBase, Pair, Scalar, ScalarType};
 pub use options::{CustomTags, LogLevel, Options, Version};
 pub use public_api::{parse, parse_document, parse_json, stringify};
 pub use tags::{Schema, Tag, TagDefault, TagSpec};

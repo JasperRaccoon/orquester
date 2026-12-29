@@ -187,17 +187,6 @@ impl Default for Node {
     }
 }
 
-/// What a visitor returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Visit {
-    /// `undefined`: go on.
-    Continue,
-    /// `visit.SKIP`: not its children.
-    Skip,
-    /// `visit.BREAK`: stop.
-    Break,
-}
-
 impl Node {
     /// `null`, or no node.
     pub fn is_nullish(&self) -> bool {
@@ -229,53 +218,29 @@ impl Node {
             _ => None,
         }
     }
-    /// `visit(node, visitor)`: depth first, keys before values. Returns `Break` when stopped.
-    pub fn visit<'a>(&'a self, visitor: &mut dyn FnMut(&'a Node) -> Visit) -> Visit {
-        match visitor(self) {
-            Visit::Continue => {}
-            other => return other,
-        }
+    /// Visits this node and all below it: depth first, keys before values.
+    pub(crate) fn visit<'a>(&'a self, visitor: &mut dyn FnMut(&'a Node)) {
+        visitor(self);
         js::grow(|| match self {
-            Node::Collection(c) => {
-                for item in &c.items {
-                    if item.visit(visitor) == Visit::Break {
-                        return Visit::Break;
-                    }
-                }
-                Visit::Continue
-            }
+            Node::Collection(c) => c.items.iter().for_each(|item| item.visit(visitor)),
             Node::Pair(p) => {
-                if p.key.visit(visitor) == Visit::Break {
-                    return Visit::Break;
-                }
-                p.value.visit(visitor)
+                p.key.visit(visitor);
+                p.value.visit(visitor);
             }
-            _ => Visit::Continue,
-        })
+            _ => {}
+        });
     }
-    /// [`Node::visit`] with nodes that can be edited or replaced; the children visited are the replacement's.
-    pub fn visit_mut(&mut self, visitor: &mut dyn FnMut(&mut Node) -> Visit) -> Visit {
-        match visitor(self) {
-            Visit::Continue => {}
-            other => return other,
-        }
+    /// [`Node::visit`] with nodes that can be edited.
+    pub(crate) fn visit_mut(&mut self, visitor: &mut dyn FnMut(&mut Node)) {
+        visitor(self);
         js::grow(|| match self {
-            Node::Collection(c) => {
-                for item in &mut c.items {
-                    if item.visit_mut(visitor) == Visit::Break {
-                        return Visit::Break;
-                    }
-                }
-                Visit::Continue
-            }
+            Node::Collection(c) => c.items.iter_mut().for_each(|item| item.visit_mut(visitor)),
             Node::Pair(p) => {
-                if p.key.visit_mut(visitor) == Visit::Break {
-                    return Visit::Break;
-                }
-                p.value.visit_mut(visitor)
+                p.key.visit_mut(visitor);
+                p.value.visit_mut(visitor);
             }
-            _ => Visit::Continue,
-        })
+            _ => {}
+        });
     }
     /// The anchor of a scalar or collection.
     pub(crate) fn anchor(&self) -> Option<&str> {

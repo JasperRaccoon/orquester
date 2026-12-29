@@ -2,7 +2,7 @@
 use crate::create_node::Creator;
 use crate::directives::Directives;
 use crate::errors::{YAMLParseError, YAMLWarning};
-use crate::node::{Node, Visit};
+use crate::node::Node;
 use crate::options::{Options, Version};
 use crate::stringify;
 use crate::tags::Schema;
@@ -90,10 +90,7 @@ impl Document {
 
 pub(crate) fn anchor_names(root: &Node) -> HashSet<String> {
     let mut names = HashSet::new();
-    root.visit(&mut |node| {
-        names.extend(node.anchor().map(str::to_owned));
-        Visit::Continue
-    });
+    root.visit(&mut |node| names.extend(node.anchor().map(str::to_owned)));
     names
 }
 /// `a` with the first number that makes it new.

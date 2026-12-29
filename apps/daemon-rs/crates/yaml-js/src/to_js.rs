@@ -3,7 +3,7 @@ use crate::date;
 use crate::document::Document;
 use crate::errors::emit_warning;
 use crate::js::{self, PushStr};
-use crate::node::{Collection, CollectionKind, Node, Pair, ScalarType, Visit};
+use crate::node::{Collection, CollectionKind, Node, Pair, ScalarType};
 use crate::options::{LogLevel, Options};
 use crate::stringify;
 use crate::tags::MERGE_TAG;
@@ -282,7 +282,6 @@ impl<'d> Ctx<'d> {
                 if matches!(node, Node::Alias(_)) || node.anchor().is_some() {
                     nodes.push(node);
                 }
-                Visit::Continue
             });
             nodes
         });

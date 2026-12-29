@@ -2,7 +2,7 @@
 use crate::date;
 use crate::document::{anchor_names, find_new_anchor};
 use crate::js;
-use crate::node::{Alias, Collection, CollectionKind, Node, Pair, Scalar, Visit};
+use crate::node::{Alias, Collection, CollectionKind, Node, Pair, Scalar};
 use crate::tags::{Kind, Schema, Tag, TagDefault, map_tag, seq_tag};
 use crate::value::Value;
 use rt_core::Result;
@@ -36,7 +36,6 @@ impl<'a> Creator<'a> {
                 {
                     base.anchor.clone_from(anchor);
                 }
-                Visit::Continue
             });
         }
         Ok((node, tag))

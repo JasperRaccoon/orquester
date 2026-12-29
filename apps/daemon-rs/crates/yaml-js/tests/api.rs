@@ -42,9 +42,12 @@ fn deep_nesting_does_not_overflow_the_stack() {
         }
         let fits = format!("{}{}", "[".repeat(1400), "]".repeat(1400));
         let value = parse(&fits, &opts()).unwrap();
-        let text = parse_document(&fits, &opts()).unwrap().to_string_with(&Options { line_width: 0, ..opts() }).unwrap();
         assert_eq!(value.to_json(), value.clone().to_json());
-        assert_eq!(parse(&text, &opts()).unwrap(), value);
+        let unfolded = Options { line_width: 0, ..opts() };
+        let flow = parse_document(&fits, &opts()).unwrap().to_string_with(&unfolded).unwrap();
+        for text in [flow, stringify(&value, &unfolded).unwrap()] {
+            assert_eq!(parse(&text, &opts()).unwrap(), value);
+        }
     };
     std::thread::Builder::new().stack_size(1024 * 1024).spawn(run).expect("thread").join().expect("no overflow");
 }
