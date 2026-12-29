@@ -5,6 +5,7 @@
 //! Every package under the host codes against `ThreadStore`, `Ingestion` and `CheckpointService`; these are the doubles that let one be built and
 //! tested before its neighbour exists. They implement the interfaces honestly (the store assigns a per-thread monotonic `seq` and writes the receipt
 //! in the same step that appends the events, so a receipt never exists for events that did not land) and they never sleep.
+use super::harness::domain_event;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{
@@ -122,8 +123,14 @@ impl FakeThreadStore {
             truncated: self.truncated.clone(),
         })
     }
-    fn log(&self, thread_id: &str) -> Vec<Rc<DomainEvent>> {
+    /// The thread's log as it stands.
+    pub fn log(&self, thread_id: &str) -> Vec<Rc<DomainEvent>> {
         self.logs.borrow().get(thread_id).cloned().unwrap_or_default()
+    }
+    /// The thread's saved head, which must be there.
+    #[track_caller]
+    pub fn head(&self, thread_id: &str) -> ThreadHead {
+        self.heads.borrow().get(thread_id).cloned().expect("the thread has a head")
     }
     fn last_seq_of(&self, thread_id: &str) -> i64 {
         self.logs.borrow().get(thread_id).and_then(|log| log.last()).map_or(0, |event| event.seq)
@@ -418,11 +425,7 @@ pub struct FakeIngestion {
 pub fn translate_turns(ingestion: &FakeIngestion) {
     ingestion.translate.set(Rc::new(|event| {
         let append = |kind: &str, payload: Value| -> AppendableDomainEvent {
-            json::from_value(json!({
-                "seq": 0, "eventId": format!("ingest-{}", event.event_id), "threadId": event.thread_id, "occurredAt": event.created_at,
-                "commandId": null, "causationEventId": null, "metadata": {}, "type": kind, "payload": payload,
-            }))
-            .unwrap()
+            domain_event(&format!("ingest-{}", event.event_id), &event.thread_id, &event.created_at, kind, payload)
         };
         let session = |status: &str, active: Option<&str>| json!({ "session": { "status": status, "activeTurnId": active } });
         let payload = match &event.body {

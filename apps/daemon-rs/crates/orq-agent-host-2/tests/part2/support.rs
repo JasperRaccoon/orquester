@@ -1,10 +1,9 @@
 //! What several TS tests of this group each declare for themselves: events written and read as the JSON they are, a thread's rows and heads in the
 //! fake store, and the parts of an adapter's context a test only counts or silences.
-use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
-use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost};
+use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost, domain_event};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, AgentAdapter, LogDetail, SendTurnInput};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHome, AccountHomeKind, AgentChatCommandName, DomainEvent, InteractionMode, ModelSelection, RuntimeEvent, ThreadHead,
+    AccountHome, AccountHomeKind, AgentChatCommandName, InteractionMode, ModelSelection, RuntimeEvent,
 };
 use rt::{Deferred, Env, json};
 use serde_json::{Value, json};
@@ -31,17 +30,6 @@ pub fn runtime_event(event: Value) -> RuntimeEvent {
     serde_json::from_value(event.clone()).unwrap_or_else(|error| panic!("{error}: {event}"))
 }
 
-/// A host-originated domain event, not yet stamped with its `seq`. A payload its type cannot hold is a mistake of the test.
-pub fn domain_event(event_id: &str, thread_id: &str, at: &str, r#type: &str, payload: Value) -> AppendableDomainEvent {
-    let event = json!({
-        "seq": 0, "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload, "occurredAt": at,
-        "commandId": null, "causationEventId": null, "metadata": {}
-    });
-    let read: DomainEvent = serde_json::from_value(event).unwrap();
-    assert!(read.event_type().is_some(), "{type}: {}", json::stringify(&read));
-    read
-}
-
 /// One event through the orchestrator's ingestion sink, as ingestion delivers it.
 pub async fn ingest<S: ?Sized>(host: &TestHost<S>, thread_id: &str, event_id: &str, r#type: &str, payload: Value) {
     let event = domain_event(event_id, thread_id, &host.clock.now_iso(), r#type, payload);
@@ -62,11 +50,6 @@ pub fn activities(store: &FakeThreadStore, thread_id: &str) -> Vec<Value> {
     log.filter_map(|event| event.as_activity_appended().map(|event| json::to_value(&event.payload.activity))).collect()
 }
 
-/// The thread's saved head.
-pub fn head_of(store: &FakeThreadStore, thread_id: &str) -> ThreadHead {
-    store.heads.borrow().get(thread_id).cloned().expect("the thread has a head")
-}
-
 // The scripted adapter
 
 /// A scripted adapter whose next turn id is `turn-<first_turn>`: a provider never reuses an id, so the ones an earlier host handed out are burned, on
@@ -77,10 +60,6 @@ pub fn adapter_from(first_turn: usize, options: ScriptedAdapterOptions) -> Rc<Sc
         adapter.send_turn(turn_input("burn", "")).detach();
     }
     adapter
-}
-
-pub fn count_calls(adapter: &ScriptedAdapter, kind: ScriptedCallKind) -> usize {
-    adapter.calls.borrow().iter().filter(|call| call.kind == kind).count()
 }
 
 /// The details of the thread's `sendTurn` calls.

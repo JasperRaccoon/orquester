@@ -107,7 +107,7 @@ fn log_rows_of(host: &TestHost, from: i64, to: i64) -> Vec<String> {
         id.and_then(|id| id.strip_prefix(prefix)?.parse::<i64>().ok()).is_some_and(|n| n >= from && n <= to)
     };
     let mut rows = vec![];
-    for event in log(host, THREAD) {
+    for event in host.store.log(THREAD) {
         if let Some(event) = event.as_activity_appended() {
             let activity = &event.payload.activity;
             if in_range(activity.turn_id.as_deref(), "turn-") {

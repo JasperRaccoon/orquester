@@ -72,10 +72,10 @@ fn closing_rows(host: &TestHost, request_id: &str) -> Vec<Value> {
 }
 
 fn starts(host: &TestHost) -> usize {
-    count(&host.adapter, StartSession)
+    count_calls(&host.adapter, StartSession)
 }
 fn sends(host: &TestHost) -> usize {
-    count(&host.adapter, SendTurn)
+    count_calls(&host.adapter, SendTurn)
 }
 /// The user's messages and the host's, in log order.
 fn messages(host: &TestHost, thread_id: &str) -> Vec<Value> {
@@ -224,7 +224,7 @@ async fn dismiss_closes_a_dismissible_question_only() {
     assert_eq!(dismissal["tone"], "info");
     assert_eq!(dismissal["activityKind"], "user-input.resolved");
     // The agent is not messaged.
-    assert_eq!(count(&host.adapter, RespondToUserInput), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToUserInput), 0);
     refused(command(&host, &id, "dismiss", json!({ "requestId": "q-native" })).await, "COMMAND_REJECTED");
     refused(command(&host, &id, "dismiss", json!({ "requestId": "q-async" })).await, "COMMAND_REJECTED");
     stop(&host).await;
@@ -506,7 +506,7 @@ async fn a_question_of_an_earlier_turn_keeps_a_quiet_turn_alive() {
     stream.handled_all().await;
     advance(&host, 10 * 60_000).await;
     advance(&host, 10 * 60_000).await;
-    assert_eq!(count(&host.adapter, InterruptTurn), 0, "a card waiting on the user is never a stall");
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 0, "a card waiting on the user is never a stall");
     assert!(cancel_rows().is_empty());
     assert_eq!(summary(&host, &id)["hasPendingUserInput"], true, "the card is still the user's");
 
@@ -703,11 +703,11 @@ async fn drops_a_stale_interrupt() {
     // The client is still looking at the previous turn.
     send(&host, &id, "interrupt", json!({ "turnId": "turn-0" })).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, InterruptTurn), 0, "a Stop aimed at a settled turn is a no-op");
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 0, "a Stop aimed at a settled turn is a no-op");
     // The current turn is still live and interruptible.
     send(&host, &id, "interrupt", json!({ "turnId": "turn-1" })).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, InterruptTurn), 1);
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 1);
     stop(&host).await;
 }
 
@@ -937,8 +937,8 @@ async fn a_stop_before_the_provider_was_asked_to_compact_leaves_it_unasked() {
     send(&host, &id, "interrupt", json!({})).await;
     release.resolve(());
     settle(&host).await;
-    assert_eq!(count(&host.adapter, Compact), 0);
-    assert_eq!(count(&host.adapter, InterruptTurn), 1);
+    assert_eq!(count_calls(&host.adapter, Compact), 0);
+    assert_eq!(count_calls(&host.adapter, InterruptTurn), 1);
     assert_eq!(snapshot(&host, &id).await["head"]["session"]["status"], "ready", "not left starting");
     stop(&host).await;
 }
@@ -951,7 +951,7 @@ async fn a_turn_that_is_exactly_compact_takes_the_host_native_path() {
     turn(&host, &id, "hello").await;
     end_turn(&host, &id).await;
     turn(&host, &id, " /Compact ").await;
-    assert_eq!(count(&host.adapter, Compact), 1);
+    assert_eq!(count_calls(&host.adapter, Compact), 1);
     // Persisted verbatim, never as a turn.
     assert_eq!(messages(&host, &id).last().unwrap()["payload"]["text"], "/Compact");
     assert_eq!(sends(&host), 1);
@@ -1171,7 +1171,7 @@ async fn refuses_to_start_a_cli_below_the_minimum_version() {
     host.snapshots.set(rt::json::from_value(snapshot).unwrap());
     let id = host.create_thread(TestThreadInput { ref_id: Some("opencode".to_owned()), ..Default::default() }).await.unwrap();
     turn(&host, &id, "go").await;
-    assert_eq!(count(&opencode, StartSession), 0);
+    assert_eq!(count_calls(&opencode, StartSession), 0);
     assert!(!rows(&host, &id, "provider.turn.start.failed").is_empty());
     stop(&host).await;
 }
@@ -1397,7 +1397,7 @@ async fn checks_rollback_support_before_touching_disk() {
     let id = host.create_thread(TestThreadInput { ref_id: Some("grok".to_owned()), ..Default::default() }).await.unwrap();
     seed_turn(&host, "p-1", checkpointed(1)).await;
     revert(&host, &id, 0).await;
-    assert_eq!(count(&grok, RollbackThread), 0);
+    assert_eq!(count_calls(&grok, RollbackThread), 0);
     assert!(pruned(&host).is_empty(), "nothing on disk was touched");
     let failures = rows(&host, &id, "checkpoint.revert.failed");
     assert_eq!(failures[0]["tone"], "error");
@@ -1879,7 +1879,7 @@ async fn refuses_a_workflow_member_or_malformed_stop() {
     let (host, id) = with_workflow(Some(true)).await;
     refused(command(&host, &id, "task/stop", json!({ "taskId": format!("{WF}:wf:1") })).await, "COMMAND_REJECTED");
     refused(command(&host, &id, "task/stop", json!({})).await, "INVALID_COMMAND");
-    assert_eq!(count(&host.adapter, StopTask), 0);
+    assert_eq!(count_calls(&host.adapter, StopTask), 0);
     assert!(rows(&host, &id, "task-stop.requested").is_empty());
     stop(&host).await;
 }
@@ -1889,7 +1889,7 @@ async fn refuses_a_workflow_member_or_malformed_stop() {
 async fn task_stop_is_refused_where_the_provider_cannot() {
     let (host, id) = with_workflow(None).await;
     refused(command(&host, &id, "task/stop", json!({ "taskId": WF })).await, "COMMAND_REJECTED");
-    assert_eq!(count(&host.adapter, StopTask), 0);
+    assert_eq!(count_calls(&host.adapter, StopTask), 0);
     stop(&host).await;
 }
 
@@ -1921,7 +1921,7 @@ async fn answers_a_message_mode_question_as_a_steered_message() {
     send(&host, &id, "answer", json!({ "requestId": "codex-async:t:1", "answers": { "Which branch?": "main" } })).await;
     settle(&host).await;
     assert_eq!(
-        count(&host.adapter, RespondToUserInput),
+        count_calls(&host.adapter, RespondToUserInput),
         0,
         "the provider parked no request; an RPC reply would fail with 'no pending request'"
     );
@@ -3266,7 +3266,7 @@ async fn an_answer_naming_a_missing_file_is_refused() {
     }
     settle(&host).await;
     assert_eq!(log_length(&host, &id), logged, "nothing was committed");
-    assert_eq!(count(&host.adapter, RespondToUserInput), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToUserInput), 0);
     let open = pluck(list(&summary(&host, &id)["pendingRequests"]), "/requestId");
     assert_eq!(open, ["q-ghost", "codex-async:t:9"], "both cards are still open");
     stop(&host).await;
@@ -3392,7 +3392,7 @@ async fn an_approval_the_user_never_saw_refuses_the_whole_send() {
     let refusal = refused(command(&host, &id, "turn", redirect("stop that", json!(["req-1"]))).await, "COMMAND_REJECTED");
     assert_eq!(refusal.message, APPROVAL_ARRIVED_REASON);
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 0);
     assert_eq!(sends(&host), sent);
     assert_eq!(log_length(&host, &id), logged, "nothing written");
     assert_eq!(summary(&host, &id)["hasPendingApprovals"], true);
@@ -3411,7 +3411,7 @@ async fn an_approval_answered_meanwhile_is_skipped() {
     settle(&host).await;
     send(&host, &id, "turn", redirect("and then tidy up", json!(["req-1"]))).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 0);
     assert_eq!(last_turn(&host.adapter)["input"], "and then tidy up");
     stop(&host).await;
 }
@@ -3430,7 +3430,7 @@ async fn refuses_a_compact_redirect_and_a_malformed_list() {
         refused(command(&host, &id, "turn", redirect("hi", malformed)).await, "INVALID_COMMAND");
     }
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 0);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 0);
     stop(&host).await;
 }
 
@@ -3512,7 +3512,7 @@ async fn a_second_answer_to_an_answered_approval_is_refused() {
     let refusal = refused(command(&host, &id, "approval", decide("req-1", "decline")).await, "COMMAND_REJECTED");
     assert_eq!(refusal.message, APPROVAL_ALREADY_ANSWERED_REASON);
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToApproval), 1);
+    assert_eq!(count_calls(&host.adapter, RespondToApproval), 1);
 
     // The provider's resolution lands: the id is free for a new request.
     adapter_resolution(&host, "req-1", Card::Approval, json!({ "decision": "accept", "requestKind": "command" }), &id).await;
@@ -3577,7 +3577,7 @@ async fn a_second_answer_to_a_question_is_refused() {
     settle(&host).await;
     send(&host, &id, "answer", answer("q-1", "develop")).await;
     settle(&host).await;
-    assert_eq!(count(&host.adapter, RespondToUserInput), 2);
+    assert_eq!(count_calls(&host.adapter, RespondToUserInput), 2);
     stop(&host).await;
 }
 

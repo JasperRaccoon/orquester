@@ -14,6 +14,7 @@ use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::Orc
 use orq_agent_host_store_1::agent_host::store::{ThreadStoreOptions, create_thread_store};
 use orq_agent_host_support_1::agent_host::host_protocol::{ForkHostThreadResponse, HostThreadProfile};
 use orq_config_3::config_pkg::ForkHandoffRecord;
+use rt::json::with;
 use rt::testing::TempDir;
 
 /// Every turn of these tests starts at "t", and ends there unless it still runs.
@@ -321,12 +322,6 @@ fn last_input(adapter: &ScriptedAdapter) -> String {
     adapter.last_turn().unwrap().input
 }
 
-fn merged(mut base: Value, fields: Value) -> Value {
-    for (key, value) in fields.as_object().unwrap() {
-        base[key] = value.clone();
-    }
-    base
-}
 fn fork_request(thread_id: &str, ref_id: &str, fork: Value) -> Value {
     json!({
         "threadId": thread_id, "projectPath": "/work/project", "cwd": "/work/project", "title": "Test thread (fork)", "refId": ref_id,
@@ -352,7 +347,7 @@ fn forked_row(host: &TestHost, thread_id: &str) -> Rc<ThreadActivityItem> {
     activities(host, thread_id).into_iter().find(|row| row.activity_kind == "thread.forked").expect("the child says it was forked, and how")
 }
 fn events_of_type(host: &TestHost, thread_id: &str, r#type: &str) -> Vec<Rc<DomainEvent>> {
-    log(host, thread_id).into_iter().filter(|event| to_value(event)["type"] == r#type).collect()
+    host.store.log(thread_id).into_iter().filter(|event| to_value(event)["type"] == r#type).collect()
 }
 /// What the user said, as the snapshot shows it.
 async fn user_texts(host: &TestHost, thread_id: &str) -> Vec<String> {
@@ -378,8 +373,8 @@ fn replay(items: &[Value]) -> Vec<RuntimeEvent> {
     let end = json!({
         "eventId": "h-end", "type": "turn.completed", "payload": { "state": "completed", "tokenUsage": { "usageStatus": "unavailable" } },
     });
-    let items = items.iter().map(|item| merged(item.clone(), json!({ "type": "item.completed" })));
-    std::iter::once(start).chain(items).chain([end]).map(|fields| runtime_event(merged(base.clone(), fields))).collect()
+    let items = items.iter().map(|item| with(item.clone(), json!({ "type": "item.completed" })));
+    std::iter::once(start).chain(items).chain([end]).map(|fields| runtime_event(with(base.clone(), fields))).collect()
 }
 fn the_first_prompt() -> Vec<Value> {
     let payload = json!({ "itemType": "user_message", "status": "completed", "title": "first", "detail": "first" });
@@ -432,7 +427,7 @@ async fn native_forks_through_the_messages_turn_and_resumes_the_fork_in_the_chil
     let parent_id = parent(&host, "claude").await;
     let first = run_turn(&host, &claude, &parent_id, "first", "one").await;
     run_turn(&host, &claude, &parent_id, "second", "two").await;
-    let parent_log = log(&host, &parent_id).len();
+    let parent_log = host.store.log(&parent_id).len();
     let parent_cursor = to_value(&snapshot(&host, &parent_id).await.head.session)["resumeCursor"].clone();
 
     let result = forked(&host, &parent_id, at_reply("child", "claude", &first)).await;
@@ -451,7 +446,7 @@ async fn native_forks_through_the_messages_turn_and_resumes_the_fork_in_the_chil
     assert_eq!(snapshot(&host, "child").await.head.lineage.as_ref().unwrap().relation, ThreadLineageRelation::Fork);
 
     // The parent is untouched: no event, no new session start.
-    assert_eq!(log(&host, &parent_id).len(), parent_log);
+    assert_eq!(host.store.log(&parent_id).len(), parent_log);
     host.stop().await.unwrap();
 }
 /// The replayed events the child's ingestion took.
@@ -472,7 +467,7 @@ async fn native_the_childs_keyed_server_travels_with_the_fork() {
     run_turn(&host, &opencode, &parent_id, "second", "two").await;
     let server_pool = json!({ "key": "profile-a", "env": { "XDG_CONFIG_HOME": "/profiles/a/xdg" } });
 
-    let request = merged(at_reply("child", "opencode", &first), json!({ "home": "system", "serverPool": server_pool }));
+    let request = with(at_reply("child", "opencode", &first), json!({ "home": "system", "serverPool": server_pool }));
     let result = forked(&host, &parent_id, request).await;
     assert_eq!(result.strategy, ThreadForkStrategy::Native);
     assert_eq!(to_value(&forks.borrow()[0])["serverPool"], server_pool);
@@ -506,12 +501,12 @@ async fn the_child_inherits_the_parents_agent_profile_unless_the_request_names_o
     assert_eq!(launch_profile(&host, "child"), parent_profile);
     assert_eq!(start_of(&claude, "child").unwrap()["profile"], to_value(&parent_profile));
 
-    let overridden = forked(&host, &parent_id, merged(at_reply("child-2", "claude", &first), json!({ "profile": other_profile }))).await;
+    let overridden = forked(&host, &parent_id, with(at_reply("child-2", "claude", &first), json!({ "profile": other_profile }))).await;
     assert_eq!(overridden.head.profile_id.as_deref(), Some("p2"));
     assert_eq!(forks.borrow()[1].profile, other_profile);
     assert_eq!(start_of(&claude, "child-2").unwrap()["profile"], to_value(&other_profile));
 
-    let global = forked(&host, &parent_id, merged(at_reply("child-3", "claude", &first), json!({ "profile": null }))).await;
+    let global = forked(&host, &parent_id, with(at_reply("child-3", "claude", &first), json!({ "profile": null }))).await;
     assert_eq!(global.head.profile_id, None);
     assert_eq!(forks.borrow()[2].profile, None);
     assert_eq!(launch_profile(&host, "child-3"), None);
@@ -533,7 +528,7 @@ async fn a_global_fork_of_a_deleted_profiles_chat_carries_the_fallback_notice() 
     let fallback = json!({ "previousProfileId": "p1", "notice": notice });
     let warning = |thread_id: &str| activities(&host, thread_id).into_iter().find(|row| row.activity_kind == "runtime.warning");
 
-    let request = merged(at_reply("child", "claude", &first), json!({ "profile": null, "profileId": null, "profileFallback": fallback }));
+    let request = with(at_reply("child", "claude", &first), json!({ "profile": null, "profileId": null, "profileFallback": fallback }));
     let child = forked(&host, &parent_id, request).await;
     assert_eq!(child.head.profile_id, None, "Global");
     let row = warning("child").expect("a notice");
@@ -542,7 +537,7 @@ async fn a_global_fork_of_a_deleted_profiles_chat_carries_the_fallback_notice() 
     assert_eq!(row.payload["previousProfileId"], "p1");
 
     // A fallback beside a profile is not one: no notice.
-    forked(&host, &parent_id, merged(at_reply("child-2", "claude", &first), json!({ "profileFallback": fallback }))).await;
+    forked(&host, &parent_id, with(at_reply("child-2", "claude", &first), json!({ "profileFallback": fallback }))).await;
     assert!(warning("child-2").is_none());
     host.stop().await.unwrap();
 }
@@ -689,7 +684,7 @@ async fn transcript_a_failed_carrier_and_a_rewind_past_a_completed_one_re_arm_th
     let on_disk = async || rt::json::parse(&rt::fs::read_file_to_string(&root.join("child/fork-handoff.json")).await.unwrap()).unwrap();
     // A newer build's field on the record: every rewrite keeps it.
     let newer = json!({ "fromNewerBuild": { "kept": true } });
-    root.write("child/fork-handoff.json", merged(on_disk().await, newer.clone()).to_string());
+    root.write("child/fork-handoff.json", with(on_disk().await, newer.clone()).to_string());
 
     // The first message carries it, a batch lands before the turn is adopted, and the turn fails.
     say(&host, "child", "continue").await;
@@ -812,7 +807,7 @@ async fn a_repeated_fork_answers_the_strategy_the_head_recorded() {
     host.stop().await.unwrap();
 
     let next = create_test_host_on(store.clone(), TestHostOptions { adapters: adapters(&[&plain(AgentAdapterId::Grok)]), ..Default::default() });
-    let confirmed = fork(&next, &parent_id, merged(request.clone(), json!({ "confirmOnly": true }))).await.unwrap();
+    let confirmed = fork(&next, &parent_id, with(request.clone(), json!({ "confirmOnly": true }))).await.unwrap();
     assert_eq!(confirmed.strategy, ThreadForkStrategy::Transcript);
     assert_eq!(fork(&next, &parent_id, request).await.unwrap().strategy, ThreadForkStrategy::Transcript);
     next.stop().await.unwrap();
@@ -870,7 +865,7 @@ async fn a_delete_that_arrives_while_the_provider_is_still_forking_waits_for_the
     forked.await.unwrap();
     deleted.await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(log(&host, "child").len(), 0, "no thread is left behind without a tab");
+    assert_eq!(host.store.log("child").len(), 0, "no thread is left behind without a tab");
     host.stop().await.unwrap();
 }
 
@@ -891,7 +886,7 @@ async fn refuses_an_unknown_parent_another_agent_a_running_reply_and_an_existing
         (fork_request("c3", "claude", json!({ "messageId": "partial" })), "COMMAND_REJECTED"),
         (fork_request(&parent_id, "claude", json!({})), "INVALID_COMMAND"),
         // A continuation in another agent must name that agent's model.
-        (merged(fork_request("c4", "grok", json!({})), json!({ "continuation": {} })), "INVALID_COMMAND"),
+        (with(fork_request("c4", "grok", json!({})), json!({ "continuation": {} })), "INVALID_COMMAND"),
     ] {
         assert_eq!(refused(fork(&host, &parent_id, request.clone()).await), code, "{request}");
     }
@@ -1026,10 +1021,10 @@ async fn hands_a_claude_conversation_to_codex_as_a_budgeted_transcript_never_nat
     run_turn(&host, &claude, &parent_id, "remember SWORDFISH", "noted").await;
     let second = run_turn(&host, &claude, &parent_id, "and then?", "done").await;
     run_turn(&host, &claude, &parent_id, "past the fork point", "not carried").await;
-    let parent_log = log(&host, &parent_id).len();
+    let parent_log = host.store.log(&parent_id).len();
     let request = |continuation: Value| {
         let fields = json!({ "accountId": "", "home": "system", "modelSelection": codex_selection(), "continuation": continuation });
-        merged(at_reply("child", "codex", &second), fields)
+        with(at_reply("child", "codex", &second), fields)
     };
 
     let result = forked(&host, &parent_id, request(json!({ "gitStatus": " M src/app.ts" }))).await;
@@ -1066,7 +1061,7 @@ async fn hands_a_claude_conversation_to_codex_as_a_budgeted_transcript_never_nat
     assert_eq!(user_texts(&host, "child").await, ["carry on"], "the timeline keeps what the user typed");
 
     // The parent is only read.
-    assert_eq!(log(&host, &parent_id).len(), parent_log);
+    assert_eq!(host.store.log(&parent_id).len(), parent_log);
     assert_eq!(launch_profile(&host, &parent_id), Some(profile("p1", "3")));
 
     // A repeat answers the child it made.
@@ -1093,7 +1088,7 @@ async fn sizes_the_handoff_from_the_target_models_context_window() {
         run_turn(&host, &claude, &parent_id, &format!("step {i}"), &format!("{i} {}", "r".repeat(1_000))).await;
     }
     let continued = |thread_id: &str, ref_id: &str, model: &str| {
-        merged(fork_request(thread_id, ref_id, json!({})), json!({ "modelSelection": { "model": model }, "continuation": {} }))
+        with(fork_request(thread_id, ref_id, json!({})), json!({ "modelSelection": { "model": model }, "continuation": {} }))
     };
 
     let small = fork(&host, &parent_id, continued("small", "opencode", "local/small")).await.unwrap().handoff.unwrap();
@@ -1120,7 +1115,7 @@ async fn the_same_agent_under_another_account_is_a_continuation_too() {
     let host = host_of(&[&claude]);
     let parent_id = parent(&host, "claude").await;
     let said = run_turn(&host, &claude, &parent_id, "hello", "hi").await;
-    let result = forked(&host, &parent_id, merged(at_reply("child", "claude", &said), json!({ "accountId": "acc2", "continuation": {} }))).await;
+    let result = forked(&host, &parent_id, with(at_reply("child", "claude", &said), json!({ "accountId": "acc2", "continuation": {} }))).await;
     assert_eq!(result.strategy, ThreadForkStrategy::Transcript);
     assert!(forks.borrow().is_empty());
     assert_eq!(result.head.account_id, "acc2");
@@ -1135,7 +1130,7 @@ async fn a_continuation_before_the_first_message_starts_the_other_agent_fresh() 
     let host = host_of(&[&plain(AgentAdapterId::Claude), &plain(AgentAdapterId::Codex)]);
     let parent_id = parent(&host, "claude").await;
     let fields = json!({ "modelSelection": codex_selection(), "continuation": {} });
-    let result = forked(&host, &parent_id, merged(fork_request("child", "codex", json!({})), fields)).await;
+    let result = forked(&host, &parent_id, with(fork_request("child", "codex", json!({})), fields)).await;
     assert_eq!(result.strategy, ThreadForkStrategy::Empty);
     assert_eq!(result.handoff, None);
     let row = forked_row(&host, "child");
@@ -1376,7 +1371,7 @@ async fn a_replayed_image_generation_item_gets_its_parent_rows_image() {
 async fn a_replayed_mcp_app_call_gets_its_parent_rows_app() {
     let call = json!({ "server": "apps", "tool": "show_widget", "arguments": {}, "result": { "content": [{ "type": "text", "text": "ok" }] } });
     let payload = json!({ "itemType": "mcp_tool_call", "status": "completed", "data": call });
-    let titled = merged(payload.clone(), json!({ "title": "apps: show_widget" }));
+    let titled = with(payload.clone(), json!({ "title": "apps: show_widget" }));
     let history = vec![
         json!({ "eventId": "h-app", "itemId": "call-app", "payload": titled }),
         json!({ "eventId": "h-other", "itemId": "call-other", "payload": payload }),
@@ -1385,7 +1380,7 @@ async fn a_replayed_mcp_app_call_gets_its_parent_rows_app() {
     let first = world.run_turn("show it", "here").await;
     let page = world.put("show_widget.html", "text/html", "<h1>widget</h1>").await;
     let app = json!({ "attachmentId": page, "server": "apps", "tool": "show_widget", "resourceUri": "ui://apps/widget.html" });
-    world.push_call("parent", &first.turn_id, "call-app", merged(call, json!({ "mcpApp": app }))).await;
+    world.push_call("parent", &first.turn_id, "call-app", with(call, json!({ "mcpApp": app }))).await;
     assert_eq!(world.fork(&first).await, ThreadForkStrategy::Native);
 
     let app_of = |payload: &Value| mcp_app_reference_of_activity_payload(payload).map(|reference| to_value(&reference));

@@ -464,7 +464,7 @@ impl Machine {
     }
 
     fn head(&self, thread_id: &str) -> ThreadHead {
-        self.host.test.store.heads.borrow()[thread_id].clone()
+        self.host.test.store.head(thread_id)
     }
     fn tab(&self, thread_id: &str) -> SessionSummary {
         self.daemon.chat.chat.get(thread_id).unwrap()
@@ -947,7 +947,7 @@ async fn a_deleted_profile_an_interactive_chat_falls_back_to_global_with_a_notic
     let env = Env::from([("GROK_HOME".to_owned(), m.world.account_home(Grok).unwrap())]);
     assert_eq!(m.launch_config(&interactive.id).launch_env, Some(env));
     assert_eq!(m.tab(&interactive.id).profile_id, Some(None), "the tab mirrors Global");
-    let rows = activities(&log(&m.host.test, &interactive.id));
+    let rows = activities(&m.host.test.store.log(&interactive.id));
     let announced = |row: &&Rc<ThreadActivityItem>| row.activity_kind == "runtime.warning" && to_value(&row.payload)["reason"] == "profile-deleted";
     let notice = rows.iter().find(announced).expect("a deleted-profile fallback is announced");
     assert_eq!(to_value(&notice.payload), json!({ "profileId": null, "previousProfileId": editor, "reason": "profile-deleted" }));

@@ -46,6 +46,7 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::crypto::random_uuid;
 use rt::date::{self, Date};
 use rt::fs::{MkdirOptions, sync};
+use rt::json::with;
 use rt::promise::{after_microtasks, tick};
 use rt::stream::{Readable, Writable};
 use rt::testing::{TempDir, hold_file_calls, temp_dir};
@@ -701,11 +702,6 @@ fn assistant_row(uuid: &str) -> Value {
         "parent_tool_use_id": null,
         "message": { "role": "assistant", "content": [{ "type": "text", "text": "ok" }] }
     })
-}
-/// `{ ...base, ...fields }`.
-fn with(mut base: Value, fields: Value) -> Value {
-    json::spread(base.as_object_mut().unwrap(), &fields);
-    base
 }
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap()

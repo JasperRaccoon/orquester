@@ -70,7 +70,7 @@ async fn a_cold_host_with_no_manifest_refuses_the_session_retryable_row_then_sta
     command(&host, &thread_id, "turn", json!({ "commandId": "cmd-denials-1", "input": "hello" })).await.unwrap();
     host.settle().await.unwrap();
     assert!(launched_with.borrow().is_empty(), "no provider session started without its denials");
-    let rows = activities(&log(&host, &thread_id));
+    let rows = activities(&host.store.log(&thread_id));
     let failure = rows.iter().find(|row| row.activity_kind == "provider.turn.start.failed").expect("the refusal is a row on the thread");
     assert_eq!(to_value(&failure.payload)["detail"], DENIALS_UNKNOWN_MESSAGE);
 

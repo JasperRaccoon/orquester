@@ -3,7 +3,7 @@ pub use indexmap::IndexMap;
 pub use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 pub use orq_agent_host_2::agent_host::orchestration::testing::{
     ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost, TestHostOptions, TestThreadInput, create_scripted_adapter, create_test_host,
-    history_events, open_approval, push_activity,
+    domain_event, history_events, open_approval, push_activity,
 };
 pub use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 pub use orq_agent_host_orchestration_1::agent_host::orchestration::errors::AgentChatCommandError;
@@ -20,14 +20,6 @@ pub use std::rc::Rc;
 pub fn command<S: ?Sized>(host: &TestHost<S>, thread_id: &str, name: &str, body: Value) -> Promise<Result<CommandReceiptResponse>> {
     host.orchestrator.command(thread_id, AgentChatCommandName::from_name(name).unwrap(), body)
 }
-/// An event as ingestion hands it over, stamped `at`.
-pub fn domain_event(event_id: &str, thread_id: &str, at: &str, r#type: &str, payload: Value) -> DomainEvent {
-    serde_json::from_value(json!({
-        "seq": 0, "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload,
-        "occurredAt": at, "commandId": null, "causationEventId": null, "metadata": {},
-    }))
-    .unwrap()
-}
 /// A `thread.activity-appended` of one row: `fields` over a tool row of no turn, made at `at`.
 pub fn activity_event(event_id: &str, thread_id: &str, at: &str, fields: Value) -> DomainEvent {
     let mut row = json!({ "kind": "activity", "tone": "tool", "payload": {}, "turnId": null, "createdAt": at, "updatedAt": at });
@@ -41,10 +33,6 @@ pub fn runtime_event(value: Value) -> RuntimeEvent {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// The thread's log.
-pub fn log(host: &TestHost, thread_id: &str) -> Vec<Rc<DomainEvent>> {
-    host.store.logs.borrow().get(thread_id).cloned().unwrap_or_default()
-}
 /// Every activity in it.
 pub fn activities(events: &[Rc<DomainEvent>]) -> Vec<Rc<ThreadActivityItem>> {
     events.iter().filter_map(|event| Some(event.as_activity_appended()?.payload.activity.clone())).collect()

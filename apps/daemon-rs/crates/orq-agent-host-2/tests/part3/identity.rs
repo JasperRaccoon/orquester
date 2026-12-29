@@ -48,7 +48,7 @@ async fn records_the_new_identity_rewrites_launch_json_and_starts_nothing() {
     assert_eq!(home_path(&host).as_deref(), Some("/homes/acc2"), "launch.json carries the new home");
     let launch = host.orchestrator.launch_config(THREAD).unwrap();
     assert_eq!(launch.launch_env.as_ref().unwrap()["CLAUDE_CONFIG_DIR"], "/homes/acc2", "the in-memory launch config main reads was refreshed too");
-    let head = head(&host, THREAD);
+    let head = host.store.head(THREAD);
     assert_eq!((head.account_id.as_str(), head.home), ("acc2", AccountHomeKind::Account));
     assert!(activity_kinds(&host).iter().any(|kind| kind == "session.identity-changed"), "the timeline records where the identity changed");
     host.stop().await.unwrap();
@@ -100,10 +100,10 @@ async fn a_thread_with_no_live_session_simply_starts_under_the_new_identity() {
 #[rt::test]
 async fn an_unchanged_identity_is_a_no_op_receipt() {
     let host = idle_thread_with_a_cursor().await;
-    let events_before = log(&host, THREAD).len();
+    let events_before = host.store.log(THREAD).len();
     let receipt = set_identity(&host, THREAD, json!({ "accountId": "acc1", "home": "account", "homePath": "/homes/acc1" })).await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(log(&host, THREAD).len(), events_before);
+    assert_eq!(host.store.log(THREAD).len(), events_before);
     assert_eq!(receipt.seq, events_before as i64, "it answers the sequence the thread is already at");
     assert!(!activity_kinds(&host).iter().any(|kind| kind == "session.identity-changed"));
     host.stop().await.unwrap();
@@ -120,7 +120,7 @@ async fn replays_the_same_receipt_for_a_retried_command_id() {
     let retry = json!({ "commandId": "switch-once", "accountId": "acc3", "home": "account", "homePath": "/homes/acc3" });
     let second = set_identity(&host, THREAD, retry).await.unwrap();
     assert_eq!(second.seq, first.seq);
-    assert_eq!(head(&host, THREAD).account_id, "acc2", "the retry changed nothing");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2", "the retry changed nothing");
     assert_eq!(home_path(&host).as_deref(), Some("/homes/acc2"));
     host.stop().await.unwrap();
 }
@@ -142,7 +142,7 @@ async fn a_switch_the_log_refuses_leaves_no_launch_json_on_a_thread_that_had_non
 
     assert!(!host.launch_configs.entries.borrow().contains_key(THREAD), "the next host would launch under it");
     assert!(host.orchestrator.launch_config(THREAD).is_none());
-    assert_eq!(head(&host, THREAD).account_id, "acc1");
+    assert_eq!(host.store.head(THREAD).account_id, "acc1");
     host.stop().await.unwrap();
 }
 
@@ -154,7 +154,7 @@ async fn refuses_while_a_turn_is_running() {
     host.create_thread(on_acc1(None)).await.unwrap();
     say(&host, THREAD, "work").await;
     assert_eq!(refused(set_identity(&host, THREAD, switch_to_acc2()).await), "COMMAND_REJECTED");
-    assert_eq!(head(&host, THREAD).account_id, "acc1");
+    assert_eq!(host.store.head(THREAD).account_id, "acc1");
     assert_eq!(home_path(&host).as_deref(), Some("/homes/acc1"));
     host.stop().await.unwrap();
 }
@@ -180,7 +180,7 @@ async fn a_thread_whose_session_is_in_error_may_still_switch() {
     host.settle().await.unwrap();
     set_identity(&host, THREAD, switch_to_acc2()).await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 

@@ -481,6 +481,11 @@ impl AgentAdapter for ScriptedAdapter {
     }
 }
 
+/// How many calls of that kind the adapter took.
+pub fn count_calls(adapter: &ScriptedAdapter, kind: ScriptedCallKind) -> usize {
+    adapter.calls.borrow().iter().filter(|call| call.kind == kind).count()
+}
+
 /// A scripted adapter.
 pub fn create_scripted_adapter(mut options: ScriptedAdapterOptions) -> Rc<ScriptedAdapter> {
     let failure = options.fail_start_session.take().map(|error| (ScriptedFailure::StartSession, error));

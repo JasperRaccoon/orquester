@@ -4,12 +4,12 @@
 //! `/stop`'s marking pass, then the teardown's rows (every live task stopped), then the host's stop; a "crash" is the host stopped with no teardown at
 //! all. The continue turn is the next host's `sendTurn`.
 use crate::assert_matches_re;
-use crate::support::{activities, adapter_from, command, count_calls, head_of, runtime_event, sends_of, text};
+use crate::support::{activities, adapter_from, command, runtime_event, sends_of, text};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_test_host, push_activity, translate_turns,
+    count_calls, create_test_host, push_activity, translate_turns,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_orchestration_1::agent_host::orchestration::continuation_prompt::is_continuation_prompt;
@@ -112,7 +112,7 @@ impl Scene {
         self.provider.adapter.turn_ids.borrow().last().cloned().expect("a turn was sent")
     }
     fn head(&self) -> ThreadHead {
-        head_of(&self.host.store, THREAD)
+        self.host.store.head(THREAD)
     }
     fn last_error(&self) -> Option<String> {
         self.head().session.last_error
@@ -208,7 +208,7 @@ async fn a_running_turn_is_continued_and_told_what_stopped() {
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD]);
     let stopped = ContinuationStoppedWork { name: SUBAGENT.title.to_owned(), kind: ContinuationStoppedWorkKind::Subagent, origin: rt::Origin::new() };
-    assert_eq!(head_of(&store, THREAD).continue_after_restart.unwrap().stopped_work, Some(vec![stopped]));
+    assert_eq!(store.head(THREAD).continue_after_restart.unwrap().stopped_work, Some(vec![stopped]));
 
     let (next, sends) = boot(store, claude(2)).await;
     assert_eq!(sends.len(), 1);
@@ -230,7 +230,7 @@ async fn a_revival_wakes_the_agent_to_relaunch_its_subagents() {
     first.turn_ends().await;
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD], "marked although no turn runs");
-    let marker = head_of(&store, THREAD).continue_after_restart.unwrap();
+    let marker = store.head(THREAD).continue_after_restart.unwrap();
     assert!(marker.revival);
     assert_eq!(marker.turn_id, "turn-1", "it names the turn that ended");
 
@@ -323,7 +323,7 @@ async fn a_turn_cut_on_an_approval_is_told_the_request_was_cancelled() {
     first.settle().await;
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD]);
-    assert!(head_of(&store, THREAD).continue_after_restart.unwrap().request_cancelled);
+    assert!(store.head(THREAD).continue_after_restart.unwrap().request_cancelled);
     let (next, sends) = boot(store, claude(2)).await;
     assert_eq!(sends.len(), 1);
     assert_matches_re!(sends[0], "cancelled by the restart: ask again if the action is still needed");

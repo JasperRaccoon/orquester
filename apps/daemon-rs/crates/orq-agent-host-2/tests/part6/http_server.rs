@@ -269,7 +269,7 @@ async fn the_daemons_timeline_notice_appends_one_runtime_warning_row_idempotent_
     let again = h.post(&agent_host_routes::notice(&thread_id), body.clone()).await;
     assert_eq!(first.status, 200);
     assert_eq!(again.body, first.body);
-    let rows = activities(&log(&h.host, &thread_id));
+    let rows = activities(&h.host.store.log(&thread_id));
     let summaries: Vec<_> = rows.iter().filter(|row| row.activity_kind == "runtime.warning").map(|row| row.summary.as_str()).collect();
     assert_eq!(summaries, [body["summary"].as_str().unwrap()]);
     h.stop().await;
@@ -297,7 +297,7 @@ async fn routes_6_2_commands_to_their_recorded_state_changes_and_answers_seq() {
     assert_eq!(interrupt.status, 200);
     h.settle().await;
     let asked = |event: &Rc<DomainEvent>| event.body.type_name() == "thread.turn-interrupt-requested" && event.command_id.as_deref() == Some("c-int");
-    assert!(log(&h.host, &thread_id).iter().any(asked));
+    assert!(h.host.store.log(&thread_id).iter().any(asked));
 
     let stop = h.post(&agent_host_routes::session_stop(&thread_id), json!({ "commandId": "c-stop" })).await;
     assert_eq!(stop.status, 200);

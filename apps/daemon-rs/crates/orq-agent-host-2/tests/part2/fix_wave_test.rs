@@ -2,10 +2,10 @@
 //!
 //! Orchestrator regressions: cold load, failed sends, deletion, watchdog, payload slimming, plans, attachment caps, reverts.
 use crate::assert_matches_re;
-use crate::support::{activities, command, count_calls, head_of, ingest, runtime_event, text};
+use crate::support::{activities, command, ingest, runtime_event, text};
 use orq_agent_host_1::agent_host::services::{AttachmentPutInput, ThreadStore};
 use orq_agent_host_2::agent_host::orchestration::testing::{
-    ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, create_test_host, push_activity,
+    ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput, count_calls, create_test_host, push_activity,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{ThreadReadOptions, ThreadSubscription};
@@ -112,7 +112,7 @@ async fn a_failed_send_turn_settles_the_session() {
     turn(&host, &thread_id, "go").await;
     host.settle().await.unwrap();
 
-    let head = head_of(&host.store, &thread_id);
+    let head = host.store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.active_turn_id, None);
     assert_matches_re!(head.session.last_error.unwrap(), "provider refused the turn");
@@ -149,8 +149,7 @@ async fn a_continuation_arms_the_turn_watchdog() {
     first.stop().await.unwrap();
 
     let next = create_test_host(TestHostOptions { store: Some(first.store.clone()), ..opted() });
-    next.orchestrator.reconcile().await;
-    next.settle().await.unwrap();
+    next.boot().await;
     assert_eq!(count_calls(&next.adapter, ScriptedCallKind::SendTurn), 1);
 
     // The watchdog only arms once the protocol shows observable progress, so drive it: without a watchdog on the continuation path the consumer
@@ -168,7 +167,7 @@ async fn a_continuation_arms_the_turn_watchdog() {
     next.clock.advance(10 * 60_000);
     time::advance(10 * 60_000).await;
     next.settle().await.unwrap();
-    let head = head_of(&next.store, &thread_id);
+    let head = next.store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.active_turn_id, None);
     assert!(activities(&next.store, &thread_id).iter().any(|row| row["activityKind"] == "runtime.error"));

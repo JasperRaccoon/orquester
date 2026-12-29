@@ -260,11 +260,6 @@ fn next_host(host: &TestHost, first_turn: usize, options: TestHostOptions) -> Te
     next
 }
 
-async fn reconcile(host: &TestHost) {
-    host.orchestrator.reconcile().await;
-    settle(host).await;
-}
-
 // a host that stops on a pending wake: the next one hands the agent the result, once
 
 /// "a deploy's stop past the drain's cap: delivered under the opt-in, with a visible note"
@@ -278,7 +273,7 @@ async fn a_deploys_stop_past_the_cap_is_delivered_with_a_note() {
     assert!(pending_wake_of(&scene.host).is_some(), "the mark survives the teardown");
 
     let host = next_host(&scene.host, 3, TestHostOptions::default());
-    reconcile(&host).await;
+    host.boot().await;
     let sends = sends_of(&host);
     assert_eq!(sends.len(), 1, "one turn hands the agent the result");
     assert!(re!(r"While the agent host restarted, a background task you started finished").test(&sends[0]));
@@ -294,10 +289,10 @@ async fn a_deploys_stop_past_the_cap_is_delivered_with_a_note() {
     assert_eq!(head(&host.store, THREAD)["session"]["status"], "running");
 
     // Never twice: the same host again, and the host after it.
-    reconcile(&host).await;
+    host.boot().await;
     stop(&host).await;
     let third = next_host(&host, 4, TestHostOptions::default());
-    reconcile(&third).await;
+    third.boot().await;
     let later = sends_of(&third).iter().filter(|input| !is_continuation_prompt(input)).count();
     assert_eq!(sends_of(&host).len() + later, 1);
     stop(&third).await;
@@ -319,7 +314,7 @@ async fn a_completion_already_consumed_is_never_re_delivered() {
     scene.host.store.heads.borrow_mut().get_mut(THREAD).unwrap().pending_wake = stale;
 
     let host = next_host(&scene.host, 3, TestHostOptions::default());
-    reconcile(&host).await;
+    host.boot().await;
     assert!(sends_of(&host).is_empty());
     assert!(notes_of(&host).is_empty());
     assert!(pending_wake_of(&host).is_none(), "the stale mark goes");
@@ -341,7 +336,7 @@ async fn a_crash_while_the_wake_streamed_is_resumed_with_the_result() {
     scene.end().await; // a crash: nothing settles anything
 
     let host = next_host(&scene.host, 3, TestHostOptions::default());
-    reconcile(&host).await;
+    host.boot().await;
     let sends = sends_of(&host);
     assert_eq!(sends.len(), 1);
     assert!(sends[0].contains(RESULT));
@@ -386,7 +381,7 @@ async fn a_host_that_dies_before_sending_counts_on_bounded() {
             });
             Promise::resolved(Err(Error::new("the host died here")))
         }));
-        reconcile(&dying).await;
+        dying.boot().await;
         stop(&dying).await;
         let crashed = on_disk.take().expect("the delivery reached the session start");
         dying.store.heads.borrow_mut().insert(THREAD.to_owned(), crashed.head);
@@ -401,7 +396,7 @@ async fn a_host_that_dies_before_sending_counts_on_bounded() {
         current = dying;
     }
     let last = next_host(&current, 5, TestHostOptions::default());
-    reconcile(&last).await;
+    last.boot().await;
     assert!(sends_of(&last).is_empty(), "not a third time");
     let notes = notes_of(&last);
     assert!(re!(r"stopped again while handing the agent the result").test(notes.last().unwrap()));
@@ -425,12 +420,12 @@ async fn a_restart_during_the_start_leaves_the_delivery_to_the_next_host() {
             Err(Error::new("session stopped"))
         })
     }));
-    reconcile(&second).await;
+    second.boot().await;
     stop(&second).await;
     assert!(head(&second.store, THREAD)["session"]["lastError"].is_null(), "not settled as failed");
 
     let third = next_host(&second, 4, TestHostOptions::default());
-    reconcile(&third).await;
+    third.boot().await;
     let sends = sends_of(&third);
     assert_eq!(sends.len(), 1);
     assert!(sends[0].contains(RESULT));
@@ -446,7 +441,7 @@ async fn a_project_that_opted_out_is_told_what_finished() {
     scene.end().await;
 
     let host = next_host(&scene.host, 3, TestHostOptions { continuation_enabled: Some(Rc::new(|_| false)), ..Default::default() });
-    reconcile(&host).await;
+    host.boot().await;
     assert!(sends_of(&host).is_empty());
     let notes = notes_of(&host);
     assert_eq!(notes.len(), 1);
@@ -462,7 +457,7 @@ async fn a_thread_whose_tab_was_closed_is_let_go_silently() {
     subagent_ends(&scene).await;
     scene.end().await;
     let host = next_host(&scene.host, 3, TestHostOptions { is_thread_closed: Some(Rc::new(|_| true)), ..Default::default() });
-    reconcile(&host).await;
+    host.boot().await;
     assert!(sends_of(&host).is_empty());
     assert!(notes_of(&host).is_empty());
     assert!(pending_wake_of(&host).is_none());

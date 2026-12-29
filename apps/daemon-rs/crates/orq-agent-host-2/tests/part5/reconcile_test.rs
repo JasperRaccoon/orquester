@@ -4,13 +4,13 @@
 //! tests in `history` walk a real thread index, because late rows stretch an old turn's range there.
 mod history;
 
-use crate::kit::{activity_of, always, calls, command, continuation_sends, head_of, host_event, log_of, only, runtime, sink, start_session, turn};
+use crate::kit::{activity_of, always, calls, command, continuation_sends, only, runtime, sink, start_session, turn};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{EventCursor, SaveFoldSnapshotInput, ThreadStore};
 use orq_agent_host_2::agent_host::orchestration::testing::scripted_adapter::default_scripted_capabilities;
 use orq_agent_host_2::agent_host::orchestration::testing::{
     FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, ScriptedFailure, TestHost, TestHostOptions, TestThreadInput,
-    create_scripted_adapter, create_test_host, create_test_host_on,
+    create_scripted_adapter, create_test_host, create_test_host_on, domain_event,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{HostThreadStore, ThreadReadOptions};
@@ -48,30 +48,24 @@ async fn thread_named(host: &TestHost, thread_id: &str) -> String {
     host.create_thread(TestThreadInput { thread_id: Some(thread_id.to_owned()), ..Default::default() }).await.unwrap()
 }
 
-/// The boot reconcile, settled.
-async fn boot<S: ?Sized>(host: &TestHost<S>) {
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
-}
-
 /// Build a thread that was mid-turn when the host died.
 async fn thread_in_flight() -> (Rc<FakeThreadStore>, String, TestHost) {
     let first = new_host(None);
     let thread_id = thread(&first).await;
     turn(&first, &thread_id, "long job").await;
     // The head is persisted with `status: running` and an active turn.
-    let head = head_of(&first.store, &thread_id);
+    let head = first.store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Running);
     assert_eq!(head.session.active_turn_id.as_deref(), Some("turn-1"));
     (first.store.clone(), thread_id, first)
 }
 
 fn status_of(store: &FakeThreadStore, thread_id: &str) -> ThreadSessionStatus {
-    head_of(store, thread_id).session.status
+    store.head(thread_id).session.status
 }
 
 fn marker_of(store: &FakeThreadStore, thread_id: &str) -> Option<ContinueAfterRestart> {
-    head_of(store, thread_id).continue_after_restart
+    store.head(thread_id).continue_after_restart
 }
 
 fn edit_head(store: &FakeThreadStore, thread_id: &str, edit: impl FnOnce(&mut ThreadHead)) {
@@ -96,7 +90,7 @@ fn sends(host: &TestHost) -> usize {
 }
 
 fn length_of(store: &FakeThreadStore, thread_id: &str) -> usize {
-    log_of(store, thread_id).len()
+    store.log(thread_id).len()
 }
 
 /// Count every read of a thread's LOG the store serves, per thread: the cost the lazy boot exists to avoid. Installed on the store
@@ -131,7 +125,7 @@ fn push_persisted(store: &FakeThreadStore, thread_id: &str, r#type: &str, payloa
     let mut logs = store.logs.borrow_mut();
     let log = logs.get_mut(thread_id).expect("the thread has a log");
     let seq = log.len() as i64 + 1;
-    let mut event = host_event(&format!("persisted-{seq}"), thread_id, r#type, payload, occurred_at);
+    let mut event = domain_event(&format!("persisted-{seq}"), thread_id, occurred_at, r#type, payload);
     event.seq = seq;
     log.push(Rc::new(event));
 }
@@ -148,7 +142,7 @@ thread_local!(static SUNK: Cell<i64> = const { Cell::new(0) });
 /// An event as ingestion hands it to the sink: the store assigns the seq.
 fn sunk(thread_id: &str, r#type: &str, payload: Value) -> DomainEvent {
     SUNK.set(SUNK.get() + 1);
-    host_event(&format!("sunk-{}", SUNK.get()), thread_id, r#type, payload, SUNK_AT)
+    domain_event(&format!("sunk-{}", SUNK.get()), thread_id, SUNK_AT, r#type, payload)
 }
 
 fn session(status: &str, active_turn_id: Option<&str>) -> Value {
@@ -381,7 +375,7 @@ async fn folds_an_orphaned_thread_at_boot_and_never_reads_an_idle_one() {
 
     let reads = count_log_reads(&first.store);
     let next = host_on(&first.store, Some(false));
-    boot(&next).await;
+    next.boot().await;
 
     assert!(reads_of(&reads, &orphan) > 0, "the orphaned thread is folded and settled at boot");
     assert_eq!(status_of(&first.store, &orphan), ThreadSessionStatus::Error);
@@ -407,7 +401,7 @@ async fn settles_a_stale_pending_turn_on_the_first_load() {
     let next = host_on(&first.store, None);
     // Well past the grace window: this send is never going to happen.
     next.clock.advance(10 * MINUTE);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(length_of(&first.store, &thread_id), log_length, "boot appends nothing to a thread it did not fold");
 
     // Two concurrent first reads: both see the thread already settled.
@@ -459,7 +453,7 @@ async fn settles_a_stale_pending_turn_before_the_first_command() {
     next.orchestrator.reconcile().await;
     turn(&next, &thread_id, "hello again").await;
 
-    let log = log_of(&first.store, &thread_id);
+    let log = first.store.log(&thread_id);
     let stopped = log.iter().position(|event| is_session(event, ThreadSessionStatus::Stopped));
     let message = log.iter().position(|event| {
         event.as_message_sent().is_some_and(|event| event.payload.role.as_str() == "user" && event.payload.text == "hello again")
@@ -496,7 +490,7 @@ async fn a_thread_without_a_readable_head_is_folded_at_boot() {
 
     let reads = count_log_reads(&first.store);
     let next = host_on(&first.store, Some(false));
-    boot(&next).await;
+    next.boot().await;
     assert!(reads_of(&reads, &thread_id) > 0);
     assert_eq!(status_of(&first.store, &thread_id), ThreadSessionStatus::Error);
     next.stop().await.unwrap();
@@ -528,7 +522,7 @@ async fn sends_a_promptless_continuation_where_declared() {
         continuation_enabled: always(true),
         ..Default::default()
     });
-    boot(&next).await;
+    next.boot().await;
 
     let detail = calls(&codex, ScriptedCallKind::SendTurn).first().expect("a continuation was sent").detail.clone().unwrap();
     assert_eq!(detail["continuation"], true);
@@ -565,7 +559,7 @@ async fn settles_a_thread_with_no_resume_cursor() {
     first.stop().await.unwrap();
 
     let next = host_on(&first.store, Some(true));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(sends(&next), 0);
     assert_eq!(status_of(&first.store, &thread_id), ThreadSessionStatus::Error);
     next.stop().await.unwrap();
@@ -587,7 +581,7 @@ async fn continues_a_prepared_but_never_sent_thread() {
     push_persisted(&store, &thread_id, "thread.session-set", ready, &date::iso(0));
 
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
 
     // The marker alone is enough: without it this looks like a settled thread and the turn would be silently dropped.
     assert_eq!(sends(&next), 1);
@@ -614,7 +608,7 @@ async fn settles_individually_and_never_fails_the_whole_pass() {
     }));
 
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(status_of(&store, &thread_id), ThreadSessionStatus::Error);
     assert!(next.logger.entries.borrow().iter().any(|entry| entry.level == "warn"));
     next.stop().await.unwrap();
@@ -648,7 +642,7 @@ async fn an_intentional_stop_does_not_mark_a_project_that_opted_out() {
     first.stop().await.unwrap();
 
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(sends(&next), 0);
     assert_eq!(status_of(&store, &thread_id), ThreadSessionStatus::Error);
     next.stop().await.unwrap();
@@ -694,7 +688,7 @@ async fn writes_the_marker_and_the_binding_before_the_continuation() {
         observe("sendTurn");
         original.send_turn(input)
     }));
-    boot(&next).await;
+    next.boot().await;
 
     let observed = observed.take();
     assert_eq!(observed.iter().map(|entry| entry.label).collect::<Vec<_>>(), ["startSession", "sendTurn"]);
@@ -717,9 +711,9 @@ async fn a_continuation_that_fails_clears_its_marker() {
 
     let next = host_on(&store, Some(true));
     next.adapter.fail_next(ScriptedFailure::SendTurn, Error::new("provider refused"));
-    boot(&next).await;
+    next.boot().await;
 
-    let head = head_of(&store, &thread_id);
+    let head = store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Error);
     assert_eq!(head.session.active_turn_id, None);
     assert_eq!(head.continue_after_restart, None);
@@ -743,7 +737,7 @@ async fn a_prepare_that_cannot_reach_disk_settles() {
         }
         original.append(input)
     }));
-    boot(&next).await;
+    next.boot().await;
 
     assert_eq!(sends(&next), 0);
     assert_eq!(status_of(&store, &thread_id), ThreadSessionStatus::Error);
@@ -760,7 +754,7 @@ async fn a_marker_from_an_older_turn_is_ignored() {
     set_marker(&store, &thread_id, unstamped("turn-999"));
 
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(sends(&next), 0);
     assert_eq!(status_of(&store, &thread_id), ThreadSessionStatus::Error);
     next.stop().await.unwrap();
@@ -785,7 +779,7 @@ async fn marked_then_torn_down() -> (Rc<FakeThreadStore>, String, ContinueAfterR
     let marker = stamped("turn-1", first.clock.now_iso());
     assert_eq!(first.orchestrator.mark_threads_for_continuation().await.unwrap(), [thread_id.clone()]);
     turn_ended(&first, &thread_id, "turn-1", "stopped").await;
-    let head = head_of(&first.store, &thread_id);
+    let head = first.store.head(&thread_id);
     assert_eq!(head.session.status, ThreadSessionStatus::Stopped, "the teardown's rows reached the log");
     assert_eq!(head.session.active_turn_id, None);
     assert_eq!(head.continue_after_restart, Some(marker.clone()), "stamped by the code that marked it");
@@ -801,17 +795,17 @@ async fn the_next_host_resumes_the_turn_the_teardown_settled() {
 
     // The marker alone decides (the stop path applied the opt-in filter).
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
 
     assert_eq!(continuation_sends(&next), 1, "the marked turn is continued");
     assert_eq!(next.adapter.last_start().unwrap().resume_cursor, Some(json!({ "cursor": "turn-1" })));
-    let head = head_of(&store, &thread_id);
+    let head = store.head(&thread_id);
     assert_eq!(head.continue_after_restart, None, "the marker is cleared on success");
     assert_eq!(head.session.status, ThreadSessionStatus::Running);
     let read = snapshot(&next, &thread_id).await;
     let settled = read.turns.iter().find(|turn| turn.turn_id.as_deref() == Some("turn-1")).map(|turn| turn.state);
     assert_eq!(settled, Some(TurnState::Interrupted), "the teardown's settle stands");
-    let appended = &log_of(&store, &thread_id)[log_before..];
+    let appended = &store.log(&thread_id)[log_before..];
     let failed = appended.iter().any(|event| kind_of(event) == "runtime.error");
     assert!(!failed, "never a second settle, nor an error: the log already said what happened");
     next.stop().await.unwrap();
@@ -831,7 +825,7 @@ async fn an_unstamped_marker_on_a_settled_head_is_never_continued() {
 
     let next = host_on(&store, Some(true));
     next.clock.advance(30 * 24 * HOUR);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(continuation_sends(&next), 0, "an unstamped marker never continues a settled turn");
     assert_eq!(marker_of(&store, &thread_id), None, "it is cleared");
     assert_eq!(length_of(&store, &thread_id), log_before, "and nothing else is written");
@@ -848,7 +842,7 @@ async fn an_unstamped_marker_on_a_running_head_is_continued() {
     set_marker(&store, &thread_id, unstamped("turn-1"));
 
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(continuation_sends(&next), 1, "the marker alone decides, as it always did");
     assert_eq!(marker_of(&store, &thread_id), None);
     next.stop().await.unwrap();
@@ -865,7 +859,7 @@ async fn clears_it_without_continuing_when_the_tab_was_closed() {
         is_thread_closed: Some(Rc::new(move |id| id == closed)),
         ..Default::default()
     });
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(sends(&next), 0);
     assert_eq!(marker_of(&store, &thread_id), None, "no stale marker survives");
     assert_eq!(status_of(&store, &thread_id), ThreadSessionStatus::Stopped);
@@ -896,7 +890,7 @@ async fn never_continues_a_marked_turn_that_is_no_longer_the_latest() {
     between.stop().await.unwrap();
     set_marker(&store, &thread_id, marker);
     let next = host_on(&store, None);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(continuation_sends(&next), 0, "the old turn is never replayed");
     assert_eq!(marker_of(&store, &thread_id), None);
     next.stop().await.unwrap();
@@ -914,7 +908,7 @@ async fn never_continues_a_marked_turn_that_ended_on_its_own() {
     first.stop().await.unwrap();
 
     let next = host_on(&first.store, None);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(continuation_sends(&next), 0);
     assert_eq!(marker_of(&first.store, &thread_id), None);
     next.stop().await.unwrap();
@@ -938,7 +932,7 @@ async fn a_stale_marker_never_continues_an_old_turn_while_a_new_one_starts() {
     assert_eq!(status_of(&store, &thread_id), ThreadSessionStatus::Starting);
 
     let next = host_on(&store, Some(false));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(continuation_sends(&next), 0, "turn-1 is never continued in place of the new message");
     assert_eq!(marker_of(&store, &thread_id), None);
     next.stop().await.unwrap();
@@ -999,7 +993,7 @@ async fn idle_thread_with_leftovers() -> (Rc<FakeThreadStore>, String, usize) {
     first.settle().await.unwrap();
     first.stop().await.unwrap();
     // Not orphaned by `meta.json`: background work outlives the turn that launched it, so a host can die under it with the head at rest.
-    let head = head_of(&first.store, &thread_id);
+    let head = first.store.head(&thread_id);
     assert!(head.session.status != ThreadSessionStatus::Running && head.session.active_turn_id.is_none());
     let log_length = length_of(&first.store, &thread_id);
     (first.store.clone(), thread_id, log_length)
@@ -1022,12 +1016,12 @@ async fn the_orphan_reconcile_closes_them_after_the_settle() {
     first.stop().await.unwrap();
     assert_eq!(status_of(&first.store, &thread_id), ThreadSessionStatus::Running);
     let log_length = length_of(&first.store, &thread_id);
-    let last_write = log_of(&first.store, &thread_id).last().unwrap().occurred_at.clone();
+    let last_write = first.store.log(&thread_id).last().unwrap().occurred_at.clone();
 
     let next = host_on(&first.store, Some(false));
-    boot(&next).await;
+    next.boot().await;
 
-    let appended = log_of(&first.store, &thread_id)[log_length..].to_vec();
+    let appended = first.store.log(&thread_id)[log_length..].to_vec();
     assert_eq!(closings_in(&appended), LEFTOVER_CLOSINGS);
     let settled_at = appended.iter().position(|event| is_session(event, ThreadSessionStatus::Error));
     // The turn ended when its process died: the reconcile's first row, stamped with the time of the last line that process wrote…
@@ -1060,9 +1054,9 @@ async fn closes_them_ahead_of_a_continuation() {
     let log_length = length_of(&first.store, &thread_id);
 
     let next = host_on(&first.store, Some(true));
-    boot(&next).await;
+    next.boot().await;
 
-    let appended = log_of(&first.store, &thread_id)[log_length..].to_vec();
+    let appended = first.store.log(&thread_id)[log_length..].to_vec();
     assert_eq!(closings_in(&appended), LEFTOVER_CLOSINGS);
     let prepared_at = appended.iter().position(|event| is_session(event, ThreadSessionStatus::Starting)).expect("the continuation was prepared");
     assert_eq!(closings_in(&appended[..prepared_at]), LEFTOVER_CLOSINGS, "all of it before the prepare");
@@ -1134,8 +1128,8 @@ async fn a_thread_without_a_readable_head_is_closed_at_boot() {
     // `meta.json` is gone: the reconcile folds the log to decide, finds the thread at rest, and that fold is its first load.
     store.heads.borrow_mut().shift_remove(&thread_id);
     let next = host_on(&store, None);
-    boot(&next).await;
-    assert_eq!(closings_in(&log_of(&store, &thread_id)[log_length..]), LEFTOVER_CLOSINGS);
+    next.boot().await;
+    assert_eq!(closings_in(&store.log(&thread_id)[log_length..]), LEFTOVER_CLOSINGS);
     next.stop().await.unwrap();
 }
 
@@ -1144,7 +1138,7 @@ async fn a_thread_without_a_readable_head_is_closed_at_boot() {
 async fn a_snapshot_predating_the_closings_reads_nothing_running() {
     let (store, thread_id, log_length) = idle_thread_with_leftovers().await;
     // A valid persisted cache may predate the repair by any number of writes.
-    let state = fold_thread(log_of(&store, &thread_id));
+    let state = fold_thread(store.log(&thread_id));
     let saved = store.save_fold_snapshot(SaveFoldSnapshotInput {
         thread_id: &thread_id,
         seq: log_length as i64,
@@ -1160,7 +1154,7 @@ async fn a_snapshot_predating_the_closings_reads_nothing_running() {
     snapshot(&next, &thread_id).await;
     next.settle().await.unwrap();
     next.stop().await.unwrap();
-    assert_eq!(closings_in(&log_of(&store, &thread_id)[log_length..]), LEFTOVER_CLOSINGS);
+    assert_eq!(closings_in(&store.log(&thread_id)[log_length..]), LEFTOVER_CLOSINGS);
     let repaired_length = length_of(&store, &thread_id);
     store.snapshots.borrow_mut().insert(thread_id.clone(), old_snapshot);
 
@@ -1233,7 +1227,7 @@ async fn closes_every_running_task_even_past_the_roster_limit() {
     next.orchestrator.reconcile().await;
     let read = snapshot(&next, &thread_id).await;
     next.settle().await.unwrap();
-    let appended = log_of(&first.store, &thread_id)[log_length..].to_vec();
+    let appended = first.store.log(&thread_id)[log_length..].to_vec();
     assert_eq!(closings_in(&appended).len(), fleet);
     let closed: IndexSet<String> = closings_in(&appended).into_iter().map(|[_, task_id]| task_id).collect();
     assert_eq!(closed, (0..fleet).map(|i| format!("fleet-{i}")).collect::<IndexSet<_>>());
@@ -1302,7 +1296,7 @@ async fn settles_an_orphaned_turn_at_its_last_write() {
     let next = host_on(&first.store, Some(false));
     next.clock.set(ms(&last_write) + HOUR);
     let restart = next.clock.now_iso();
-    boot(&next).await;
+    next.boot().await;
 
     let turn = turn_of(&*snapshot(&next, &thread_id).await, Some("turn-1"));
     assert_eq!(ended(&turn), (TurnState::Failed, Some(last_write.as_str())));
@@ -1310,7 +1304,7 @@ async fn settles_an_orphaned_turn_at_its_last_write() {
     assert_eq!(worked, 90_000, "90 s of work, not the hour it lay dead");
 
     // The settle alone is backdated, to the line before it; what the host noticed at the restart (the error, the call it left open) says when.
-    let log = log_of(&first.store, &thread_id);
+    let log = first.store.log(&thread_id);
     assert_eq!(
         timeline(&log[log_length..]),
         [pair("thread.session-set", &last_write), pair("runtime.error", &restart), pair("tool.completed", &restart)]
@@ -1334,12 +1328,12 @@ async fn an_orphan_and_a_stale_pending_turn_both_end_at_the_last_write() {
 
     let next = host_on(&first.store, Some(false));
     next.clock.set(ms(&last_write) + HOUR);
-    boot(&next).await;
+    next.boot().await;
 
     let read = snapshot(&next, &thread_id).await;
     assert_eq!(turn_of(&read, Some("turn-1")).completed_at.as_ref(), Some(&last_write));
     assert_eq!(turn_of(&read, None).completed_at.as_ref(), Some(&last_write));
-    let log = log_of(&first.store, &thread_id);
+    let log = first.store.log(&thread_id);
     assert_eq!(
         (log[log_length].type_name(), &log[log_length].occurred_at),
         ("thread.session-set", &last_write),
@@ -1367,7 +1361,7 @@ async fn a_stale_pending_turn_ends_at_the_last_write() {
 
     assert_eq!(ended(&turn_of(&read, None)), (TurnState::Interrupted, Some(requested_at.as_str())));
     assert_eq!(
-        timeline(&log_of(&first.store, &thread_id)[log_length..]),
+        timeline(&first.store.log(&thread_id)[log_length..]),
         [pair("thread.session-set", &requested_at), pair("provider.turn.start.failed", &next.clock.now_iso())]
     );
     next.stop().await.unwrap();
@@ -1386,7 +1380,7 @@ async fn settles_a_stale_pending_turn_behind_a_stopped_session_once() {
     // A message sent to the stopped session, its send never made.
     let requested_at = first.clock.now_iso();
     append_stranded_turn(&first.store, &thread_id, &requested_at);
-    let log = || log_of(&first.store, &thread_id);
+    let log = || first.store.log(&thread_id);
     let log_length = log().len();
 
     let next = host_on(&first.store, None);
@@ -1426,19 +1420,19 @@ async fn never_ends_a_turn_before_it_started() {
     sink(&first, &thread_id, vec![early]).await;
     first.settle().await.unwrap();
     first.stop().await.unwrap();
-    let before = log_of(&first.store, &thread_id);
+    let before = first.store.log(&thread_id);
     let log_length = before.len();
     assert!(ms(&before[log_length - 1].occurred_at) < ms(&started_at), "the last line reads before the start");
 
     let next = host_on(&first.store, Some(false));
     next.clock.set(ms(&started_at) + HOUR);
-    boot(&next).await;
+    next.boot().await;
 
     let turn = turn_of(&*snapshot(&next, &thread_id).await, Some("turn-1"));
     assert_eq!(ended(&turn), (TurnState::Failed, Some(started_at.as_str())));
     assert_eq!(turn.started_at, Some(started_at));
     // Still never before the line above it.
-    let log = log_of(&first.store, &thread_id);
+    let log = first.store.log(&thread_id);
     assert_eq!(log[log_length].type_name(), "thread.session-set");
     assert!(ms(&log[log_length].occurred_at) >= ms(&log[log_length - 1].occurred_at));
     next.stop().await.unwrap();
@@ -1478,7 +1472,7 @@ async fn settles_at_the_restart_when_the_last_line_has_no_time() {
     let next = host_on(&first.store, Some(false));
     next.clock.advance(HOUR);
     let restart = next.clock.now_iso();
-    boot(&next).await;
+    next.boot().await;
     let turn = turn_of(&*snapshot(&next, &thread_id).await, Some("turn-1"));
     assert_eq!(ended(&turn), (TurnState::Failed, Some(restart.as_str())));
     next.stop().await.unwrap();
@@ -1548,11 +1542,11 @@ fn launches_in(events: &[Rc<DomainEvent>]) -> Vec<Value> {
 async fn a_first_load_names_a_legacy_agents_launch() {
     let (store, thread_id, log_length) = legacy_thread().await;
     let next = host_for(AgentAdapterId::Opencode, Some(&store));
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(length_of(&store, &thread_id), log_length, "boot appends nothing to a thread it did not fold");
 
     let read = snapshot(&next, &thread_id).await;
-    let appended = log_of(&store, &thread_id)[log_length..].to_vec();
+    let appended = store.log(&thread_id)[log_length..].to_vec();
     assert_eq!(launches_in(&appended), [json!(["ses_child", "legacy-launch:ses_child", "turn-1"])]);
     assert_eq!(appended.len(), 1, "nothing else is written");
     assert_eq!(roster_of(&read.items), [pair("ses_child", "completed")]);
@@ -1604,8 +1598,8 @@ async fn an_orphaned_codex_thread_gets_the_launch_id_in_the_reconcile() {
         continuation_enabled: always(true),
         ..Default::default()
     });
-    boot(&next).await;
-    let appended = log_of(&first.store, &thread_id)[log_length..].to_vec();
+    next.boot().await;
+    let appended = first.store.log(&thread_id)[log_length..].to_vec();
     assert_eq!(launches_in(&appended), [json!(["thr-child", "legacy-launch:thr-child", "turn-1"])]);
     let launch_at = appended.iter().position(|event| kind_of(event) == "task.started").unwrap();
     let prepared_at = appended.iter().position(|event| is_session(event, ThreadSessionStatus::Starting)).unwrap();

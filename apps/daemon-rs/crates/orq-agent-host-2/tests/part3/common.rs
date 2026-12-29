@@ -63,11 +63,7 @@ pub fn to_acc2() -> Value {
 
 /// An event as ingestion hands it over.
 pub fn domain_event<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str, payload: Value) -> DomainEvent {
-    serde_json::from_value(json!({
-        "seq": 0, "eventId": event_id(), "threadId": thread_id, "type": r#type, "payload": payload,
-        "occurredAt": host.clock.now_iso(), "commandId": null, "causationEventId": null, "metadata": {},
-    }))
-    .unwrap()
+    orq_agent_host_2::agent_host::orchestration::testing::domain_event(&event_id(), thread_id, &host.clock.now_iso(), r#type, payload)
 }
 /// One event through the sink. Nothing is settled after it.
 pub async fn sink<S: ?Sized>(host: &TestHost<S>, thread_id: &str, r#type: &str, payload: Value) {
@@ -92,21 +88,13 @@ pub fn activity_row<S: ?Sized>(host: &TestHost<S>, fields: Value) -> Value {
     row
 }
 
-/// The thread's log.
-pub fn log(host: &TestHost, thread_id: &str) -> Vec<Rc<DomainEvent>> {
-    host.store.logs.borrow().get(thread_id).cloned().unwrap_or_default()
-}
 /// Every activity the log holds.
 pub fn activities(host: &TestHost, thread_id: &str) -> Vec<Rc<ThreadActivityItem>> {
-    log(host, thread_id).iter().filter_map(|event| Some(event.as_activity_appended()?.payload.activity.clone())).collect()
+    host.store.log(thread_id).iter().filter_map(|event| Some(event.as_activity_appended()?.payload.activity.clone())).collect()
 }
 /// Every message event the log holds.
 pub fn messages(host: &TestHost, thread_id: &str) -> Vec<ThreadMessageSentPayload> {
-    log(host, thread_id).iter().filter_map(|event| Some(event.as_message_sent()?.payload.clone())).collect()
-}
-/// `heads.get(id)`.
-pub fn head(host: &TestHost, thread_id: &str) -> ThreadHead {
-    host.store.heads.borrow().get(thread_id).cloned().unwrap()
+    host.store.log(thread_id).iter().filter_map(|event| Some(event.as_message_sent()?.payload.clone())).collect()
 }
 /// The thread's snapshot.
 pub async fn snapshot<S: ?Sized>(host: &TestHost<S>, thread_id: &str) -> Rc<ThreadSnapshotPayload> {

@@ -35,7 +35,7 @@ fn rows(host: &TestHost, kind: &str) -> Vec<Rc<ThreadActivityItem>> {
     activities(host, THREAD).into_iter().filter(|row| row.activity_kind == kind).collect()
 }
 fn turn_starts(host: &TestHost, thread_id: &str) -> usize {
-    log(host, thread_id).iter().filter(|event| event.type_name() == "thread.turn-start-requested").count()
+    host.store.log(thread_id).iter().filter(|event| event.type_name() == "thread.turn-start-requested").count()
 }
 /// A Codex thread on account acc1.
 fn on_acc1() -> TestThreadInput {
@@ -199,7 +199,7 @@ async fn a_session_that_cannot_start_fails_the_goal_command_as_a_row_too() {
 async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
     let host = codex_host();
     host.create_thread(on("codex")).await.unwrap();
-    let before = log(&host, THREAD).len();
+    let before = host.store.log(THREAD).len();
     let invalid = |error: AgentChatCommandError| assert_eq!((error.code, error.status()), (AgentChatErrorCode::InvalidCommand, 400));
     let file = json!([{ "type": "file", "id": "att-1", "name": "notes.txt", "sizeBytes": 3 }]);
     for mut body in [
@@ -213,7 +213,7 @@ async fn a_malformed_goal_command_is_refused_before_anything_is_committed() {
         invalid(refusal(command(&host, THREAD, "turn", json!({ "commandId": body["commandId"], "input": "/goal" })).await));
     }
     host.settle().await.unwrap();
-    assert_eq!(log(&host, THREAD).len(), before, "no bubble for a command that never ran");
+    assert_eq!(host.store.log(THREAD).len(), before, "no bubble for a command that never ran");
     assert!(calls(&host, ScriptedCallKind::GoalCommand).is_empty());
     assert_eq!(starts(&host), 0);
     host.stop().await.unwrap();
@@ -518,9 +518,9 @@ async fn a_goal_command_waits_for_a_compaction() {
     immediate().await;
 
     let refuse = async |input: &str| {
-        let before = log(&host, THREAD).len();
+        let before = host.store.log(THREAD).len();
         assert_eq!(refused(command(&host, THREAD, "turn", json!({ "input": input })).await), "INVALID_COMMAND");
-        assert_eq!(log(&host, THREAD).len(), before, "no bubble for a command that did not run");
+        assert_eq!(host.store.log(THREAD).len(), before, "no bubble for a command that did not run");
     };
     refuse("/goal pause").await;
 
@@ -659,7 +659,7 @@ async fn mark(host: &TestHost) -> Vec<String> {
     host.orchestrator.mark_threads_for_continuation().await.unwrap()
 }
 fn marked(host: &TestHost) -> bool {
-    head(host, THREAD).resume_goal_after_restart
+    host.store.head(THREAD).resume_goal_after_restart
 }
 
 /// "goes ahead for an active goal whose session is stopped — nothing continues it, and the goal is carried"
@@ -671,7 +671,7 @@ async fn the_switch_goes_ahead_for_an_active_goal_whose_session_is_stopped() {
     let host = continuing_goal_thread(Default::default()).await;
     run(&host, THREAD, "session/stop", json!({})).await;
     switch(&host).await;
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     say(&host, THREAD, "again").await;
     assert_eq!(carry_goal(&host), Some(json!(true)));
     assert_eq!(known_goal(&host), known("active"));
@@ -684,7 +684,7 @@ async fn the_switch_goes_ahead_for_an_active_goal_on_an_errored_session() {
     let host = continuing_goal_thread(Default::default()).await;
     session_set(&host, THREAD, json!({ "status": "error", "activeTurnId": null, "lastError": "boom" })).await;
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 
@@ -697,7 +697,7 @@ async fn the_switch_is_never_refused_for_a_goal_the_provider_does_not_continue_b
     complete_turn(&host, THREAD).await;
     push_goal(&host, THREAD, goal_set("active", "set")).await;
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 
@@ -707,7 +707,7 @@ async fn the_handover_marks_a_continuing_goal_without_the_projects_continuation_
     let host = continuing_goal_thread(Default::default()).await;
     assert_eq!(mark(&host).await, [THREAD]);
     assert!(marked(&host));
-    assert!(head(&host, THREAD).continue_after_restart.is_none(), "no turn was running to continue");
+    assert!(host.store.head(THREAD).continue_after_restart.is_none(), "no turn was running to continue");
     host.stop().await.unwrap();
 }
 
@@ -718,7 +718,7 @@ async fn with_the_opt_in_and_a_turn_running_both_markers_are_written() {
     say(&host, THREAD, "more").await;
     assert_eq!(mark(&host).await, [THREAD]);
     assert!(marked(&host));
-    assert_eq!(to_value(&head(&host, THREAD))["continueAfterRestart"]["turnId"], "turn-2");
+    assert_eq!(to_value(&host.store.head(THREAD))["continueAfterRestart"]["turnId"], "turn-2");
     host.stop().await.unwrap();
 }
 
@@ -782,16 +782,12 @@ async fn handover(options: TestHostOptions) -> TestHost {
     first.stop().await.unwrap();
     next_on(&first, options)
 }
-async fn boot(host: &TestHost) {
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
-}
 
 /// "resumes the goal's session WITHOUT a turn, then clears the marker"
 #[rt::test(paused)]
 async fn the_next_boot_resumes_the_goals_session_without_a_turn_then_clears_the_marker() {
     let next = handover(Default::default()).await;
-    boot(&next).await;
+    next.boot().await;
     let starts = calls(&next, ScriptedCallKind::StartSession);
     assert_eq!(starts.len(), 1, "the session is back");
     assert_eq!(starts[0]["resumeCursor"], json!({ "cursor": "turn-1" }), "the same conversation");
@@ -807,7 +803,7 @@ async fn the_next_boot_resumes_the_goals_session_without_a_turn_then_clears_the_
 async fn a_resume_that_fails_clears_the_marker_and_stops_continuing() {
     let next = handover(Default::default()).await;
     next.adapter.fail_next(ScriptedFailure::StartSession, Error::new("codex is gone"));
-    boot(&next).await;
+    next.boot().await;
     next.settle().await.unwrap();
     assert_eq!(starts(&next), 1, "one attempt, no loop");
     assert!(!marked(&next));
@@ -819,7 +815,7 @@ async fn a_resume_that_fails_clears_the_marker_and_stops_continuing() {
 #[rt::test(paused)]
 async fn a_closed_tabs_goal_is_not_resumed() {
     let next = handover(TestHostOptions { is_thread_closed: Some(Rc::new(|_| true)), ..Default::default() }).await;
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(starts(&next), 0, "no provider child for a tab nobody has");
     assert!(!marked(&next));
     next.stop().await.unwrap();
@@ -831,7 +827,7 @@ async fn an_unmarked_boot_resumes_nothing() {
     let first = continuing_goal_thread(Default::default()).await;
     first.stop().await.unwrap();
     let next = next_on(&first, Default::default());
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(starts(&next), 0);
     snapshot(&next, THREAD).await;
     assert_eq!(continuing(&next, THREAD), Some(false));
@@ -843,7 +839,7 @@ async fn an_unmarked_boot_resumes_nothing() {
 async fn the_users_own_stop_before_the_resume_wins_over_the_marker() {
     let next = handover(Default::default()).await;
     run(&next, THREAD, "session/stop", json!({})).await;
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(starts(&next), 0);
     assert!(!marked(&next));
     next.stop().await.unwrap();
@@ -1014,7 +1010,7 @@ async fn a_start_the_stop_tears_down_is_not_a_failed_resume() {
 async fn a_thread_that_cannot_be_loaded_has_its_disk_mark_cleared() {
     let next = marked_handover(false).await;
     next.store.overrides.read_events_from.set(Rc::new(|_, _| Promise::resolved(Err(Error::new("the log is unreadable")))));
-    boot(&next).await;
+    next.boot().await;
     next.settle().await.unwrap();
     assert_eq!(starts(&next), 0);
     assert!(!marked(&next));
@@ -1048,7 +1044,7 @@ async fn a_goal_turn_killed_mid_flight_keeps_continuing_until_the_resume() {
 async fn once_the_resume_has_failed_an_error_is_an_error_again() {
     let next = marked_handover(true).await;
     next.adapter.fail_next(ScriptedFailure::StartSession, Error::new("codex is gone"));
-    boot(&next).await;
+    next.boot().await;
     let summary = summary(&next, THREAD);
     assert_eq!(summary["chatSessionStatus"], "error");
     assert_eq!(summary["goal"]["continuing"], false, "no pending mark: the goal masks nothing");
@@ -1064,10 +1060,10 @@ async fn continuing_lasts_the_grace_past_the_last_turn_settling_and_flips_on_rea
     assert_eq!(continuing(&host, THREAD), Some(true), "the turn just settled");
     host.clock.advance(60_000 - 1);
     assert_eq!(continuing(&host, THREAD), Some(true));
-    let events = log(&host, THREAD).len();
+    let events = host.store.log(THREAD).len();
     host.clock.advance(2);
     assert_eq!(continuing(&host, THREAD), Some(false), "a continuation that never started is not work");
-    assert_eq!(log(&host, THREAD).len(), events, "the summary is recomputed on read: no event");
+    assert_eq!(host.store.log(THREAD).len(), events, "the summary is recomputed on read: no event");
 
     // A turn running is continuing whatever the clock says…
     running_turn(&host, "codex-goal-2").await;
@@ -1117,7 +1113,7 @@ async fn the_switch_is_refused_only_while_the_goal_is_continuing() {
     host.clock.advance(60_000 + 1);
     assert_eq!(continuing(&host, THREAD), Some(false));
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     host.stop().await.unwrap();
 }
 

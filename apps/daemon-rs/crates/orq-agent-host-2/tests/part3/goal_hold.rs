@@ -194,13 +194,13 @@ fn resume_failed_rows(host: &TestHost) -> Vec<Rc<ThreadActivityItem>> {
     held_rows(host, THREAD).into_iter().filter(|row| row.summary.contains("/goal resume")).collect()
 }
 fn held_on(host: &TestHost, thread_id: &str) -> bool {
-    head(host, thread_id).goal_held_for_handover
+    host.store.head(thread_id).goal_held_for_handover
 }
 fn held(host: &TestHost) -> bool {
     held_on(host, THREAD)
 }
 fn owed(host: &TestHost) -> bool {
-    head(host, THREAD).resume_goal_after_restart
+    host.store.head(THREAD).resume_goal_after_restart
 }
 /// Another thread whose own turn keeps the drain waiting: neither held nor holdable.
 async fn user_turn_elsewhere(host: &TestHost) {
@@ -857,7 +857,7 @@ async fn taken_back_with_goal_pause_the_goal_stays_paused_and_the_switch_applies
     assert_eq!(goal_of(&host, THREAD), ship_it("paused", false));
     set_identity(&host, THREAD, to_acc2()).await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
 
     // The next message restarts the session under the new account and takes the goal along, still paused, for the user to resume there.
     say(&host, THREAD, "carry on").await;
@@ -895,7 +895,7 @@ async fn a_busy_switch_switches_at_once_and_keeps_the_hold_for_the_next_host() {
     complete_turn(&host, THREAD).await;
     busy_switch(&host).await.unwrap();
     host.settle().await.unwrap();
-    assert_eq!(head(&host, THREAD).account_id, "acc2");
+    assert_eq!(host.store.head(THREAD).account_id, "acc2");
     assert!(held(&host), "the hold stays on meta.json: the next host resumes the goal");
     assert_eq!(continuing(&host, THREAD), Some(true));
     assert_eq!(count(&host, ScriptedCallKind::InterruptTurn), 0, "nothing was stopped");
@@ -932,7 +932,7 @@ async fn a_goal_still_going_on_is_refused_even_for_a_busy_switch() {
     assert!(!held(&host));
     assert_eq!(continuing(&host, THREAD), Some(true));
     assert_refused(busy_switch(&host).await, "COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL);
-    assert_eq!(head(&host, THREAD).account_id, "acc1");
+    assert_eq!(host.store.head(THREAD).account_id, "acc1");
     host.stop().await.unwrap();
 }
 
@@ -946,7 +946,7 @@ async fn a_goal_whose_resume_is_owed_after_a_restart_is_refused_too() {
     snapshot(&next, THREAD).await;
     assert_eq!(continuing(&next, THREAD), Some(true), "the resume is owed");
     busy_switch(&next).await.unwrap_err();
-    assert_eq!(head(&next, THREAD).account_id, "acc1");
+    assert_eq!(next.store.head(THREAD).account_id, "acc1");
     assert!(owed(&next));
     next.stop().await.unwrap();
 }
@@ -977,10 +977,6 @@ fn provider_order(host: &TestHost) -> Vec<String> {
     call_order(&host.adapter, &[ScriptedCallKind::StartSession, ScriptedCallKind::SendTurn, ScriptedCallKind::GoalCommand])
 }
 const RESUMED: [&str; 2] = ["startSession", "goalCommand:resume"];
-async fn boot(host: &TestHost) {
-    host.orchestrator.reconcile().await;
-    host.settle().await.unwrap();
-}
 fn asked_only_if_paused(host: &TestHost) -> Vec<bool> {
     host.adapter.goal_command_options.borrow().iter().map(|options| options.only_if_paused).collect()
 }
@@ -990,7 +986,7 @@ fn asked_only_if_paused(host: &TestHost) -> Vec<bool> {
 async fn the_next_host_resumes_nothing_before_its_gate_opens() {
     let first = held_then_handed_over(None).await;
     let (next, _) = codex_host_with(TestHostOptions { open_gate: Some(false), ..next_options(&first) });
-    boot(&next).await;
+    next.boot().await;
     assert!(provider_order(&next).is_empty(), "the reconcile only collects it");
     assert!(held(&next), "still owed");
     next.orchestrator.open_gate();
@@ -1010,7 +1006,7 @@ async fn the_next_host_resumes_the_session_then_the_goal_and_clears_both_marks()
     assert!(!next.adapter.has_session(THREAD));
     assert_eq!(goal_of(&next, THREAD), ship_it("paused", true));
 
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED, "never a turn");
     assert_eq!(asked_only_if_paused(&next), [true]);
     let start = to_value(&next.adapter.last_start().unwrap());
@@ -1028,7 +1024,7 @@ async fn the_next_host_resumes_only_the_session_when_the_goal_no_longer_reads_pa
     for ending in [goal_ended("achieved", "complete"), goal_set("blocked", "blocked")] {
         let first = held_then_handed_over(Some(ending.clone())).await;
         let (next, _) = next_host(&first);
-        boot(&next).await;
+        next.boot().await;
         assert_eq!(provider_order(&next), ["startSession"], "{ending}");
         assert!(!held(&next), "{ending}");
         next.stop().await.unwrap();
@@ -1057,7 +1053,7 @@ async fn keeps_the_mark_when_a_stop_begins_while_the_goals_resume_is_answered() 
     let first = held_then_handed_over(None).await;
     let (next, codex) = next_host(&first);
     let marking = stop_begins_during_the_resume(&next, &codex);
-    boot(&next).await;
+    next.boot().await;
     marked_by(&marking).await;
     assert_eq!(goals(&next), ["resume"]);
     assert!(!next.adapter.has_session(THREAD), "the session it started is stopped again");
@@ -1075,7 +1071,7 @@ async fn a_crash_while_holding_leaves_the_mark() {
     hold(&first).await;
     assert!(held(&first), "written at the pause, not at a stop");
     let (next, _) = next_host(&first);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED);
     assert!(!held(&next));
     assert_eq!(goal_of(&next, THREAD)["status"], "active");
@@ -1089,7 +1085,7 @@ async fn a_crash_after_the_final_turn_settled_is_resumed_the_same_way() {
     hold(&first).await;
     complete_turn(&first, THREAD).await;
     let (next, _) = next_host(&first);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED);
     assert!(!held(&next));
     next.stop().await.unwrap();
@@ -1101,7 +1097,7 @@ async fn the_users_own_goal_command_before_the_boots_resume_wins_over_the_mark()
     let first = held_then_handed_over(None).await;
     let (next, _) = next_host(&first);
     say(&next, THREAD, "/goal pause").await;
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(goals(&next), ["pause"], "the paused goal is not set going behind the user's back");
     assert!(!held(&next));
     next.stop().await.unwrap();
@@ -1113,7 +1109,7 @@ async fn the_users_own_session_stop_before_the_boots_resume_clears_the_mark() {
     let first = held_then_handed_over(None).await;
     let (next, _) = next_host(&first);
     run(&next, THREAD, "session/stop", json!({})).await;
-    boot(&next).await;
+    next.boot().await;
     assert!(provider_order(&next).is_empty());
     assert!(!held(&next));
     next.stop().await.unwrap();
@@ -1125,7 +1121,7 @@ async fn a_thread_that_cannot_be_loaded_has_both_marks_cleared() {
     let first = held_then_handed_over(None).await;
     let (next, _) = next_host(&first);
     next.store.overrides.read_events_from.set(Rc::new(|_, _| Promise::resolved(Err(Error::new("the log is unreadable")))));
-    boot(&next).await;
+    next.boot().await;
     next.settle().await.unwrap();
     assert!(provider_order(&next).is_empty());
     assert!(!held(&next));
@@ -1138,7 +1134,7 @@ async fn a_goal_resume_that_fails_on_the_next_host_takes_the_holds_promise_back(
     let first = held_then_handed_over(None).await;
     let (next, codex) = next_host(&first);
     codex.set_during(|kind, _| async move { if kind == "resume" { Err(Error::new("cannot update goal")) } else { Ok(()) } });
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED);
     assert_eq!(resume_failed_rows(&next).len(), 1);
     assert!(!held(&next), "cleared, as §5.5 clears its own");
@@ -1152,7 +1148,7 @@ async fn a_held_goal_whose_session_the_next_host_cannot_start_says_so_too() {
     let first = held_then_handed_over(None).await;
     let (next, _) = next_host(&first);
     next.adapter.fail_next(ScriptedFailure::StartSession, Error::new("codex is gone"));
-    boot(&next).await;
+    next.boot().await;
     assert!(goals(&next).is_empty(), "no session to send a resume to");
     assert_eq!(resume_failed_rows(&next).len(), 1);
     assert!(!held(&next));
@@ -1170,7 +1166,7 @@ async fn a_resume_that_fails_without_a_hold_writes_no_such_row() {
     assert!(owed(&first));
     let (next, _) = next_host(&first);
     next.adapter.fail_next(ScriptedFailure::StartSession, Error::new("codex is gone"));
-    boot(&next).await;
+    next.boot().await;
     assert!(resume_failed_rows(&next).is_empty());
     next.stop().await.unwrap();
 }
@@ -1189,7 +1185,7 @@ async fn a_pause_whose_update_never_reached_the_old_host_the_next_host_asks_code
 
     let (next, codex) = next_host(&first);
     codex.set_provider("paused");
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED);
     assert_eq!(asked_only_if_paused(&next), [true]);
     assert!(!held(&next));
@@ -1210,7 +1206,7 @@ async fn a_stop_that_cuts_the_holds_pause_short_hands_the_mark_over() {
 
     let (next, codex) = next_host(&first);
     codex.set_provider("paused");
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED);
     assert!(!held(&next));
     next.stop().await.unwrap();
@@ -1230,7 +1226,7 @@ async fn a_crash_after_the_mark_but_before_the_pause_leaves_a_mark_the_next_host
     assert!(held(&first));
 
     let (next, _) = next_host(&first);
-    boot(&next).await;
+    next.boot().await;
     assert_eq!(provider_order(&next), RESUMED, "the session comes back, and Codex is asked");
     assert_eq!(asked_only_if_paused(&next), [true], "only if it holds the goal paused");
     assert!(!held(&next));

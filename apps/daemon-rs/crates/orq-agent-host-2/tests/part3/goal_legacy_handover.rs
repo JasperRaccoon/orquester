@@ -52,7 +52,7 @@ async fn resumes_each_session_without_a_turn_after_the_gate_and_clears_the_mark(
     let first = stopped_goal_thread().await;
     let next = codex_host(Some(&first), Some(false));
     assert_eq!(take(&next, &[THREAD]).await, [THREAD]);
-    assert!(head(&next, THREAD).resume_goal_after_restart, "marked for the resume");
+    assert!(next.store.head(THREAD).resume_goal_after_restart, "marked for the resume");
     next.settle().await.unwrap();
     assert!(provider_calls(&next).is_empty(), "nothing before the gate");
 
@@ -61,7 +61,7 @@ async fn resumes_each_session_without_a_turn_after_the_gate_and_clears_the_mark(
     assert_eq!(provider_calls(&next), ["startSession"], "the session comes back, and never a turn");
     assert_eq!(next.adapter.last_start().unwrap().resume_cursor, Some(json!({ "cursor": "turn-1" })), "the same conversation");
     assert!(next.adapter.has_session(THREAD));
-    assert!(!head(&next, THREAD).resume_goal_after_restart, "the mark is spent");
+    assert!(!next.store.head(THREAD).resume_goal_after_restart, "the mark is spent");
     next.stop().await.unwrap();
 }
 

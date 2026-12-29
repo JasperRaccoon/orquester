@@ -91,7 +91,7 @@ pub fn refused<T: std::fmt::Debug>(result: Result<T>, code: &str) -> AgentChatCo
 
 /// `host.store.logs.get(threadId) ?? []`.
 pub fn log(host: &TestHost, thread_id: &str) -> Vec<Value> {
-    host.store.logs.borrow().get(thread_id).into_iter().flatten().map(|event| rt::json::to_value(&**event)).collect()
+    host.store.log(thread_id).iter().map(rt::json::to_value).collect()
 }
 /// Its events of one type.
 pub fn events(host: &TestHost, thread_id: &str, r#type: &str) -> Vec<Value> {
@@ -116,9 +116,6 @@ pub fn head(store: &FakeThreadStore, thread_id: &str) -> Value {
 
 // The adapter's calls
 
-pub fn count(adapter: &ScriptedAdapter, kind: ScriptedCallKind) -> usize {
-    adapter.calls.borrow().iter().filter(|call| call.kind == kind).count()
-}
 /// The `detail` of each call of that kind; `null` for a call without one.
 pub fn details(adapter: &ScriptedAdapter, kind: ScriptedCallKind) -> Vec<Value> {
     adapter.calls.borrow().iter().filter(|call| call.kind == kind).map(|call| call.detail.clone().unwrap_or_default()).collect()
@@ -147,11 +144,7 @@ pub fn turn_id(adapter: &ScriptedAdapter, at: usize) -> String {
 
 /// An event as ingestion hands it to the sink.
 pub fn sink_event(host: &TestHost, thread_id: &str, event_id: &str, r#type: &str, payload: Value) -> AppendableDomainEvent {
-    rt::json::from_value(json!({
-        "seq": 0, "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload, "occurredAt": host.clock.now_iso(),
-        "commandId": null, "causationEventId": null, "metadata": {},
-    }))
-    .unwrap()
+    domain_event(event_id, thread_id, &host.clock.now_iso(), r#type, payload)
 }
 /// One event through the orchestrator's sink.
 pub async fn ingest(host: &TestHost, thread_id: &str, event_id: &str, r#type: &str, payload: Value) {

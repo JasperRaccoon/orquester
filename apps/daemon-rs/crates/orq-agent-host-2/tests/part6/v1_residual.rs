@@ -18,7 +18,7 @@ fn start_input(host: &TestHost) -> Value {
 
 /// `role: text` of every message in log order, as the timeline renders them.
 fn rendered(host: &TestHost, thread_id: &str) -> Vec<String> {
-    messages(&log(host, thread_id)).iter().map(|row| format!("{}: {}", row.role.as_str(), row.text)).collect()
+    messages(&host.store.log(thread_id)).iter().map(|row| format!("{}: {}", row.role.as_str(), row.text)).collect()
 }
 
 /// the production start passes the PROJECT, not just the cwd > hands the project root to the adapter, so the pool keys on it
@@ -60,7 +60,7 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     let thread_id = host.create_thread(Default::default()).await.unwrap();
     command(&host, &thread_id, "turn", json!({ "commandId": cmd(), "input": "go" })).await.unwrap();
     host.settle().await.unwrap();
-    let before = log(&host, &thread_id).len() as i64;
+    let before = host.store.log(&thread_id).len() as i64;
 
     let consumed = host.orchestrator.consume(host.adapter.clone());
     let turn_id = host.adapter.turn_ids.borrow()[0].clone();
@@ -72,7 +72,7 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     consumed.await;
     host.settle().await.unwrap();
 
-    let appended: Vec<_> = log(&host, &thread_id).into_iter().filter(|event| event.seq > before && event.as_activity_appended().is_some()).collect();
+    let appended: Vec<_> = host.store.log(&thread_id).into_iter().filter(|event| event.seq > before && event.as_activity_appended().is_some()).collect();
     assert_eq!(appended.len(), 1, "the oversized row is on disk in full");
     assert!(rt::json::stringify(&to_value(&appended)).len() > HUGE);
 
@@ -91,14 +91,14 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
 async fn refuses_groks_always_approve_with_400_and_appends_nothing() {
     let host = create_test_host(TestHostOptions { adapters: adapters(&[&scripted(AgentAdapterId::Grok)]), ..Default::default() });
     let thread_id = host.create_thread(TestThreadInput { ref_id: Some("grok".into()), ..Default::default() }).await.unwrap();
-    let before = log(&host, &thread_id).len();
+    let before = host.store.log(&thread_id).len();
 
     let error = command(&host, &thread_id, "turn", json!({ "commandId": cmd(), "input": "/always-approve" })).await.unwrap_err();
     assert!(is_agent_chat_command_error(&error));
     assert_eq!(error.downcast_ref::<AgentChatCommandError>().unwrap().code, AgentChatErrorCode::InvalidCommand);
     host.settle().await.unwrap();
 
-    assert_eq!(log(&host, &thread_id).len(), before, "the user's message must not be on disk: the whole point of refusing early");
+    assert_eq!(host.store.log(&thread_id).len(), before, "the user's message must not be on disk: the whole point of refusing early");
     assert_eq!(rendered(&host, &thread_id).len(), 0, "nothing rendered, so there is no bubble the user cannot take back");
     // An ordinary turn on the same thread still works.
     command(&host, &thread_id, "turn", json!({ "commandId": cmd(), "input": "hello" })).await.unwrap();
@@ -172,9 +172,9 @@ async fn projects_history_on_create_without_waiting_for_a_turn() {
     // No `/turn`: the tab was opened and not typed into.
     host.settle().await.unwrap();
 
-    let texts: Vec<_> = messages(&log(&host, &thread_id)).into_iter().map(|row| row.text).collect();
+    let texts: Vec<_> = messages(&host.store.log(&thread_id)).into_iter().map(|row| row.text).collect();
     assert_eq!(texts, ["Remember this token: KIWI-3355", "OK"], "the tab is not blank before the user types");
-    let events = log(&host, &thread_id);
+    let events = host.store.log(&thread_id);
     let mut historical = events.iter().filter(|event| event.as_message_sent().is_some());
     assert!(historical.all(|event| event.occurred_at == "2000-01-01T00:00:00.000Z"));
     host.stop().await.unwrap();
@@ -200,7 +200,7 @@ async fn orders_the_old_conversation_above_the_new_prompt() {
         "old prompt, old answer, new prompt: not new prompt first"
     );
     // …and the replayed rows do not claim to have happened after it.
-    let rows: Vec<_> = log(&host, &thread_id).into_iter().filter(|event| event.as_message_sent().is_some()).collect();
+    let rows: Vec<_> = host.store.log(&thread_id).into_iter().filter(|event| event.as_message_sent().is_some()).collect();
     let created = host.store.heads.borrow()[&thread_id].created_at.clone();
     let ms = |at: &str| rt::date::parse_ms(at).unwrap();
     assert!(
@@ -236,7 +236,7 @@ async fn imports_a_long_history_and_tells_the_tab_how_far_it_is() {
     gate.resolve(());
     host.settle().await.unwrap();
 
-    let landed = messages(&log(&host, &thread_id));
+    let landed = messages(&host.store.log(&thread_id));
     assert_eq!(landed.len(), 252, "every message landed, in order");
     assert_eq!(landed[251].text, "answer 125");
     let progress = progress.take();

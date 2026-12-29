@@ -1,6 +1,6 @@
 //! "Load older" over a real thread index, after the late rows of the reconcile's closings and of a rewind's kept turns.
 use super::{closings_in, session, snapshot, sunk, sunk_row, thread};
-use crate::kit::{cmd, log_of, sink};
+use crate::kit::{cmd, sink};
 use indexmap::IndexSet;
 use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, TestHost, TestHostOptions, create_recording_logger, create_test_host};
 use orq_agent_host_index_1::agent_host::index::{ThreadIndex, ThreadIndexOptions, create_thread_index};
@@ -96,7 +96,7 @@ fn every_row_of(store: &FakeThreadStore, thread_id: &str) -> IndexSet<String> {
         (_, Some(event)) => Some(event.payload.message_id.clone()),
         _ => None,
     };
-    log_of(store, thread_id).iter().filter_map(id_of).collect()
+    store.log(thread_id).iter().filter_map(id_of).collect()
 }
 
 fn ids_of(items: &[ThreadItem]) -> impl Iterator<Item = String> {
@@ -164,13 +164,13 @@ async fn assert_history_loses_no_row_after_a_first_load_closer(o2_rows: usize) {
     index.index.drain().await;
     first.stop().await.unwrap();
     let store = first.store.clone();
-    let log_length = log_of(&store, &thread_id).len();
+    let log_length = store.log(&thread_id).len();
 
     let next = index.host(Some(&store));
     next.orchestrator.reconcile().await;
     snapshot(&next, &thread_id).await;
     let (window, before) = read_window(&next, &index, &thread_id).await;
-    let appended = log_of(&store, &thread_id)[log_length..].to_vec();
+    let appended = store.log(&thread_id)[log_length..].to_vec();
     assert_eq!(closings_in(&appended), [["tool.completed", "toolu_old"]]);
     assert_eq!(appended.len(), 1, "the call's closer, and nothing for the message");
 
@@ -239,7 +239,7 @@ async fn plain_turn(host: &TestHost, thread_id: &str, turn_id: &str, count: usiz
 fn removed_rows(store: &FakeThreadStore, thread_id: &str, turn_ids: &[&str]) -> IndexSet<String> {
     let on_one = |turn_id: &Option<String>| turn_id.as_deref().is_some_and(|turn_id| turn_ids.contains(&turn_id));
     let mut removed = IndexSet::new();
-    for event in log_of(store, thread_id) {
+    for event in store.log(thread_id) {
         if let Some(event) = event.as_activity_appended() {
             let activity = &event.payload.activity;
             if on_one(&activity.turn_id) {
@@ -402,13 +402,13 @@ async fn a_rewind_keeps_a_first_load_closer_on_a_page() {
 
     // The next host's first load closes the parent's call on r-1, after every row of r-2.
     let next = index.host(Some(&first.store));
-    let log_length = log_of(&first.store, &thread_id).len();
+    let log_length = first.store.log(&thread_id).len();
     next.orchestrator.reconcile().await;
     snapshot(&next, &thread_id).await;
     next.settle().await.unwrap();
     index.index.drain().await;
     // Found by its call, not by its place: a first load may append more than the closings.
-    let appended = log_of(&first.store, &thread_id)[log_length..].to_vec();
+    let appended = first.store.log(&thread_id)[log_length..].to_vec();
     let closes = |event: &Rc<DomainEvent>| {
         let row = crate::kit::activity_of(event)?;
         (row.activity_kind == "tool.completed" && row.payload["toolUseId"] == "toolu_parent:r-1").then(|| row.id.clone())

@@ -209,6 +209,11 @@ impl<S: ?Sized> TestHost<S> {
     pub async fn settle(&self) -> Result<()> {
         self.orchestrator.drain().await
     }
+    /// The boot reconcile, settled.
+    pub async fn boot(&self) {
+        self.orchestrator.reconcile().await;
+        self.settle().await.unwrap();
+    }
     /// End every adapter's stream, then stop the orchestrator.
     pub async fn stop(&self) -> Result<()> {
         for scripted in self.adapters.values() {
@@ -340,6 +345,18 @@ fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore
     TestHost { orchestrator, adapter, adapters, store, ingestion, checkpoints, snapshots, logger, launch_configs, clock, published: Rc::default() }
 }
 
+/// A host-originated domain event as ingestion hands it over, not yet stamped with its `seq`. A payload its type cannot hold is a mistake of the test.
+#[track_caller]
+pub fn domain_event(event_id: &str, thread_id: &str, at: &str, r#type: &str, payload: Value) -> DomainEvent {
+    let event = json!({
+        "seq": 0, "eventId": event_id, "threadId": thread_id, "type": r#type, "payload": payload, "occurredAt": at,
+        "commandId": null, "causationEventId": null, "metadata": {},
+    });
+    let read: DomainEvent = serde_json::from_value(event).unwrap();
+    assert!(read.event_type().is_some(), "{type}: {}", rt::json::stringify(&read));
+    read
+}
+
 /// An activity row through the sink: `activity`'s fields over an info row of no turn, made now.
 pub async fn push_activity<S: ?Sized>(host: &TestHost<S>, thread_id: &str, activity: Value) {
     let at = host.clock.now_iso();
@@ -347,11 +364,9 @@ pub async fn push_activity<S: ?Sized>(host: &TestHost<S>, thread_id: &str, activ
         "kind": "activity", "tone": "info", "summary": activity["activityKind"], "payload": {}, "turnId": null, "createdAt": at, "updatedAt": at,
     });
     row.as_object_mut().unwrap().extend(activity.as_object().unwrap().clone());
-    let event = serde_json::from_value(json!({
-        "seq": 0, "eventId": format!("ingest-{}", activity["id"].as_str().unwrap()), "threadId": thread_id, "occurredAt": at, "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.activity-appended", "payload": { "activity": row },
-    }));
-    host.orchestrator.ingestion_sink(thread_id, vec![event.unwrap()]).await.unwrap();
+    let event_id = format!("ingest-{}", activity["id"].as_str().unwrap());
+    let event = domain_event(&event_id, thread_id, &at, "thread.activity-appended", json!({ "activity": row }));
+    host.orchestrator.ingestion_sink(thread_id, vec![event]).await.unwrap();
 }
 
 /// An approval request, parked the way ingestion parks one.
