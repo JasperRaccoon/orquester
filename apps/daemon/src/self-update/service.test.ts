@@ -120,6 +120,24 @@ test("a failed check keeps the last result and records the error", async (t) => 
   assert.equal(recovered.error, null);
 });
 
+test("an answer that breaks off is a failed check with its own reason, silent once stopped", async (t) => {
+  const warnings: string[] = [];
+  let broken: (signal: AbortSignal) => unknown = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const fetch = (async (_input: string | URL | Request, init?: RequestInit) =>
+    new Response(new ReadableStream({ pull: (controller) => controller.error(broken(init!.signal!)) }, { highWaterMark: 0 }))) as typeof globalThis.fetch;
+  const s = await service(t, { fetch, logger: { warn: (m) => warnings.push(m) } });
+  await s.check();
+  assert.equal((await s.status()).error, "GitHub did not answer in time");
+  assert.equal(warnings.length, 1);
+
+  broken = (signal) => {
+    s.stop();
+    return signal.reason;
+  };
+  await s.check();
+  assert.equal(warnings.length, 1);
+});
+
 test("overlapping checks share one request", async (t) => {
   const { fetch, calls } = fakeFetch([{ body: { status: "behind", behind_by: 1, base_commit: { sha: HEAD } } }]);
   const s = await service(t, { fetch });
@@ -205,8 +223,8 @@ test("a request the host updater never took is reported, and a new request repla
   const requestPath = join(dir, "daemon", "update-request");
   let now = Date.parse("2026-11-13T10:30:00Z");
   const s = await service(t, { requestPath, statusPath: join(dir, "status.json"), now: () => now });
-  assert.equal(typeof (await s.requestUpdate()), "object");
   const made = new Date(now);
+  assert.deepEqual(await s.requestUpdate(), { started: true, requestedAt: made.toISOString() });
   await utimes(requestPath, made, made);
 
   now += 60_000;
@@ -238,7 +256,7 @@ test("status().run is the status file's run, null when missing or garbage", asyn
   // Cut off without an outcome (a reboot mid-run): failed, and no longer blocking a new request.
   await writeFile(statusPath, JSON.stringify({ state: "running", from: FROM, startedAt: "2026-11-13T07:00:00Z" }));
   assert.equal((await s.status()).run?.state, "failed");
-  assert.equal(typeof (await s.requestUpdate()), "object", "started");
+  assert.deepEqual(await s.requestUpdate(), { started: true, requestedAt: "2026-11-13T10:30:00.000Z" });
 
   const without = await service(t, { statusPath: null });
   assert.equal((await without.status()).canUpdate, false);

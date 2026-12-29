@@ -27,10 +27,6 @@ export interface SelfUpdateDeps {
   /** The host updater's status file (`ORQUESTER_SELF_UPDATE_STATUS`); null when this install cannot update itself. */
   statusPath: string | null;
   fetch?: typeof fetch;
-  /** Between checks; default one hour. */
-  intervalMs?: number;
-  /** The branch the install tracks; default `main`. */
-  branch?: string;
   logger?: SelfUpdateLogger;
   /** Epoch ms; default `Date.now`. */
   now?: () => number;
@@ -45,7 +41,9 @@ export type SelfUpdateRequestResult =
   | { busy: true; requestedAt: string }
   | "unavailable";
 
-const DEFAULT_INTERVAL_MS = 3_600_000;
+/** The branch the host updater follows. */
+const BRANCH = "main";
+const CHECK_INTERVAL_MS = 3_600_000;
 const CHECK_TIMEOUT_MS = 15_000;
 /**
  * A run still "running" this long after it started was cut off (the host rebooted or the updater was
@@ -116,7 +114,6 @@ function messageOf(error: unknown): string {
 
 export class SelfUpdateService {
   private readonly deps: SelfUpdateDeps;
-  private readonly branch: string;
   private readonly repo: string | null;
   private readonly fetch: typeof fetch;
   private readonly logger: SelfUpdateLogger;
@@ -130,7 +127,6 @@ export class SelfUpdateService {
 
   constructor(deps: SelfUpdateDeps) {
     this.deps = deps;
-    this.branch = deps.branch ?? "main";
     this.fetch = deps.fetch ?? globalThis.fetch;
     this.logger = deps.logger ?? console;
     const origin = deps.repoRoot === null ? null : readOriginUrl(deps.repoRoot);
@@ -138,12 +134,12 @@ export class SelfUpdateService {
     this.error = this.cannotCheck();
   }
 
-  /** Checks now (in the background), then every interval. */
+  /** Checks now (in the background), then hourly. */
   start(): void {
     if (this.timer !== null) return;
     if (this.aborts.signal.aborted) this.aborts = new AbortController();
     void this.check();
-    this.timer = setInterval(() => void this.check(), this.deps.intervalMs ?? DEFAULT_INTERVAL_MS);
+    this.timer = setInterval(() => void this.check(), CHECK_INTERVAL_MS);
     this.timer.unref?.();
   }
 
@@ -164,7 +160,7 @@ export class SelfUpdateService {
   async status(): Promise<SelfUpdateStatusResponse> {
     return {
       current: this.deps.commit,
-      branch: this.branch,
+      branch: BRANCH,
       repo: this.repo,
       latest: this.latest,
       behindBy: this.behindBy,
@@ -223,7 +219,7 @@ export class SelfUpdateService {
       this.error = reason;
       return;
     }
-    const url = `https://api.github.com/repos/${this.repo}/compare/${encodeURIComponent(this.branch)}...${this.deps.commit}`;
+    const url = `https://api.github.com/repos/${this.repo}/compare/${BRANCH}...${this.deps.commit}`;
     let failure: string;
     try {
       const response = await this.fetch(url, {
@@ -231,7 +227,7 @@ export class SelfUpdateService {
         signal: AbortSignal.any([this.aborts.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)])
       });
       if (response.ok) {
-        const result = parseCompare(await response.json().catch(() => null));
+        const result = parseCompare(await response.json().catch(notJson));
         if (result !== null) {
           this.latest = result.latest;
           this.behindBy = result.behindBy;
@@ -267,6 +263,12 @@ export class SelfUpdateService {
       return null;
     }
   }
+}
+
+/** A body that is not JSON reads as null; one that could not be read is a failed check. */
+function notJson(error: unknown): null {
+  if (error instanceof SyntaxError) return null;
+  throw error;
 }
 
 /** The branch head and how far the running commit is behind it, from a compare answer (base = branch). */
