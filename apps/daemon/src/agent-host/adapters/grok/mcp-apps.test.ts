@@ -155,15 +155,11 @@ async function rig(scenario: string, env: Record<string, string> = {}) {
       }
     }
   })();
-  let disposed = false;
-  const dispose = async () => {
-    if (disposed) return;
-    disposed = true;
+  rigs.push(async () => {
     controller.abort();
     await adapter.stopAll();
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
-  };
-  rigs.push(dispose);
+  });
   await adapter.startSession({
     threadId: "t1",
     cwd,
@@ -176,7 +172,6 @@ async function rig(scenario: string, env: Record<string, string> = {}) {
     events,
     stored,
     sent,
-    dispose,
     drain: async () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await new Promise<void>((resolve) => setImmediate(resolve));

@@ -29,7 +29,6 @@
  */
 
 import {
-  MCP_APP_RESOURCE_SCHEME,
   SESSION_TOOLS_SERVER_NAME,
   readMcpAppResourceUri,
   type McpAppCallToolResult,
@@ -39,6 +38,7 @@ import {
 
 import type { AdapterMcpTool } from "../../adapter.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
+import { asRecord } from "./normalizer-state.ts";
 
 export const GROK_MCP_LIST_METHOD = "_x.ai/mcp/list";
 export const GROK_MCP_CALL_METHOD = "_x.ai/mcp/call";
@@ -48,12 +48,6 @@ export const GROK_MCP_READ_RESOURCE_METHOD = "_x.ai/mcp/read_resource";
  * tools}`, seen in the 1.0.46 probe). Bare spelling: the peer registers both.
  */
 export const GROK_MCP_TOOLS_CHANGED_METHOD = "x.ai/mcp/tools_changed";
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 function asName(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 256 ? value : undefined;
@@ -107,8 +101,7 @@ export function grokMcpAppCallOf(notification: SessionNotification): GrokMcpAppC
     tool === undefined ||
     // Ours in a Grok chat is exactly `orquester` (its ACP entry replaces a user's same-named one,
     // probed): any other name — `orquester_session` included — is a user's server and may be an app.
-    server === SESSION_TOOLS_SERVER_NAME ||
-    !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)
+    server === SESSION_TOOLS_SERVER_NAME
   ) {
     return null;
   }

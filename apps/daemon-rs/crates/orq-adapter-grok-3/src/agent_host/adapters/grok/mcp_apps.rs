@@ -19,7 +19,7 @@
 //!   changes.
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterMcpTool;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    MCP_APP_RESOURCE_SCHEME, McpAppCallToolResult, McpAppReference, RuntimeEvent, RuntimeEventBody, SESSION_TOOLS_SERVER_NAME, read_mcp_app_resource_uri,
+    McpAppCallToolResult, McpAppReference, RuntimeEvent, RuntimeEventBody, SESSION_TOOLS_SERVER_NAME, read_mcp_app_resource_uri,
 };
 use rt::{json, str16};
 use serde_json::{Map, Value};
@@ -76,7 +76,7 @@ pub fn grok_mcp_app_call_of(notification: &Value) -> Option<GrokMcpAppCall> {
     let tool = as_name(raw_output.get("tool_name"))?;
     // Ours in a Grok chat is exactly `orquester` (its ACP entry replaces a user's same-named one, probed): any other name, `orquester_session`
     // included, is a user's server and may be an app.
-    if server == SESSION_TOOLS_SERVER_NAME || !resource_uri.starts_with(MCP_APP_RESOURCE_SCHEME) {
+    if server == SESSION_TOOLS_SERVER_NAME {
         return None;
     }
     Some(GrokMcpAppCall { tool_call_id: tool_call_id.to_owned(), server: server.to_owned(), tool: tool.to_owned(), resource_uri: resource_uri.to_owned() })
