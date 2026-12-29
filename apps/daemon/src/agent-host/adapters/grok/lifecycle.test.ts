@@ -1971,6 +1971,30 @@ for (const [failure, env] of [
   });
 }
 
+for (const [cut, env] of [
+  ["a steer", {}],
+  ["a steer, named by a late queue frame,", { GROK_MOCK_LATE_QUEUE: "1" }],
+  ["a Stop", {}]
+] as const) {
+  test(`a prompt ${cut} cut before any frame named it does not fail the open turn with its usage limit`, async () => {
+    const r = await rig({ scenario: "cut-unseen", env: { GROK_MOCK_STOP_REASON: "rate_limit", ...env } });
+    await start(r);
+    const first = await turn(r, "count");
+    if (cut === "a Stop") {
+      await r.adapter.interruptTurn("t1", first.turnId);
+    }
+    const open = await turn(r, "no, say DONE");
+    const completed = await r.waitFor(
+      (event) => event.type === "turn.completed" && (event.payload as { state: string }).state !== "interrupted",
+      "the open turn's end"
+    );
+    await r.drain();
+    assert.equal(completed.turnId, open.turnId);
+    assert.equal((completed.payload as { state: string }).state, "completed");
+    assert.deepEqual(runtimeErrors(r.events), []);
+  });
+}
+
 test("a failed prompt's error goes out before the turn of the CLI's own waiting prompt opens", async () => {
   const r = await rig({
     scenario: "wake-held",

@@ -459,10 +459,29 @@ async function runPrompt(id, params) {
   const promptId = `prompt-${promptSeq}`;
   const text = (params.prompt ?? []).map((block) => block.text ?? "").join("");
 
-  notify("_x.ai/queue/changed", {
-    sessionId,
-    entries: [{ id: promptId, version: 0, kind: "prompt", text, position: 0 }]
-  });
+  const queued = () =>
+    notify("_x.ai/queue/changed", {
+      sessionId,
+      entries: [{ id: promptId, version: 0, kind: "prompt", text, position: 0 }]
+    });
+
+  if (scenario === "cut-unseen") {
+    // The first prompt is cut before any frame names it. It answers, as `answeredFailure` says, only
+    // once the next prompt is in; with `GROK_MOCK_LATE_QUEUE=1` a queue frame names it first.
+    if (promptSeq === 1) {
+      await waitFor(() => promptSeq > 1);
+      if (process.env.GROK_MOCK_LATE_QUEUE === "1") queued();
+      answeredFailure(id, promptId);
+      firstPromptAnswered = true;
+      return;
+    }
+    await waitFor(() => firstPromptAnswered);
+    queued();
+    answerEndTurn(id, promptId);
+    return;
+  }
+
+  queued();
 
   if (scenario === "exit-mid-turn") {
     notify("session/update", {

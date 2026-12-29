@@ -435,6 +435,8 @@ export class GrokSession {
   private activeTurn: ActiveTurn | null = null;
   /** The prompts a steer or a Stop cut, by the provider's id: what they still say is not the open turn's. */
   private readonly cutPrompts = new Set<string>();
+  /** The prompts the CLI has not answered, by epoch, oldest first; `true` for one cut before any frame named it. */
+  private readonly unansweredPrompts = new Map<number, boolean>();
   private epoch = 0;
 
   /**
@@ -1209,8 +1211,8 @@ export class GrokSession {
         // "sending a message interrupts the wait and runs your message right
         // away" — and becomes this prompt's: the woken prompt's cancelled
         // `turn_completed` must not settle it.
-        this.activeTurn!.epoch = epoch;
         this.noteCutPrompt(this.activeTurn!);
+        this.activeTurn!.epoch = epoch;
         this.activeTurn!.providerPromptId = undefined;
         this.activeTurn!.wakePromptId = undefined;
         await this.settlePendingAsCancelled();
@@ -1280,9 +1282,14 @@ export class GrokSession {
   }
 
   private trackPrompt(turnId: string, epoch: number, promise: Promise<PromptResponse>): void {
+    this.unansweredPrompts.set(epoch, false);
     // The prompt's answer settles the turn: it waits behind an MCP App's
     // capture like any frame, so the call's row is written first.
-    const afterHeld = (run: () => void): void => {
+    const afterHeld = (settle: () => void): void => {
+      const run = (): void => {
+        this.unansweredPrompts.delete(epoch);
+        settle();
+      };
       if (!this.frames.offer(run)) {
         run();
       }
@@ -1340,16 +1347,11 @@ export class GrokSession {
    * not cut.
    */
   private notePromptId(promptId: string | undefined): void {
-    if (promptId === undefined || promptId.length === 0 || this.wakes.isCliPrompt(promptId)) {
+    if (promptId === undefined || promptId.length === 0 || this.wakes.isCliPrompt(promptId) || this.isCutPrompt(promptId)) {
       return;
     }
     const turn = this.activeTurn;
-    if (
-      turn === null ||
-      turn.settled ||
-      turn.providerPromptId !== undefined ||
-      this.cutPrompts.has(promptId)
-    ) {
+    if (turn === null || turn.settled || turn.providerPromptId !== undefined) {
       return;
     }
     turn.providerPromptId = promptId;
@@ -1359,7 +1361,28 @@ export class GrokSession {
   private noteCutPrompt(turn: ActiveTurn): void {
     if (turn.providerPromptId !== undefined) {
       this.cutPrompts.add(turn.providerPromptId);
+    } else if (this.unansweredPrompts.has(turn.epoch)) {
+      this.unansweredPrompts.set(turn.epoch, true);
     }
+  }
+
+  /**
+   * Whether `promptId` is a prompt a steer or a Stop cut. The CLI runs our
+   * prompts one at a time, in order: while one cut before any frame named it
+   * is unanswered, an id not seen before is that prompt's.
+   */
+  private isCutPrompt(promptId: string): boolean {
+    if (this.cutPrompts.has(promptId)) {
+      return true;
+    }
+    for (const [epoch, unnamedCut] of this.unansweredPrompts) {
+      if (unnamedCut) {
+        this.unansweredPrompts.set(epoch, false);
+        this.cutPrompts.add(promptId);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** A frame of the thread's own ACP session — not a subagent's child session. */
@@ -1598,7 +1621,7 @@ export class GrokSession {
    */
   private onPromptComplete(params: XaiPromptCompleteParams): void {
     const turn = this.activeTurn;
-    if (turn === null || turn.settled || (params.promptId !== undefined && this.cutPrompts.has(params.promptId))) {
+    if (turn === null || turn.settled || (params.promptId !== undefined && this.isCutPrompt(params.promptId))) {
       return;
     }
     const record = params as unknown as Record<string, unknown>;

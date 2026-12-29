@@ -1777,6 +1777,32 @@ async fn a_superseded_prompts_failure_does_not_fail_the_steered_turn() {
     }
 }
 
+/// a prompt ${cut} cut before any frame named it does not fail the open turn with its usage limit
+#[rt::test]
+async fn a_prompt_cut_before_any_frame_named_it_does_not_fail_the_open_turn() {
+    // (Stop instead of steer, a late queue frame names the cut prompt first)
+    for (stop, late_queue) in [(false, false), (false, true), (true, false)] {
+        let mut env = vec![("GROK_MOCK_STOP_REASON", "rate_limit".to_owned())];
+        if late_queue {
+            env.push(("GROK_MOCK_LATE_QUEUE", "1".to_owned()));
+        }
+        let r = rig_with(RigOptions { scenario: "cut-unseen", env, ..Default::default() }).await;
+        r.start().await;
+        r.turn("count").await;
+        if stop {
+            r.interrupt().await;
+        }
+        let open = r.turn("no, say DONE").await;
+        let ended = |event: &Value| is("turn.completed")(event) && event["payload"]["state"] != "interrupted";
+        let completed = r.events.wait_for(ended, "the open turn's end").await;
+        let events = r.drained().await;
+        assert_eq!(completed["turnId"], open);
+        assert_eq!(completed["payload"]["state"], "completed");
+        assert!(!has(&events, "runtime.error"), "stop {stop}, late queue {late_queue}");
+        r.dispose().await;
+    }
+}
+
 /// a failed prompt's error goes out before the turn of the CLI's own waiting prompt opens
 #[rt::test]
 async fn a_failed_prompts_error_goes_out_before_the_waiting_wakes_turn_opens() {

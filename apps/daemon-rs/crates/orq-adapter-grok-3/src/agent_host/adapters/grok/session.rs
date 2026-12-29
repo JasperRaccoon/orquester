@@ -72,6 +72,7 @@ use rt::{Deferred, Env, Error, LocalBoxFuture, Promise, Result, json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 /// Ids the CLI gives requests it sends ITSELF and answers on our stdout: a subagent's child session reloading its skills and workflows
@@ -377,6 +378,8 @@ pub struct GrokSession {
     active_turn: RefCell<Option<Rc<ActiveTurn>>>,
     /// The prompts a steer or a Stop cut, by the provider's id: what they still say is not the open turn's.
     cut_prompts: RefCell<IndexSet<String>>,
+    /// The prompts the CLI has not answered, by epoch, oldest first; `true` for one cut before any frame named it.
+    unanswered_prompts: RefCell<BTreeMap<i64, bool>>,
     epoch: Cell<i64>,
 
     /// The CLI's prompt queue, the turns its own prompts get and the frames that wait for them.
@@ -497,6 +500,7 @@ impl GrokSession {
                 session_grants: RefCell::default(),
                 active_turn: RefCell::default(),
                 cut_prompts: RefCell::default(),
+                unanswered_prompts: RefCell::default(),
                 epoch: Cell::default(),
                 wakes,
                 lock: RefCell::new(Promise::resolved(())),
@@ -804,8 +808,8 @@ impl GrokSession {
                 // because `active_turn` is already gone. A turn the CLI started on its own (a wake) is steered the same way (the CLI's own advice is
                 // that "sending a message interrupts the wait and runs your message right away") and becomes this prompt's: the woken prompt's
                 // cancelled `turn_completed` must not settle it.
-                turn.epoch.set(epoch);
                 session.note_cut_prompt(turn);
+                turn.epoch.set(epoch);
                 turn.provider_prompt_id.take();
                 turn.wake_prompt_id.take();
                 session.settle_pending_as_cancelled().await;
@@ -924,7 +928,7 @@ impl GrokSession {
     /// 19), not on the prompt TEXT. The FIRST id seen for a turn wins; after a steer, the first of a prompt it did not cut.
     fn note_prompt_id(&self, prompt_id: Option<&str>) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty() && !self.wakes.is_cli_prompt(id)) else { return };
-        if self.cut_prompts.borrow().contains(prompt_id) {
+        if self.is_cut_prompt(prompt_id) {
             return;
         }
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
@@ -935,7 +939,22 @@ impl GrokSession {
     fn note_cut_prompt(&self, turn: &ActiveTurn) {
         if let Some(prompt_id) = &*turn.provider_prompt_id.borrow() {
             self.cut_prompts.borrow_mut().insert(prompt_id.clone());
+        } else if let Some(unnamed_cut) = self.unanswered_prompts.borrow_mut().get_mut(&turn.epoch.get()) {
+            *unnamed_cut = true;
         }
+    }
+
+    /// Whether `prompt_id` is a prompt a steer or a Stop cut. The CLI runs our prompts one at a time, in order: while one cut before any
+    /// frame named it is unanswered, an id not seen before is that prompt's.
+    fn is_cut_prompt(&self, prompt_id: &str) -> bool {
+        if self.cut_prompts.borrow().contains(prompt_id) {
+            return true;
+        }
+        let mut unanswered = self.unanswered_prompts.borrow_mut();
+        let Some(unnamed_cut) = unanswered.values_mut().find(|unnamed_cut| **unnamed_cut) else { return false };
+        *unnamed_cut = false;
+        self.cut_prompts.borrow_mut().insert(prompt_id.to_owned());
+        true
     }
 
     /// Emit in order, noting each row of new user work.
@@ -1580,6 +1599,7 @@ impl GrokSession {
     }
 
     fn track_prompt(self: &Rc<Self>, turn_id: String, epoch: i64, promise: Promise<Result<Value>>) {
+        self.unanswered_prompts.borrow_mut().insert(epoch, false);
         let session = self.clone();
         rt::spawn(async move {
             let outcome = promise.await;
@@ -1601,6 +1621,7 @@ impl GrokSession {
 
     /// `session/prompt` answered, or failed: its turn settles, behind the command that runs now.
     fn on_prompt_outcome(self: &Rc<Self>, turn_id: String, epoch: i64, outcome: Result<Value>) {
+        self.unanswered_prompts.borrow_mut().remove(&epoch);
         let session = self.clone();
         self.serialize(move || async move {
             match outcome {
@@ -1840,7 +1861,7 @@ impl GrokSession {
     fn on_prompt_complete(self: &Rc<Self>, params: &Value) {
         let Some(turn) = self.active_turn().filter(|turn| !turn.settled.get()) else { return };
         let text = |key: &str| params.get(key).and_then(Value::as_str);
-        if text("promptId").is_some_and(|prompt_id| self.cut_prompts.borrow().contains(prompt_id)) {
+        if text("promptId").is_some_and(|prompt_id| self.is_cut_prompt(prompt_id)) {
             return;
         }
         turn.outcome.replace(Some(GrokTurnOutcome {
