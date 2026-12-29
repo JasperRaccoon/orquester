@@ -34,14 +34,6 @@ fn is_machine_id_part(part: &str) -> bool {
     rt::re!(r"^[A-Za-z0-9._-]{1,128}$").test(part)
 }
 
-/// What a machine id names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum MachineIdParts {
-    Tailnet { stable_id: String },
-    Box { box_id: String },
-}
-
 /// A tailnet peer's id; an error for anything that is no StableID. A paired machine matched to a peer takes this id; its
 /// `machines.json` record moves from the `box:` key to it on first match (the record's `byoBoxId` keeps the link).
 pub fn tailnet_machine_id(stable_id: &str) -> rt::Result<String> {
@@ -58,17 +50,6 @@ pub fn box_machine_id(box_id: &str) -> rt::Result<String> {
         return Err(rt::Error::new(format!("Not a box id: {}", rt::json::stringify(box_id))));
     }
     Ok(format!("{BOX_MACHINE_ID_PREFIX}{box_id}"))
-}
-
-/// Parse a machine id; `None` for anything else (callers answer `MACHINE_NOT_FOUND`).
-pub fn parse_machine_id(id: &str) -> Option<MachineIdParts> {
-    if let Some(stable_id) = id.strip_prefix(TAILNET_MACHINE_ID_PREFIX) {
-        return is_machine_id_part(stable_id).then(|| MachineIdParts::Tailnet { stable_id: stable_id.to_string() });
-    }
-    if let Some(box_id) = id.strip_prefix(BOX_MACHINE_ID_PREFIX) {
-        return is_machine_id_part(box_id).then(|| MachineIdParts::Box { box_id: box_id.to_string() });
-    }
-    None
 }
 
 // Facts and states
@@ -466,13 +447,6 @@ pub struct RemoveMachineResponse {
     /// Cleanup that could not be done (e.g. an `authorized_keys` line on an offline machine).
     #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub problems: Vec<MachineProblem>,
-}
-
-/// `wake_machine`'s input (the route takes the id in its path).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WakeMachineRequest {
-    pub machine_id: String,
 }
 
 /// `POST machine_routes::wake(id)`: the magic packet was handed to a sender. The machine's state then follows its tailnet

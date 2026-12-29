@@ -1,19 +1,5 @@
-//! Port of packages/api/src/machines.test.ts
+//! The agent-ssh tests of `packages/api/src/machines.test.ts` (its machine id test is in `orq-api-2`).
 use super::*;
-use orq_api_2::api_pkg::machines::{MachineIdParts, box_machine_id, parse_machine_id, tailnet_machine_id};
-
-/// machine ids round-trip and anything else parses as no machine
-#[test]
-fn machine_ids_round_trip_and_anything_else_parses_as_no_machine() {
-    let tailnet = tailnet_machine_id("nX1abcCNTRL").unwrap();
-    assert_eq!(parse_machine_id(&tailnet), Some(MachineIdParts::Tailnet { stable_id: "nX1abcCNTRL".into() }));
-    let a_box = box_machine_id("0a1b2c3d4e5f").unwrap();
-    assert_eq!(parse_machine_id(&a_box), Some(MachineIdParts::Box { box_id: "0a1b2c3d4e5f".into() }));
-    for id in ["", "ts:", "box:", "local", "ts:a/b", "box:../x", "vphone:abc"] {
-        assert_eq!(parse_machine_id(id), None, "{id}");
-    }
-    assert!(tailnet_machine_id("a b").is_err());
-}
 
 /// alias names are lowercase ASCII slugs, or null when nothing is left
 #[test]

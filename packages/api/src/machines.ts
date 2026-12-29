@@ -41,9 +41,6 @@ export const BOX_MACHINE_ID_PREFIX = "box:";
 /** The characters a StableID or box id may hold in a machine id. */
 const MACHINE_ID_PART = /^[A-Za-z0-9._-]{1,128}$/;
 
-/** What a machine id names. */
-export type MachineIdParts = { kind: "tailnet"; stableId: string } | { kind: "box"; boxId: string };
-
 /**
  * A tailnet peer's id. A paired machine matched to a peer takes this id; its `machines.json`
  * record moves from the `box:` key to it on first match (the record's `byoBoxId` keeps the link).
@@ -57,19 +54,6 @@ export function tailnetMachineId(stableId: string): string {
 export function boxMachineId(boxId: string): string {
   if (!MACHINE_ID_PART.test(boxId)) throw new Error(`Not a box id: ${JSON.stringify(boxId)}`);
   return `${BOX_MACHINE_ID_PREFIX}${boxId}`;
-}
-
-/** Parse a machine id; null for anything else (callers answer `MACHINE_NOT_FOUND`). */
-export function parseMachineId(id: string): MachineIdParts | null {
-  if (id.startsWith(TAILNET_MACHINE_ID_PREFIX)) {
-    const stableId = id.slice(TAILNET_MACHINE_ID_PREFIX.length);
-    return MACHINE_ID_PART.test(stableId) ? { kind: "tailnet", stableId } : null;
-  }
-  if (id.startsWith(BOX_MACHINE_ID_PREFIX)) {
-    const boxId = id.slice(BOX_MACHINE_ID_PREFIX.length);
-    return MACHINE_ID_PART.test(boxId) ? { kind: "box", boxId } : null;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -345,11 +329,6 @@ export interface RemoveMachineResponse {
   uninstalled: boolean;
   /** Cleanup that could not be done: files that need sudo to delete, a settings reset that was not saved. */
   problems: MachineProblem[];
-}
-
-/** `wake_machine`'s input (the route takes the id in its path). */
-export interface WakeMachineRequest {
-  machineId: string;
 }
 
 /**
