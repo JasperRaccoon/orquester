@@ -5767,8 +5767,9 @@ const MAX_UPLOAD_NAME_LENGTH = 255 - 9;
  * name HINT (and a MIME type); the daemon owns the real name. We strip any
  * directory components, keep `[A-Za-z0-9._-]` (dropping spaces and anything
  * else), and — if nothing usable remains — synthesize one from the MIME type
- * (`pasted.<ext>`). A name too long for the disk is cut before its extension. A short random id is ALWAYS prefixed so names never collide,
- * never contain spaces (no shell quoting needed) and cannot be path traversal.
+ * (`pasted.<ext>`). A name too long for the disk is cut before its extension. A
+ * short random id is ALWAYS prefixed so names never collide, never contain spaces
+ * (no shell quoting needed) and cannot be path traversal.
  */
 function uploadFileName(rawName: string, mime: string | undefined): string {
   // Drop directory components first (defense in depth — the result is also
