@@ -1,16 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { DESKTOP_UNAVAILABLE_CODE, type DesktopHostStatus } from "@orquester/api";
 import type { StoredBox } from "@orquester/config";
 import { DesktopError } from "../../../desktops/manager.ts";
-import type { BoxConnection, BoxExecOptions, BoxHub, BoxProcess, BoxRegistry } from "../../contracts.ts";
 import { localBoxConnection, localSysInfo } from "../../testing.ts";
+import { boxRecord, fakeAgentConnection, fakeBoxes } from "../exec/testing.ts";
 import { BoxDesktopHost } from "./host.ts";
 import { BoxDesktops } from "./index.ts";
 import { type BoxGuiInstaller, BoxGuiUnavailableError } from "../gui/index.ts";
@@ -35,39 +33,17 @@ const READY: DesktopHostStatus = {
 type DesktopInstaller = Pick<BoxGuiInstaller, "desktopStatus" | "ensureDesktop">;
 
 function harness(options: { record?: Partial<StoredBox> | null; os?: "linux" | "darwin" | "win32"; installer?: Partial<DesktopInstaller> } = {}) {
-  let record = options.record === null ? undefined : ({ id: "b1", state: "ready", kind: "linux", ...options.record } as StoredBox);
   const connection = localBoxConnection({ boxId: "b1", sys: { os: options.os ?? "linux" } });
-  const registryListeners = new Set<(boxId: string) => void>();
-  const hubListeners = new Set<(boxId: string, connected: boolean) => void>();
-  const registry: Pick<BoxRegistry, "get" | "onChange"> = {
-    get: (boxId) => (boxId === "b1" ? record : undefined),
-    onChange: (listener) => {
-      registryListeners.add(listener);
-      return () => registryListeners.delete(listener);
-    }
-  };
-  const hub: Pick<BoxHub, "get" | "onConnectionChange"> = {
-    get: (boxId) => (boxId === "b1" ? connection : undefined),
-    onConnectionChange: (listener) => {
-      hubListeners.add(listener);
-      return () => hubListeners.delete(listener);
-    }
-  };
+  const boxes = fakeBoxes();
+  if (options.record !== null) boxes.add(boxRecord("b1", options.record), undefined);
+  boxes.setConnection("b1", connection);
   const installer: DesktopInstaller = {
     desktopStatus: async () => READY,
     ensureDesktop: async () => READY,
     ...options.installer
   };
-  const desktops = new BoxDesktops({ registry, hub, installer });
-  return {
-    desktops,
-    connection,
-    setRecord: (next: Partial<StoredBox>) => {
-      record = { ...record, ...next } as StoredBox;
-      for (const listener of registryListeners) listener("b1");
-    },
-    hubListeners
-  };
+  const desktops = new BoxDesktops({ registry: boxes.registry, hub: boxes.hub, installer });
+  return { desktops, connection, boxes };
 }
 
 test("only Linux boxes that are not on their way out have a desktop host, one per box", () => {
@@ -88,12 +64,12 @@ test("a box going away drops its host; listeners hear every change", () => {
   const heard: string[] = [];
   const off = h.desktops.onChange((boxId) => heard.push(boxId));
   assert.ok(h.desktops.host("b1"));
-  for (const listener of h.hubListeners) listener("b1", false);
-  h.setRecord({ state: "destroyed" });
+  h.boxes.emitConnection("b1", false);
+  h.boxes.update("b1", { state: "destroyed" });
   assert.deepEqual(heard, ["b1", "b1"]);
   assert.equal(h.desktops.host("b1"), null);
   off();
-  for (const listener of h.hubListeners) listener("b1", true);
+  h.boxes.emitConnection("b1", true);
   assert.equal(heard.length, 2);
 });
 
@@ -127,6 +103,18 @@ test("installer refusals become 409 DESKTOP_UNAVAILABLE with their hint; other f
   await assert.rejects(harness({ os: "win32" }).desktops.status("b1"), { code: DESKTOP_UNAVAILABLE_CODE });
 });
 
+test("a VM that starts being destroyed while its status is read is refused like a gone one", async () => {
+  const h = harness({
+    installer: {
+      desktopStatus: async () => {
+        h.boxes.update("b1", { state: "destroying" });
+        return READY;
+      }
+    }
+  });
+  await assert.rejects(h.desktops.status("b1"), { status: 409, code: DESKTOP_UNAVAILABLE_CODE });
+});
+
 test("progress lines reach the caller", async () => {
   const lines: string[] = [];
   const h = harness({
@@ -156,43 +144,16 @@ test("a refusal is read off its code too (an installer error from elsewhere)", a
 // tmux in the box
 // ---------------------------------------------------------------------------
 
-/** A box process that exits with `code`, after writing `stdout` / `stderr`. */
-function scriptedProcess(stdout: string, stderr: string, code: number): BoxProcess {
-  const emitter = new EventEmitter() as EventEmitter & Partial<BoxProcess>;
-  const out = new PassThrough();
-  const err = new PassThrough();
-  Object.assign(emitter, {
-    stdin: new PassThrough(),
-    stdout: out,
-    stderr: err,
-    pid: 4242,
-    procId: null,
-    exitCode: null,
-    signalCode: null,
-    killed: false,
-    kill: () => false,
-    resize: () => {}
-  });
-  setImmediate(() => {
-    out.end(stdout);
-    err.end(stderr);
-    emitter.emit("spawn");
-    emitter.emit("exit", code, null);
-  });
-  return emitter as unknown as BoxProcess;
-}
-
+/** A box whose commands are answered by `answer` and recorded. */
 function tmuxConnection(answer: (args: string[]) => { stdout?: string; stderr?: string; code?: number }) {
   const calls: string[][] = [];
-  const connection = {
-    ...localBoxConnection(),
-    exec(options: BoxExecOptions): BoxProcess {
-      const args = [options.command, ...(options.args ?? [])];
+  const connection = fakeAgentConnection({
+    run: (spec) => {
+      const args = [spec.command, ...(spec.args ?? [])];
       calls.push(args);
-      const { stdout = "", stderr = "", code = 0 } = answer(args);
-      return scriptedProcess(stdout, stderr, code);
+      return { code: 0, ...answer(args) };
     }
-  } as BoxConnection;
+  });
   return { connection, calls };
 }
 
