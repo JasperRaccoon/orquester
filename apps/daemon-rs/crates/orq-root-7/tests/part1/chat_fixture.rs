@@ -312,8 +312,6 @@ impl SummaryPush for NoPush {
 
 #[derive(Default)]
 pub struct Options {
-    /// A daemon that has not found its host yet: no adoption, so no token, and every host call is refused before anything is sent.
-    pub no_adopt: bool,
     /// Set before boot adoption, which is the first thing to read `/health`.
     pub health: Option<Value>,
     pub hold_answer: Option<HostAnswer>,
@@ -406,7 +404,7 @@ impl Fixture {
         let service = RefCell::new(AgentChatService::new(options.clone()));
         Self { dir, server, host, options, service, launch_for, accounts, broadcasts }
     }
-    /// The daemon's boot, which adopts the host.
+    /// The daemon's boot, which adopts the host. Before it there is no token, and every host call is refused before anything is sent.
     pub async fn adopt(self) -> Self {
         self.service().init().await.unwrap();
         self
