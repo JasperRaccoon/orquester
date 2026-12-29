@@ -16,6 +16,8 @@ const denied = (stderr: string): Error => Object.assign(new Error(`Command faile
 
 /** `tailscale` and `sudo` on a fake machine: serve routes by port, the operator, what sudo -n may run. */
 class FakeTailscale {
+  /** False: signed out or stopped, so no serve route can be read. */
+  running = true;
   routes = new Map<number, string>();
   operator: string | null = USER;
   /** `sudo -n` runs these without a password (a prefix of the command after `sudo -n`). */
@@ -23,7 +25,7 @@ class FakeTailscale {
   calls: string[] = [];
 
   private status(): string {
-    return JSON.stringify({ BackendState: "Running", Self: { DNSName: `${NAME}.`, TailscaleIPs: ["100.80.44.62"] }, CertDomains: [NAME] });
+    return JSON.stringify({ BackendState: this.running ? "Running" : "Stopped", Self: { DNSName: `${NAME}.`, TailscaleIPs: ["100.80.44.62"] }, CertDomains: [NAME] });
   }
 
   private serveStatus(): string {
@@ -288,4 +290,69 @@ test("previews: shared on the same port, gone when the port stops listening or t
   assert.equal(h.ts.routes.has(5174), false);
   assert.deepEqual(h.service.previews().map((preview) => preview.port), [6000]);
   await assert.rejects(h.service.stopPreview(6000, { threadId: "t1" }), (error: unknown) => error instanceof TailnetError && error.status === 404);
+});
+
+test("turning the address off is refused while the routes cannot be read, instead of leaving one to be adopted again", async (t) => {
+  const h = await harness(t);
+  await h.service.start();
+  await h.service.enableHttps();
+
+  h.ts.running = false;
+  const refusal = await h.service.disableHttps({ confirm: true }).catch((error: unknown) => error);
+  assert.equal(problemOf(refusal), "tailscale-unavailable");
+
+  h.ts.running = true;
+  assert.equal((await h.service.disableHttps({ confirm: true })).serveState, "off");
+  await h.service.check();
+  assert.equal((await h.service.httpsStatus()).serveState, "off");
+  assert.equal(h.ts.routes.size, 0);
+});
+
+test("a chat closed while the routes cannot be read: its preview's route goes with the next check that can", async (t) => {
+  const h = await harness(t);
+  h.listening.add(5173);
+  await h.service.start();
+  await h.service.sharePreview({ port: 5173, threadId: "t1" });
+
+  h.ts.running = false;
+  h.service.chatClosed("t1");
+  await h.service.check();
+  h.ts.running = true;
+  await h.service.check();
+  assert.equal(h.ts.routes.has(5173), false);
+  assert.deepEqual(h.service.previews(), []);
+
+  // Shared again before that check: a new share of its new chat.
+  await h.service.sharePreview({ port: 5173, threadId: "t1" });
+  h.ts.running = false;
+  h.service.chatClosed("t1");
+  await h.service.check();
+  h.ts.running = true;
+  await h.service.sharePreview({ port: 5173, threadId: "t2" });
+  await h.service.check();
+  assert.equal(h.ts.routes.has(5173), true);
+  assert.deepEqual(h.service.previews().map((preview) => preview.threadId), ["t2"]);
+});
+
+test("a port several chats share stays served until the last one stopped sharing it or closed", async (t) => {
+  const h = await harness(t);
+  h.listening.add(5173);
+  await h.service.start();
+  await h.service.sharePreview({ port: 5173, threadId: "t1" });
+  assert.equal((await h.service.sharePreview({ port: 5173, threadId: "t2" })).threadId, "t2");
+  await h.service.sharePreview({ port: 5173, threadId: "t3" });
+  assert.deepEqual(h.service.previews("t2").map((preview) => [preview.port, preview.threadId]), [[5173, "t2"]]);
+
+  h.service.chatClosed("t1");
+  assert.deepEqual(await h.service.stopPreview(5173, { threadId: "t2" }), []);
+  assert.equal(h.ts.routes.has(5173), true);
+  assert.deepEqual(h.service.previews().map((preview) => preview.threadId), ["t3"]);
+
+  // The owner shares it too, so the last chat's close leaves it.
+  await h.service.sharePreview({ port: 5173, threadId: null });
+  h.service.chatClosed("t3");
+  await h.service.check();
+  assert.equal(h.ts.routes.has(5173), true);
+  assert.deepEqual(await h.service.stopPreview(5173), []);
+  assert.equal(h.ts.routes.has(5173), false);
 });

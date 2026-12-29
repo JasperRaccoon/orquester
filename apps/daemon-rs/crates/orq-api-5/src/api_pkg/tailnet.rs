@@ -59,7 +59,8 @@ pub struct TailnetPreviewShare {
     #[serde(with = "rt::serde_ext::int")]
     pub port: i64,
     pub url: String,
-    /// The chat that shared it (removed when it closes); null when shared from the UI outside a chat.
+    /// The chat that shared it (removed when the last chat sharing it closes); null when shared from the UI outside a chat. A chat's own list
+    /// names that chat.
     pub thread_id: Option<String>,
     /// ISO time it was shared.
     pub created_at: String,

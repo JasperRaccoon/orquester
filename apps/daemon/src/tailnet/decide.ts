@@ -118,6 +118,8 @@ export interface PreviewCheckInput {
   listening: boolean;
   /** Consecutive earlier checks that found nothing listening. */
   misses: number;
+  /** Nobody shares it any more (`StoredTailnetPreview.ending`). */
+  ending: boolean;
 }
 
 /** Checks in a row a preview's port may be silent (a dev server restarting) before its share goes. */
@@ -128,7 +130,7 @@ export type PreviewDecision =
   | { kind: "keep" }
   /** Nothing listened this time; count it. */
   | { kind: "miss"; misses: number }
-  /** The port stopped listening: remove Orquester's route and forget the share. */
+  /** The port stopped listening, or nobody shares it any more: remove Orquester's route and forget the share. */
   | { kind: "remove" }
   /** The route is gone or now another app's: forget the share without touching serve config. */
   | { kind: "forget" };
@@ -136,6 +138,7 @@ export type PreviewDecision =
 export function decidePreview(input: PreviewCheckInput): PreviewDecision {
   const route = input.routes.find((candidate) => candidate.port === input.port);
   if (!route || route.target === null || !sameProxyTarget(route.target, input.target)) return { kind: "forget" };
+  if (input.ending) return { kind: "remove" };
   if (input.listening) return { kind: "keep" };
   const misses = input.misses + 1;
   return misses >= PREVIEW_MISSES_BEFORE_REMOVAL ? { kind: "remove" } : { kind: "miss", misses };

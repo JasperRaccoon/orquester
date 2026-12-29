@@ -43,7 +43,7 @@ export interface TailnetPreviewShare {
   /** The local port; the tailnet HTTPS port is the same number. */
   port: number;
   url: string;
-  /** The chat that shared it (removed when it closes); null when shared from the UI outside a chat. */
+  /** The chat that shared it (removed when the last chat sharing it closes); null when shared from the UI outside a chat. A chat's own list names that chat. */
   threadId: string | null;
   /** ISO time it was shared. */
   createdAt: string;

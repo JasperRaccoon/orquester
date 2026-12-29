@@ -5,8 +5,8 @@
  *
  * - `https`: the daemon's own HTTPS route — whether the owner wants it, the tailnet port and the
  *   proxy target it was created with (`http://127.0.0.1:<daemon port>`).
- * - `previews`: shared dev-server ports, keyed by port; each records its proxy target and the chat
- *   that shared it.
+ * - `previews`: shared dev-server ports, keyed by port; each records its proxy target and the chats
+ *   that share it.
  *
  * Ports, targets and ids only: nothing here is secret. Tolerant like every store: a record this
  * version cannot read is kept as it was on rewrite, and unknown keys survive.
@@ -37,8 +37,12 @@ export const storedTailnetPreviewSchema = z
     port,
     /** The proxy target the route was created with (`http://127.0.0.1:<port>` or `http://[::1]:<port>`). */
     target: z.string().min(1),
-    /** The chat that shared it (its close removes the share); null when shared from the UI. */
+    /** The chat that shared it (its close ends its share); null when shared from the UI. */
     threadId: z.string().min(1).nullable().default(null),
+    /** Chats that shared the same port after `threadId`: the share goes with the last of them all. */
+    otherThreadIds: z.array(z.string().min(1)).optional(),
+    /** Nobody shares it any more, but its route could not be removed yet: the next check that can removes it. */
+    ending: z.boolean().optional(),
     /** For a box project: the port in the box the agent named (forwarded to `port` on the host). */
     projectPort: port.optional(),
     /** `https://<host>.ts.net:<port>` as it was shared (listed while Tailscale is down). */
