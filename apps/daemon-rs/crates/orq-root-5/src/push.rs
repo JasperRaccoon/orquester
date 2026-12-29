@@ -1,8 +1,9 @@
 //! Port of apps/daemon/src/push.ts
+use crate::repo_identities::safe_fetch::{LookupAll, default_lookup_all, pinned_lookup, vet_host};
 use async_trait::async_trait;
 use fastify::Fastify;
-use indexmap::IndexMap;
 use futures::future::join_all;
+use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     PUSH_NOTIFY_BODY_MAX_CHARS, PUSH_NOTIFY_TITLE_MAX_CHARS, PushInfoResponse, PushNotificationEvent, PushNotificationKind, PushNotifyRequest,
     PushNotifyResponse, PushSubscribeRequest, SessionSummary, sanitize_approval_label, sanitize_approval_prose,
@@ -11,8 +12,10 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::{PushConfig, PushSubscriptionKeys, PushSubscriptionRecord, PushVapidKeys, create_default_push_config, parse_push_config};
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use orq_workflows_1::workflows::notifier::{WorkflowGatePushPayload, WorkflowPushPayload, WorkflowPushSender};
+use rt::abort::AbortController;
 use rt::console::{Logger, console};
 use rt::fs;
+use rt::http::{Agent, AgentOptions};
 use rt::json::{Map, Value};
 use rt::path::basename;
 use rt::url::Url;
@@ -77,7 +80,8 @@ pub fn push_rate_key(principal: Option<&CallerPrincipal>) -> Option<PushRate> {
 }
 
 /// Web Push endpoints are always public https URLs. Reject anything else at subscribe time so a stored endpoint can't turn the daemon's
-/// outbound web-push POST into a blind SSRF against loopback / link-local / private / metadata addresses.
+/// outbound web-push POST into a blind SSRF against loopback / link-local / private / metadata addresses. This reads the name only; the
+/// addresses it resolves to are checked at every send.
 pub fn is_valid_push_endpoint(raw: &str) -> bool {
     let Ok(url) = Url::parse(raw) else { return false };
     if url.protocol() != "https:" {
@@ -103,6 +107,8 @@ pub struct PushServiceOptions {
     /// Sees every push past its debounce or rate limit, subscribers or not (the daemon publishes it on the event bus). Its error is
     /// logged.
     pub on_notification: Option<Rc<dyn Fn(&PushNotificationEvent) -> Result<()>>>,
+    /// Resolves the push services' hosts; the system's resolver when `None`.
+    pub lookup: Option<LookupAll>,
 }
 
 /// What came of [`PushService::notify_agent`]. TS: `{ ok, … }`.
@@ -131,6 +137,7 @@ pub struct PushService {
     logger: Rc<dyn Logger>,
     now: Rc<dyn Fn() -> i64>,
     on_notification: Option<Rc<dyn Fn(&PushNotificationEvent) -> Result<()>>>,
+    lookup: LookupAll,
     /// The one read of push.json; a failed one is forgotten.
     loading: RefCell<Option<Promise<Result<SharedConfig>>>>,
     /// The latest write of push.json, for the next one to wait on.
@@ -150,6 +157,7 @@ impl PushService {
             logger: logger.unwrap_or_else(console),
             now: opts.now.unwrap_or_else(|| Rc::new(rt::time::now_ms)),
             on_notification: opts.on_notification,
+            lookup: opts.lookup.unwrap_or_else(default_lookup_all),
             loading: RefCell::default(),
             writes: RefCell::new(Promise::resolved(Ok(()))),
             last_push_at: RefCell::default(),
@@ -392,6 +400,8 @@ impl PushService {
 
     /// Send `payload` to every subscription; drop any the push service reports as gone (404/410) and persist. Returns how many were
     /// accepted. An error when push.json cannot be read, or a new VAPID key cannot be saved.
+    ///
+    /// A host that resolves to a non-public address is refused, and the connection goes to the checked addresses only.
     async fn deliver(&self, payload: String) -> Result<i64> {
         let vapid = self.ensure_vapid().await?;
         let config = self.load().await?;
@@ -403,9 +413,15 @@ impl PushService {
         let details = VapidDetails::new(vapid.subject, vapid.public_key, vapid.private_key);
         let (sent, dead) = (Cell::new(0), RefCell::new(Vec::new()));
         let sending = subscriptions.iter().map(|sub| async {
-            let target = PushSubscription::new(&sub.endpoint, &sub.keys.p256dh, &sub.keys.auth);
-            let options = RequestOptions { vapid_details: Some(details.clone()), ..Default::default() };
-            match send_notification(&target, payload.as_str(), options).await {
+            let send = async {
+                let url = Url::parse(&sub.endpoint)?;
+                let addresses = vet_host(url.hostname(), &self.lookup, &AbortController::new().signal()).await?;
+                let agent = Agent::https(AgentOptions { lookup: Some(pinned_lookup(url.hostname(), addresses)), ..Default::default() });
+                let target = PushSubscription::new(&sub.endpoint, &sub.keys.p256dh, &sub.keys.auth);
+                let options = RequestOptions { vapid_details: Some(details.clone()), agent: Some(agent), ..Default::default() };
+                send_notification(&target, payload.as_str(), options).await
+            };
+            match send.await {
                 Ok(_) => sent.set(sent.get() + 1),
                 Err(error) if matches!(error.prop("statusCode").and_then(Value::as_i64), Some(404 | 410)) => {
                     dead.borrow_mut().push(sub.endpoint.clone());

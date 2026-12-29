@@ -3,8 +3,8 @@ use super::{
     FaviconError, FaviconErrorCode, FetchFaviconOptions, IconLink, decode_data_url, fetch_favicon, normalize_favicon_domain,
     rank_icon_candidates, scan_icon_links,
 };
-use crate::repo_identities::safe_fetch::UnsafeTestServer;
 use orq_api_5::api_pkg::{REPO_ICON_MAX_BYTES, RepoIconStoredType};
+use orq_root_5::repo_identities::safe_fetch::UnsafeTestServer;
 use rt::abort::AbortController;
 use rt::dns::LookupAddress;
 use rt::http::{IncomingMessage, Server, ServerResponse, create_server};

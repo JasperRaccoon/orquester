@@ -15,12 +15,15 @@ use orq_root_5::push::{
     SIGN_IN_ALERT_INTERVAL_MS, StructuralPushType, is_valid_push_endpoint, push_rate_key, register_push_notify_route,
 };
 use orq_workflows_1::workflows::notifier::{WorkflowGatePushPayload, WorkflowPushPayload};
+use orq_root_5::repo_identities::safe_fetch::LookupAll;
 use rt::console::Logger;
+use rt::dns::LookupAddress;
 use rt::events::Subscription;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result, json, str16};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use web_push_js::{SendResult, mock_send_notification};
 
@@ -38,6 +41,8 @@ impl Logger for Errors {
 struct Rig {
     push: Rc<PushService>,
     sent: Rc<RefCell<Vec<Value>>>,
+    /// What each host of a push resolves to: an address of a push service, unless a test names another.
+    addresses: Rc<RefCell<HashMap<String, &'static str>>>,
     clock: Rc<Cell<i64>>,
     errors: Rc<Errors>,
     mock: Subscription,
@@ -54,18 +59,25 @@ async fn rig_with(on_notification: Option<Observer>) -> Rig {
     let dir = temp_dir("orq-push-");
     let sent = Rc::new(RefCell::new(Vec::new()));
     let payloads = sent.clone();
-    let mock = mock_send_notification(move |_, payload, _| {
+    let mock = mock_send_notification(move |_, payload, options| {
+        assert!(options.agent.is_some(), "the connection is pinned to the checked addresses");
         payloads.borrow_mut().push(json::parse(payload.as_str().unwrap()).unwrap());
         async { Ok(SendResult { status_code: 201, body: String::new(), headers: Default::default() }) }
     });
     let clock = Rc::new(Cell::new(rt::date::parse("2026-10-15T12:00:00.000Z") as i64));
     let now = clock.clone();
     let errors = Rc::new(Errors::default());
-    let options = PushServiceOptions { now: Some(Rc::new(move || now.get())), on_notification };
+    let addresses: Rc<RefCell<HashMap<String, &'static str>>> = Rc::default();
+    let named = addresses.clone();
+    let lookup: LookupAll = Rc::new(move |hostname| {
+        let address = named.borrow().get(&hostname).copied().unwrap_or("8.8.8.8");
+        Box::pin(async move { Ok(vec![LookupAddress { address: address.into(), family: if address.contains(':') { 6 } else { 4 } }]) })
+    });
+    let options = PushServiceOptions { now: Some(Rc::new(move || now.get())), on_notification, lookup: Some(lookup) };
     let push = PushService::new(dir.join("push.json"), Some(errors.clone()), options);
     let keys = PushSubscriptionKeys { p256dh: "p".into(), auth: "a".into() };
     push.subscribe(PushSubscribeRequest { endpoint: DEVICE.into(), keys, user_agent: None }).await.unwrap();
-    Rig { push, sent, clock, errors, mock, _dir: dir }
+    Rig { push, sent, addresses, clock, errors, mock, _dir: dir }
 }
 async fn rig() -> Rig {
     rig_with(None).await
@@ -382,6 +394,23 @@ async fn devices_that_subscribe_at_the_same_moment_are_all_saved() {
         subscribed.unwrap();
     }
     assert_eq!(service(&file, rt::console::silent()).info().await.unwrap().subscription_count, 8);
+}
+
+/// a push is not sent to a host that resolves to a non-public address, whatever its name; the other devices get it
+#[rt::test]
+async fn a_push_is_not_sent_to_a_host_that_resolves_to_a_non_public_address() {
+    let Rig { push, sent, addresses, errors, .. } = &rig().await;
+    for (host, address) in [("rebind.example.com", "127.0.0.1"), ("ula.example.com", "fd00::1")] {
+        addresses.borrow_mut().insert(host.into(), address);
+        let keys = PushSubscriptionKeys { p256dh: "p".into(), auth: "a".into() };
+        push.subscribe(PushSubscribeRequest { endpoint: format!("https://{host}/x"), keys, user_agent: None }).await.unwrap();
+    }
+    assert_eq!(push.notify_agent(titled("a"), None).await, sent_to(1));
+    assert_eq!(sent.borrow().len(), 1);
+    let logged = errors.0.borrow().join("\n");
+    assert!(logged.contains("rebind.example.com resolves to a non-public address"), "{logged}");
+    assert!(logged.contains("ula.example.com resolves to a non-public address"), "{logged}");
+    assert_eq!(push.info().await.unwrap().subscription_count, 3);
 }
 
 /// a push endpoint is a public https URL, whatever the spelling of a local name

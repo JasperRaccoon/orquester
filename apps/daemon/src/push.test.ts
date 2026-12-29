@@ -4,20 +4,19 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { Agent } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import webpush from "web-push";
 import type { PushNotificationEvent, SessionSummary } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { Broadcaster } from "./broadcaster.ts";
-import { createServer } from "./index.ts";
 import { InjectDaemonApi, withPrincipal } from "./mcp/daemon-api.ts";
 import { chatSummary } from "./mcp/fixtures.ts";
 import { registerPrincipalHook } from "./mcp/principal.ts";
+import { testServer } from "./server-testing.ts";
 import { AGENT_PUSH_CREDENTIAL_INTERVAL_MS, AGENT_PUSH_THREAD_INTERVAL_MS, PushService, SIGN_IN_ALERT_INTERVAL_MS, isValidPushEndpoint, pushRateKey, registerPushNotifyRoute } from "./push.ts";
 
 /** A PushService over a temp push.json with one subscription, a fake clock, and every payload it sends. */
@@ -25,15 +24,25 @@ async function rig(t: TestContext, onNotification?: (event: PushNotificationEven
   const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const sent: Record<string, unknown>[] = [];
-  t.mock.method(webpush, "sendNotification", async (_sub: unknown, payload: string) => {
+  t.mock.method(webpush, "sendNotification", async (_sub: unknown, payload: string, options: { agent?: unknown }) => {
+    assert.ok(options.agent instanceof Agent, "the connection is pinned to the checked addresses");
     sent.push(JSON.parse(payload) as Record<string, unknown>);
     return { statusCode: 201, body: "", headers: {} };
   });
   const clock = { now: Date.parse("2026-10-15T12:00:00.000Z") };
-  const errors: unknown[] = [];
-  const push = new PushService(join(dir, "push.json"), { error: (...args: unknown[]) => errors.push(args) }, { now: () => clock.now, onNotification });
+  const errors: unknown[][] = [];
+  /** What each host of a push resolves to: an address of a push service, unless a test names another. */
+  const addresses = new Map<string, string>();
+  const push = new PushService(join(dir, "push.json"), { error: (...args: unknown[]) => errors.push(args) }, {
+    now: () => clock.now,
+    onNotification,
+    lookup: async (hostname) => {
+      const address = addresses.get(hostname) ?? "8.8.8.8";
+      return [{ address, family: address.includes(":") ? 6 : 4 }];
+    }
+  });
   await push.subscribe({ endpoint: "https://push.example.com/device-1", keys: { p256dh: "p", auth: "a" } });
-  return { push, sent, clock, errors };
+  return { push, sent, clock, errors, addresses };
 }
 
 const thread = (threadId: string) => pushRateKey({ kind: "agent", threadId, projectPath: "/w/acme/api" });
@@ -235,6 +244,18 @@ test("devices that subscribe at the same moment are all saved", async (t) => {
   assert.equal((await new PushService(file).info()).subscriptionCount, 8);
 });
 
+test("a push is not sent to a host that resolves to a non-public address, whatever its name; the other devices get it", async (t) => {
+  const { push, sent, errors, addresses } = await rig(t);
+  for (const [host, address] of [["rebind.example.com", "127.0.0.1"], ["ula.example.com", "fd00::1"]] as const) {
+    addresses.set(host, address);
+    await push.subscribe({ endpoint: `https://${host}/x`, keys: { p256dh: "p", auth: "a" } });
+  }
+  assert.deepEqual(await push.notifyAgent({ title: "a" }, null), { ok: true, sent: 1 });
+  assert.equal(sent.length, 1);
+  assert.deepEqual(errors.map(([, error]) => (error as Error).message), ["rebind.example.com resolves to a non-public address", "ula.example.com resolves to a non-public address"]);
+  assert.equal((await push.info()).subscriptionCount, 3);
+});
+
 test("a push endpoint is a public https URL, whatever the spelling of a local name", () => {
   assert.equal(isValidPushEndpoint("https://fcm.googleapis.com/fcm/send/x"), true);
   for (const host of ["localhost:8443", "localhost.:8443", "foo.localhost", "Foo.Localhost.", "printer.local.", "metadata.google.internal.", "127.0.0.1", "[::1]"]) {
@@ -247,15 +268,7 @@ test("a push subscription needs keys that are text and a public endpoint", async
   const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const push = new PushService(join(dir, "push.json"));
-  type Args = Parameters<typeof createServer>;
-  const app = createServer(
-    createDefaultDaemonConfig({ env: {} }),
-    { daemonDir: dir, workspacesDir: dir, workspacesMetaFile: join(dir, "workspaces.json"), fsRoot: dir } as unknown as Args[1],
-    createDefaultClientConfig(join(dir, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    { push } as unknown as Args[4],
-    { mode: "local" }
-  );
+  const app = testServer(dir, { push }, "local");
   t.after(() => app.close());
   const subscribe = (payload: object) => app.inject({ method: "POST", url: "/api/push/subscriptions", payload });
   const { endpoint, keys } = device("one");

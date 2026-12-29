@@ -232,7 +232,7 @@ async function guardedHop(
 }
 
 /** Resolve once and refuse the host if any answer is not a public address. */
-async function vetHost(hostname: string, lookup: LookupAll, signal: AbortSignal): Promise<LookupAddress[]> {
+export async function vetHost(hostname: string, lookup: LookupAll, signal: AbortSignal): Promise<LookupAddress[]> {
   let addresses: LookupAddress[];
   try {
     addresses = await abortable(lookup(hostname), signal, () => new SafeFetchError("aborted", "Deadline passed"));

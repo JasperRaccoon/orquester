@@ -813,6 +813,7 @@ apps/daemon/src/fs-path-query.ts	orq-root-5	src/fs_path_query.rs
 apps/daemon/src/parquet.ts	orq-root-5	src/parquet.rs
 apps/daemon/src/push.ts	orq-root-5	src/push.rs
 apps/daemon/src/repo-id.ts	orq-root-5	src/repo_id.rs
+apps/daemon/src/repo-identities/safe-fetch.ts	orq-root-5	src/repo_identities/safe_fetch.rs
 apps/daemon/src/system-status.ts	orq-root-5	src/system_status.rs
 apps/daemon/src/tmux.ts	orq-root-5	src/tmux.rs
 apps/daemon/src/todo-items.ts	orq-root-5	src/todo_items.rs
@@ -871,7 +872,6 @@ apps/daemon/src/workflows/agent/testing/fake-clock.ts	orq-workflows-agent-1	src/
 apps/daemon/src/repo-identities/favicon.ts	orq-repo-identities-1	src/repo_identities/favicon.rs
 apps/daemon/src/repo-identities/image-sniff.ts	orq-repo-identities-1	src/repo_identities/image_sniff.rs
 apps/daemon/src/repo-identities/routes.ts	orq-repo-identities-1	src/repo_identities/routes.rs
-apps/daemon/src/repo-identities/safe-fetch.ts	orq-repo-identities-1	src/repo_identities/safe_fetch.rs
 apps/daemon/src/repo-identities/service.ts	orq-repo-identities-1	src/repo_identities/service.rs
 apps/daemon/src/devices/actions.ts	orq-devices-2	src/devices/actions.rs
 apps/daemon/src/devices/agent-device.ts	orq-devices-2	src/devices/agent_device.rs

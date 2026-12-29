@@ -1474,6 +1474,7 @@
    "apps/daemon/src/parquet.ts",
    "apps/daemon/src/push.ts",
    "apps/daemon/src/repo-id.ts",
+   "apps/daemon/src/repo-identities/safe-fetch.ts",
    "apps/daemon/src/system-status.ts",
    "apps/daemon/src/tmux.ts",
    "apps/daemon/src/todo-items.ts",
@@ -1491,6 +1492,7 @@
    "apps/daemon/src/daily-log.test.ts",
    "apps/daemon/src/mcp/result.test.ts",
    "apps/daemon/src/repo-id.test.ts",
+   "apps/daemon/src/repo-identities/safe-fetch.test.ts",
    "apps/daemon/src/system-status.test.ts",
    "apps/daemon/src/tmux-history-limit.test.ts",
    "apps/daemon/src/tmux-service-session.test.ts",
@@ -1625,13 +1627,11 @@
    "apps/daemon/src/repo-identities/favicon.ts",
    "apps/daemon/src/repo-identities/image-sniff.ts",
    "apps/daemon/src/repo-identities/routes.ts",
-   "apps/daemon/src/repo-identities/safe-fetch.ts",
    "apps/daemon/src/repo-identities/service.ts"
   ],
   "tests": [
    "apps/daemon/src/repo-identities/favicon.test.ts",
    "apps/daemon/src/repo-identities/image-sniff.test.ts",
-   "apps/daemon/src/repo-identities/safe-fetch.test.ts",
    "apps/daemon/src/repo-identities/service.test.ts"
   ]
  },

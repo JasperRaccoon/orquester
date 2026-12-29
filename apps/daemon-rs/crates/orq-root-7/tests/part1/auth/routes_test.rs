@@ -815,6 +815,7 @@ async fn factor_harness_with(enable: bool, log: LogStream, sessions: AuthSession
             pushed.borrow_mut().push(event.body.clone());
             Ok(())
         })),
+        ..Default::default()
     };
     let warnings = Rc::new(Warnings::default());
     let services = Services {

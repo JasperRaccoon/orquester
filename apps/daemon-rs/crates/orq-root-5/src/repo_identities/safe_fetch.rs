@@ -309,7 +309,7 @@ async fn ask(url: &Url, options: &GuardedGetOptions, agent: &Agent) -> Result<Ho
 }
 
 /// Resolve once and refuse the host if any answer is not a public address.
-async fn vet_host(hostname: &str, lookup: &LookupAll, signal: &AbortSignal) -> Result<Vec<LookupAddress>> {
+pub async fn vet_host(hostname: &str, lookup: &LookupAll, signal: &AbortSignal) -> Result<Vec<LookupAddress>> {
     let Ok(addresses) = abortable(rt::spawn(lookup(hostname.to_owned())), signal, |_| SafeFetchError::new(SafeFetchErrorKind::Aborted, "Deadline passed").into()).await else {
         if signal.aborted() {
             return failed(SafeFetchErrorKind::Aborted, "Deadline passed");

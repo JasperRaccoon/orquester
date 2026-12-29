@@ -1,4 +1,4 @@
-//! orq-root-5: port of 18 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-root-5: port of 19 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod account_error;
 pub mod agent_account_removal;
 pub mod agent_conversations;
@@ -8,6 +8,7 @@ pub mod fs_path_query;
 pub mod parquet;
 pub mod push;
 pub mod repo_id;
+pub mod repo_identities;
 pub mod system_status;
 pub mod tmux;
 pub mod todo_items;

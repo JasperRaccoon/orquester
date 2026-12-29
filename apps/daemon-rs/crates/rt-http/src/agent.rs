@@ -5,6 +5,7 @@ use crate::tls::{self, TlsOptions};
 use indexmap::IndexMap;
 use rt_core::Error;
 use rt_core::events::Subscription;
+use rt_process::dns::LookupFunction;
 use rt_process::net::{self, ConnectOptions};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -24,6 +25,8 @@ pub struct AgentOptions {
     pub max_sockets: Option<usize>,
     /// `timeout` of its sockets.
     pub timeout: Option<i64>,
+    /// Resolves the host instead of `dns.lookup`: how a caller pins vetted addresses.
+    pub lookup: Option<LookupFunction>,
 }
 
 /// Where a request connects to.
@@ -169,6 +172,7 @@ impl Agent {
     fn create_socket(&self, req: &ClientRequest, target: Target) -> Socket {
         let i = &self.0;
         let mut net = target.net;
+        net.lookup = i.options.lookup.clone();
         let timeout = req.part().timeout.get().filter(|t| *t != 0).unwrap_or(self.timeout());
         if timeout != 0 {
             net.timeout = Some(timeout);

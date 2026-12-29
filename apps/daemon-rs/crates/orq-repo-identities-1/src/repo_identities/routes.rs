@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/repo-identities/routes.ts
 use super::favicon::{FaviconError, FetchFaviconOptions, fetch_favicon};
-use super::safe_fetch::LookupAll;
 use super::service::{RepoIdentitiesService, RepoIdentityError, RepoIdentityServiceErrorCode, icon_too_large};
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
     REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, RepoFaviconSource, RepoIdentitiesResponse, RepoIdentity, RepoIdentityResponse,
     is_repo_icon_upload_type, repo_identity_routes, repo_key_problem,
 };
+use orq_root_5::repo_identities::safe_fetch::LookupAll;
 use orq_root_5::upload_stream::{accept_raw_body, refuse_upload};
 use rt::abort::AbortController;
 use rt::http::IncomingMessage;

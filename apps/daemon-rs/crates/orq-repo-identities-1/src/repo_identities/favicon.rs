@@ -1,14 +1,15 @@
 //! Port of apps/daemon/src/repo-identities/favicon.ts
 //!
 //! Fetching a website's favicon for a repo icon: the homepage over HTTPS, a tolerant `<link>` scan, then up to four
-//! candidate fetches, every hop behind the SSRF guard in [`super::safe_fetch`], every image capped and sniffed like an upload.
+//! candidate fetches, every hop behind the SSRF guard in [`orq_root_5::repo_identities::safe_fetch`], every image
+//! capped and sniffed like an upload.
 use super::image_sniff::sniff_repo_icon;
-use super::safe_fetch::{
+use indexmap::{IndexMap, IndexSet};
+use orq_api_5::api_pkg::{REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, RepoIconStoredType, RepoIdentityErrorCode};
+use orq_root_5::repo_identities::safe_fetch::{
     GuardedGetOptions, HostnameProblem, LookupAll, Overflow, SafeFetchError, SafeFetchErrorKind, UnsafeTestServer, check_request_url,
     guarded_get, hostname_problem,
 };
-use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, RepoIconStoredType, RepoIdentityErrorCode};
 use rt::abort::AbortSignal;
 use rt::buffer::TextDecoder;
 use rt::net::{is_ipv4, is_ipv6};
@@ -139,11 +140,11 @@ pub fn normalize_favicon_domain(input: &str) -> Result<String> {
 pub struct FetchFaviconOptions {
     /// Aborts the fetch (reported as `FAVICON_UNREACHABLE`).
     pub signal: Option<AbortSignal>,
-    /// DNS resolution; [`super::safe_fetch::default_lookup_all`] when `None`.
+    /// DNS resolution; [`orq_root_5::repo_identities::safe_fetch::default_lookup_all`] when `None`.
     pub lookup: Option<LookupAll>,
     /// Replaces the built-in [`FAVICON_TIMEOUT_MS`] deadline (tests drive it by hand).
     pub deadline: Option<AbortSignal>,
-    /// TEST ONLY, see [`super::safe_fetch::GuardedGetOptions::unsafe_test_server`]. The routes never pass it.
+    /// TEST ONLY, see [`orq_root_5::repo_identities::safe_fetch::GuardedGetOptions::unsafe_test_server`]. The routes never pass it.
     pub unsafe_test_server: Option<UnsafeTestServer>,
 }
 

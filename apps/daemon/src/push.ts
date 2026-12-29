@@ -19,9 +19,11 @@ import {
   parsePushConfig
 } from "@orquester/config";
 import { readFile, rename } from "node:fs/promises";
+import { Agent } from "node:https";
 import { basename } from "node:path";
 import webpush from "web-push";
 import { writeFileAtomic } from "./agent-hooks.ts";
+import { defaultLookupAll, pinnedLookup, vetHost, type LookupAll } from "./repo-identities/safe-fetch.ts";
 
 /** VAPID `sub` claim — a contact URI, per the Web Push spec. */
 const VAPID_SUBJECT = "mailto:orquester@example.com";
@@ -62,7 +64,8 @@ interface Logger {
  * Web Push endpoints are always public https URLs (real browser push services —
  * FCM, Mozilla, WNS — are all https). Reject anything else at subscribe time so a
  * stored endpoint can't turn the daemon's outbound web-push POST into a blind SSRF
- * against loopback / link-local / private / metadata addresses.
+ * against loopback / link-local / private / metadata addresses. This reads the name
+ * only; the addresses it resolves to are checked at every send.
  */
 export function isValidPushEndpoint(raw: string): boolean {
   let url: URL;
@@ -120,6 +123,7 @@ export class PushService {
   /** Last sign-in alert, for {@link SIGN_IN_ALERT_INTERVAL_MS}. */
   private lastSignInAlertAt: number | null = null;
   private readonly now: () => number;
+  private readonly lookup: LookupAll;
   private readonly onNotification: ((event: PushNotificationEvent) => void) | undefined;
 
   constructor(
@@ -130,10 +134,13 @@ export class PushService {
       now?: () => number;
       /** Sees every push past its debounce or rate limit, subscribers or not (the daemon publishes it on the event bus). */
       onNotification?: (event: PushNotificationEvent) => void;
+      /** Resolves the push services' hosts; the system's resolver when absent. */
+      lookup?: LookupAll;
     }
   ) {
     this.now = opts?.now ?? Date.now;
     this.onNotification = opts?.onNotification;
+    this.lookup = opts?.lookup ?? defaultLookupAll;
   }
 
   // --- Persistence ---------------------------------------------------------
@@ -431,6 +438,8 @@ export class PushService {
    * Send `payload` to every subscription; drop any the push service reports as
    * gone (404/410) and persist. Returns how many were accepted. Rejects when
    * push.json cannot be read, or a new VAPID key cannot be saved.
+   *
+   * A host that resolves to a non-public address is refused, and the connection goes to the checked addresses only.
    */
   private async deliver(payload: string): Promise<number> {
     const vapid = await this.ensureVapid();
@@ -444,10 +453,12 @@ export class PushService {
     await Promise.all(
       config.subscriptions.map(async (sub) => {
         try {
+          const { hostname } = new URL(sub.endpoint);
+          const addresses = await vetHost(hostname, this.lookup, new AbortController().signal);
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: sub.keys },
             payload,
-            { vapidDetails: vapid }
+            { vapidDetails: vapid, agent: new Agent({ lookup: pinnedLookup(hostname, addresses) }) }
           );
           sent += 1;
         } catch (error) {
