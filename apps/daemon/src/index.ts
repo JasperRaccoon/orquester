@@ -264,6 +264,7 @@ import {
 } from "./usage-sources";
 import { UsageStateFile } from "./usage-state";
 import { currentScopedWindows, currentWindow } from "./usage-parse";
+import { tokenOf } from "./ws-data.ts";
 import { listArchiveEntries } from "./archive";
 import { readParquetWindow } from "./parquet";
 import { contentDisposition, sendFileDownload, sendFolderZip } from "./download";
@@ -5308,8 +5309,7 @@ export function createServer(
   services.boxWiring?.registerRoutes(app, options.mode);
   void app.register(async (instance) => {
     instance.get(SPEECH_SOCKET, { websocket: true }, (socket, request) => {
-      const token = (request.query as { token?: unknown }).token;
-      if (!authorizeSocket(typeof token === "string" ? token : undefined, socket)) {
+      if (!authorizeSocket(tokenOf(request.query), socket)) {
         socket.close(1008, "unauthorized");
         return;
       }
@@ -5317,7 +5317,7 @@ export function createServer(
     });
 
     instance.get("/ws", { websocket: true }, (socket, request) => {
-      if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
+      if (!authorizeSocket(tokenOf(request.query), socket)) {
         socket.close(1008, "unauthorized");
         return;
       }
@@ -5333,7 +5333,7 @@ export function createServer(
   // /ws so the terminal channel's text-only fast path is untouched.
   void app.register(async (instance) => {
     instance.get("/ws-browser", { websocket: true }, (socket, request) => {
-      if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
+      if (!authorizeSocket(tokenOf(request.query), socket)) {
         socket.close(1008, "unauthorized");
         return;
       }
@@ -5468,7 +5468,7 @@ export function createServer(
         "/ws-devtools/:browserId",
         { websocket: true },
         (socket, request) => {
-          if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
+          if (!authorizeSocket(tokenOf(request.query), socket)) {
             socket.close(1008, "unauthorized");
             return;
           }
