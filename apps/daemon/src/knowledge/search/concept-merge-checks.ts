@@ -14,7 +14,8 @@
  * guard that an LLM can overrule — `lexical`, `list`, `numbers` only when one name has no number,
  * `negation` only when both names negate (one negated name is never the same as a plain one,
  * whichever guard refused them); at least one name word in common; not merged together already, not
- * in an undone merge, not checked at these names. Names that nearly coincide ({@link
+ * in an undone merge, not checked at these names (by the ids, or a "different" answer for the same
+ * type and names under other ids: myKG gives a concept a new one). Names that nearly coincide ({@link
  * CONCEPT_CHECK_ALIKE_WORDS}+ words in common, at least half of their words) are asked about at a
  * lower bar (`alikeNames`), with or without a shared entry: two entries often name one thing in two
  * wordings ("US App Store download and warm-up" / "… plus warm-up"). Concepts of two different
@@ -245,7 +246,11 @@ export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput)
   const forbidden = undoneMergePairs(conceptLookup(input.concepts), input.rejected, input.checks.filter((check) => check.same));
   const pairKey = (x: string, y: string): string => (x < y ? `${x}\u0000${y}` : `${y}\u0000${x}`);
   const asked = new Map<string, KnowledgeConceptMergeCheck>();
-  for (const check of input.checks) asked.set(pairKey(check.a, check.b), check);
+  const different = new Set<string>();
+  for (const check of input.checks) {
+    asked.set(pairKey(check.a, check.b), check);
+    if (!check.same) different.add(`${check.type}\u0000${pairKey(check.nameA, check.nameB)}`);
+  }
   const byType = new Map<string, { concept: GraphConcept; vector: Float32Array; tokens: Set<string> }[]>();
   for (const concept of input.concepts) {
     if (SKIP_TYPES.has(concept.type)) continue;
@@ -291,6 +296,7 @@ export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput)
         const [a, b] = x.concept.id < y.concept.id ? [x.concept, y.concept] : [y.concept, x.concept];
         const check = asked.get(key);
         if (check && check.nameA === a.name && check.nameB === b.name) continue;
+        if (different.has(`${a.type}\u0000${pairKey(a.name, b.name)}`)) continue;
         out.push({ a, b, similarity, sharesEntry, refusal, ...(anchors ? { anchors } : {}) });
       }
     }

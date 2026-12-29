@@ -376,6 +376,30 @@ async fn candidates_are_what_a_name_guard_refused() {
     let why: Vec<(bool, ConceptMergeRefusal)> = found.iter().map(|candidate| (candidate.shares_entry, candidate.refusal)).collect();
     assert_eq!(why, [(true, ConceptMergeRefusal::Lexical), (false, ConceptMergeRefusal::Lexical)]);
     assert_eq!(Ask { limit: 1, ..ask.clone() }.found().await.len(), 1, "the cap");
+    // The two under new ids, which put them the other way round: the answer still counts, unless it was "same" or of another type.
+    let new_id = |id: &str| match id {
+        "tactic-c1" => Some("tactic-z"),
+        "tactic-c2" => Some("tactic-y"),
+        _ => None,
+    };
+    let mut reissued = ask.clone();
+    for concept in &mut reissued.concepts {
+        if let Some(id) = new_id(concept.id()) {
+            concept.concept.concept_ref.id = id.into();
+        }
+    }
+    for (id, _) in &mut reissued.vectors {
+        *id = new_id(id).unwrap_or(id);
+    }
+    let check = ask.checks[0].clone();
+    for (check, asked) in [
+        (check.clone(), false),
+        (KnowledgeConceptMergeCheck { same: true, ..check.clone() }, true),
+        (KnowledgeConceptMergeCheck { r#type: "Product".into(), ..check }, true),
+    ] {
+        let found = Ask { checks: vec![check], ..reissued.clone() }.found().await;
+        assert_eq!(ids(&found).contains(&("tactic-y", "tactic-z")), asked);
+    }
     // A concept renamed since its check: asked again.
     let mut renamed = ask;
     renamed.concepts.last_mut().unwrap().concept.concept_ref.name = "Landing page per ad".into();

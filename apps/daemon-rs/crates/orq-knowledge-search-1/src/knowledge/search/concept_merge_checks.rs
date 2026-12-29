@@ -11,7 +11,7 @@
 //! people apart); cosine ≥ the model's bar ([`E5_SMALL_CONCEPT_CHECK_BARS`]: higher for concepts that share no entry); refused by a name guard that
 //! an LLM can overrule: `lexical`, `list`, `numbers` only when one name has no number, `negation` only when both names negate (one negated name is
 //! never the same as a plain one, whichever guard refused them); at least one name word in common; not merged together already, not in an undone
-//! merge, not checked at these names. Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are
+//! merge, not checked at these names (by the ids, or a "different" answer for the same type and names under other ids: myKG gives a concept a new one). Names that nearly coincide ([`CONCEPT_CHECK_ALIKE_WORDS`]+ words in common, at least half of their words) are
 //! asked about at a lower bar (`alike_names`), with or without a shared entry: two entries often name one thing in two wordings ("US App Store
 //! download and warm-up" / "… plus warm-up"). Concepts of two different entries that share an anchor: a distinctive Tool, Organization or Product
 //! both link to or name ([`concept_anchors`]: "Only Gmail is safe" / "Use Gmail only", "Buy a clean ISP proxy with an IPQS/Scamalytics check" /
@@ -223,7 +223,7 @@ struct CheckRow<'a> {
     tokens: IndexSet<String>,
 }
 
-/// Two concept ids, whatever their order.
+/// Two concept ids or names, whatever their order.
 fn pair_key<'a>(x: &'a str, y: &'a str) -> (&'a str, &'a str) {
     if x < y { (x, y) } else { (y, x) }
 }
@@ -244,6 +244,8 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
     let confirmed = confirmed.flat_map(|check| [(&*check.a, &*check.name_a), (&*check.b, &*check.name_b)]);
     let forbidden = undone_merge_pairs(&lookup, &input.rejected, confirmed);
     let asked: HashMap<(&str, &str), &KnowledgeConceptMergeCheck> = input.checks.iter().map(|check| (pair_key(&check.a, &check.b), check)).collect();
+    let different = input.checks.iter().filter(|check| !check.same);
+    let different: HashSet<(&str, (&str, &str))> = different.map(|check| (&*check.r#type, pair_key(&check.name_a, &check.name_b))).collect();
     let mut by_type: IndexMap<&str, Vec<CheckRow>> = IndexMap::new();
     for concept in input.concepts.iter() {
         if SKIP_TYPES.contains(&concept.concept_type()) {
@@ -313,6 +315,9 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
                 }
                 let (a, b) = if str16::compare(x.concept.id(), y.concept.id()).is_lt() { (x.concept, y.concept) } else { (y.concept, x.concept) };
                 if asked.get(&key).is_some_and(|check| check.name_a == a.name() && check.name_b == b.name()) {
+                    continue;
+                }
+                if different.contains(&(a.concept_type(), pair_key(a.name(), b.name()))) {
                     continue;
                 }
                 out.push(ConceptCheckCandidate { a: a.clone(), b: b.clone(), similarity, shares_entry, refusal, anchors });

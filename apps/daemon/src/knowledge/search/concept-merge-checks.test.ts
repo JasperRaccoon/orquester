@@ -268,6 +268,17 @@ test("candidates: a name guard refused them, close enough (higher bar without a 
     ]
   );
   assert.equal((await conceptCheckCandidates({ ...input, limit: 1 })).length, 1, "the cap");
+  // The two under new ids, which put them the other way round: the answer still counts, unless it was "same" or of another type.
+  const newIds = new Map([["tactic-c1", "tactic-z"], ["tactic-c2", "tactic-y"]]);
+  const reissued = {
+    ...input,
+    concepts: concepts.map((c) => ({ ...c, id: newIds.get(c.id) ?? c.id })),
+    vectors: new Map([...vectors].map(([id, vector]) => [newIds.get(id) ?? id, vector]))
+  };
+  const asksReissued = async (checks: KnowledgeConceptMergeCheck[]) => (await conceptCheckCandidates({ ...reissued, checks })).some((c) => c.a.id === "tactic-y" && c.b.id === "tactic-z");
+  assert.equal(await asksReissued([check]), false);
+  assert.equal(await asksReissued([{ ...check, same: true }]), true);
+  assert.equal(await asksReissued([{ ...check, type: "Product" }]), true);
   // A concept renamed since its check: asked again.
   const renamed = await conceptCheckCandidates({ ...input, concepts: concepts.map((c) => (c.id === "tactic-c2" ? { ...c, name: "Landing page per ad" } : c)) });
   assert.ok(renamed.some((c) => c.a.id === "tactic-c1" && c.b.id === "tactic-c2"));
