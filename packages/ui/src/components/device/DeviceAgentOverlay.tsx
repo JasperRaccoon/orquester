@@ -16,6 +16,7 @@ import type { DeviceActionEntry, DeviceScreen } from "@orquester/api";
 
 import { useTransientMarks } from "../../hooks/use-transient-marks";
 import { cn } from "../../lib/cn";
+import { animate, BubbleMark, FADE } from "../ui/overlay-motion";
 import { OVERLAY_MARK_MS, overlayMarkOf, type NormalizedPoint, type OverlayMark } from "./overlay.logic";
 import type { DeviceOrientation } from "./stream";
 
@@ -29,22 +30,6 @@ interface Placed {
   at: { x: number; y: number } | null;
   to: { x: number; y: number } | null;
 }
-
-function reducedMotion(): boolean {
-  try {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
-/** Run a Web Animation where there is one (jsdom has none). */
-function animate(node: Element | null, frames: Keyframe[], options: KeyframeAnimationOptions): void {
-  if (!node || reducedMotion() || typeof (node as HTMLElement).animate !== "function") return;
-  (node as HTMLElement).animate(frames, options);
-}
-
-const FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }];
 
 function MarkLabel({ text, failed, className }: { text: string; failed: boolean; className?: string }) {
   return (
@@ -113,36 +98,6 @@ function SwipeMark({ placed }: { placed: Placed & { mark: Extract<OverlayMark, {
   );
 }
 
-function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon: React.ReactNode }) {
-  const root = React.useRef<HTMLDivElement | null>(null);
-  React.useEffect(() => {
-    animate(root.current, [...FADE.map((frame, index) => (index === 0 ? { ...frame, transform: "translate(-50%, 6px)" } : { ...frame, transform: "translate(-50%, 0)" }))], {
-      duration: OVERLAY_MARK_MS,
-      fill: "forwards"
-    });
-  }, []);
-  const at = placed.at;
-  return (
-    <div
-      ref={root}
-      className="absolute"
-      style={at ? { left: at.x, top: at.y + 14, transform: "translate(-50%, 0)" } : { left: "50%", bottom: 16, transform: "translate(-50%, 0)" }}
-    >
-      <span
-        className={cn(
-          "inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs shadow-lg ring-1",
-          placed.mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-accent/40"
-        )}
-      >
-        <span aria-hidden className="shrink-0 text-accent">
-          {icon}
-        </span>
-        <span className="truncate">{text}</span>
-      </span>
-    </div>
-  );
-}
-
 /** At most this many marks at once, and of one burst. */
 const MARK_LIMITS = { fresh: 4, kept: 6, ttlMs: OVERLAY_MARK_MS };
 
@@ -178,16 +133,17 @@ export function DeviceAgentOverlay({
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden" data-device-overlay="">
       {placed.map((item) => {
-        const { mark } = item;
+        const { mark, at } = item;
+        const bubble = { at, failed: mark.failed, durationMs: OVERLAY_MARK_MS, className: "max-w-[16rem]" };
         switch (mark.kind) {
           case "tap":
             return <TapMark key={mark.id} placed={{ ...item, mark }} />;
           case "swipe":
             return <SwipeMark key={mark.id} placed={{ ...item, mark }} />;
           case "text":
-            return <BubbleMark key={mark.id} placed={item} text={mark.text} icon={<TextCursorInput size={14} />} />;
+            return <BubbleMark key={mark.id} {...bubble} text={mark.text} icon={<TextCursorInput size={14} />} />;
           case "key":
-            return <BubbleMark key={mark.id} placed={item} text={mark.label} icon={<CircleDot size={14} />} />;
+            return <BubbleMark key={mark.id} {...bubble} text={mark.label} icon={<CircleDot size={14} />} />;
         }
       })}
     </div>
