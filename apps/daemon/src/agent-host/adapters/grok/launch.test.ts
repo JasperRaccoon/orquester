@@ -1,6 +1,6 @@
 /**
  * Launch configuration: the version gate, the `session/set_model` decision
- * table, and the TOML patcher that turns the approvals surface on.
+ * table, and the config overlay that turns the approvals surface on.
  */
 
 import test, { after } from "node:test";

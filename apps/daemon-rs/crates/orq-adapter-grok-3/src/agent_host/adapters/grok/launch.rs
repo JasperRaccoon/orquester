@@ -5,7 +5,6 @@
 //!
 //! Everything that decides *how the child is started*: argv per runtime mode, the extra environment, the minimum-version gate, the model /
 //! reasoning-effort payload for `session/set_model`, and the one piece of on-disk configuration the host owns.
-use indexmap::IndexMap;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, RuntimeMode};
 use rt::fs::{MkdirOptions, WriteFileOptions};
 use rt::{fs, json, num, path, str16};
@@ -184,32 +183,6 @@ fn grok_reasoning_effort(selection: Option<&ModelSelection>) -> Option<&str> {
 
 // The one piece of on-disk configuration the host owns
 
-/// One key of [`GROK_MANAGED_CONFIG`].
-struct ManagedKey {
-    section: &'static str,
-    key: &'static str,
-    value: &'static str,
-}
-
-/// The config the adapter needs the CLI to see, as an **overlay it owns outright**, never a key written into a file somebody else's process
-/// owns (an account home's `config.toml` is a symlink to the user's global one on this host).
-///
-/// - `[features] support_permission = true` (observation 5): with the stock configuration a file write under `--permission-mode default`
-///   produces **no `session/request_permission` at all**; the agent resolves the interaction itself and the approvals surface silently
-///   never fires while the UI claims the thread is supervised.
-/// - `[cli] auto_update = false`: the stock home ships `true` and the binary replaced itself *mid-capture* (observation 26). `grok inspect
-///   --json` reports the overlay as `sections: features` only, so the CLI appears to honour `[cli]` at user scope alone. It is emitted
-///   anyway because it costs nothing; the adapter's real defence is reading `agentVersion` on every handshake.
-///
-/// **Deliberately NOT here: `[ui] permission_mode`.** An overlay keeps only `models`, `features`, a narrowed `toolset` and
-/// `shell_environment_policy` and drops every other table (1.0.34, 2026-09-22), so the line would pin nothing; an unsupported value risks
-/// the CLI rejecting the whole overlay. The mode rides argv instead ([`grok_spawn_args`]), the tier the CLI documents as overriding config.
-/// **UNMEASURED: that argv beats a user-level `always-approve`.**
-const GROK_MANAGED_CONFIG: [ManagedKey; 2] = [
-    ManagedKey { section: "features", key: "support_permission", value: "true" },
-    ManagedKey { section: "cli", key: "auto_update", value: "false" },
-];
-
 /// The env var the CLI reads an additional config layer from.
 pub const GROK_CONFIG_PATH_ENV: &str = "GROK_CONFIG_PATH";
 
@@ -234,26 +207,37 @@ pub struct GrokOverlayOptions<'a> {
     pub auth_provider_command: Option<&'a str>,
 }
 
-/// The overlay's contents. Fully host-owned, so it is rendered, not patched.
+/// The config the adapter needs the CLI to see, as an **overlay it owns outright**, so it is rendered, not patched: never a key written
+/// into a file somebody else's process owns (an account home's `config.toml` can be a symlink to the user's global one).
+///
+/// - `[features] support_permission = true` (observation 5): with the stock configuration a file write under `--permission-mode default`
+///   produces **no `session/request_permission` at all**; the agent resolves the interaction itself and the approvals surface silently
+///   never fires while the UI claims the thread is supervised.
+/// - `[cli] auto_update = false`: the stock home ships `true` and the binary replaced itself *mid-capture* (observation 26). `grok inspect
+///   --json` reports the overlay as `sections: features` only, so the CLI appears to honour `[cli]` at user scope alone. It is emitted
+///   anyway because it costs nothing; the adapter's real defence is reading `agentVersion` on every handshake.
+///
+/// **Deliberately NOT here: `[ui] permission_mode`.** An overlay keeps only `models`, `features`, a narrowed `toolset` and
+/// `shell_environment_policy` and drops every other table (1.0.34), so the line would pin nothing; an unsupported value (`acceptEdits` is
+/// a flag value, not a config one) risks the CLI rejecting the whole overlay. The mode rides argv instead ([`grok_spawn_args`]): the CLI
+/// documents its flags as layer 8, above an overlay (5) and the user's `config.toml` (3). **UNMEASURED: that argv beats a user-level
+/// `always-approve`**; a live supervised chat asked to write a file would show it, by its approval card.
 pub fn render_grok_overlay_config(options: GrokOverlayOptions<'_>) -> String {
-    let mut by_section: IndexMap<&str, Vec<String>> = IndexMap::new();
-    for ManagedKey { section, key, value } in &GROK_MANAGED_CONFIG {
-        by_section.entry(section).or_default().push(format!("{key} = {value}"));
-    }
+    let mut text = "\
+# Written by Orquester for one agent-chat thread. Not the user's config:
+# it reaches the CLI through GROK_CONFIG_PATH as an overlay layer.
+
+[features]
+support_permission = true
+
+[cli]
+auto_update = false
+"
+    .to_owned();
     if let Some(command) = options.auth_provider_command {
-        by_section.insert("auth", vec![format!("auth_provider_command = {}", toml_literal(command))]);
+        text.push_str(&format!("\n[auth]\nauth_provider_command = {}\n", toml_literal(command)));
     }
-    let mut blocks = vec![
-        "# Written by Orquester for one agent-chat thread. Not the user's config:".to_owned(),
-        "# it reaches the CLI through GROK_CONFIG_PATH as an overlay layer.".to_owned(),
-        String::new(),
-    ];
-    for (section, lines) in by_section {
-        blocks.push(format!("[{section}]"));
-        blocks.extend(lines);
-        blocks.push(String::new());
-    }
-    blocks.join("\n")
+    text
 }
 
 /// What to tell the user when the overlay could not be written. Returned rather than thrown: a missing setting degrades the approvals
