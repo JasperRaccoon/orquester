@@ -27,15 +27,14 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::str16;
 use serde_json::{Map, Value};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// A subagent's own call: its child session made it, and the turn it rides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolOwner {
     pub agent_id: String,
-    /// The turn live when the call's FIRST frame arrived, absent between parent turns, for every row of the call (AGENTS.md, "Agent
-    /// rows must survive resumes and retention", rule 6).
+    /// The turn live when the call's FIRST frame arrived, absent between parent turns, for every row of the call.
     pub turn_id: Option<String>,
 }
 
@@ -44,7 +43,6 @@ pub struct ToolOwner {
 pub struct ToolTrack {
     /// What emission is decided on (reached by deref).
     pub snapshot: ToolCallSnapshot,
-    pub tool_call_id: String,
     pub kind: Option<String>,
     pub raw_input: Option<Value>,
     pub item_type: ToolLifecycleItemType,
@@ -65,12 +63,6 @@ impl Deref for ToolTrack {
     type Target = ToolCallSnapshot;
     fn deref(&self) -> &ToolCallSnapshot {
         &self.snapshot
-    }
-}
-
-impl DerefMut for ToolTrack {
-    fn deref_mut(&mut self) -> &mut ToolCallSnapshot {
-        &mut self.snapshot
     }
 }
 
@@ -200,7 +192,6 @@ pub fn tool_call(
     });
     let mut next = ToolTrack {
         snapshot: ToolCallSnapshot { title, status: status.as_ref().map(|status| status.as_str().to_owned()), detail, content, raw_output },
-        tool_call_id: tool_call_id.to_owned(),
         kind,
         raw_input,
         item_type,
