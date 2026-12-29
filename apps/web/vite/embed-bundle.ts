@@ -116,7 +116,7 @@ export function embedGuard(options: EmbedGuardOptions): Plugin {
       }
       this.error(
         `embed guard: ${forbidden.length} packages/ui module(s) that pull in the whole app are in the bundle ` +
-          `(design §5.6; ORQUESTER_EMBED_GUARD=report lists them without failing):${list}`
+          `(ORQUESTER_EMBED_GUARD=report lists them without failing):${list}`
       );
     }
   };
