@@ -1,7 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/permissions.ts
 //!
-//! Grok adapter: approvals. Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts` and
-//! `packages/shared/src/relaySigning.ts:5-17` (`stableStringify`).
+//! Grok adapter: approvals. Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts`.
 //!
 //! **Reality correction to T3** (fixtures observation 8): CLI 1.0.34 advertises **all three** options, and `allow_always` is
 //! **`options[0]`**:
@@ -18,8 +17,9 @@ use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{Per
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{PermissionOptionKind, ToolKind};
 use orq_adapter_grok_1::agent_host::adapters::grok::tool_output::{extract_tool_command, normalize_tool_kind, request_type_from_tool_kind};
 use orq_adapter_grok_1::agent_host::adapters::grok::xai_meta::xai_tool_meta;
+use orq_agent_profile_infra_2::agent_profile::infra::stable_stringify;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, CanonicalRequestType};
-use rt::{intl, json, sort, str16};
+use rt::{json, str16};
 use serde_json::{Map, Value};
 
 /// Decision → the `optionId` to echo back, or `None` when the agent offered nothing usable, in which case the reply is
@@ -46,20 +46,6 @@ pub fn select_permission_option_id(options: &[PermissionOption], decision: Appro
         ApprovalDecision::AcceptForSession => by_kind(PermissionOptionKind::AllowAlways).or_else(|| by_kind(PermissionOptionKind::AllowOnce)),
         ApprovalDecision::AcceptAlways | ApprovalDecision::Decline => by_kind(PermissionOptionKind::RejectOnce),
         ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => None,
-    }
-}
-
-/// Key order-independent, array order **kept** (so `locations` ordering is part of the identity). T3: `packages/shared/src/relaySigning.ts:5-17`.
-fn stable_stringify(value: &Value) -> String {
-    match value {
-        Value::Array(items) => format!("[{}]", items.iter().map(stable_stringify).collect::<Vec<_>>().join(",")),
-        Value::Object(record) => {
-            let mut entries: Vec<(&String, &Value)> = record.iter().collect();
-            sort::sort_by(&mut entries, |(a, _), (b, _)| intl::locale_compare(a, b));
-            let entries: Vec<String> = entries.into_iter().map(|(key, entry)| format!("{}:{}", json::quote(key), stable_stringify(entry))).collect();
-            format!("{{{}}}", entries.join(","))
-        }
-        scalar => json::stringify(scalar),
     }
 }
 

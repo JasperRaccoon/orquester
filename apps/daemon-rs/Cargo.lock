@@ -1657,6 +1657,7 @@ dependencies = [
  "orq-agent-host-session-tools-1",
  "orq-agent-host-support-1",
  "orq-agent-host-support-2",
+ "orq-agent-profile-infra-2",
  "orq-api-1",
  "orq-api-5",
  "orq-api-agent-chat-13",

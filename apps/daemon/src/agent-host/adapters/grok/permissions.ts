@@ -3,7 +3,7 @@
  *
  * Ported from T3 Code (MIT): `apps/server/src/provider/Layers/GrokAdapter.ts`
  * (`:289-313` `selectGrokPermissionOptionId`, `:1152-1166` the approval hash
- * key) and `packages/shared/src/relaySigning.ts:5-17` (`stableStringify`).
+ * key).
  *
  * **Reality correction to T3** (fixtures observation 8): Grok
  * "advertises no options" and T3 carries the comment *"Grok 4.6
@@ -24,6 +24,7 @@
 
 import type { ApprovalDecision, CanonicalRequestType } from "@orquester/api/agent-chat";
 
+import { stableStringify } from "../../../agent-profile/infra/hash.ts";
 import type { PermissionOption, RequestPermissionRequest } from "./acp/_generated/schema.ts";
 import { extractToolCommand, normalizeToolKind, requestTypeFromToolKind } from "./tool-output.ts";
 import { xaiToolMeta } from "./xai-meta.ts";
@@ -79,26 +80,6 @@ export function selectPermissionOptionId(
 // ---------------------------------------------------------------------------
 // The session-scoped grant key
 // ---------------------------------------------------------------------------
-
-/**
- * Key order-independent, `undefined` values dropped, array order **kept**
- * (so `locations` ordering is part of the identity).
- *
- * *T3: `packages/shared/src/relaySigning.ts:5-17`.*
- */
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`);
-    return `{${entries.join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
 
 /**
  * The key a "Always allow this session" grant is remembered under — the
