@@ -24,6 +24,7 @@ import { DEVICE_PROFILES, deviceRoutes, isActiveDeviceLease, VPHONE_HOST_PREFIX,
 import { useBackClose } from "../../hooks/use-back-close";
 import { useIsDesktop } from "../../hooks/use-media-query";
 import { boxesErrorText } from "../../lib/boxes/errors";
+import { useNow } from "../../lib/boxes/hooks";
 import { loadBoxOffers } from "../../lib/boxes/store";
 import { cn } from "../../lib/cn";
 import { readDevicePanelPrefs, writeDevicePanelPrefs } from "../../lib/devices/device-view-prefs";
@@ -45,18 +46,6 @@ const STREAM_HINTS: Readonly<Partial<Record<string, string>>> = {
   transport: "Connect to this server over HTTP (the web app, or a remote connection in the desktop app) to watch and drive it. Its actions still show below.",
   daemon: "The Orquester service still running is older than this app, so it can't show devices here yet. Quit it and start Orquester again, or connect over HTTP. Its actions still show below."
 };
-
-/** A display tick for elapsed times (not a wait). */
-function useNow(active: boolean, intervalMs = 1000): number {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (!active) return undefined;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [active, intervalMs]);
-  return now;
-}
 
 /** The Mac host's $/h for the configured size, from the boxes quote (null when unknown or the plugin is off). */
 function useMacHourlyUsd(provider: string | undefined, size: string | undefined, wanted: boolean): number | null {
@@ -158,7 +147,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
 
   const iosWanted = view.kind === "picker" || view.kind === "booting";
   const macHourly = useMacHourlyUsd(settings?.ios.provider, settings?.ios.size, iosWanted && (settings?.ios.enabled ?? false));
-  const now = useNow(view.kind === "booting");
+  const now = useNow(1000, view.kind === "booting");
 
   /** The research host a lease ran on, even one that has gone: opened again it goes back there by name, and never rents a Mac instead. */
   const researchHostOf = (lease: DeviceLeaseSummary): string | undefined => (lease.hostId.startsWith(VPHONE_HOST_PREFIX) ? lease.hostId : undefined);

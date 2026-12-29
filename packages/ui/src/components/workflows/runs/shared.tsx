@@ -4,7 +4,7 @@
  * clock for live durations, and the narrow API the run components call.
  */
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import {
   Ban,
   CircleCheck,
@@ -21,6 +21,7 @@ import {
 import type { WorkflowRunSummary } from "@orquester/api";
 
 import type { ApiClient } from "../../../lib/api-client";
+import { useNow as useClock } from "../../../lib/boxes/hooks";
 import { cn } from "../../../lib/cn";
 import { runTriggerText } from "../../../lib/workflows/format";
 import type { WorkflowsApi } from "../../../lib/workflows/store";
@@ -118,13 +119,7 @@ export const StatusGlyph: React.FC<{
  * (relative times).
  */
 export function useNow(live: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), live ? 1_000 : 30_000);
-    return () => clearInterval(timer);
-  }, [live]);
-  return now;
+  return useClock(live ? 1_000 : 30_000);
 }
 
 /** A section label inside a run panel ("Account", "Passes"). */

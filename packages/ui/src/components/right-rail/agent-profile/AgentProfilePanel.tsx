@@ -44,6 +44,7 @@ import {
   setAgentProfileNotice,
   trustAgentProfileItem
 } from "../../../lib/agent-profile/store";
+import { useNow } from "../../../lib/boxes/hooks";
 import { copyText } from "../../../lib/clipboard";
 import { useAppStore } from "../../../store/app";
 import { Button } from "../../ui/button";
@@ -89,16 +90,6 @@ function useChatAgent(sessionId: string | null): AgentProfileAgentId | null {
   );
 }
 
-/** A clock for "edited 2h ago": once a minute is plenty. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 type Confirming = ({ itemId: string; item: ProfileItem } & ProfileRowConfirm) | null;
 
 export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant }) => {
@@ -136,7 +127,7 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
   const [conflict, setConflict] = useState<{ item: ProfileItem; toAgent: AgentProfileAgentId } | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const now = useMinuteClock();
+  const now = useNow(60_000);
   const sheet = variant === "sheet";
 
   // Remembered on this device only for a kind the agent has (the store refuses the rest).

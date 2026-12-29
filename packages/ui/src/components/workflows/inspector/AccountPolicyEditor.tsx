@@ -11,12 +11,13 @@
  * written the way the engine reads it (`lib/workflows/inspector-usage.ts`).
  */
 
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, KeyRound } from "lucide-react";
 
 import { SYSTEM_ACCOUNT_ID, type AccountPolicy } from "@orquester/api";
 import type { ProviderModel } from "@orquester/api/agent-chat";
 
+import { useNow } from "../../../lib/boxes/hooks";
 import { cn } from "../../../lib/cn";
 import {
   accountsCountText,
@@ -72,15 +73,6 @@ const SLIDER = cn(
   "[&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-neutral-950 [&::-moz-range-thumb]:bg-accent-solid",
   "focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-accent focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-accent"
 );
-
-function useNow(intervalMs: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
 
 /** The family's managed accounts as the allow-list matches them (id, own label), in the family's order. */
 export function useManagedAccounts(family: string): { accounts: AllowListAccount[]; loaded: boolean } {

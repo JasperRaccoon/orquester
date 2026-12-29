@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronDown, RefreshCw, WifiOff } from "lucide-react";
 import { ORQUESTER_PROTOCOL_VERSION } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 import { useOrquester } from "../../context/orquester-context";
+import { useNow } from "../../lib/boxes/hooks";
 import { getConnectionLog, subscribeConnectionLog } from "../../lib/connection/connection-log";
 import { presentConnectionDiagnosis, type ConnectionDiagnosisInput } from "../../lib/connection/diagnosis.logic";
 import { deviceOnline } from "../../lib/connection/failure";
@@ -49,11 +50,7 @@ export function useConnectionDiagnosisInput(): ConnectionDiagnosisInput | null {
   const log = useSyncExternalStore(subscribeConnectionLog, getConnectionLog);
   const online = useOnline();
   // Re-evaluated every few seconds so the restart window and lockout countdowns move on.
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 5_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow(5_000);
   if (!connection) {
     return null;
   }

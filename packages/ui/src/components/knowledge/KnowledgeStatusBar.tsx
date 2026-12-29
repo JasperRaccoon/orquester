@@ -4,30 +4,19 @@
 // automatic re-linking ("Re-linking 37/126") while entries are left to it. The bar opens a
 // panel with all of it in full (what the bar truncates, and the tooltips a finger cannot hover).
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { AlertTriangle, ChevronUp, CircleCheck, Clock, PauseCircle, RefreshCw, Settings } from "lucide-react";
 import type { KnowledgeStatus } from "@orquester/api";
 
 import { Dropdown, DropdownContext } from "../ui";
 import { ActivityPulse } from "../ui/activity-pulse";
+import { useNow } from "../../lib/boxes/hooks";
 import { cn } from "../../lib/cn";
 import { useAppStore } from "../../store/app";
 import { conceptMergesText, knowledgeCountsText, linkingView, plural, relinkView } from "./knowledge.logic";
 
-/** A display tick while a countdown is shown (not a wait). */
-function useSecondTick(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!on) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [on]);
-  return now;
-}
-
 export const KnowledgeStatusBar: React.FC<{ status: KnowledgeStatus }> = ({ status }) => {
-  const now = useSecondTick(status.linking.state === "queued");
+  const now = useNow(1000, status.linking.state === "queued");
   const openSettings = useAppStore((s) => s.openSettings);
   const runs = status.lastRun ? [status.lastRun, ...status.recentRuns] : status.recentRuns;
   const view = linkingView(status.linking, runs, now, status.failedEntries);

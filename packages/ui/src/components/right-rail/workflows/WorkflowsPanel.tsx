@@ -32,6 +32,7 @@ import { useAppStore } from "../../../store/app";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { WorkflowGateCards } from "../../workflows/gates/WorkflowGateCards";
 import { openWorkflowRunInEditor } from "../../workflows/runs/open-run";
+import { useNow } from "../../workflows/runs/shared";
 import { RunInputsDialog } from "../../workflows/RunInputsDialog";
 import { toRunNowResult } from "../../workflows/RunNowPopover";
 import type { RightRailPanelProps } from "../types";
@@ -46,17 +47,6 @@ const remembered: { filter: WorkflowListFilter; expandedId: string | null } = {
 };
 
 const NO_PROJECT_REASON = "Open a project to edit workflows in it";
-
-/** A clock for relative times: every second while something runs, else every 30 s. */
-function useNow(fast: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), fast ? 1_000 : 30_000);
-    return () => clearInterval(timer);
-  }, [fast]);
-  return now;
-}
 
 export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, variant, onDelivered }) => {
   const api = useApi();
