@@ -10,7 +10,7 @@ import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import { ChatIdleCompaction, type IdleCompactionPrefs } from "./idle-compaction.ts";
 import { sanitizeIdleCompactionCandidate } from "./summary.ts";
-import { FakeClock, type Posted } from "./testing.ts";
+import { chatTab, FakeClock, type Posted } from "./testing.ts";
 
 const T0 = Date.parse("2026-10-22T12:00:00.000Z");
 const MINUTE = 60_000;
@@ -49,19 +49,10 @@ class FakeChat {
   }
 }
 
-function chatTab(extra: Partial<SessionSummary> = {}): SessionSummary {
-  return {
-    id: "s1",
-    kind: "agent-chat",
-    refId: "claude",
+function idleTab(extra: Partial<SessionSummary> = {}): SessionSummary {
+  return chatTab("s1", {
     accountId: "acc1",
     title: "chat",
-    projectPath: "/w/p",
-    cwd: "/w/p",
-    cols: 80,
-    rows: 24,
-    status: "running",
-    order: 0,
     createdAt: iso(T0 - HOUR),
     hasPendingApprovals: false,
     hasPendingUserInput: false,
@@ -71,7 +62,7 @@ function chatTab(extra: Partial<SessionSummary> = {}): SessionSummary {
     chatSessionStatus: "ready",
     goal: null,
     ...extra
-  } as SessionSummary;
+  });
 }
 
 /** The host's candidate after turn `turnId`, its cache written `writtenAgo` before T0 with `ttl`. */
@@ -90,7 +81,7 @@ interface Harness {
 function harness(opts: { prefs?: Partial<IdleCompactionPrefs>; clock?: FakeClock; chat?: FakeChat; host?: FakeHost; attach?: boolean } = {}): Harness {
   const clock = opts.clock ?? new FakeClock(T0);
   const chat = opts.chat ?? new FakeChat();
-  if (!opts.chat) chat.tabs.set("s1", chatTab());
+  if (!opts.chat) chat.tabs.set("s1", idleTab());
   const host = opts.host ?? new FakeHost();
   const prefs: IdleCompactionPrefs = {
     ...agentPrefsSchema.parse({ claudeIdleCompaction: "beforeCacheExpires" }),
@@ -158,7 +149,7 @@ test("only 'before the cache expires' compacts; an account's override wins over 
   await advance(overridden, HOUR - IDLE_COMPACTION_LEAD_MS);
   assert.equal(overridden.host.posts.length, 0);
   const optedIn = harness({ prefs: { claudeIdleCompaction: "off", claudeIdleCompactionByAccount: { system: "beforeCacheExpires" } } });
-  optedIn.chat.tabs.set("s1", chatTab({ accountId: "" }));
+  optedIn.chat.tabs.set("s1", idleTab({ accountId: "" }));
   optedIn.service.onCandidate("s1", candidate());
   await advance(optedIn, HOUR - IDLE_COMPACTION_LEAD_MS);
   assert.equal(optedIn.host.compactions.length, 1, "the system login's override");
@@ -166,7 +157,7 @@ test("only 'before the cache expires' compacts; an account's override wins over 
 
 test("never another agent's chat", async () => {
   const h = harness();
-  h.chat.tabs.set("s1", chatTab({ refId: "codex" }));
+  h.chat.tabs.set("s1", idleTab({ refId: "codex" }));
   h.service.onCandidate("s1", candidate());
   await advance(h, HOUR - IDLE_COMPACTION_LEAD_MS);
   assert.equal(h.host.posts.length, 0);
@@ -188,7 +179,7 @@ test("each guard on the tab keeps it from compacting", async () => {
   ];
   for (const guard of guards) {
     const h = harness();
-    h.chat.tabs.set("s1", chatTab(guard));
+    h.chat.tabs.set("s1", idleTab(guard));
     h.service.onCandidate("s1", candidate());
     await advance(h, HOUR - IDLE_COMPACTION_LEAD_MS);
     assert.equal(h.host.posts.length, 0, JSON.stringify(guard));
@@ -201,12 +192,12 @@ test("each guard on the tab keeps it from compacting", async () => {
 
 test("a guard that clears inside the window lets it go out; one that appears cancels it", async () => {
   const h = harness();
-  h.chat.tabs.set("s1", chatTab({ backgroundLiveness: "working" }));
+  h.chat.tabs.set("s1", idleTab({ backgroundLiveness: "working" }));
   h.service.onCandidate("s1", candidate());
   await advance(h, HOUR - IDLE_COMPACTION_LEAD_MS);
   assert.equal(h.host.posts.length, 0);
   // The background work ends inside the window: the next poll moves the inputs.
-  h.chat.tabs.set("s1", chatTab());
+  h.chat.tabs.set("s1", idleTab());
   h.service.onCandidate("s1", candidate());
   await settle(h);
   assert.equal(h.host.compactions.length, 1);
@@ -215,7 +206,7 @@ test("a guard that clears inside the window lets it go out; one that appears can
   later.service.onCandidate("s1", candidate());
   await settle(later);
   assert.equal(later.clock.pending(), 1);
-  later.chat.tabs.set("s1", chatTab({ hasPendingUserInput: true }));
+  later.chat.tabs.set("s1", idleTab({ hasPendingUserInput: true }));
   later.service.onCandidate("s1", candidate());
   await settle(later);
   assert.equal(later.clock.pending(), 0);
@@ -228,13 +219,13 @@ test("the user sending (a new turn) cancels the timer, and the next turn's own w
   h.service.onCandidate("s1", candidate("t1"));
   await settle(h);
   // The message went out: the turn runs, the host reports no candidate.
-  h.chat.tabs.set("s1", chatTab({ latestTurn: { turnId: "t2", state: "running", startedAt: iso(T0), completedAt: null }, chatSessionStatus: "running" }));
+  h.chat.tabs.set("s1", idleTab({ latestTurn: { turnId: "t2", state: "running", startedAt: iso(T0), completedAt: null }, chatSessionStatus: "running" }));
   h.service.onCandidate("s1", null);
   await settle(h);
   assert.equal(h.clock.pending(), 0);
   // The new turn completes ten minutes in: its cache expires an hour after its own request.
   await advance(h, 10 * MINUTE);
-  h.chat.tabs.set("s1", chatTab({ latestTurn: { turnId: "t2", state: "completed", startedAt: null, completedAt: iso(h.clock.t) } }));
+  h.chat.tabs.set("s1", idleTab({ latestTurn: { turnId: "t2", state: "completed", startedAt: null, completedAt: iso(h.clock.t) } }));
   h.service.onCandidate("s1", candidate("t2", HOUR, 250_000, h.clock.t));
   await settle(h);
   assert.equal(h.clock.nextAt(), T0 + 10 * MINUTE + HOUR - IDLE_COMPACTION_LEAD_MS);

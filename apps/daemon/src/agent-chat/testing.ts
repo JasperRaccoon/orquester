@@ -1,8 +1,16 @@
-// What the busy-switch, limit-recovery and idle-compaction tests share: the manual clock, and the daemon's own chat routes, faked.
+// What the agent-chat tests share: a chat tab, the manual clock, and the daemon's own chat routes, faked.
+
+import type { SessionSummary } from "@orquester/api";
 
 import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
 import { FakeDaemonApi } from "../mcp/testing.ts";
 import type { Clock } from "../workflows/contracts.ts";
+
+/** An idle chat tab with nothing but the fields every summary has. */
+export const chatTab = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({
+  id, kind: "agent-chat", refId: "claude", title: id, projectPath: "/w/p", cwd: "/w/p",
+  cols: 0, rows: 0, status: "running", order: 0, createdAt: "2026-10-14T00:00:00.000Z", ...over
+});
 
 /**
  * Manual timers: `advance` runs what came due, in order, at once. Never a real sleep. A service that decides

@@ -37,6 +37,7 @@ import { busEvent, FakeDaemonApi, headFromThreadRead } from "../mcp/testing.ts";
 import { DelegateStopCascade } from "./delegates.ts";
 import { LineageService } from "./lineage.ts";
 import { HELD_AFTER_STOP_TEXT, HISTORY_RETRY_MAX_MS, MAX_REDELIVERY_READS, ReplyError, ReplyRouter } from "./replies.ts";
+import { chatTab } from "./testing.ts";
 import { registerWait, waitsOn } from "./waits.ts";
 
 // ---------------------------------------------------------------------------
@@ -61,20 +62,12 @@ interface Post {
 }
 
 const summary = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =>
-  ({
-    id,
-    kind: "agent-chat",
-    refId: "claude",
+  chatTab(id, {
     title: id === "req" ? "Implement auth" : id === "tgt" ? "Codex review" : id,
     projectPath: id === "tgt" ? "/w/jaspersito/orquester-3" : "/w/jaspersito/orquester",
     cwd: "/w",
-    cols: 0,
-    rows: 0,
-    status: "running",
-    order: 0,
-    createdAt: "2026-10-15T00:00:00.000Z",
     ...extra
-  }) as SessionSummary;
+  });
 
 function fakeHost() {
   const sessions = new Map<string, SessionSummary>([

@@ -17,6 +17,7 @@ import { mergeBackContext, parseMergeBackMessage, threadHeadOf, type ThreadSnaps
 import type { DaemonResponse } from "../mcp/daemon-api.ts";
 import { busEvent, FakeDaemonApi, headFromThreadRead } from "../mcp/testing.ts";
 import { acceptsMessage, LineageError, LineageService } from "./lineage.ts";
+import { chatTab } from "./testing.ts";
 
 const turn = (turnId: string, state: Turn["state"]): Turn => ({
   turnId,
@@ -55,22 +56,6 @@ function snapshot(input: { busy?: boolean; reply?: string } = {}): ThreadSnapsho
     seq: 1
   } as unknown as ThreadSnapshotPayload;
 }
-
-const summary = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =>
-  ({
-    id,
-    kind: "agent-chat",
-    refId: "claude",
-    title: id,
-    projectPath: "/w/p",
-    cwd: "/w/p",
-    cols: 0,
-    rows: 0,
-    status: "running",
-    order: 0,
-    createdAt: "2026-10-14T00:00:00.000Z",
-    ...extra
-  }) as SessionSummary;
 
 /** The daemon's own routes, faked: thread reads by session, `/turn` recorded. */
 function fakeWorld() {
@@ -145,10 +130,10 @@ async function setup(options: { parentBusy?: boolean; outbox?: string; outboxIsD
   if (options.outbox !== undefined) await writeFile(outboxFile, options.outbox);
   if (options.outboxIsDirectory === true) await mkdir(outboxFile);
   const world = fakeWorld();
-  world.sessions.set("parent", summary("parent", { title: "Parent" }));
+  world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
   world.sessions.set(
     "child",
-    summary("child", {
+    chatTab("child", {
       title: "Try B",
       lineage: {
         parentThreadId: "parent",
@@ -161,7 +146,7 @@ async function setup(options: { parentBusy?: boolean; outbox?: string; outboxIsD
   world.threads.set("parent", snapshot({ busy: options.parentBusy === true }));
   world.threads.set("child", snapshot({ reply: "B works; A does not." }));
   if (options.parentBusy) {
-    world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "running" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "running" }));
   }
   let ids = 0;
   const published = new Map<string, PendingMergeBack[]>();
@@ -200,12 +185,12 @@ async function setup(options: { parentBusy?: boolean; outbox?: string; outboxIsD
 
 describe("acceptsMessage", () => {
   it("is false while anything runs or waits on the user", () => {
-    assert.equal(acceptsMessage(summary("p"), threadHeadOf(snapshot())), true);
-    assert.equal(acceptsMessage(summary("p"), threadHeadOf(snapshot({ busy: true }))), false);
-    assert.equal(acceptsMessage(summary("p", { hasPendingApprovals: true }), threadHeadOf(snapshot())), false);
-    assert.equal(acceptsMessage(summary("p", { chatSessionStatus: "starting" }), threadHeadOf(snapshot())), false);
+    assert.equal(acceptsMessage(chatTab("p"), threadHeadOf(snapshot())), true);
+    assert.equal(acceptsMessage(chatTab("p"), threadHeadOf(snapshot({ busy: true }))), false);
+    assert.equal(acceptsMessage(chatTab("p", { hasPendingApprovals: true }), threadHeadOf(snapshot())), false);
+    assert.equal(acceptsMessage(chatTab("p", { chatSessionStatus: "starting" }), threadHeadOf(snapshot())), false);
     assert.equal(
-      acceptsMessage(summary("p", { goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>), threadHeadOf(snapshot())),
+      acceptsMessage(chatTab("p", { goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>), threadHeadOf(snapshot())),
       false
     );
   });
@@ -242,7 +227,7 @@ describe("merge back", () => {
     await busy.service.whenIdle();
     const persisted = JSON.parse(await readFile(busy.outboxFile, "utf8")) as { entries: Array<{ interactionMode?: string }> };
     assert.equal(persisted.entries[0]!.interactionMode, "plan");
-    busy.world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    busy.world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     busy.world.threads.set("parent", snapshot());
     busy.world.touch("parent");
     await busy.service.whenIdle();
@@ -267,7 +252,7 @@ describe("merge back", () => {
     later.world.threads.set("parent", planning(true));
     await later.service.mergeBack("child", { text: "Plain." });
     await later.service.whenIdle();
-    later.world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    later.world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     later.world.threads.set("parent", planning(false));
     later.world.touch("parent");
     await later.service.whenIdle();
@@ -372,7 +357,7 @@ describe("merge back", () => {
     assert.equal(world.turns.length, 0);
 
     // The turn ends: the next event delivers it.
-    world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     world.threads.set("parent", snapshot());
     world.touch("parent");
     await service.whenIdle();
@@ -393,7 +378,7 @@ describe("merge back", () => {
     // A new daemon: same outbox, parent idle now, host still restarting.
     const second = first.make();
     await second.load();
-    first.world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    first.world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     first.world.threads.set("parent", snapshot());
     first.world.setTurnStatus(503);
     second.attachApi(first.world.api);
@@ -437,7 +422,7 @@ describe("merge back", () => {
   it("the host's deadline refusal is retried under a NEW command id, once its retry delay has passed", async () => {
     const { world, service, advance, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m1" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     world.refuseWithDeadline();
     world.touch("parent");
@@ -465,7 +450,7 @@ describe("merge back", () => {
   it("three deadline refusals a delay apart fail it; Retry then delivers under a fresh id", async () => {
     const { world, service, published, advance, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m1" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     world.refuseWithDeadline();
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -516,7 +501,7 @@ describe("merge back", () => {
     ] as const) {
       const { world, service, published, cleanup } = await setup({ parentBusy: true });
       await service.mergeBack("child", { commandId: "m8" });
-      world.sessions.set("parent", summary("parent", { title: "Parent" }));
+      world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
       world.threads.set("parent", snapshot());
       world.setTurnStatus(409, code, { message });
       world.touch("parent");
@@ -545,7 +530,7 @@ describe("merge back", () => {
   it("a refusal that will not pass fails it at once; a 503 re-posts the SAME id", async () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m2" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     world.setTurnStatus(503);
     world.touch("parent");
@@ -561,7 +546,7 @@ describe("merge back", () => {
   it("a discard that races a delivery answers what happened: sent", async () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "m3" });
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     // The drain gets into the lane first; the discard asked in the meantime runs after it.
     world.touch("parent");
@@ -576,7 +561,7 @@ describe("merge back", () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     world.sessions.set(
       "parent",
-      summary("parent", { title: "Parent", goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>)
+      chatTab("parent", { title: "Parent", goal: { objective: "x", status: "active", continuing: true } } as Partial<SessionSummary>)
     );
     await service.mergeBack("child", { commandId: "m1" });
     world.touch("parent");
@@ -595,7 +580,7 @@ describe("merge back", () => {
     const { world, service, cleanup } = await setup({ parentBusy: true });
     await service.mergeBack("child", { commandId: "older", text: "first" });
     // The parent goes idle; the bus event that would drain has not come yet.
-    world.sessions.set("parent", summary("parent", { title: "Parent" }));
+    world.sessions.set("parent", chatTab("parent", { title: "Parent" }));
     world.threads.set("parent", snapshot());
     const newer = await service.mergeBack("child", { commandId: "newer", text: "second" });
     await service.whenIdle();
@@ -647,7 +632,7 @@ describe("whenIdle", () => {
   it("resolves once a queued merge's delivery lane and its outbox writes are done", async () => {
     const busy = await setup({ parentBusy: true });
     await busy.service.mergeBack("child", { text: "Plan B." });
-    busy.world.sessions.set("parent", summary("parent", { title: "Parent", chatSessionStatus: "ready" }));
+    busy.world.sessions.set("parent", chatTab("parent", { title: "Parent", chatSessionStatus: "ready" }));
     busy.world.threads.set("parent", snapshot());
     busy.world.touch("parent");
     assert.equal(busy.service.hasWorkInFlight(), true, "the bus event started the parent's lane");
@@ -665,7 +650,7 @@ describe("the lineage read", () => {
     const { world, service, cleanup } = await setup();
     world.sessions.set(
       "delegate",
-      summary("delegate", {
+      chatTab("delegate", {
         title: "Task",
         chatSessionStatus: "running",
         lineage: { parentThreadId: "parent", relation: "delegate", createdAt: "2026-10-14T00:30:00.000Z" }

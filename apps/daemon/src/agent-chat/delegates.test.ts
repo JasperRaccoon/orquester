@@ -16,26 +16,17 @@ import {
   DelegateStopCascade,
   REPEAT_INTERRUPT_WINDOW_MS
 } from "./delegates.ts";
+import { chatTab } from "./testing.ts";
 
 const RUNNING = { chatSessionStatus: "running", latestTurn: { turnId: "turn-1", state: "running", startedAt: "t", completedAt: null } } as const;
 const DONE = { chatSessionStatus: "ready", latestTurn: { turnId: "turn-1", state: "completed", startedAt: "t", completedAt: "t" } } as const;
 
 function tab(id: string, lineage: Partial<ThreadLineage> | null, extra: Partial<SessionSummary> = {}): SessionSummary {
-  return {
-    id,
-    kind: "agent-chat",
-    refId: "claude",
+  return chatTab(id, {
     title: `Chat ${id}`,
-    projectPath: "/w/p",
-    cwd: "/w/p",
-    cols: 0,
-    rows: 0,
-    status: "running",
-    order: 0,
-    createdAt: "2026-10-20T00:00:00.000Z",
     ...(lineage ? { lineage: { createdAt: "2026-10-20T00:00:00.000Z", relation: "delegate", parentThreadId: "root", ...lineage } as ThreadLineage } : {}),
     ...extra
-  } as SessionSummary;
+  });
 }
 
 /** The daemon's own routes, faked: heads by session (running ones name their turn), interrupts recorded. */
