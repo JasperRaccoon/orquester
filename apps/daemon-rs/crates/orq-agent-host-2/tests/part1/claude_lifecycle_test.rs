@@ -375,8 +375,8 @@ struct HarnessOptions {
     signal: Option<AbortSignal>,
     /// The directory an attachment id is a file of, for a test that needs the bytes read for real.
     attachments: Option<String>,
-    /// What an attachment's path waits for; absent = nothing.
-    attachments_held: Option<Promise<()>>,
+    /// Told that an attachment's path is asked for, and what the path then waits for; absent = nothing.
+    attachments_held: Option<(Deferred<()>, Promise<()>)>,
     /// The host's session-tool service; absent = none registered.
     session_tools: Option<Rc<dyn SessionToolsHost>>,
     /// `<appdir>/tmp` (a profile chat writes its launch files there); default `/tmp`.
@@ -426,7 +426,8 @@ async fn make_harness(options: HarnessOptions) -> Harness {
             let found = path::join(&[&attachments, id]);
             let held = attachments_held.clone();
             Box::pin(async move {
-                if let Some(held) = held {
+                if let Some((asked, held)) = held {
+                    asked.resolve(());
                     held.await;
                 }
                 Ok(found)
@@ -987,14 +988,13 @@ async fn steering_reuses_the_active_turn() {
 /// "a message whose running turn settles while it is prepared opens a turn of its own"
 #[rt::test(paused)]
 async fn a_message_whose_running_turn_settles_while_it_is_prepared_opens_a_turn_of_its_own() {
-    let held = Deferred::new();
-    let h = make_harness(HarnessOptions { attachments_held: Some(held.promise()), ..Default::default() }).await;
+    let (asked, held) = (Deferred::new(), Deferred::new());
+    let h = make_harness(HarnessOptions { attachments_held: Some((asked.clone(), held.promise())), ..Default::default() }).await;
     let peer = h.start().await;
     let first = h.turn("do the thing").await;
     let attachments = vec![AttachmentRef::file("att-1", "q3.xlsx", None, 10)];
     let sending = h.adapter.send_turn(SendTurnInput { attachments, ..turn("and then this") });
-    // Into the send, which then waits for the attachment.
-    after_microtasks(10).await;
+    asked.promise().await;
     peer.emit(success_result());
     h.wait_for("turn.completed").await;
     held.resolve(());

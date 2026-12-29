@@ -691,6 +691,8 @@ async fn a_host_crash_after_an_unread_reconcile_is_seen() {
     let s = Setup::new().await;
     let id = s.create().await.id;
     s.r#box.set_connected(false);
+    // Once the drop's own pass is over: queued behind it, the reconnect's would be two, and the second reads the VM.
+    rt::promise::after_microtasks(10).await;
     s.r#box.before_list.replace(Some(Box::pin(async { Err(Error::new("the listing timed out")) })));
     let resumed = next(&s.manager.events.updated);
     s.r#box.set_connected(true);
