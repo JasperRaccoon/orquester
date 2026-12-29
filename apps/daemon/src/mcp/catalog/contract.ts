@@ -3,7 +3,7 @@
  * grouping tag) and scope claim, and is run only by the executor (`../executor.ts`) — for the external `/mcp`
  * server and the in-chat `orquester` server alike.
  *
- * Types and the identity helper only. This module is reachable from `catalog/index.ts`, which the
+ * Types and pure helpers only. This module is reachable from `catalog/index.ts`, which the
  * agent host loads statically: it imports types alone (never a daemon service).
  */
 
@@ -398,6 +398,27 @@ export type AnyOrquesterTool = OrquesterTool<any>;
 /** Identity helper that infers a tool's argument type from its shape. */
 export function defineTool<Shape extends z.ZodRawShape>(tool: OrquesterTool<Shape>): OrquesterTool<Shape> {
   return tool;
+}
+
+// ---------------------------------------------------------------------------
+// What an audience is served
+// ---------------------------------------------------------------------------
+
+/** The keys an audience never sees: the other audience's only-inputs. */
+function strippedKeys(tool: AnyOrquesterTool, audience: Audience): readonly string[] {
+  return ((audience === "external" ? tool.chatOnlyInput : tool.externalOnlyInput) ?? []) as readonly string[];
+}
+
+/** The tool's input shape as `audience` is served it. */
+export function audienceShape(tool: AnyOrquesterTool, audience: Audience): z.ZodRawShape {
+  const stripped = new Set(strippedKeys(tool, audience));
+  return Object.fromEntries(Object.entries(tool.input as z.ZodRawShape).filter(([key]) => !stripped.has(key)));
+}
+
+/** The description one audience reads: the shared text plus that audience's note. */
+export function audienceDescription(tool: AnyOrquesterTool, audience: Audience): string {
+  const note = audience === "external" ? tool.externalNote : tool.chatNote;
+  return note ? `${tool.description} ${note}` : tool.description;
 }
 
 // ---------------------------------------------------------------------------

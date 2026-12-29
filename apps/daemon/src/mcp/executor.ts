@@ -45,6 +45,7 @@ import {
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
 import { canonicalProject, projectNamesFor, type CanonicalProject } from "./addressing.ts";
+import { audienceShape } from "./catalog/contract.ts";
 import type {
   AnyOrquesterTool,
   ApprovalCancelReason,
@@ -108,17 +109,6 @@ export interface CallEnv {
 
 const schemas = new WeakMap<AnyOrquesterTool, Map<Audience, z.ZodTypeAny>>();
 
-/** The keys an audience never sees: the other audience's only-inputs. */
-export function strippedKeys(tool: AnyOrquesterTool, audience: Audience): readonly string[] {
-  return ((audience === "external" ? tool.chatOnlyInput : tool.externalOnlyInput) ?? []) as readonly string[];
-}
-
-/** The tool's input shape as `audience` is served it. */
-export function audienceShape(tool: AnyOrquesterTool, audience: Audience): z.ZodRawShape {
-  const stripped = new Set(strippedKeys(tool, audience));
-  return Object.fromEntries(Object.entries(tool.input as z.ZodRawShape).filter(([key]) => !stripped.has(key)));
-}
-
 /** The strict schema one audience's arguments are parsed with (unknown and stripped keys refused). */
 export function audienceSchema(tool: AnyOrquesterTool, audience: Audience): z.ZodTypeAny {
   let byAudience = schemas.get(tool);
@@ -132,12 +122,6 @@ export function audienceSchema(tool: AnyOrquesterTool, audience: Audience): z.Zo
     byAudience.set(audience, schema);
   }
   return schema;
-}
-
-/** The description one audience reads: the shared text plus that audience's note. */
-export function audienceDescription(tool: AnyOrquesterTool, audience: Audience): string {
-  const note = audience === "external" ? tool.externalNote : tool.chatNote;
-  return note ? `${tool.description} ${note}` : tool.description;
 }
 
 // ---------------------------------------------------------------------------

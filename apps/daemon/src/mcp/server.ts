@@ -3,9 +3,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { DaemonApi } from "./daemon-api.ts";
-import type { AnyOrquesterTool } from "./catalog/contract.ts";
+import { audienceDescription, audienceShape, type AnyOrquesterTool } from "./catalog/contract.ts";
 import { catalogFor } from "./catalog/index.ts";
-import { audienceDescription, audienceSchema, audienceShape, executeToolCall } from "./executor.ts";
+import { audienceSchema, executeToolCall } from "./executor.ts";
 import { argumentProblems, clipText, MAX_ECHO_CHARS } from "./result.ts";
 
 export { argumentProblems };

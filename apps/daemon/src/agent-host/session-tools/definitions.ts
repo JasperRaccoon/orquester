@@ -17,7 +17,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
 
-import type { AnyOrquesterTool } from "../../mcp/catalog/contract.ts";
+import { audienceDescription, audienceShape, type AnyOrquesterTool } from "../../mcp/catalog/contract.ts";
 import { catalogFor } from "../../mcp/catalog/index.ts";
 import { LEGACY_SECRET_RESULT_KEYS, LEGACY_SESSION_TOOL_DEFINITIONS } from "./legacy-definitions.ts";
 
@@ -30,27 +30,16 @@ export interface AdvertisedTool {
   readonly secretResultKeys?: readonly string[];
 }
 
-/** The chat input shape (the executor's `audienceShape`: external-only keys stripped). */
-function chatShape(tool: AnyOrquesterTool): z.ZodRawShape {
-  const stripped = new Set((tool.externalOnlyInput ?? []) as readonly string[]);
-  return Object.fromEntries(Object.entries(tool.input as z.ZodRawShape).filter(([key]) => !stripped.has(key)));
-}
-
-/** The chat description (the executor's `audienceDescription`). */
-function chatDescription(tool: AnyOrquesterTool): string {
-  return tool.chatNote ? `${tool.description} ${tool.chatNote}` : tool.description;
-}
-
 /** `tools/list` of `tools` through a real client, in order. */
 export async function serializeChatTools(tools: readonly AnyOrquesterTool[]): Promise<Tool[]> {
   const server = new McpServer({ name: SESSION_TOOLS_SERVER_NAME, version: "catalog" });
   for (const tool of tools) {
-    const shape = chatShape(tool);
+    const shape = audienceShape(tool, "chat");
     server.registerTool(
       tool.name,
       {
         title: tool.title,
-        description: chatDescription(tool),
+        description: audienceDescription(tool, "chat"),
         inputSchema: Object.keys(shape).length > 0 ? shape : z.object({}).strict(),
         annotations: tool.annotations,
         ...(tool.alwaysLoad === true ? { _meta: { [ALWAYS_LOAD_META]: true } } : {})

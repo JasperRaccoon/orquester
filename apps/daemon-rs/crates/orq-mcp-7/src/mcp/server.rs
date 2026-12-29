@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/server.ts
-use super::executor::{CallEnv, ExecutorDeps, ToolCall, audience_description, audience_schema, audience_shape, execute_tool_call};
+use super::executor::{CallEnv, ExecutorDeps, ToolCall, audience_schema, execute_tool_call};
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
 use mcp_sdk::server::ServerOptions;
 use mcp_sdk::server::mcp::{McpServer, ToolConfig};
@@ -10,7 +10,7 @@ use mcp_sdk::types::{CallToolRequestSchema, CallToolResult, ErrorCode, Implement
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
-use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, ToolCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, ToolCaller, audience_description, audience_shape};
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
 use rt::abort::{AbortController, AbortSignal};
 use rt::{console, json};

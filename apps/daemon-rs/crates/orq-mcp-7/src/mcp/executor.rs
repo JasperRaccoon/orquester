@@ -37,7 +37,7 @@ use orq_mcp_6::mcp::daemon_api::with_principal;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, ApprovedOutcome, Audience,
     CallApproval, CallApprovalOutcome, CallContext, CallTurn, CommitGrant, GrantQuery, NowFn, ScopeClaim, ScopeContext, ThreadCaller, ToolArgs,
-    ToolCaller, ToolRunResult, WorkflowInGrant, WorkspaceTarget,
+    ToolCaller, ToolRunResult, WorkflowInGrant, WorkspaceTarget, audience_shape,
 };
 use orq_mcp_catalog_2::mcp::catalog::tool_by_name;
 use orq_mcp_gate_1::mcp::gate::policy::{GateCard, GateDecision, GateFacts, GateInput, gate};
@@ -50,7 +50,7 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-use zod::{Schema, ZodRawShape, z};
+use zod::{Schema, z};
 
 /// Production wiring, set by the daemon's start-up: read at call time, so the order the wiring runs in does not matter. Tests pass their
 /// own through [`ExecutorDeps`]. Every chat tool is on in every chat: there is no per-chat tool switch.
@@ -136,20 +136,6 @@ pub struct CallEnv {
 
 // Schemas per audience
 
-/// The keys an audience never sees: the other audience's only-inputs.
-pub fn stripped_keys(tool: &AnyOrquesterTool, audience: Audience) -> &[String] {
-    match audience {
-        Audience::External => &tool.chat_only_input,
-        Audience::Chat => &tool.external_only_input,
-    }
-}
-
-/// The tool's input shape as `audience` is served it.
-pub fn audience_shape(tool: &AnyOrquesterTool, audience: Audience) -> ZodRawShape {
-    let stripped = stripped_keys(tool, audience);
-    tool.input.iter().filter(|(key, _)| !stripped.contains(key)).map(|(key, schema)| (key.clone(), schema.clone())).collect()
-}
-
 /// A tool's strict schemas. The `Weak` keeps the tool's address its own for as long as the entry is there.
 struct ToolSchemas {
     tool: Weak<orq_mcp_catalog_1::mcp::catalog::contract::OrquesterTool>,
@@ -170,18 +156,6 @@ pub fn audience_schema(tool: &AnyOrquesterTool, audience: Audience) -> Schema {
         let entry = schemas.entry(key).or_insert_with(|| ToolSchemas { tool: Rc::downgrade(tool), by_audience: HashMap::new() });
         entry.by_audience.entry(audience).or_insert_with(|| z::object(audience_shape(tool, audience)).strict()).clone()
     })
-}
-
-/// The description one audience reads: the shared text plus that audience's note.
-pub fn audience_description(tool: &AnyOrquesterTool, audience: Audience) -> String {
-    let note = match audience {
-        Audience::External => &tool.external_note,
-        Audience::Chat => &tool.chat_note,
-    };
-    match json::non_empty(note.as_deref()) {
-        Some(note) => format!("{} {note}", tool.description),
-        None => tool.description.clone(),
-    }
 }
 
 // Helpers

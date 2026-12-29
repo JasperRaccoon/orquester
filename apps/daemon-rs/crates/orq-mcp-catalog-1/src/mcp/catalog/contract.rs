@@ -926,6 +926,34 @@ fn erase_per_call<A: DeserializeOwned + 'static, T: 'static>(value: PerCall<A, T
     }
 }
 
+// --- What an audience is served ---
+
+/// The keys an audience never sees: the other audience's only-inputs.
+fn stripped_keys(tool: &AnyOrquesterTool, audience: Audience) -> &[String] {
+    match audience {
+        Audience::External => &tool.chat_only_input,
+        Audience::Chat => &tool.external_only_input,
+    }
+}
+
+/// The tool's input shape as `audience` is served it.
+pub fn audience_shape(tool: &AnyOrquesterTool, audience: Audience) -> ZodRawShape {
+    let stripped = stripped_keys(tool, audience);
+    tool.input.iter().filter(|(key, _)| !stripped.contains(key)).map(|(key, schema)| (key.clone(), schema.clone())).collect()
+}
+
+/// The description one audience reads: the shared text plus that audience's note.
+pub fn audience_description(tool: &AnyOrquesterTool, audience: Audience) -> String {
+    let note = match audience {
+        Audience::External => &tool.external_note,
+        Audience::Chat => &tool.chat_note,
+    };
+    match rt::json::non_empty(note.as_deref()) {
+        Some(note) => format!("{} {note}", tool.description),
+        None => tool.description.clone(),
+    }
+}
+
 // --- Annotation presets (as the external server has spelled them) ---
 
 /// `open_world_hint: false` says a tool touches only the daemon's own state. A read qualifies; a tool that drives an agent does
