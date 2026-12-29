@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/linking/state.ts
 //!
 //! Knowledge Graph linking: `state.json` on disk (`knowledge_state_path(appdir)`, schema in `config_pkg/knowledge_linking.rs`). Writes are atomic
-//! (temp + rename) and serialized; a file that does not read is moved aside (`state.json.unreadable-<time>`) and the state starts empty, so a hand
+//! (temp + rename) and serialized; a file that does not parse is moved aside (`state.json.unreadable-<time>`) and the state starts empty, so a hand
 //! edit never stops linking and is never silently overwritten.
 //!
 //! A file a newer Orquester wrote (a higher `version`, e.g. after a rollback) is kept in place: [`LinkingStateFile::newer`] says so, and the service
@@ -58,11 +58,14 @@ impl LinkingStateFile {
     pub fn newer(&self) -> Option<NewerLinkingState> {
         self.newer.get()
     }
-    /// The state on disk; empty when there is no file or it does not read (it is moved aside). Never fails.
-    pub async fn load(&self) -> KnowledgeLinkingStateRecord {
+    /// The state on disk, empty when there is no file. Fails when there is one and reading it fails: linking on an empty state would write over it.
+    pub async fn load(&self) -> Result<KnowledgeLinkingStateRecord> {
         self.newer.set(None);
-        let Ok(text) = fs::read_file_to_string(&self.path).await else { return empty_knowledge_linking_state() };
-        match json::parse(&text).and_then(|value| read_knowledge_linking_state(&value)) {
+        let text = match fs::read_file_to_string(&self.path).await {
+            Err(error) if error.code() == Some("ENOENT") => return Ok(empty_knowledge_linking_state()),
+            read => read?,
+        };
+        Ok(match json::parse(&text).and_then(|value| read_knowledge_linking_state(&value)) {
             Ok(read) => {
                 if let KnowledgeLinkingStateRead::Newer { version, intact, .. } = &read {
                     self.newer.set(Some(NewerLinkingState { version: *version, writable: *intact }));
@@ -74,7 +77,7 @@ impl LinkingStateFile {
                 let _ = fs::rename(&self.path, &format!("{}.unreadable-{time}", self.path)).await;
                 empty_knowledge_linking_state()
             }
-        }
+        })
     }
     /// Resolves once every write asked for so far has landed (or failed).
     pub fn flush(&self) -> Promise<()> {

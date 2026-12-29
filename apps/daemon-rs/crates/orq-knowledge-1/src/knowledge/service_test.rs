@@ -65,7 +65,7 @@ pub(super) struct Module {
     checks: Rc<Checks>,
     queued: IndexSet<String>,
     snapshot: KnowledgeLinkingSnapshot,
-    rebuild: (bool, KnowledgeRebuildEstimate),
+    rebuild_estimate: KnowledgeRebuildEstimate,
     /// The run whose worker chats are active.
     worker_run: Option<&'static str>,
     log: RefCell<Vec<String>>,
@@ -112,11 +112,11 @@ impl KnowledgeLinkingRouteService for FakeLinking {
     fn snapshot(&self) -> KnowledgeLinkingSnapshot {
         self.module.snapshot.clone()
     }
-    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
-        Ok(KnowledgeRebuildRequested { queued: self.module.rebuild.0, running: false })
+    async fn rebuild(&self) -> Result<()> {
+        Ok(())
     }
     async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate> {
-        Ok(self.module.rebuild.1.clone())
+        Ok(self.module.rebuild_estimate.clone())
     }
     fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool {
         matches!(owner, Some(SessionOwner::KnowledgeIndexer(owner)) if Some(owner.run_id.as_str()) == self.module.worker_run)
@@ -167,7 +167,7 @@ fn recording_linking(start: Option<Start>) -> Rc<Module> {
         checks: Rc::new(Checks { checks: RefCell::new(vec![check]), ..Checks::default() }),
         queued: IndexSet::from(["ke_aaaaaaaaaaaa".to_owned()]),
         snapshot: KnowledgeLinkingSnapshot { tokens: TOKENS, ..KnowledgeLinkingSnapshot::default() },
-        rebuild: (true, KnowledgeRebuildEstimate { entries: 7, tasks: 12 }),
+        rebuild_estimate: KnowledgeRebuildEstimate { entries: 7, tasks: 12 },
         worker_run: Some("kr_1"),
         ..Module::default()
     })

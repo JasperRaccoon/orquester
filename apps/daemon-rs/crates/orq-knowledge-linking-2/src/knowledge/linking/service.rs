@@ -284,14 +284,6 @@ pub struct KnowledgeLinkingSnapshot {
     pub relink: Option<Option<KnowledgeRelinkProgress>>,
 }
 
-/// [`KnowledgeLinkingService::rebuild`]'s answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KnowledgeRebuildRequested {
-    /// It waits (for the run in flight, or until linking may run).
-    pub queued: bool,
-    pub running: bool,
-}
-
 /// This graph in the turn the graphs share.
 struct TurnMember {
     graph_id: String,
@@ -433,7 +425,7 @@ impl KnowledgeLinkingService {
     }
     async fn start_now(self: &Rc<Self>) -> Result<()> {
         self.stopped.set(false);
-        let state = self.state_file.load().await;
+        let state = self.state_file.load().await?;
         self.state.replace(Some(state));
         self.newer_notice.replace(self.state_file.newer().map(|newer| KnowledgeLastError {
             message: format!(
@@ -663,27 +655,37 @@ impl KnowledgeLinkingService {
     // Rebuild
 
     /// Asks for a full re-extraction: now, or after the run in flight.
-    pub async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+    pub async fn rebuild(&self) -> Result<()> {
         let Some(this) = self.this.upgrade() else { return Err(not_started()) };
         rt::spawn(async move { this.rebuild_now().await }).await
     }
-    async fn rebuild_now(self: &Rc<Self>) -> Result<KnowledgeRebuildRequested> {
+    async fn rebuild_now(self: &Rc<Self>) -> Result<()> {
         self.require_state()?;
         if self.active.borrow().as_ref().is_some_and(|active| active.mode == KnowledgeRunRecordMode::Rebuild) {
-            return Ok(KnowledgeRebuildRequested { queued: false, running: true });
+            return Ok(());
         }
-        self.with_state(|state| {
+        let before = self.with_state(|state| {
+            let before = (state.rebuild_requested, state.pause.clone());
             state.rebuild_requested = true;
             state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error);
+            before
         });
-        self.save().await?;
+        if let Err(error) = self.save().await {
+            // The caller is told it failed: nothing stays queued for it.
+            if let Some((rebuild_requested, pause)) = before {
+                self.with_state(|state| {
+                    state.rebuild_requested = rebuild_requested;
+                    state.pause = state.pause.take().or(pause);
+                });
+            }
+            return Err(error);
+        }
         if self.active.borrow().is_some() || !self.can_run() {
             self.emit_status();
-            return Ok(KnowledgeRebuildRequested { queued: true, running: false });
+            return Ok(());
         }
         self.clear_timer();
-        self.maybe_start().await?;
-        Ok(KnowledgeRebuildRequested { queued: false, running: self.active.borrow().is_some() })
+        self.maybe_start().await
     }
     /// Expected myKG tasks for a rebuild: an APPROXIMATION shown as information only; the rebuild induces its schema afresh, so its types, and
     /// myKG's batching, may differ:
@@ -937,11 +939,11 @@ impl KnowledgeLinkingService {
         if self.state.borrow().is_none() || busy || !self.can_run() {
             return Ok(());
         }
+        self.with_state(|state| state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error));
         if self.current_run().is_some() {
             // A recorded run that did not get going (a failed resume): it goes first, under its id.
             return self.launch(true).await;
         }
-        self.with_state(|state| state.pause.take_if(|pause| pause.reason == KnowledgePauseRecordReason::Error));
         let Some(mode) = self.next_mode() else {
             self.emit_status();
             return Ok(());
@@ -1002,14 +1004,15 @@ impl KnowledgeLinkingService {
         });
         self.last_change_at.set(None);
         // Persisted BEFORE the child starts: a restart from here on re-runs this run.
-        self.save().await?;
-        let Err(error) = self.launch(false).await else { return Ok(()) };
+        let started = match self.save().await {
+            Ok(()) => self.launch(false).await,
+            unsaved => unsaved,
+        };
+        let Err(error) = started else { return Ok(()) };
         // Nothing ran: the entries wait for the retry.
         if self.active.borrow().as_ref().is_some_and(|active| active.run_id == id) {
             return Err(error);
         }
-        let at = self.now();
-        let message = format!("The linking run could not start: {}", error.message());
         self.with_state(|state| {
             let entry_ids = state.current_run.take().map(|record| record.entry_ids).unwrap_or_default();
             if mode == KnowledgeRunRecordMode::Rebuild {
@@ -1019,11 +1022,8 @@ impl KnowledgeLinkingService {
                 add_pending(state, entry_ids.into_iter().filter(|id| !relinked.contains(id)), true);
             }
             state.pending_since.get_or_insert(now);
-            fail_until_retry(state, message, at);
         });
-        self.save().await?;
-        self.schedule();
-        self.emit_status();
+        self.pause_for_error(format!("The linking run could not start: {}", error.message()));
         Ok(())
     }
     /// The mode of the next run, or `None` when there is nothing to do.
@@ -1031,7 +1031,12 @@ impl KnowledgeLinkingService {
         let entries = self.opts.store.list_meta().len();
         let (rebuild, no_session) = self.with_state(|state| (state.rebuild_requested, non_empty(state.session.as_deref()).is_none()))?;
         if rebuild {
-            return (entries > 0).then_some(KnowledgeRunRecordMode::Rebuild);
+            if entries > 0 {
+                return Some(KnowledgeRunRecordMode::Rebuild);
+            }
+            // Nothing to rebuild from; deletes that wait still go below.
+            self.with_state(|state| state.rebuild_requested = false);
+            self.persist();
         }
         if no_session {
             if entries > 0 {
@@ -1078,7 +1083,14 @@ impl KnowledgeLinkingService {
             return Ok(());
         }
         self.launching.set(true);
-        let launched = self.launch_now(resume).await;
+        let launched = match self.launch_now(resume).await {
+            Err(error) if resume && !self.stopped.get() && self.active.borrow().is_none() => {
+                // The run stays recorded: the error retry resumes it.
+                self.pause_for_error(format!("The linking run could not be resumed: {}", error.message()));
+                Ok(())
+            }
+            launched => launched,
+        };
         self.launching.set(false);
         self.sync_turn();
         launched
@@ -1268,6 +1280,10 @@ impl KnowledgeLinkingService {
             let result = active.run.done.clone().await;
             if let Err(error) = this.finish(&active, result).await {
                 this.warn("knowledge linking: recording a run failed", &error);
+                // Still recorded as in flight: the error retry resumes it, which records its end again.
+                if !this.stopped.get() && this.current_run().is_some_and(|current| current.id == active.run_id) {
+                    this.pause_for_error(format!("The linking run's end could not be recorded: {}", error.message()));
+                }
             }
             if this.is_active(&active) {
                 this.active.replace(None);
@@ -1296,8 +1312,6 @@ impl KnowledgeLinkingService {
             concurrency,
             clock: self.opts.clock.clone(),
             on_event,
-            retry_ms: None,
-            max_consecutive_failures: None,
             logger: self.opts.logger.clone(),
         }
     }
