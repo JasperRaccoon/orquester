@@ -317,7 +317,8 @@ export function watchBoxDir(fs: BoxProjectFs, dir: string, onChange: (filename: 
       closed = true;
       stopEvents();
       stopStatus();
-      if (fs.connection.connected) void fs.connection.request("fs.unwatch", { watchId }).catch(() => undefined);
+      // Asked also while the link is down: a connection that replays watches on the next link forgets this one at once.
+      void fs.connection.request("fs.unwatch", { watchId }).catch(() => undefined);
     }
   };
   void fs.connection.request("fs.watch", { watchId, path: fs.toBox(dir), recursive: false }).catch((error: unknown) =>

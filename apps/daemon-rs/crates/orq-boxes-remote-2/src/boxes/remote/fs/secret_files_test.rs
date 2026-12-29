@@ -236,12 +236,18 @@ async fn watch_box_dir_filters_events_and_invalidates_on_a_link_drop() {
     f.connection.set_connected(false);
     assert_eq!(changes.borrow()[2..], [None], "a link drop asks for a check");
     assert_eq!(errors.get(), 1, "and reports the watch dead (the check re-arms it)");
-    f.connection.set_connected(true);
+    // Closed while the link is down: the unwatch is asked all the same, so a connection that replays watches forgets this one.
+    let asked: Rc<RefCell<Vec<_>>> = Rc::default();
+    let out = asked.clone();
+    f.connection.request.replace(Rc::new(move |method, params, _| {
+        out.borrow_mut().push((method, params));
+        Box::pin(async { Ok(json!(null)) })
+    }));
     handle.close();
     change(watch_id.clone(), json!([env]));
     assert_eq!(changes.borrow().len(), 3, "nothing after close");
     rt::promise::tick().await;
-    assert!(f.connection.calls.borrow().iter().any(|call| call.method == "fs.unwatch" && call.params["watchId"] == watch_id));
+    assert_eq!(*asked.borrow(), [("fs.unwatch".to_owned(), json!({ "watchId": watch_id }))]);
 }
 
 /// "boxAwareSecretFileIo routes host clones to the host helpers and box clones to the box"

@@ -347,13 +347,12 @@ impl SecretFilesWatchHandle for BoxDirWatch {
             return;
         }
         self.stop_listening();
-        if self.connection.connected() {
-            let (connection, watch_id) = (self.connection.clone(), self.watch_id.clone());
-            rt::spawn(async move {
-                let _ = connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id }, Default::default()).await;
-            })
-            .detach();
-        }
+        // Asked also while the link is down: a connection that replays watches on the next link forgets this one at once.
+        let (connection, watch_id) = (self.connection.clone(), self.watch_id.clone());
+        rt::spawn(async move {
+            let _ = connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id }, Default::default()).await;
+        })
+        .detach();
     }
 }
 

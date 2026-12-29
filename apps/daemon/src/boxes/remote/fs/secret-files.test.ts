@@ -170,11 +170,13 @@ test("watchBoxDir filters events, invalidates on a link drop, and unsubscribes o
   connection.setConnected(false);
   assert.deepEqual(changes, [".env", ".env.local", null], "a link drop asks for a check");
   assert.equal(errors.length, 1, "and reports the watch dead (the check re-arms it)");
-  connection.setConnected(true);
+  // Closed while the link is down: the unwatch is asked all the same, so a connection that replays watches forgets this one.
+  const asked: unknown[] = [];
+  connection.request = (async (method: string, params: unknown) => void asked.push([method, params])) as typeof connection.request;
   handle.close();
   connection.emitEvent("fs.change", { watchId, changes: [{ path: `${CLONE}/config/.env`, type: "update" }] });
   assert.equal(changes.length, 3, "nothing after close");
-  assert.ok(connection.calls.some((call) => call.method === "fs.unwatch" && (call.params as { watchId: string }).watchId === watchId));
+  assert.deepEqual(asked, [["fs.unwatch", { watchId }]]);
 });
 
 test("boxAwareSecretFileIo routes host clones to the host helpers and box clones to the box", async (t) => {
