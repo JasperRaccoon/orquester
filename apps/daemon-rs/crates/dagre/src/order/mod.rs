@@ -11,7 +11,7 @@ mod sort_subgraph;
 
 use crate::graphlib;
 use crate::js::Name;
-use crate::types::{Graph, LayoutOptions, OldNodes, OrderConstraint, label, node};
+use crate::types::{Graph, OldNodes, label, node};
 use crate::util::{Layer, build_layer_matrix, max_rank};
 use build_layer_graph::{Relationship, build_layer_graph};
 use rt_core::{Error, Result};
@@ -20,10 +20,7 @@ use std::collections::HashMap;
 /// "left before right", as edges.
 pub(crate) type ConstraintGraph = graphlib::Graph<(), (), ()>;
 
-pub fn order(graph: &mut Graph, options: &LayoutOptions, old: Option<&OldNodes>) -> Result<()> {
-    if let Some(custom) = &options.custom_order {
-        return custom(graph, &|graph, options| order(graph, options, None));
-    }
+pub fn order(graph: &mut Graph, old: Option<&OldNodes>) -> Result<()> {
     let max_rank = max_rank(graph);
     let mut ranks = Vec::new();
     let mut rank = 1.0;
@@ -40,14 +37,11 @@ pub fn order(graph: &mut Graph, options: &LayoutOptions, old: Option<&OldNodes>)
     }
     let up = build_layer_graphs(graph, &ranks, Relationship::OutEdges)?;
     assign_order(graph, &init_order::init_order(graph, old)?);
-    if options.disable_optimal_order_heuristic {
-        return Ok(());
-    }
 
     let mut best = (f64::INFINITY, None);
     let (mut i, mut last_best) = (0, 0);
     while last_best < 4 {
-        sweep_layer_graphs(if i % 2 == 1 { &down } else { &up }, i % 4 >= 2, &options.constraints, old);
+        sweep_layer_graphs(if i % 2 == 1 { &down } else { &up }, i % 4 >= 2, old);
         let layering = build_layer_matrix(graph);
         let crossings = cross_count::cross_count(graph, &layering);
         if crossings < best.0 {
@@ -87,13 +81,10 @@ fn build_layer_graphs(graph: &Graph, ranks: &[f64], relationship: Relationship) 
     ranks.iter().map(|rank| build_layer_graph(graph, *rank, relationship, by_rank.get(&key(*rank)).map_or(&[], Vec::as_slice))).collect()
 }
 
-fn sweep_layer_graphs(layer_graphs: &[Graph], switch_bias: bool, constraints: &[OrderConstraint], old: Option<&OldNodes>) {
+fn sweep_layer_graphs(layer_graphs: &[Graph], switch_bias: bool, old: Option<&OldNodes>) {
     let mut bias_right = true;
     let mut constraint_graph = ConstraintGraph::default();
     for graph in layer_graphs {
-        for constraint in constraints {
-            constraint_graph.ensure_edge(&constraint.left, &constraint.right);
-        }
         let root = label(graph).get().root.clone().unwrap_or_else(|| "".into());
         let (sorted, used_bias) = sort_subgraph::sort_subgraph(graph, &root, &constraint_graph, old, bias_right);
         if switch_bias && used_bias {

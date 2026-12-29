@@ -1,7 +1,7 @@
-//! graphlib and `debug` against tests/golden/graphlib.json, which the real ones wrote (tests/oracle/graphlib.mjs).
+//! graphlib against tests/golden/graphlib.json, which the real ones wrote (tests/oracle/graphlib.mjs).
 use dagre::graphlib::{self, Edge, GRAPH_NODE, Graph, GraphOptions, PriorityQueue, alg, json};
 use dagre::js::JsMap;
-use dagre::{Name, NodeLabel, debug_ordering};
+use dagre::Name;
 use rt_core::Result;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -137,21 +137,6 @@ fn algorithms_answer_the_same() {
             // Labels of `()` are written as null, the JS leaves `undefined` out.
             assert_eq!(got[name], *expected, "graph {i}: {name}");
         }
-    }
-}
-
-#[test]
-fn debug_shows_the_layers() {
-    for case in list(&golden()["debugged"]) {
-        let input = json::read(&case["input"]).unwrap();
-        let mut g = dagre::Graph::new(input.options());
-        for (v, rank, order) in list(&case["ranks"]).iter().map(|r| (text(&r[0]), r[1].as_f64(), r[2].as_f64())) {
-            g.set_node(v, NodeLabel { rank, order, ..Default::default() });
-        }
-        for e in input.edges() {
-            g.set_edge_obj(&e, dagre::EdgeLabel::default()).unwrap();
-        }
-        assert_eq!(answer(debug_ordering(&g).and_then(|h| json::write(&h))), case["output"]);
     }
 }
 

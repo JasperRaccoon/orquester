@@ -6,10 +6,10 @@ use crate::types::{Graph, label, node};
 use crate::util::{as_non_compound_graph, build_layer_matrix};
 use rt_core::Result;
 
-pub fn position(graph: &Graph, core_path: Option<&[String]>) -> Result<()> {
+pub fn position(graph: &Graph) -> Result<()> {
     let graph = as_non_compound_graph(graph)?;
     position_y(&graph);
-    for (v, x) in bk::position_x(&graph, core_path)? {
+    for (v, x) in bk::position_x(&graph)? {
         node(&graph, &v).get_mut().x = Some(x);
     }
     Ok(())

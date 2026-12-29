@@ -1,7 +1,6 @@
 //! `layout` against tests/golden/layout.json, which the real dagre wrote (tests/oracle/layout.mjs).
-use dagre::{Edge, EdgeLabel, Graph, GraphLabel, GraphOptions, LayoutOptions, NodeLabel, OrderConstraint, Point, Ranker, layout};
+use dagre::{Edge, EdgeLabel, Graph, GraphLabel, GraphOptions, NodeLabel, Point, Ranker, layout};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 fn number(value: &Value) -> Option<f64> {
@@ -89,32 +88,6 @@ fn apply(graph: &mut Graph, step: &Value) {
     }
 }
 
-fn options(opts: &Value) -> LayoutOptions {
-    let strings = |value: &Value| value.as_array().map(|list| list.iter().filter_map(text).collect::<Vec<_>>());
-    LayoutOptions {
-        use_dynamic: opts["useDynamic"].as_bool(),
-        core_path: strings(&opts["corePath"]),
-        disable_optimal_order_heuristic: opts["disableOptimalOrderHeuristic"].as_bool().unwrap_or(false),
-        constraints: opts["constraints"].as_array().cloned().unwrap_or_default().iter().map(|c| OrderConstraint { left: text(&c["left"]).unwrap(), right: text(&c["right"]).unwrap() }).collect(),
-        custom_order: opts["customOrder"].as_str().map(|_| -> dagre::CustomOrder { Rc::new(reversed) }),
-    }
-}
-fn reversed(graph: &mut Graph, order: &dyn Fn(&mut Graph, &LayoutOptions) -> rt_core::Result<()>) -> rt_core::Result<()> {
-    order(graph, &LayoutOptions::default())?;
-    let labels: Vec<_> = graph.nodes().iter().filter_map(|v| graph.node(v)).filter(|label| label.get().order.is_some()).collect();
-    let mut top: HashMap<String, f64> = HashMap::new();
-    for label in &labels {
-        let label = label.get();
-        let top = top.entry(format!("{:?}", label.rank)).or_insert(0.0);
-        *top = top.max(label.order.unwrap());
-    }
-    for label in &labels {
-        let mut label = label.get_mut();
-        label.order = Some(top[&format!("{:?}", label.rank)] - label.order.unwrap());
-    }
-    Ok(())
-}
-
 fn snapshot(graph: &Graph) -> Value {
     let node = |v: &dagre::Name| {
         let label = graph.node(v).map(|label| {
@@ -150,7 +123,7 @@ fn every_generated_graph_is_laid_out_as_by_dagre() {
         }
         for (i, (step, expected)) in case["steps"].as_array().unwrap().iter().zip(case["out"].as_array().unwrap()).enumerate() {
             apply(&mut graph, step);
-            let got = match layout(&mut graph, &options(&step["opts"])) {
+            let got = match layout(&mut graph) {
                 Ok(()) => snapshot(&graph),
                 Err(error) => json!({ "error": error.to_string() }),
             };

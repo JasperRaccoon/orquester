@@ -9,7 +9,7 @@
 //!   are names of `Object.prototype` ("toString").
 //!
 //! ```
-//! use dagre::{EdgeLabel, Graph, GraphLabel, GraphOptions, LayoutOptions, NodeLabel};
+//! use dagre::{EdgeLabel, Graph, GraphLabel, GraphOptions, NodeLabel};
 //! let mut graph = Graph::new(GraphOptions { multigraph: false, ..Default::default() });
 //! graph.set_graph(GraphLabel { rankdir: Some("LR".into()), ranksep: Some(112.0), ..Default::default() });
 //! graph.set_node("a", NodeLabel { width: Some(240.0), height: Some(96.0), ..Default::default() });
@@ -17,14 +17,13 @@
 //! if !graph.has_edge("a", "b") {
 //!     graph.set_edge("a", "b", EdgeLabel { weight: Some(4.0), ..Default::default() });
 //! }
-//! dagre::layout(&mut graph, &LayoutOptions::default())?;
+//! dagre::layout(&mut graph)?;
 //! assert_eq!(graph.node("b").and_then(|n| n.get().x), Some(472.0));
 //! # Ok::<(), rt_core::Error>(())
 //! ```
 mod acyclic;
 mod add_border_segments;
 mod coordinate_system;
-mod debug;
 pub mod graphlib;
 mod greedy_fas;
 pub mod js;
@@ -38,13 +37,12 @@ mod rank;
 mod types;
 pub mod util;
 
-pub use debug::debug_ordering;
 pub use graphlib::{Edge, GraphOptions};
 pub use js::Name;
 pub use layout::layout;
 #[doc(hidden)]
 pub use types::BorderSide;
-pub use types::{CustomOrder, Dummy, EdgeLabel, Graph, GraphLabel, LayoutOptions, NodeLabel, OrderConstraint, Point, Ranker, Shared};
+pub use types::{Dummy, EdgeLabel, Graph, GraphLabel, NodeLabel, Point, Ranker, Shared};
 
 /// dagre's own version.
 pub const VERSION: &str = "3.1.1";

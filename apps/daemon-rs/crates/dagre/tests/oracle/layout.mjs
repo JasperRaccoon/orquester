@@ -18,19 +18,6 @@ const cases = [];
 const functions = {
   // Ranks by position in nodes().
   rankerByIndex: (g) => g.nodes().forEach((v, i) => (g.node(v).rank = i * 2)),
-  // dagre's own order, each rank turned around.
-  customReversed: (g, order) => {
-    order(g, {});
-    const top = {};
-    for (const v of g.nodes()) {
-      const n = g.node(v);
-      if (n.order !== undefined) top[n.rank] = Math.max(top[n.rank] ?? 0, n.order);
-    }
-    for (const v of g.nodes()) {
-      const n = g.node(v);
-      if (n.order !== undefined) n.order = top[n.rank] - n.order;
-    }
-  },
 };
 
 function snapshot(g) {
@@ -57,17 +44,15 @@ function add(g, step) {
   }
 }
 
-/** steps: [{ remove, nodes: [id, label|null, parent?], edges: [v, w, name|null, label|null], opts }], a layout after each. */
+/** steps: [{ remove, nodes: [id, label|null, parent?], edges: [v, w, name|null, label|null] }], a layout after each. */
 function run(name, options, graph, steps) {
   const g = new graphlib.Graph(options);
   if (graph) g.setGraph({ ...graph, ...(graph.ranker?.startsWith("fn:") ? { ranker: functions[graph.ranker.slice(3)] } : {}) });
   const out = [];
   for (const step of steps) {
     add(g, step);
-    const opts = { ...step.opts };
-    if (opts.customOrder) opts.customOrder = functions[opts.customOrder];
     try {
-      layout(g, step.opts ? opts : undefined);
+      layout(g);
       out.push(snapshot(g));
     } catch (error) {
       out.push({ error: `${error.name}: ${error.message}` });
@@ -187,27 +172,12 @@ for (let i = 0; i < 50; i++) {
     if (chance(0.4) && all.length > 2) step.remove = [all.splice(int(0, all.length - 1), 1)[0]];
     if (step.nodes.length) step.edges.push(chance(0.5) ? [`x${k}`, pick(all), null, {}] : [pick(all), `x${k}`, null, {}]);
     step.edges.push([pick(all), pick(all), null, {}]);
-    if (chance(0.25)) step.opts = { useDynamic: false };
     steps.push(step);
   }
   run(`again ${i}`, { multigraph: true }, chance(0.5) ? LR : {}, steps);
 }
 
-// 5. The layout options.
-for (let i = 0; i < 40; i++) {
-  const made = randomGraph({ n: int(4, 14), density: 1.5, dag: chance(0.6), id: pick([ids.plain, ids.numeric]) });
-  const names = made.nodes.map((n) => n[0]);
-  const opts = {};
-  const start = int(0, 2);
-  if (i % 4 === 0 || chance(0.2)) opts.corePath = names.slice(start, start + int(1, 6));
-  if (i % 4 === 1) opts.constraints = Array.from({ length: int(1, 4) }, () => ({ left: pick(names), right: pick(names) }));
-  if (i % 4 === 2) opts.disableOptimalOrderHeuristic = true;
-  if (i % 4 === 3) opts.customOrder = "customReversed";
-  if (opts.corePath) for (let k = 1; k < opts.corePath.length; k++) made.edges.push([opts.corePath[k - 1], opts.corePath[k], null, { weight: 3 }]);
-  run(`layout options ${i}`, simple, {}, [{ ...made, opts }]);
-}
-
-// 6. By hand.
+// 5. By hand.
 const box = (v, w = 100, h = 50, parent = null) => [v, { width: w, height: h }, parent];
 run("empty", simple, {}, [{}]);
 run("no graph label", simple, null, [{ nodes: [box("a")] }]);

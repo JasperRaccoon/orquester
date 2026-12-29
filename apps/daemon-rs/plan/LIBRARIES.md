@@ -164,17 +164,17 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 Both crates are finished and committed under `crates/`: croner-js (d682f9f6) and dagre (5663d507). I also added a third crate, node-tz (e31d832a), because chrono-tz's zone data appeared older than Node's.
 
 **Exports**
-- **croner-js:** `Cron`, `CronPattern`, `CronDate`, `CronOptions`, `CronMode`, `PatternOptions`, `ResolvedOptions`, `DateInput`, `PatternInput`, `Tz`, `Catch`, `Protect`, `CronCallback`, `scheduled_jobs`.
-- **dagre:** `layout`, `Graph`, `GraphLabel`, `NodeLabel`, `EdgeLabel`, `LayoutOptions`, `Shared`, `Ranker`, `Point`, `debug_ordering`, `graphlib::{Graph, Edge, alg, json, PriorityQueue}`, `util`, `js`, `VERSION`.
+- **croner-js:** `Cron`, `CronPattern`, `CronDate`, `CronOptions`, `CronMode`, `PatternOptions`, `ResolvedOptions`, `DateInput`, `Tz`.
+- **dagre:** `layout`, `Graph`, `GraphLabel`, `NodeLabel`, `EdgeLabel`, `Shared`, `Ranker`, `Point`, `graphlib::{Graph, Edge, alg, json, PriorityQueue}`, `util`, `js`, `VERSION`.
 - **node-tz:** `Zone` (`find`, `utc`, `system`, `offset_seconds`, `to_local_ms`, `from_local_ms`, `fields`), `names`, `tzdata_version` (2026e), taken from Node's own ICU.
 
-**Tests:** croner-js 9 passed, dagre 6 passed, node-tz 4 passed, 0 failed. In dagre, 508 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 algorithm graphs match too.
+**Tests:** croner-js 9 passed, dagre 5 passed, node-tz 4 passed, 0 failed. In dagre, 468 generated graphs match the JS exactly: positions, points, ranks, orders and error text. 120 of them are shaped like the workflow layout. A further 250 graph programs and 200 algorithm graphs match too.
 
 **What users must know**
 - **croner-js dates:** they are epoch ms (`i64`), and `None` or `DateInput::Now` means now. Where JS returns an Invalid Date, you get `Err(RangeError "Invalid time value")`.
-- **croner-js `runs_left()`:** it returns Infinity without `max_runs`. JS gives undefined only when no options object is passed.
+- **croner-js:** only the calculator of the next run; croner's job runner, `nextRuns`, `previousRuns` and `match` are not ported.
 - **dagre labels:** they are shared as in JS. Pass a plain label, then read it with `graph.node(id)?.get().x`.
-- **dagre re-layout:** laying out the same `Graph` again follows its previous order unless `use_dynamic: Some(false)`.
+- **dagre re-layout:** laying out the same `Graph` again follows its previous order.
 - **dagre dummy ids:** the counter is per thread here and per process in JS, and it can affect results.
 
 **Not matched in dagre (none arise from the workflow layout)**
@@ -351,7 +351,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - Query: `query(QueryParams{prompt, options}) -> Result<Rc<dyn Query>>`, `Prompt`, `Options` and its parts, `SDKMessage`/`SDKUserMessage`, `AbortError`.
 - Callbacks: `can_use_tool`, `hook_callback`, `on_user_dialog` and `on_elicitation` build them from async closures; also `PermissionResult`, `PermissionUpdate`, `PermissionMode`.
 - MCP and process: `McpServerConfig`, `McpSdkServerConfigWithInstance`, `SpawnedProcess`, `SpawnOptions`, `SpawnClaudeCodeProcess`.
-- Transcripts, in `sessions`: `get_session_messages`, `fork_session`, `import_session_to_store`, `project_key`.
+- Transcripts, in `sessions`: `get_session_messages`, `fork_session`, `import_session_to_store`.
 - Tests, in `testing`: `FakeCli`, `launched`.
 - I also added `emit_warning_with_code` to `rt-process`.
 

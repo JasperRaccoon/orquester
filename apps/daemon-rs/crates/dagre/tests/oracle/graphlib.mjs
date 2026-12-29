@@ -6,7 +6,6 @@ import { mulberry } from "../../../rt-js/tests/oracle/lib.mjs";
 
 const require = createRequire(new URL("../../../../../../packages/api/package.json", import.meta.url));
 const dagre = require("@dagrejs/dagre");
-const { layout, debug } = dagre;
 const graphlib = createRequire(require.resolve("@dagrejs/dagre"))("@dagrejs/graphlib");
 const { Graph, alg, json } = graphlib;
 
@@ -93,24 +92,8 @@ for (let i = 0; i < 200; i++) {
   });
 }
 
-const debugged = [];
-for (let i = 0; i < 12; i++) {
-  const g = new Graph({ multigraph: true }).setGraph({});
-  const n = int(i ? 1 : 0, 7);
-  for (let k = 0; k < n; k++) g.setNode(`n${k}`, { width: 10 + k, height: 10 });
-  if (n) for (let k = 0; k < n; k++) g.setEdge(`n${int(0, n - 1)}`, `n${int(0, n - 1)}`, {}, chance(0.3) ? "x" : undefined);
-  const input = json.write(g);
-  for (const e of input.edges) e.value = {};
-  const before = JSON.stringify(input);
-  layout(g);
-  // Layouts leave every other rank empty, which debug fails on.
-  if (chance(0.7)) for (const v of g.nodes()) g.node(v).rank /= 2;
-  const ranks = g.nodes().map((v) => [v, g.node(v).rank, g.node(v).order]);
-  debugged.push({ input: JSON.parse(before), ranks, output: caught(() => json.write(debug(g))) });
-}
-
 const version = [graphlib.version, dagre.version];
-const text = JSON.stringify({ version, programs, algorithms, debugged }).replaceAll('},{"options"', '},\n{"options"').replaceAll('},{"graph"', '},\n{"graph"');
+const text = JSON.stringify({ version, programs, algorithms }).replaceAll('},{"options"', '},\n{"options"').replaceAll('},{"graph"', '},\n{"graph"');
 writeFileSync(new URL("../golden/graphlib.json", import.meta.url), text + "\n");
 const errors = {};
 for (const p of programs) for (const [, r] of p.steps) if (r?.error) errors[r.error.replace(/Setting .* as parent of .* would/, "Setting … would")] = 1;

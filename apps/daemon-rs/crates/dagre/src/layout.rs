@@ -1,19 +1,12 @@
 //! Port of dagre/lib/layout.ts.
 use crate::graphlib::{Edge, GraphOptions};
 use crate::js::{JsMap, Name, max, min, num, truthy};
-use crate::types::{Dummy, EdgeLabel, Graph, GraphLabel, LayoutOptions, NodeLabel, OldNode, OldNodes, Point, PreviousLayout, Shared, edge, label, node};
+use crate::types::{Dummy, EdgeLabel, Graph, GraphLabel, NodeLabel, OldNode, OldNodes, Point, PreviousLayout, Shared, edge, label, node};
 use crate::util::{add_dummy_node, as_non_compound_graph, build_layer_matrix, intersect_rect, normalize_ranks, remove_empty_ranks};
 use crate::{acyclic, add_border_segments, coordinate_system, nesting_graph, normalize, order, parent_dummy_chains, position, rank};
 use rt_core::{Error, Result};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-
-/// `dagre.layout(graph, options)`: sets `x`, `y`, `rank` and `order` of the nodes, `points` (and `x`, `y`) of the edges
-/// and `width` and `height` of the graph. Laying out the same graph again keeps to the order it had, unless
-/// `use_dynamic` is `Some(false)`. After an error the graph may be left changed in part.
-pub fn layout(graph: &mut Graph, options: &LayoutOptions) -> Result<()> {
-    recursive_cluster_layout(graph, options)
-}
 
 /// The child of `cluster` that is `node` or an ancestor of it.
 fn top_level_child_of(graph: &Graph, node: &Name, cluster: &Name) -> Option<Name> {
@@ -41,16 +34,20 @@ struct IsolatedCluster {
     removed_edges: Vec<(Edge, Option<Shared<EdgeLabel>>)>,
 }
 
-/// Lays out the clusters with a direction of their own, each as a graph of its own, and then the graph around them.
-fn recursive_cluster_layout(graph: &mut Graph, options: &LayoutOptions) -> Result<()> {
+/// `dagre.layout(graph)`: sets `x`, `y`, `rank` and `order` of the nodes, `points` (and `x`, `y`) of the edges and
+/// `width` and `height` of the graph. Laying out the same graph again keeps to the order it had. After an error the
+/// graph may be left changed in part.
+///
+/// The clusters with a direction of their own are laid out first, each as a graph of its own, then the graph around them.
+pub fn layout(graph: &mut Graph) -> Result<()> {
     let cluster_nodes: Vec<Name> = graph.nodes().into_iter().filter(|v| !graph.children(v).is_empty()).collect();
     let mut clusters: HashMap<Name, (Graph, Bounds)> = HashMap::new();
     for v in &cluster_nodes {
         let Some(rankdir) = own_direction(graph, v) else { continue };
         let mut subgraph = cluster_graph(graph, v, rankdir)?;
-        recursive_cluster_layout(&mut subgraph, options)?;
+        layout(&mut subgraph)?;
         let mut layout_graph = build_layout_graph(&subgraph)?;
-        run_layout(&mut layout_graph, options, None)?;
+        run_layout(&mut layout_graph, None)?;
         update_input_graph(&subgraph, &layout_graph)?;
         let bounds = bounds_of(&subgraph, v);
         clusters.insert(v.clone(), (subgraph, bounds));
@@ -117,7 +114,7 @@ fn recursive_cluster_layout(graph: &mut Graph, options: &LayoutOptions) -> Resul
     // Step 5: the layout itself.
     let mut layout_graph = build_layout_graph(graph)?;
     let previous = graph.memo.borrow().clone().and_then(|memo| memo.downcast::<PreviousLayout>().ok());
-    let nodes = run_layout(&mut layout_graph, options, previous.as_deref())?;
+    let nodes = run_layout(&mut layout_graph, previous.as_deref())?;
     let updated = update_input_graph(graph, &layout_graph);
     *graph.memo.borrow_mut() = Some(Rc::new(PreviousLayout { graph: layout_graph, nodes }));
     updated?;
@@ -206,8 +203,7 @@ fn move_inside(graph: &Graph, id: &Name, cluster: &Shared<NodeLabel>, subgraph: 
 }
 
 /// Lays out a layout graph. Returns its nodes with the dummies, for the next layout.
-fn run_layout(graph: &mut Graph, options: &LayoutOptions, previous: Option<&PreviousLayout>) -> Result<OldNodes> {
-    let previous = previous.filter(|_| options.use_dynamic != Some(false));
+fn run_layout(graph: &mut Graph, previous: Option<&PreviousLayout>) -> Result<OldNodes> {
     make_space_for_edge_labels(graph);
     remove_self_edges(graph);
     acyclic::run(graph, previous.map(|p| &p.graph))?;
@@ -222,10 +218,10 @@ fn run_layout(graph: &mut Graph, options: &LayoutOptions, previous: Option<&Prev
     normalize::run(graph)?;
     parent_dummy_chains::parent_dummy_chains(graph)?;
     add_border_segments::add_border_segments(graph)?;
-    order::order(graph, options, previous.map(|p| &p.nodes))?;
+    order::order(graph, previous.map(|p| &p.nodes))?;
     insert_self_edges(graph);
     coordinate_system::adjust(graph);
-    position::position(graph, options.core_path.as_deref())?;
+    position::position(graph)?;
     position_self_edges(graph)?;
     let nodes = old_nodes(graph);
     remove_border_nodes(graph)?;
