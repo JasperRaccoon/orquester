@@ -35,3 +35,13 @@ test("a failed fetch is not cached", async () => {
   );
   assert.equal(await cache.get("k", async () => "ok"), "ok");
 });
+
+test("a fetch that invalidate() overtook is answered but not cached", async () => {
+  const cache = new TtlCache<string>(60_000);
+  const overtaken = await cache.get("k", async () => {
+    cache.invalidate("k");
+    return "old";
+  });
+  assert.equal(overtaken, "old");
+  assert.equal(await cache.get("k", async () => "new"), "new");
+});

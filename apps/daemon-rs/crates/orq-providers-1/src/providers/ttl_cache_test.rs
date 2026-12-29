@@ -38,3 +38,15 @@ async fn a_failed_fetch_is_not_cached() {
     assert!(cache.get("k", || async { Err(rt::Error::new("boom")) }).await.is_err());
     assert_eq!(cache.get("k", || async { Ok("ok") }).await.unwrap(), "ok");
 }
+
+/// a fetch that invalidate() overtook is answered but not cached
+#[rt::test]
+async fn an_overtaken_fetch_is_not_cached() {
+    let cache = TtlCache::new(60_000);
+    let overtaken = cache.get("k", || async {
+        cache.invalidate("k");
+        Ok("old")
+    });
+    assert_eq!(overtaken.await.unwrap(), "old");
+    assert_eq!(cache.get("k", || async { Ok("new") }).await.unwrap(), "new");
+}
