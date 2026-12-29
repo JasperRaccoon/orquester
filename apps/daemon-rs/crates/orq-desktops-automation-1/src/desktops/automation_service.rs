@@ -84,8 +84,6 @@ pub struct DesktopAutomationServiceOptions {
     pub control_changed: Rc<dyn Fn(&str)>,
     /// An action was logged (`desktop.action`).
     pub action_logged: Rc<dyn Fn(DesktopActionEventPayload)>,
-    /// How long an unused automation stays open (default 5 min).
-    pub idle_close_ms: Option<i64>,
     /// Default: the current time.
     pub now: Option<Rc<dyn Fn() -> Date>>,
     /// Its `warn`; default the console.
@@ -224,7 +222,6 @@ pub struct DesktopAutomationService {
     /// The first base of this daemon run: its start in microseconds.
     seq_origin: i64,
     log: DesktopActionLog,
-    idle_close_ms: i64,
     now: Rc<dyn Fn() -> Date>,
     logger: Rc<dyn Logger>,
 }
@@ -236,7 +233,6 @@ impl DesktopAutomationService {
             states: RefCell::default(),
             seq_origin: now().ms().unwrap_or(0) * 1_000,
             log: DesktopActionLog::new(now.clone()),
-            idle_close_ms: options.idle_close_ms.unwrap_or(IDLE_CLOSE_MS),
             now,
             logger: options.logger.clone().unwrap_or_else(rt::console::console),
             options,
@@ -634,7 +630,7 @@ impl DesktopAutomationService {
         *state.lapse_timer.borrow_mut() = Some(timer.unref());
     }
 
-    /// No action running: the automation closes after `idle_close_ms` unless another comes. One that owns the clipboard is looked at
+    /// No action running: the automation closes after [`IDLE_CLOSE_MS`] unless another comes. One that owns the clipboard is looked at
     /// again after another idle period instead (it closes once another client took the clipboard, or when the desktop stops).
     fn arm_idle_close(self: &Rc<Self>, desktop_id: &str, state: &Rc<DesktopAutomationState>) {
         DesktopAutomationState::clear(&state.idle_timer);
@@ -642,7 +638,7 @@ impl DesktopAutomationService {
             return;
         }
         let (this, id, idle) = (self.clone(), desktop_id.to_owned(), state.clone());
-        let timer = set_timeout(self.idle_close_ms, move || {
+        let timer = set_timeout(IDLE_CLOSE_MS, move || {
             *idle.idle_timer.borrow_mut() = None;
             if idle.in_flight.get() > 0 {
                 return;

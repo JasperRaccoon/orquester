@@ -46,20 +46,11 @@ import {
   type XButton
 } from "./automation/types.ts";
 import { keysymsForText, parseCombo } from "./automation/keys.ts";
+import type { EncodedDesktopScreenshot } from "./automation/screenshot.ts";
 import { agentInputControl, requestedControl, sameActor } from "./control.ts";
 import { ImagePoolBusyError } from "../devices/image-pool.ts";
 import { DesktopError } from "./errors.ts";
 import type { DesktopScreenshotStore } from "./screenshots.ts";
-
-/** A capture encoded as the image an action returns (PNG when it fits, else a JPEG; long edge ≤ `maxSize`). */
-export interface EncodedDesktopScreenshot {
-  mimeType: "image/png" | "image/jpeg";
-  data: Buffer;
-  width: number;
-  height: number;
-  /** Display pixels per image pixel (≥ 1). */
-  scale: number;
-}
 
 /** Encodes a capture in the image workers (never on the event loop). */
 export type DesktopScreenshotEncoder = (capture: DesktopCapture, maxSize: number) => Promise<EncodedDesktopScreenshot>;
@@ -95,8 +86,6 @@ export interface DesktopAutomationServiceOptions {
   controlChanged(desktopId: string): void;
   /** An action was logged (`desktop.action`). */
   actionLogged(payload: DesktopActionEventPayload): void;
-  /** How long an unused automation stays open (default 5 min). */
-  idleCloseMs?: number;
   now?: () => Date;
   logger?: Pick<Console, "warn">;
 }
@@ -142,12 +131,10 @@ export class DesktopAutomationService {
   /** The first base of this daemon run: its start in microseconds. */
   private readonly seqOrigin: number;
   private readonly log = new DesktopActionLog(() => this.now());
-  private readonly idleCloseMs: number;
   private readonly now: () => Date;
   private readonly logger: Pick<Console, "warn">;
 
   constructor(private readonly options: DesktopAutomationServiceOptions) {
-    this.idleCloseMs = options.idleCloseMs ?? IDLE_CLOSE_MS;
     this.now = options.now ?? (() => new Date());
     this.logger = options.logger ?? console;
     this.seqOrigin = this.now().getTime() * 1_000;
@@ -540,7 +527,7 @@ export class DesktopAutomationService {
   }
 
   /**
-   * No action running: the automation closes after idleCloseMs unless another comes. One that owns
+   * No action running: the automation closes after {@link IDLE_CLOSE_MS} unless another comes. One that owns
    * the clipboard is looked at again after another idle period instead (it closes once another
    * client took the clipboard, or when the desktop stops).
    */
@@ -553,7 +540,7 @@ export class DesktopAutomationService {
       if (state.inFlight > 0) return;
       if (state.automation?.ownsClipboard) this.armIdleClose(desktopId, state);
       else void this.release(desktopId);
-    }, this.idleCloseMs);
+    }, IDLE_CLOSE_MS);
     state.idleTimer.unref?.();
   }
 
