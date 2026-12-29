@@ -523,11 +523,6 @@ zod::schema! {
         ("acceptedAt", z::string()),
         ("error", z::object([("code", z::string()), ("message", z::string()), ("detail", z::unknown().optional())]).optional()),
     ]);
-
-    pub static AGENT_RECEIPTS_FILE_SCHEMA = z::object([
-        ("version", z::literal(1).default(1)),
-        ("receipts", z::array(AGENT_COMMAND_RECEIPT_SCHEMA.clone()).default(json!([]))),
-    ]);
 }
 
 /// `AgentCommandReceipt["error"]`: the recorded rejection, replayed verbatim on a retry rather than re-run.

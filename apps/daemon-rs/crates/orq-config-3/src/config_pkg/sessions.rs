@@ -258,12 +258,6 @@ zod::schema! {
         ("lineage", or_absent(THREAD_LINEAGE_RECORD_SCHEMA.clone())),
         ("boxId", or_absent(z::string().min(1))),
     ]);
-
-    pub static SESSIONS_CONFIG_SCHEMA = z::object([
-        ("version", z::literal(1).default(1)),
-        ("sessions", z::array(SESSION_RECORD_SCHEMA.clone()).default(json!([]))),
-        ("pendingThreadDeletes", z::array(z::string().min(1)).default(json!([]))),
-    ]);
 }
 
 /// `ChatUsageLimitRecord["action"]`: the recovery step in flight.

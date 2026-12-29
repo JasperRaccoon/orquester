@@ -145,7 +145,6 @@ string_enum! {
         OrquesterChats = "orquester-chats",
     }
 }
-pub const USAGE_HISTORY_SOURCES: &[UsageHistorySource] = UsageHistorySource::ALL;
 
 string_enum! {
     /// The service speed of a row's requests.
@@ -155,7 +154,6 @@ string_enum! {
         Ultrafast = "ultrafast",
     }
 }
-pub const USAGE_HISTORY_SPEEDS: &[UsageHistorySpeed] = UsageHistorySpeed::ALL;
 
 string_enum! {
     /// A summed column of a row: indexes `UsageHistorySums`.

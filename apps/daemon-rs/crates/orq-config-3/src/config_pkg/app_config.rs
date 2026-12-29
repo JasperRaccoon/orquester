@@ -268,21 +268,7 @@ pub fn usage_agent_enabled(prefs: &UsagePrefs, id: &str) -> bool {
     prefs.enabled && prefs.agents.get(id).copied().unwrap_or(true)
 }
 
-/// One row of `IDLE_COMPACTION_MODES`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct IdleCompactionModeOption {
-    pub value: IdleCompactionMode,
-    pub label: &'static str,
-}
-
 // Adapted from T3 Code (MIT): packages/contracts/src/settings.ts
-/// When an idle Claude chat is compacted, with T3 Code's names, labels and order.
-pub const IDLE_COMPACTION_MODES: &[IdleCompactionModeOption] = &[
-    IdleCompactionModeOption { value: IdleCompactionMode::OnReturn, label: "When you return" },
-    IdleCompactionModeOption { value: IdleCompactionMode::BeforeCacheExpires, label: "Before the cache expires (beta)" },
-    IdleCompactionModeOption { value: IdleCompactionMode::Off, label: "Never" },
-];
-
 string_enum! {
     /// When an idle Claude chat over 200,000 tokens is compacted.
     #[derive(Default)]

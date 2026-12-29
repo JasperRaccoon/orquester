@@ -13,7 +13,6 @@ use zod::z;
 
 type Map = json::Map<String, Value>;
 
-pub const KNOWLEDGE_GRAPH_BASELINE_FILE: &str = "origin.json";
 pub const KNOWLEDGE_GRAPH_BASELINE_VERSION: i64 = 1;
 
 zod::schema! {

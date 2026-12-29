@@ -11,7 +11,6 @@
 
 import { z } from "zod";
 
-export const KNOWLEDGE_GRAPH_BASELINE_FILE = "origin.json";
 export const KNOWLEDGE_GRAPH_BASELINE_VERSION = 1;
 
 const stringRecord = z.record(z.string());
