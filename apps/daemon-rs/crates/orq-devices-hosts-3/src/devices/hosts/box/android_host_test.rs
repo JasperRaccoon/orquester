@@ -36,9 +36,6 @@ impl DeviceToolchain for LocalCli {
     async fn android_status(&self, _: &[String]) -> rt::Result<AndroidSdkStatus> {
         unreachable!()
     }
-    async fn ensure_android(&self, _: &[String], _: &AbortSignal, _: Option<ProgressFn>) -> rt::Result<()> {
-        unreachable!()
-    }
 }
 
 fn pixel_9() -> DeviceProfile {

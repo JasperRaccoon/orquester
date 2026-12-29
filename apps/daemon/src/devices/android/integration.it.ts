@@ -55,7 +55,7 @@ async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
   return result;
 }
 
-const toolchain = createDeviceToolchain({ appDir, env: process.env, logger });
+const toolchain = createDeviceToolchain({ appDir, env: process.env });
 const reuse = process.env.ORQ_IT_SDK;
 if (reuse) {
   await mkdir(toolchain.layout.devices, { recursive: true, mode: 0o700 });

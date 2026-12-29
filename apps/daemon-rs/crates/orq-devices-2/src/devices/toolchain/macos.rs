@@ -7,8 +7,7 @@
 //!   ad-hoc signed), used only when no ffmpeg with libx264 is on the Mac's PATH (Homebrew's is in `/opt/homebrew/bin`).
 //!
 //! Both arrive with `curl`, so macOS sets no quarantine on them.
-use super::android_sdk::failure;
-use orq_devices_1::devices::android::exec::{ExecOptions, ExecResult};
+use orq_devices_1::devices::android::exec::{ExecOptions, ExecResult, failure};
 use orq_devices_1::devices::android::executor::DeviceExecutor;
 use orq_devices_1::devices::toolchain::download::{DownloadOptions, PinnedDownload};
 use rt::abort::AbortSignal;

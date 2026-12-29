@@ -8,7 +8,7 @@ use super::emulator::{
     BootWaitDeps, EmulatorLaunch, EmulatorPorts, EmulatorStop, KvmMode, ProcessMarker, SpawnEmulatorOptions, StopEmulatorDeps, emulator_log_failure, find_qemu_pid,
     read_emulator_log, serial_of, signal_launcher, spawn_emulator, stop_emulator, wait_for_boot_completed,
 };
-use super::exec::{ExecFn, ExecOptions, ExecResult, last_line};
+use super::exec::{ExecFn, ExecOptions, ExecResult, failure, last_line};
 use super::executor::{DeviceExecutor, local_executor};
 use super::procs::{delay, is_process_alive};
 use crate::devices::host::{DeviceHostProgress, DeviceHostProgressState, ProgressFn};
@@ -434,7 +434,7 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
         if let Some(name) = snapshot_name {
             let save = run(&["-s", &serial, "emu", "avd", "snapshot", "save", name], 180_000, Some(signal)).await?;
             if save.exit_code != 0 || save.stdout.contains("KO") {
-                let why = Some(last_line(&save)).filter(|line| !line.is_empty()).unwrap_or_else(|| format!("exit {}", save.exit_code));
+                let why = failure(&save);
                 return Err(Error::new(format!("saving the {name} snapshot failed: {why}")));
             }
         }

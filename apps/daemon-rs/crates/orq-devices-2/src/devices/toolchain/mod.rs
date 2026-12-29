@@ -28,7 +28,6 @@ use orq_devices_1::devices::host::{DeviceHostProgress, DeviceHostProgressState, 
 use orq_devices_1::devices::toolchain::download::{DownloadFn, download_pinned_fn};
 use orq_devices_1::devices::toolchain::npm_tools::{NpmInstallDeps, ToolEntry, find_npm_cli, install_npm_tool, is_tool_installed, tool_dir};
 use rt::abort::AbortSignal;
-use rt::console::Logger;
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
 use rt::{Env, Error, num};
@@ -111,8 +110,6 @@ pub trait DeviceToolchain {
     fn tool_bin(&self, name: DeviceToolName) -> Option<String>;
     /// The Android SDK's state.
     async fn android_status(&self, profiles: &[String]) -> rt::Result<AndroidSdkStatus>;
-    /// Install the SDK packages and system image, create the AVDs (golden snapshots: the local host, lazily).
-    async fn ensure_android(&self, profiles: &[String], signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<()>;
 }
 
 /// The options of [`LocalDeviceToolchain::ensure_avd`].
@@ -149,7 +146,6 @@ pub trait LocalDeviceToolchain: DeviceToolchain {
 pub struct DeviceToolchainDeps {
     pub app_dir: String,
     pub env: Env,
-    pub logger: Rc<dyn Logger>,
     /// Tests: the program runner, the downloader and the node binary.
     pub exec: Option<ExecFn>,
     pub download: Option<DownloadFn>,
@@ -160,8 +156,8 @@ pub struct DeviceToolchainDeps {
 }
 impl DeviceToolchainDeps {
     /// The daemon's: every seam at its default.
-    pub fn new(app_dir: impl Into<String>, env: Env, logger: Rc<dyn Logger>) -> Self {
-        Self { app_dir: app_dir.into(), env, logger, exec: None, download: None, node_path: None, npm_cli: None }
+    pub fn new(app_dir: impl Into<String>, env: Env) -> Self {
+        Self { app_dir: app_dir.into(), env, exec: None, download: None, node_path: None, npm_cli: None }
     }
 }
 
@@ -308,19 +304,6 @@ impl DeviceToolchain for Toolchain {
         }));
         Ok(AndroidSdkStatus { packages, avds: avds.await? })
     }
-
-    async fn ensure_android(&self, profiles: &[String], signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<()> {
-        self.ensure_android_sdk(signal, on_progress.clone()).await?;
-        self.ensure_system_image(signal, on_progress.clone()).await?;
-        for profile in profiles {
-            let label = device_profile(profile).map_or(profile.as_str(), |profile| &profile.label);
-            let step = Step::new(format!("avd:{profile}"), format!("Creating the {label} emulator"), on_progress.clone());
-            step.running(None);
-            self.ensure_avd(profile, signal, EnsureAvdOptions::default()).await?;
-            step.done(None);
-        }
-        Ok(())
-    }
 }
 
 #[async_trait(?Send)]
@@ -454,6 +437,3 @@ fn safe_user() -> String {
 #[cfg(test)]
 #[path = "index_test.rs"]
 mod index_test;
-#[cfg(test)]
-#[path = "npm_tools_test.rs"]
-mod npm_tools_test;

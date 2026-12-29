@@ -7,11 +7,12 @@
 //! than the current and the previous one are pruned. Box hosts install both tools from `locks/box-tools/` the same way
 //! ([`BOX_TOOLS_LOCK`]).
 //!
-//! Regenerate a lock after a version bump (`tool-versions.json`): in an empty dir with the package.json below,
-//! `npm install --package-lock-only --ignore-scripts`.
-use super::download::{DownloadFn, DownloadOptions, PinnedDownload, sha256_file};
+//! Regenerate a lock after a version bump (`tool-versions.json`): copy `locks/<name>/package.json` to an empty dir, set the new
+//! version, run `npm install --package-lock-only --ignore-scripts` and copy both files back. The same for `locks/box-tools/`;
+//! `apps/daemon-rs/assets/devices/` holds a copy of all of these files of `apps/daemon/src/devices/`.
+use super::download::{DownloadFn, DownloadOptions, PinnedDownload};
 use super::lock::with_lock;
-use crate::devices::android::exec::{ExecFn, ExecOptions, ExecResult, last_line};
+use crate::devices::android::exec::{ExecFn, ExecOptions, failure};
 use rt::abort::AbortSignal;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::{dirname, join};
@@ -143,11 +144,6 @@ pub fn is_tool_installed(root: &str, name: &str, version: &str) -> bool {
     name != "expo-device-hub" || fs::sync::exists(&scrcpy_jar_path(&dir))
 }
 
-/// Why a program failed: its last output line, else its exit code.
-fn failure(result: &ExecResult) -> String {
-    Some(last_line(result)).filter(|line| !line.is_empty()).unwrap_or_else(|| format!("exit {}", result.exit_code))
-}
-
 /// What an install needs. The functions that use a part of it in TS (`Pick<NpmInstallDeps, …>`) take it whole or by field.
 #[derive(Clone)]
 pub struct NpmInstallDeps {
@@ -164,12 +160,8 @@ pub struct NpmInstallDeps {
 
 /// Copy the verified scrcpy-server jar into a hub install (downloaded once into `downloads`).
 pub async fn seed_scrcpy_server(hub_dir: &str, download: &DownloadFn, downloads: &str, signal: &AbortSignal) -> rt::Result<()> {
-    let pinned = SCRCPY_SERVER.download;
     let cached = join(&[downloads, SCRCPY_SERVER.file_name]);
-    download(pinned.clone(), cached.clone(), DownloadOptions { signal: signal.clone(), on_progress: None }).await?;
-    if sha256_file(&cached).await.is_none_or(|digest| digest != pinned.sha256) {
-        return Err(Error::new("The scrcpy-server download does not match its pinned checksum."));
-    }
+    download(SCRCPY_SERVER.download, cached.clone(), DownloadOptions { signal: signal.clone(), on_progress: None }).await?;
     let target = scrcpy_jar_path(hub_dir);
     fs::mkdir(&dirname(&target), MkdirOptions::RECURSIVE).await?;
     fs::copy_file(&cached, &target, 0).await

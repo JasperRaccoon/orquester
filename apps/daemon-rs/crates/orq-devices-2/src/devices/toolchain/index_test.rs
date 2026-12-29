@@ -86,7 +86,7 @@ fn env(vars: &[(&str, &str)]) -> Env {
 /// A toolchain without npm, over the fakes when given.
 fn toolchain(app_dir: &str, env: Env, fakes: Option<(ExecFn, DownloadFn)>) -> Rc<dyn LocalDeviceToolchain> {
     let (exec, download) = fakes.unzip();
-    let deps = DeviceToolchainDeps::new(app_dir, env, rt::console::silent());
+    let deps = DeviceToolchainDeps::new(app_dir, env);
     create_device_toolchain(DeviceToolchainDeps { exec, download, node_path: Some("/usr/bin/node".into()), npm_cli: Some(None), ..deps })
 }
 
@@ -145,7 +145,9 @@ async fn an_avd_is_created_per_profile() {
     let signal = AbortSignal::never();
     let ensure = async |profile: &str, force: bool| chain.ensure_avd(profile, &signal, EnsureAvdOptions { force }).await;
     assert!(failure_of(ensure("pixel-9", false).await).contains("not installed yet"));
-    chain.ensure_android(&["galaxy-s26".to_owned()], &signal, None).await.unwrap();
+    chain.ensure_android_sdk(&signal, None).await.unwrap();
+    chain.ensure_system_image(&signal, None).await.unwrap();
+    ensure("galaxy-s26", false).await.unwrap();
     let avd = chain.layout().avd.clone();
     let config = parse_ini(&fs::read_file_to_string(&join(&[&avd, "orq-galaxy-s26.avd", "config.ini"])).await.unwrap());
     assert_eq!(config["avd.name"], "orq-galaxy-s26");
