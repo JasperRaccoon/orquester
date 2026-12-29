@@ -428,7 +428,7 @@ impl LocalAndroidHost {
             && !self.hub.attach(hub.clone()).await?
         {
             // Ours but not answering: stop it; the services start a fresh one.
-            signal_group(Some(hub.pid), hub.pid, SIGTERM);
+            self.hub.stop().await?;
         }
         self.hub_record.replace(state.hub.filter(|_| self.hub.pid().is_some()));
         self.persist_state().await;

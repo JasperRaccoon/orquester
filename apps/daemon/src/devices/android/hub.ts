@@ -164,12 +164,12 @@ export class HubSupervisor {
     else if (previous === null || previous > 0) this.lastViewerLeftAt = Date.now();
   }
 
-  /** Reattach to a recorded hub that is still ours and healthy; false when it is not. */
+  /** Reattach to a recorded hub that is still ours and healthy; false when it is not (one of ours is then stopped by the next start or stop). */
   async attach(record: HubRecord): Promise<boolean> {
     if (!(await processMatches(record.pid, this.deps.marker, [this.launcher], this.x))) return false;
+    this.record = record;
     const token = await this.readToken(record);
     if (!token || !(await this.healthy(record.port))) return false;
-    this.record = record;
     this.sessionToken = token;
     this.setStatus("running", null);
     this.healthySince = Date.now();
@@ -196,8 +196,11 @@ export class HubSupervisor {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     return this.serialize(async () => {
-      await this.kill();
-      this.setStatus("stopped", null);
+      try {
+        await this.kill();
+      } finally {
+        this.setStatus("stopped", null);
+      }
     });
   }
 

@@ -172,7 +172,7 @@ impl ProcSource for Machine {
         Ok(self.procs.borrow().iter().find(|proc| proc.stat.pid == pid).map(|proc| proc.env.clone()))
     }
     async fn cmdline(&self, _: i64) -> rt::Result<Vec<String>> {
-        unreachable!()
+        Ok(vec!["node".into(), crate::devices::android::hub::HUB_LAUNCHER.clone()])
     }
 }
 #[async_trait(?Send)]

@@ -213,17 +213,18 @@ impl HubSupervisor {
         }
     }
 
-    /// Reattach to a recorded hub that is still ours and healthy; false when it is not.
+    /// Reattach to a recorded hub that is still ours and healthy; false when it is not (one of ours is then stopped by the next start
+    /// or stop).
     pub async fn attach(self: &Rc<Self>, record: HubRecord) -> rt::Result<bool> {
         if !process_matches(record.pid, &self.deps.marker, &[&self.launcher], Some(&*self.x)).await? {
             return Ok(false);
         }
+        self.record.replace(Some(record.clone()));
         let Some(token) = self.read_token(&record).await else { return Ok(false) };
         if !self.healthy(record.port).await {
             return Ok(false);
         }
         let HubRecord { pid, port, .. } = record;
-        self.record.replace(Some(record));
         self.session_token.replace(Some(token));
         self.set_status(HubStatus::Running, None);
         self.healthy_since.set(Some(now_ms()));
@@ -251,9 +252,9 @@ impl HubSupervisor {
     pub fn stop(self: &Rc<Self>) -> Promise<rt::Result<()>> {
         self.detach();
         self.serialize(async |hub| {
-            hub.kill().await?;
+            let killed = hub.kill().await;
             hub.set_status(HubStatus::Stopped, None);
-            Ok(())
+            killed
         })
     }
 

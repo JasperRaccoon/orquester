@@ -237,7 +237,7 @@ export class LocalAndroidHost implements DeviceHost {
     if (plan.keep.length > 0) this.deps.logger.info(`[devices] reattached to ${plan.keep.length} running emulator(s)`);
     if (state.hub && plan.hub === "reattach" && !(await this.hub.attach(state.hub))) {
       // Ours but not answering: stop it; the services start a fresh one.
-      signalGroup(state.hub.pid, state.hub.pid, "SIGTERM");
+      await this.hub.stop();
     }
     this.hubRecord = this.hub.pid() !== null && state.hub ? state.hub : null;
     await this.persistState();

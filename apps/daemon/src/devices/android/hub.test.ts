@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 
 import { type DeviceExecutor, LOCAL_EXECUTOR } from "./executor.ts";
-import { type HubDeps, hubArgs, HubSupervisor, shouldRecycle } from "./hub.ts";
+import { HUB_LAUNCHER, type HubDeps, hubArgs, HubSupervisor, shouldRecycle } from "./hub.ts";
 
 test("hub: Android streaming uses loopback and requires authentication", () => {
   const args = hubArgs(41234);
@@ -70,7 +70,8 @@ async function hubMachine(t: TestContext) {
       machine.unreachable = machine.dropsAfterSpawn;
       return pid;
     },
-    async readText() {
+    async readText(path) {
+      if (path !== "/state/server-20001.json") return null;
       return JSON.stringify({ pid: 1000 + machine.spawned, token: "hub-token" });
     },
     async procStat(pid) {
@@ -78,6 +79,7 @@ async function hubMachine(t: TestContext) {
       return machine.running.has(pid) ? { pid, comm: "node", state: "S", ppid: 1, pgrp: pid, cpuTicks: 0, startTicks: 1 } : null;
     },
     environ: async () => new Map([["ORQ_HUB_TEST", "yes"]]),
+    cmdline: async () => ["node", HUB_LAUNCHER],
     procStats: async () => [],
     tcpRows: async () => [],
     async signal(_pgid, pid) {
@@ -113,6 +115,27 @@ test("hub: a hub whose start could not be followed is stopped before another one
   machine.dropsAfterSpawn = machine.unreachable = false;
   await hub.start();
   assert.equal(hub.status(), "running");
+  assert.deepEqual([...machine.running], [1002]);
+});
+
+test("hub: a recorded hub that no longer answers is stopped before another one starts", async (t) => {
+  const { machine, hub } = await hubMachine(t);
+  await hub.start();
+  await hub.forget();
+  const silent = { pid: 1001, port: 20_002, startedAt: "2026-01-01T00:00:00.000Z" };
+  assert.equal(await hub.attach(silent), false);
+  await hub.start();
+  assert.deepEqual([...machine.running], [1002]);
+});
+
+test("hub: a stop the machine did not answer ends as stopped, and the next start stops that hub first", async (t) => {
+  const { machine, hub } = await hubMachine(t);
+  await hub.start();
+  machine.unreachable = true;
+  await assert.rejects(hub.stop(), /no answer/);
+  assert.equal(hub.status(), "stopped");
+  machine.unreachable = false;
+  await hub.start();
   assert.deepEqual([...machine.running], [1002]);
 });
 

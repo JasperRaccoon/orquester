@@ -180,6 +180,33 @@ async fn a_hub_whose_start_could_not_be_followed_is_stopped_first() {
     hub.detach();
 }
 
+/// hub: a recorded hub that no longer answers is stopped before another one starts
+#[rt::test]
+async fn a_recorded_hub_that_no_longer_answers_is_stopped_first() {
+    let (machine, hub, _server) = hub_machine(&Rc::default()).await;
+    hub.start().await.unwrap();
+    hub.forget().await.unwrap();
+    let silent = HubRecord { pid: 1001, port: 20_002, started_at: "2026-01-01T00:00:00.000Z".into() };
+    assert!(!hub.attach(silent).await.unwrap());
+    hub.start().await.unwrap();
+    assert_eq!(running(&machine), [1002]);
+    hub.detach();
+}
+
+/// hub: a stop the machine did not answer ends as stopped, and the next start stops that hub first
+#[rt::test]
+async fn an_unanswered_stop_ends_as_stopped() {
+    let (machine, hub, _server) = hub_machine(&Rc::default()).await;
+    hub.start().await.unwrap();
+    machine.unreachable.set(true);
+    assert!(hub.stop().await.unwrap_err().message().contains("no answer"));
+    assert_eq!(hub.status(), HubStatus::Stopped);
+    machine.unreachable.set(false);
+    hub.start().await.unwrap();
+    assert_eq!(running(&machine), [1002]);
+    hub.detach();
+}
+
 /// hub: each failed restart doubles the delay once, up to a minute
 #[rt::test(paused)]
 async fn each_failed_restart_doubles_the_delay_once() {
