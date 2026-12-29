@@ -357,7 +357,8 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     if lifetime_minutes > max {
         return Err(invalid(format!("lifetime_minutes is at most {max} with {}.", provider.label)));
     }
-    let region_label = match json::non_empty(region.country.as_deref()) {
+    // Some providers' labels name the country already.
+    let region_label = match json::non_empty(region.country.as_deref()).filter(|country| !region.label.contains(*country)) {
         Some(country) => format!("{} ({country})", region.label),
         None => region.label.clone(),
     };

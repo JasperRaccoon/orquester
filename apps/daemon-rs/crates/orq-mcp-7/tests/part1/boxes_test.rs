@@ -417,6 +417,17 @@ async fn create_box_checks_the_choice() {
     assert!(over_max.contains("at most 240 with Vultr"), "{over_max}");
 }
 
+/// create_box: a region whose label names its country already shows it once on the card
+#[rt::test]
+async fn create_box_names_the_regions_country_once() {
+    let w = World::new();
+    let port = FakeApprovalPort::new();
+    let regions = json!([{ "id": "nbg1", "label": "us-east-nc-nr-1 (USA)", "country": "USA" }]);
+    w.api.serve("GET", &box_routes::offers("hetzner", BoxKind::Linux), 200, with(offers(), json!({ "regions": regions })));
+    w.call_with(w.chat(), &port, "create_box", create_args(json!({}))).await.unwrap();
+    assert_eq!(row(&card(&port, 0), "Region"), "us-east-nc-nr-1 (USA)");
+}
+
 /// create_box with no provider for the kind: a clear refusal naming what to set up, and no card
 #[rt::test]
 async fn create_box_with_no_provider() {
