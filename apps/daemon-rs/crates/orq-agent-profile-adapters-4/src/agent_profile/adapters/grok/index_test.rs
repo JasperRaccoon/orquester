@@ -571,6 +571,24 @@ async fn mcp_on_off_mirrors_grok_mcp_disable_and_enable() {
     assert_eq!(fx.doc().await["mcp_servers"]["claude-srv-2"], expected);
 }
 
+/// deleting or renaming an off MCP server keeps an inherited server of its name off
+#[rt::test]
+async fn deleting_or_renaming_an_off_mcp_server_keeps_an_inherited_one_off() {
+    let fx = setup().await;
+    let cursor = json!({ "mcpServers": { "cursor-srv": { "command": "c" } } });
+    write(&join(&[&fx.homes.home, ".cursor/mcp.json"]), &json::stringify(&cursor));
+    let mut text = fx.config().await;
+    for name in ["claude-srv", "cursor-srv", "plug-srv"] {
+        text.push_str(&format!("\n[mcp_servers.{name}]\ncommand = \"own\"\nenabled = false\n"));
+    }
+    write(&fx.grok("config.toml"), &text);
+    fx.remove("mcp:claude-srv").await;
+    fx.remove("mcp:cursor-srv").await;
+    fx.update("mcp:plug-srv", json!({ "kind": "mcp", "mcp": { "name": "mine", "transport": "stdio", "command": "own" } })).await;
+    assert_eq!(fx.doc().await["disabled_mcp_servers"], json!(["claude-srv", "cursor-srv", "plug-srv", "mine"]));
+    assert_eq!(fx.item("mcp:claude-srv").await.source.r#type, ProfileItemSourceType::Inherited);
+}
+
 /// skills and commands: create, edit, toggle via [skills] disabled (inherited too), delete
 #[rt::test]
 async fn skills_and_commands_create_edit_toggle_delete() {

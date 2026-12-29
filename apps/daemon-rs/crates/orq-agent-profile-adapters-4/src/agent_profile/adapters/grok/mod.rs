@@ -223,6 +223,7 @@ struct HookFileState {
 struct Model {
     config: ConfigState,
     hook_files: IndexMap<String, HookFileState>,
+    inspect: InspectResult,
     entries: Vec<Entry>,
     file_errors: Vec<ProfileFileError>,
 }
@@ -359,7 +360,7 @@ fn names_plugin(entry: &str, name: &str) -> bool {
 fn list_edit(
     doc: &TomlTable,
     path: &[&str],
-    add: Option<&str>,
+    add: &[&str],
     remove: Option<&dyn Fn(&str) -> bool>,
     drop_when_empty: bool,
 ) -> Result<Option<TomlEdit>> {
@@ -373,10 +374,10 @@ fn list_edit(
     };
     let removed = |entry: &TomlValue| entry.as_str().zip(remove).is_some_and(|(entry, remove)| remove(entry));
     let mut next: Vec<TomlValue> = current.iter().filter(|entry| !removed(entry)).cloned().collect();
-    if let Some(add) = add
-        && !next.iter().any(|entry| entry.as_str() == Some(add))
-    {
-        next.push(add.into());
+    for &add in add {
+        if !next.iter().any(|entry| entry.as_str() == Some(add)) {
+            next.push(add.into());
+        }
     }
     if next == current {
         return Ok(None);
@@ -389,7 +390,7 @@ fn list_edit(
 
 /// [`list_edit`] turning `name` on (off the list at `path`) or off (onto it).
 fn off_list_edit(doc: &TomlTable, path: &[&str], name: &str, enabled: bool) -> Result<Option<TomlEdit>> {
-    if enabled { list_edit(doc, path, None, Some(&|entry| entry == name), true) } else { list_edit(doc, path, Some(name), None, true) }
+    if enabled { list_edit(doc, path, &[], Some(&|entry| entry == name), true) } else { list_edit(doc, path, &[name], None, true) }
 }
 
 fn transport_of(def: &JsonObject) -> McpTransport {
@@ -1035,7 +1036,7 @@ impl GrokProfileAdapter {
         entries.extend(self.hook_entries(&config.doc, &hook_files).await?);
         entries.extend(self.plugin_entries(&config.doc, &inspect).await);
         entries.extend(self.marketplace_entries(&config.doc, &mut file_errors).await);
-        Ok(Model { config, hook_files, entries, file_errors })
+        Ok(Model { config, hook_files, inspect, entries, file_errors })
     }
 
     async fn read_config(&self) -> ConfigState {
@@ -1204,7 +1205,7 @@ impl GrokProfileAdapter {
             }
         } else if get_toml_path(doc, &["compat", "claude", "mcps"]).and_then(TomlValue::as_bool) != Some(false) {
             let warnings = inspect_warning(inspect);
-            for (name, def) in self.read_claude_servers(Some(file_errors)).await {
+            for (name, def) in self.read_mcp_servers(&self.ctx.homes.claude_json, false, Some(file_errors)).await {
                 if !taken.insert(name.clone()) {
                     continue;
                 }
@@ -1221,9 +1222,13 @@ impl GrokProfileAdapter {
         entries
     }
 
-    /// `~/.claude.json`'s user-level `mcpServers` (never a project's).
-    async fn read_claude_servers(&self, file_errors: Option<&mut Vec<ProfileFileError>>) -> IndexMap<String, JsonObject> {
-        let path = &self.ctx.homes.claude_json;
+    /// The top-level `mcpServers` of another tool's JSON file; a plugin's may also be the whole file (`bare`).
+    async fn read_mcp_servers(
+        &self,
+        path: &str,
+        bare: bool,
+        file_errors: Option<&mut Vec<ProfileFileError>>,
+    ) -> IndexMap<String, JsonObject> {
         let parsed = match read_text_if_exists(path).await {
             Ok(None) => return IndexMap::new(),
             Ok(Some(text)) => json::parse(&text).map_err(|error| json_error_text(&error)),
@@ -1231,12 +1236,13 @@ impl GrokProfileAdapter {
         };
         match parsed {
             Ok(parsed) => {
-                let servers = json::get_object(&parsed, &["mcpServers"]).into_iter().flatten();
+                let whole = parsed.as_object().filter(|_| bare);
+                let servers = json::get_object(&parsed, &["mcpServers"]).or(whole).into_iter().flatten();
                 servers.filter_map(|(name, def)| Some((name.clone(), def.as_object()?.clone()))).collect()
             }
             Err(message) => {
                 if let Some(file_errors) = file_errors {
-                    file_errors.push(ProfileFileError { path: path.clone(), message });
+                    file_errors.push(ProfileFileError { path: path.to_owned(), message });
                 }
                 IndexMap::new()
             }
@@ -1245,15 +1251,41 @@ impl GrokProfileAdapter {
 
     async fn inherited_mcp_definition(&self, server: &InheritedMcp) -> Option<JsonObject> {
         match (server.origin, &server.source_path) {
-            (McpOrigin::Claude, _) => self.read_claude_servers(None).await.shift_remove(&server.name),
+            (McpOrigin::Claude, _) => self.read_mcp_servers(&self.ctx.homes.claude_json, false, None).await.shift_remove(&server.name),
             (McpOrigin::Plugin, Some(path)) => {
-                let text = fs::read_file_to_string(&join(&[path, ".mcp.json"])).await.ok()?;
-                let parsed = json::parse(&text).ok()?;
-                let servers = json::get_object(&parsed, &["mcpServers"]).or(parsed.as_object())?;
-                servers.get(&server.name)?.as_object().cloned()
+                self.read_mcp_servers(&join(&[path, ".mcp.json"]), true, None).await.shift_remove(&server.name)
             }
             _ => None,
         }
+    }
+
+    /// Whether removing the user's own server `name` must leave the name in `disabled_mcp_servers`: it is off, and Claude, Cursor or a
+    /// plugin has one of that name (`grok inspect` does not list those behind an own one) or may have one.
+    async fn keeps_mcp_name_off(&self, model: &Model, name: &str, table: &TomlTable) -> bool {
+        let is_listed = || strings_in(get_toml_path(&model.config.doc, &["disabled_mcp_servers"])).contains(&name);
+        if table.get("enabled").and_then(TomlValue::as_bool) != Some(false) && !is_listed() {
+            return false;
+        }
+        let Some(inspect) = &model.inspect.data else { return true };
+        let homes = &self.ctx.homes;
+        let mut file_errors = Vec::new();
+        for path in [homes.claude_json.clone(), join(&[&homes.home, ".cursor", "mcp.json"])] {
+            if self.read_mcp_servers(&path, false, Some(&mut file_errors)).await.contains_key(name) {
+                return true;
+            }
+        }
+        for plugin in &inspect.plugins {
+            let servers = match &plugin.path {
+                Some(path) => self.read_mcp_servers(&join(&[path, ".mcp.json"]), true, Some(&mut file_errors)).await,
+                None => IndexMap::new(),
+            };
+            let provided = plugin.provides.as_ref().and_then(|provides| provides.mcp_servers).unwrap_or(0);
+            // Provided servers that are not in the file are declared somewhere else.
+            if servers.contains_key(name) || servers.is_empty() && provided > 0 {
+                return true;
+            }
+        }
+        !file_errors.is_empty()
     }
 
     async fn markdown_entries(&self, doc: &TomlTable, inspect: &InspectResult, file_errors: &mut Vec<ProfileFileError>) -> Vec<Entry> {
@@ -1839,10 +1871,17 @@ impl GrokProfileAdapter {
         if model.entries.iter().any(|entry| entry.item.kind == ProfileItemKind::Mcp && entry.item.name == draft.name) {
             return Err(profile_errors::exists(&draft.name).into());
         }
+        let doc = &model.config.doc;
+        let path = ["disabled_mcp_servers"];
+        let list = if self.keeps_mcp_name_off(model, name, table).await {
+            list_edit(doc, &path, &[name, &draft.name], None, true)?
+        } else {
+            rename_in_list(doc, &path, name, &draft.name, false)?
+        };
         let edits = [
             Some(TomlEdit::delete(&["mcp_servers", name])),
             Some(TomlEdit::set(&["mcp_servers", &draft.name], next)),
-            rename_in_list(&model.config.doc, &["disabled_mcp_servers"], name, &draft.name, false)?,
+            list,
         ];
         self.write_config(&model.config, edits).await?;
         Ok(mutated(ProfileItemKind::Mcp, &draft.name, Vec::new()))
@@ -1988,7 +2027,7 @@ fn rename_in_list(doc: &TomlTable, path: &[&str], from: &str, to: &str, keep_fro
     if !strings_in(get_toml_path(doc, path)).contains(&from) {
         return Ok(None);
     }
-    list_edit(doc, path, Some(to), Some(&|entry| !keep_from && entry == from), true)
+    list_edit(doc, path, &[to], Some(&|entry| !keep_from && entry == from), true)
 }
 
 #[async_trait(?Send)]
@@ -2125,7 +2164,7 @@ impl ProfileAdapter for GrokProfileAdapter {
                 let is_plugin = |entry: &str| names_plugin(entry, name);
                 let edit = |list: &str, listed: bool| {
                     let path = ["plugins", list];
-                    if listed { list_edit(doc, &path, Some(name), None, false) } else { list_edit(doc, &path, None, Some(&is_plugin), false) }
+                    if listed { list_edit(doc, &path, &[name], None, false) } else { list_edit(doc, &path, &[], Some(&is_plugin), false) }
                 };
                 self.write_config(&model.config, [edit("enabled", enabled)?, edit("disabled", !enabled)?]).await?;
             }
@@ -2149,8 +2188,10 @@ impl ProfileAdapter for GrokProfileAdapter {
         let doc = &model.config.doc;
         let mut notes = Vec::new();
         match r#ref {
-            Ref::McpOwn { name, .. } => {
-                let edits = [Some(TomlEdit::delete(&["mcp_servers", name])), off_list_edit(doc, &["disabled_mcp_servers"], name, true)?];
+            Ref::McpOwn { name, table } => {
+                let keeps_off = self.keeps_mcp_name_off(&model, name, table).await;
+                let list = off_list_edit(doc, &["disabled_mcp_servers"], name, !keeps_off)?;
+                let edits = [Some(TomlEdit::delete(&["mcp_servers", name])), list];
                 self.write_config(&model.config, edits).await?;
             }
             Ref::Skill(SkillRef { scope, name, dir: path, .. }) | Ref::Command(CommandRef { scope, name, file: path }) => {

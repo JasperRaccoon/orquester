@@ -440,6 +440,21 @@ test("MCP on/off mirrors grok mcp disable/enable, for own and inherited servers 
   assert.deepEqual((doc.mcp_servers as Record<string, unknown>)["claude-srv-2"], { command: "node", args: ["srv.js"], env: { TOKEN: CLAUDE_SECRET } });
 });
 
+test("deleting or renaming an off MCP server keeps an inherited server of its name off", async (t) => {
+  const fx = await setup(t);
+  await write(join(fx.homes.home, ".cursor/mcp.json"), JSON.stringify({ mcpServers: { "cursor-srv": { command: "c" } } }));
+  const own = ["claude-srv", "cursor-srv", "plug-srv"].map((name) => `\n[mcp_servers.${name}]\ncommand = "own"\nenabled = false\n`);
+  await write(join(fx.homes.grokHome, "config.toml"), `${CONFIG}${own.join("")}`);
+  await fx.adapter.remove("mcp:claude-srv", (await item(fx, "mcp:claude-srv")).revision);
+  await fx.adapter.remove("mcp:cursor-srv", (await item(fx, "mcp:cursor-srv")).revision);
+  await fx.adapter.update("mcp:plug-srv", (await item(fx, "mcp:plug-srv")).revision, {
+    kind: "mcp",
+    mcp: { name: "mine", transport: "stdio", command: "own" }
+  });
+  assert.deepEqual(parseToml(await config(fx)).disabled_mcp_servers, ["claude-srv", "cursor-srv", "plug-srv", "mine"]);
+  assert.equal((await item(fx, "mcp:claude-srv")).source.type, "inherited");
+});
+
 test("skills and commands: create, edit, toggle via [skills] disabled (inherited too), delete", async (t) => {
   const fx = await setup(t);
   await fx.adapter.create(

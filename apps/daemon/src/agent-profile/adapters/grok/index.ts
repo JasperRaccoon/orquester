@@ -229,6 +229,7 @@ interface InspectResult {
 interface Model {
   config: ConfigState;
   hookFiles: Map<string, HookFileState>;
+  inspect: InspectResult;
   entries: Entry[];
   fileErrors: ProfileFileError[];
 }
@@ -636,7 +637,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       ...(await this.pluginEntries(config.doc, inspect)),
       ...(await this.marketplaceEntries(config.doc, fileErrors))
     ];
-    return { config, hookFiles, entries, fileErrors };
+    return { config, hookFiles, inspect, entries, fileErrors };
   }
 
   private async readConfig(): Promise<ConfigState> {
@@ -829,7 +830,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       }
     } else if (getTomlPath(doc, ["compat", "claude", "mcps"]) !== false) {
       const warnings = this.inspectWarning(inspect);
-      for (const [name, def] of Object.entries(await this.readClaudeServers(fileErrors))) {
+      for (const [name, def] of Object.entries(await this.readMcpServers(this.ctx.homes.claudeJson, { fileErrors }))) {
         if (taken.has(name)) continue;
         taken.add(name);
         entries.push(
@@ -843,9 +844,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
     return entries;
   }
 
-  /** `~/.claude.json`'s user-level `mcpServers` (never a project's). */
-  private async readClaudeServers(fileErrors?: ProfileFileError[]): Promise<Record<string, Record<string, unknown>>> {
-    const path = this.ctx.homes.claudeJson;
+  /** The top-level `mcpServers` of another tool's JSON file; a plugin's may also be the whole file (`bare`). */
+  private async readMcpServers(
+    path: string,
+    { fileErrors, bare = false }: { fileErrors?: ProfileFileError[]; bare?: boolean } = {}
+  ): Promise<Record<string, Record<string, unknown>>> {
     let text: string | null;
     try {
       text = await readTextIfExists(path);
@@ -861,7 +864,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       fileErrors?.push({ path, message: jsonErrorText(error) });
       return {};
     }
-    const servers = isRecord(parsed) && isRecord(parsed.mcpServers) ? parsed.mcpServers : {};
+    const servers = isRecord(parsed) ? (isRecord(parsed.mcpServers) ? parsed.mcpServers : bare ? parsed : {}) : {};
     const out: Record<string, Record<string, unknown>> = {};
     for (const [name, def] of Object.entries(servers)) {
       if (isRecord(def)) out[name] = def;
@@ -871,19 +874,34 @@ export class GrokProfileAdapter implements ProfileAdapter {
 
   private async inheritedMcpDefinition(ref: Extract<Ref, { type: "mcp-inherited" }>): Promise<Record<string, unknown> | null> {
     if (ref.origin === "claude") {
-      return (await this.readClaudeServers())[ref.name] ?? null;
+      return (await this.readMcpServers(this.ctx.homes.claudeJson))[ref.name] ?? null;
     }
     if (ref.origin === "plugin" && ref.sourcePath !== undefined) {
-      try {
-        const parsed: unknown = JSON.parse(await readFile(join(ref.sourcePath, ".mcp.json"), "utf8"));
-        const servers = isRecord(parsed) && isRecord(parsed.mcpServers) ? parsed.mcpServers : parsed;
-        const def = isRecord(servers) ? servers[ref.name] : undefined;
-        return isRecord(def) ? def : null;
-      } catch {
-        return null;
-      }
+      return (await this.readMcpServers(join(ref.sourcePath, ".mcp.json"), { bare: true }))[ref.name] ?? null;
     }
     return null;
+  }
+
+  /**
+   * Whether removing the user's own server `name` must leave the name in `disabled_mcp_servers`: it is off, and Claude, Cursor or
+   * a plugin has one of that name (`grok inspect` does not list those behind an own one) or may have one.
+   */
+  private async keepsMcpNameOff(model: Model, ref: Extract<Ref, { type: "mcp-own" }>): Promise<boolean> {
+    const { name, table } = ref;
+    if (table.enabled !== false && !stringsIn(getTomlPath(model.config.doc, ["disabled_mcp_servers"])).includes(name)) return false;
+    if (model.inspect.data === null) return true;
+    const fileErrors: ProfileFileError[] = [];
+    for (const path of [this.ctx.homes.claudeJson, join(this.ctx.homes.home, ".cursor", "mcp.json")]) {
+      if (Object.hasOwn(await this.readMcpServers(path, { fileErrors }), name)) return true;
+    }
+    for (const plugin of model.inspect.data.plugins) {
+      const servers =
+        plugin.path === undefined ? {} : await this.readMcpServers(join(plugin.path, ".mcp.json"), { fileErrors, bare: true });
+      if (Object.hasOwn(servers, name)) return true;
+      // Its servers are declared somewhere else.
+      if (Object.keys(servers).length === 0 && (plugin.provides?.mcpServers ?? 0) > 0) return true;
+    }
+    return fileErrors.length > 0;
   }
 
   // --- Skills and commands --------------------------------------------------
@@ -1871,10 +1889,14 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (model.entries.some((entry) => entry.item.kind === "mcp" && entry.item.name === draft.name)) {
       throw profileErrors.exists(draft.name);
     }
+    const { doc } = model.config;
+    const listPath = ["disabled_mcp_servers"];
     await this.writeConfig(model, [
       { op: "delete", path: ["mcp_servers", ref.name] },
       { op: "set", path: ["mcp_servers", draft.name], value: table },
-      renameInList(model.config.doc, ["disabled_mcp_servers"], ref.name, draft.name)
+      (await this.keepsMcpNameOff(model, ref))
+        ? listEdit(doc, listPath, { add: [ref.name, draft.name] }, true)
+        : renameInList(doc, listPath, ref.name, draft.name)
     ]);
     return { itemIds: [itemId("mcp", draft.name)], notes: [] };
   }
@@ -2048,7 +2070,12 @@ export class GrokProfileAdapter implements ProfileAdapter {
       case "mcp-own":
         await this.writeConfig(model, [
           { op: "delete", path: ["mcp_servers", ref.name] },
-          listEdit(doc, ["disabled_mcp_servers"], { remove: (entry) => entry === ref.name }, true)
+          listEdit(
+            doc,
+            ["disabled_mcp_servers"],
+            (await this.keepsMcpNameOff(model, ref)) ? { add: [ref.name] } : { remove: (entry) => entry === ref.name },
+            true
+          )
         ]);
         break;
       case "skill":
