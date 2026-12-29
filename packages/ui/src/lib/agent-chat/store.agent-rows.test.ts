@@ -171,7 +171,8 @@ function fakeHost() {
     async outgrowHistory(state: () => AgentChatThreadState) {
       await state().actions.loadOlderHistory();
       assert.equal(state().slice.history.pages.length, 1);
-      while (state().slice.history.pages.length > 0) {
+      for (let sent = 0; state().slice.history.pages.length > 0; sent += 1) {
+        assert.ok(sent < 5_000, "the window never evicted a row");
         const seq = log.at(-1)!.seq + 1;
         this.live(this.nextEvent("thread.activity-appended", {
           activity: activity("tool.completed", {}, { id: `busy-${seq}`, createdAt: "2026-04-02T00:00:00.000Z" })
