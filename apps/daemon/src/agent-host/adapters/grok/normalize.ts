@@ -72,6 +72,7 @@ import {
   type BackgroundTaskRun,
   type TaskScope
 } from "./background-tasks.ts";
+import { readableNotification } from "./frames.ts";
 import { GrokGoalTracker } from "./goal.ts";
 import { GrokHistoryCollector } from "./history.ts";
 import { loopLinkage, scheduledTask } from "./loops.ts";
@@ -416,13 +417,14 @@ export class GrokNormalizer {
    * history. Only a replayed `goal_updated` is still read, for the goal it
    * leaves (see {@link handleXaiNotification}).
    */
-  handleSessionUpdate(params: SessionNotification): RuntimeEvent[] {
+  handleSessionUpdate(received: SessionNotification): RuntimeEvent[] {
+    const params = readableNotification(received) as unknown as SessionNotification;
     const route = this.childRouteOf(params.sessionId);
     if (route !== undefined) {
       return isReplayFrame(params._meta) ? [] : route((child) => this.childSessionUpdate(child, params));
     }
     if (isReplayFrame(params._meta)) {
-      this.history.observeAcpUpdate(params.update as Record<string, unknown>);
+      this.history.observeAcpUpdate((params.update ?? {}) as Record<string, unknown>);
       return [];
     }
     const contextSize = contextTokensOf(params._meta);
@@ -442,7 +444,7 @@ export class GrokNormalizer {
         )
       );
     }
-    events.push(...this.handleUpdateBody(params.update, params));
+    events.push(...this.handleUpdateBody(params.update ?? {}, params));
     return events;
   }
 
@@ -534,7 +536,7 @@ export class GrokNormalizer {
    * title and model are its session's, not the thread's.
    */
   private childSessionUpdate(child: () => ChildSession, params: SessionNotification): RuntimeEvent[] {
-    const update = params.update;
+    const update = params.update ?? {};
     const raw: RuntimeEventRaw = { source: ACP_RAW_SOURCE, method: "session/update", payload: params };
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
@@ -551,7 +553,7 @@ export class GrokNormalizer {
         // holds. For a child whose launch is not decided yet it is the
         // evidence that decides it — writing the start of an agent of its
         // own when it is no open call's prompt.
-        return update.content.type === "text"
+        return update.content?.type === "text"
           ? childPromptChunk(this.state, String(params.sessionId), update.content.text)
           : [];
       case "available_commands_update":
@@ -609,7 +611,8 @@ export class GrokNormalizer {
    * silently loses the replayed `turn_completed`, `hook_execution` and usage
    * rows — exactly the data a resumed thread needs (observation 10).
    */
-  handleXaiNotification(method: string, params: unknown): RuntimeEvent[] {
+  handleXaiNotification(method: string, received: unknown): RuntimeEvent[] {
+    const params = readableNotification(received);
     const envelope = params as { sessionId?: unknown; update?: XaiSessionUpdate; _meta?: unknown } | null;
     const update = envelope?.update;
     if (update === undefined || update === null || typeof update.sessionUpdate !== "string") {

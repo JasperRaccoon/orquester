@@ -113,19 +113,19 @@ export function scheduledTask(
     };
     state.loops.set(taskId, loop);
     evictOldest(state.loops, LOOPS_REMEMBERED, (value) => !value.live);
-    events.push(event(state, "task.started", loopLinkage(loop), loop.turnId, raw));
+    events.push(event(state, "task.started", loopRow(loop), loop.turnId, raw));
   } else if (kind === "scheduled_task_created") {
     // The CLI re-created a loop it knows (`scheduler_create` naming its id):
     // new words on a live one, a new run of an ended one.
     loop.schedule = schedule ?? loop.schedule;
     loop.prompt = prompt ?? loop.prompt;
     if (loop.live) {
-      events.push(event(state, "task.updated", loopLinkage(loop), loop.turnId, raw));
+      events.push(event(state, "task.updated", loopRow(loop), loop.turnId, raw));
     } else {
       loop.live = true;
       loop.run += 1;
       loop.fires = 0;
-      events.push(event(state, "task.started", loopLinkage(loop), loop.turnId, raw));
+      events.push(event(state, "task.started", loopRow(loop), loop.turnId, raw));
     }
   }
   if (kind === "scheduled_task_fired") {
@@ -135,7 +135,7 @@ export function scheduledTask(
         state,
         "task.progress",
         {
-          ...loopLinkage(loop),
+          ...loopRow(loop),
           summary: loop.fires === 1 ? "Fired once" : `Fired ${loop.fires} times`
         },
         loop.turnId,
@@ -155,7 +155,6 @@ export function loopLinkage(loop: LoopTrack): {
   taskId: string;
   taskType: "scheduled";
   title: string;
-  description: string;
   toolUseId: string;
 } {
   const cadence = capitalized(loop.schedule);
@@ -163,7 +162,11 @@ export function loopLinkage(loop: LoopTrack): {
     taskId: loop.taskId,
     taskType: "scheduled",
     title: loop.prompt.length > 0 ? `${cadence}: ${loop.prompt}` : cadence,
-    description: loop.prompt.length > 0 ? loop.prompt : cadence,
     toolUseId: `loop-run:${loop.taskId}:${loop.launch}:${loop.run}`
   };
+}
+
+/** A row of a loop that has not ended says what it does. */
+function loopRow(loop: LoopTrack): ReturnType<typeof loopLinkage> & { description: string } {
+  return { ...loopLinkage(loop), description: loop.prompt.length > 0 ? loop.prompt : capitalized(loop.schedule) };
 }

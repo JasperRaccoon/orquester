@@ -15,6 +15,7 @@
 
 import type { AgentGoal, RuntimeEvent, RuntimeEventRaw, RuntimeEventRawSource } from "@orquester/api/agent-chat";
 
+import { asReceived } from "../../support/frame-shape.ts";
 import type { BackgroundTrack, EndedTask } from "./background-tasks.ts";
 import type { LoopTrack, scheduledTask } from "./loops.ts";
 import type { GrokNormalizer } from "./normalize.ts";
@@ -177,10 +178,15 @@ export function event(
     threadId: state.deps.threadId,
     createdAt: stamp.createdAt,
     ...(resolvedTurn === undefined ? {} : { turnId: resolvedTurn }),
-    ...(raw === undefined ? {} : { raw }),
+    ...(raw === undefined ? {} : { raw: rawAsReceived(raw) }),
     type,
     payload
   } as RuntimeEvent;
+}
+
+/** The frame a row quotes is the provider's, not the readable copy of it (`frames.ts`). */
+function rawAsReceived(raw: RuntimeEventRaw): RuntimeEventRaw {
+  return { ...raw, payload: asReceived(raw.payload) };
 }
 
 export function eventWithItem(
@@ -215,7 +221,7 @@ export function ownedEvent(
     ...(turnId === undefined ? {} : { turnId }),
     ...(itemId === undefined ? {} : { itemId }),
     agentId,
-    ...(raw === undefined ? {} : { raw }),
+    ...(raw === undefined ? {} : { raw: rawAsReceived(raw) }),
     type,
     payload
   } as RuntimeEvent;

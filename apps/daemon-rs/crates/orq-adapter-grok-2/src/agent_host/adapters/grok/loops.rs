@@ -148,7 +148,7 @@ fn loop_row(track: &RefCell<LoopTrack>) -> (LoopLinkage, String, Option<String>)
     (loop_linkage(&track), track.task_id.clone(), track.turn_id.clone())
 }
 
-/// A loop's end. TS spreads the linkage's `description` here too, which the payload does not have and nothing reads.
+/// A loop's end.
 pub(super) fn loop_completed(
     state: &GrokNormalizerState,
     track: &RefCell<LoopTrack>,
@@ -166,7 +166,7 @@ pub(super) fn loop_completed(
 pub struct LoopLinkage {
     /// `task_type` (`scheduled`), `title` and `tool_use_id` (`loop-run:<task>:<launch>:<run>`).
     pub linkage: TaskAgentLinkage,
-    /// For the rows whose payload has a description.
+    /// For the rows of a loop that has not ended.
     pub description: String,
 }
 

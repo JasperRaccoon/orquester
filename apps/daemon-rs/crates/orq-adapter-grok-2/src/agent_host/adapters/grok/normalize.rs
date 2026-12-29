@@ -29,7 +29,7 @@ use super::subagents::{
 };
 use super::tool_calls::{ToolCallFrame, ToolTrack, fail_tool, tool_call};
 use indexmap::IndexMap;
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{ContentBlock, PlanEntryStatus, SessionUpdate};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{ContentBlock, SessionUpdate};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{XaiAskUserQuestionParams, XaiBackgroundTask, XaiUsage};
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::{GrokGoalTracker, GrokGoalTrackerOptions, GrokSessionOpened};
 use orq_adapter_grok_1::agent_host::adapters::grok::usage::{parse_response_completed_usage, parse_xai_usage, turn_token_usage};
@@ -424,14 +424,16 @@ impl GrokNormalizer {
             }
             SessionUpdate::ToolCall(update) => tool_call(&self.state, &update, params, ToolCallFrame::ToolCall, None),
             SessionUpdate::ToolCallUpdate(update) => tool_call(&self.state, &update, params, ToolCallFrame::ToolCallUpdate, None),
-            SessionUpdate::Plan(update) => {
-                let plan = update.entries.iter().enumerate().map(|(index, entry)| {
-                    let content = str16::trim(&entry.content);
+            SessionUpdate::Plan(_) => {
+                // Read off the frame: the typed list takes a list in an entry's place for its fields in order.
+                let entries = json::get_array(body, &["entries"]).into_iter().flatten().filter(|entry| entry.is_object());
+                let plan = entries.enumerate().map(|(index, entry)| {
+                    let content = str16::trim(json::get_str(entry, &["content"]).unwrap_or_default());
                     RuntimePlanStep {
                         step: if content.is_empty() { format!("Step {}", index + 1) } else { content.to_owned() },
-                        status: match entry.status {
-                            PlanEntryStatus::Completed => RuntimePlanStepStatus::Completed,
-                            PlanEntryStatus::InProgress => RuntimePlanStepStatus::InProgress,
+                        status: match json::get_str(entry, &["status"]) {
+                            Some("completed") => RuntimePlanStepStatus::Completed,
+                            Some("in_progress") => RuntimePlanStepStatus::InProgress,
                             _ => RuntimePlanStepStatus::Pending,
                         },
                     }
@@ -448,7 +450,7 @@ impl GrokNormalizer {
                 let commands = listed.filter(|command| command.is_object()).map(|command| SlashCommand {
                     name: text(command, &["name"]),
                     description: Some(text(command, &["description"])).filter(|description| !str16::trim(description).is_empty()),
-                    input: json::get(command, &["input", "hint"]).map(|_| SlashCommandInput { hint: text(command, &["input", "hint"]), origin: rt::Origin::new() }),
+                    input: json::get_str(command, &["input", "hint"]).map(|hint| SlashCommandInput { hint: hint.to_owned(), origin: rt::Origin::new() }),
                     origin: rt::Origin::new(),
                 });
                 *self.commands.borrow_mut() = commands.collect();
@@ -623,9 +625,9 @@ impl GrokNormalizer {
                 }
                 let hook_id = (state.deps.uuid)();
                 self.hooks.borrow_mut().insert(hook_key(&event, update), hook_id.clone());
-                let hook_name = match update.get("tool_name") {
+                let hook_name = match update.get("tool_name").and_then(Value::as_str) {
                     None => event.clone(),
-                    Some(tool) => format!("{event} ({})", json::string(tool)),
+                    Some(tool) => format!("{event} ({tool})"),
                 };
                 let payload = HookStartedPayload { hook_id, hook_name, hook_event: event };
                 vec![self.event(RuntimeEventBody::HookStarted(payload), None, Some(&raw()))]
@@ -633,7 +635,8 @@ impl GrokNormalizer {
             "hook_execution" => {
                 let started = self.hooks.borrow_mut().shift_remove(&hook_key(&hook_event_of(update), update));
                 let hook_id = started.unwrap_or_else(|| (state.deps.uuid)());
-                let runs = update.get("runs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+                let runs = update.get("runs").and_then(Value::as_array).into_iter().flatten();
+                let runs: Vec<&Value> = runs.filter(|run| run.is_object()).collect();
                 let failed = runs.iter().any(|run| json::get_str(run, &["status", "status"]) != Some("success"));
                 let mut payload = HookCompletedPayload::new(hook_id, if failed { HookOutcome::Error } else { HookOutcome::Success });
                 if failed {
@@ -745,7 +748,7 @@ impl GrokNormalizer {
                 return vec![self.warning("grok: a background_tasks listing whose tasks are not a list".to_owned(), Some(detail), Some(raw))];
             }
         };
-        let tasks: Vec<XaiBackgroundTask> = listed.iter().filter_map(|task| json::from_ref(task).ok()).collect();
+        let tasks: Vec<XaiBackgroundTask> = listed.iter().filter(|task| task.is_object()).filter_map(|task| json::from_ref(task).ok()).collect();
         fold_background_tasks(&self.state, &tasks, raw, scope)
     }
 
@@ -1003,17 +1006,19 @@ impl GrokNormalizer {
 
 /// A `session/update` body, typed. One whose fields do not read is an unknown one: a warning, never a loss.
 fn session_update_of(body: &Value) -> SessionUpdate {
-    json::from_ref(body).unwrap_or_else(|_| SessionUpdate::Unrecognized(body.clone()))
+    // Serde takes a number in the tag for a variant's position.
+    let named = body.get("sessionUpdate").is_some_and(Value::is_string);
+    named.then(|| json::from_ref(body).ok()).flatten().unwrap_or_else(|| SessionUpdate::Unrecognized(body.clone()))
 }
 
 /// A hook frame's `event_name`, `"hook"` without one.
 fn hook_event_of(update: &Map<String, Value>) -> String {
-    update.get("event_name").filter(|name| !name.is_null()).map_or_else(|| "hook".to_owned(), json::string)
+    update.get("event_name").and_then(Value::as_str).unwrap_or("hook").to_owned()
 }
 
 /// What pairs a hook's start with its end: the event and the tool.
 fn hook_key(event: &str, update: &Map<String, Value>) -> String {
-    let tool = update.get("tool_name").filter(|tool| !tool.is_null()).map(json::string).unwrap_or_default();
+    let tool = update.get("tool_name").and_then(Value::as_str).unwrap_or_default();
     format!("{event}:{tool}")
 }
 

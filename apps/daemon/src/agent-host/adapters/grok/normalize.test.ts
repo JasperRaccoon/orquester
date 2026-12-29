@@ -1526,3 +1526,42 @@ test("a background shell's pid is kept, so the host can tell a quiet shell from 
   assert.deepEqual(grok.backgroundTaskRun(SHELL), { kind: "ended" });
   assert.deepEqual(grok.backgroundTaskRun("never-named"), { kind: "unknown" });
 });
+
+test("an odd field costs itself and never the frame", () => {
+  const grok = normalizer();
+  const [call, ...rest] = grok.handleSessionUpdate(
+    frame({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: 7,
+      kind: { odd: true },
+      status: { odd: true },
+      rawInput: { command: "echo hi" }
+    })
+  );
+  assert.deepEqual(rest, []);
+  assert.equal(call?.type, "item.started");
+  assert.deepEqual([call?.payload.status, call?.payload.title, call?.payload.detail], ["inProgress", undefined, "echo hi"]);
+  assert.equal((call?.raw?.payload as { update: { title: unknown } }).update.title, 7, "the raw frame is the one that came");
+
+  assert.deepEqual(grok.handleSessionUpdate(frame({ sessionUpdate: "session_info_update", title: ["x"] })), []);
+  grok.handleSessionUpdate(
+    frame({ sessionUpdate: "available_commands_update", availableCommands: [3, { name: "loop", input: { hint: 4 } }] })
+  );
+  assert.deepEqual(grok.slashCommands, [{ name: "loop" }]);
+  const [hook] = grok.handleXaiNotification("_x.ai/session_notification", {
+    sessionId: SESSION,
+    update: { sessionUpdate: "hook_execution", event_name: 5, runs: [null, { status: { status: "success" } }] }
+  });
+  assert.deepEqual([hook?.type, (hook?.payload as { outcome?: string }).outcome], ["hook.completed", "success"]);
+});
+
+test("an update whose name is no name is the unmapped warning, whatever number it is", () => {
+  const grok = normalizer();
+  const rows = [{ sessionUpdate: 3, toolCallId: "c1", title: "x" }, {}].flatMap((update) => grok.handleSessionUpdate(frame(update)));
+  const missing = grok.handleSessionUpdate({ sessionId: SESSION } as unknown as SessionNotification);
+  assert.deepEqual(
+    [...rows, ...missing].map((row) => [row.type, (row.payload as { message?: string }).message]),
+    Array(3).fill(["runtime.warning", "grok: unmapped ACP session/update variant"])
+  );
+});
