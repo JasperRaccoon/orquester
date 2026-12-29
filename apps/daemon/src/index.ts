@@ -3235,7 +3235,8 @@ export function createServer(
           const repo = await accounts.createRepo(accountId, {
             owner: body.owner,
             name,
-            visibility: body.visibility,
+            // Only an explicit "public" makes the code public.
+            visibility: body.visibility === "public" ? "public" : "private",
             ...(body.description ? { description: body.description } : {})
           });
           await mkdir(workspaceDir, { recursive: true });
