@@ -121,8 +121,6 @@ export interface LocalBoxConnectionOptions {
   boxId?: string;
   sys?: Partial<BoxSysInfo>;
   paths?: BoxPathMap;
-  /** Extra handlers for feature-namespace requests (`sync.*`, `tooling.*`). */
-  rawHandlers?: Record<string, (params: unknown) => Promise<unknown>>;
   /**
    * `fs.watch` watches for real (node:fs) and emits `fs.change` events, as
    * `orq-agent` does; `setConnected(false)` ends every watch, as a dropped link
@@ -266,9 +264,7 @@ export function localBoxConnection(options: LocalBoxConnectionOptions = {}): Loc
     async requestRaw(method: string, params: unknown): Promise<unknown> {
       requireConnected();
       calls.push({ method, params });
-      const handler = options.rawHandlers?.[method];
-      if (!handler) throw new Error(`UNKNOWN_METHOD ${method}`);
-      return handler(params);
+      throw new Error(`UNKNOWN_METHOD ${method}`);
     },
     exec(execOptions: BoxExecOptions): BoxProcess {
       requireConnected();

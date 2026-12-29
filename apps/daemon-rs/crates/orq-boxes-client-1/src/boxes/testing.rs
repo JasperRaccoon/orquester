@@ -193,9 +193,6 @@ impl BoxProcess for LocalBoxProcess {
     }
 }
 
-/// A handler of [`LocalBoxConnectionOptions::raw_handlers`].
-pub type LocalRawHandler = Rc<dyn Fn(Value) -> LocalBoxFuture<'static, Result<Value>>>;
-
 /// Options of [`local_box_connection`].
 #[derive(Clone, Default)]
 pub struct LocalBoxConnectionOptions {
@@ -204,8 +201,6 @@ pub struct LocalBoxConnectionOptions {
     pub sys: BoxSysInfoOverrides,
     /// Default [`BoxPathMap::Identity`].
     pub paths: Option<BoxPathMap>,
-    /// Extra handlers for feature-namespace requests (`sync.*`, `tooling.*`).
-    pub raw_handlers: IndexMap<String, LocalRawHandler>,
     /// `fs.watch` watches for real and emits `fs.change` events, as `orq-agent` does; `set_connected(false)` ends every
     /// watch, as a dropped link does. Off by default: `fs.watch` is then a no-op.
     pub watch: bool,
@@ -586,14 +581,12 @@ pub fn local_box_connection(options: LocalBoxConnectionOptions) -> Rc<LocalBoxCo
             handling.await
         })
     });
-    let (recorded, raw) = (record(&calls, &state), state.clone());
+    let recorded = record(&calls, &state);
     let request_raw: LocalRequest = Rc::new(move |method, params, _| {
         let allowed: Result<()> = recorded(&method, &params);
-        let handler = raw.options.raw_handlers.get(&method).cloned();
         Box::pin(async move {
             allowed?;
-            let Some(handler) = handler else { return Err(Error::new(format!("UNKNOWN_METHOD {method}"))) };
-            handler(params).await
+            Err(Error::new(format!("UNKNOWN_METHOD {method}")))
         })
     });
     let link = state.clone();
