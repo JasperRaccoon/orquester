@@ -240,7 +240,7 @@ impl Core {
         // A model picked together with the command is recorded exactly as a turn records it, so the next turn Orquester starts runs on it, AND handed to the
         // goal command: the provider starts a goal's turns by itself (Codex), on the thread's own settings, and the adapter applies the new model before
         // the goal request so those turns run on it too.
-        let changed_model = model_selection.filter(|selection| !model_selection_equals(Some(selection), Some(&head.model_selection)));
+        let changed_model = model_selection.filter(|selection| !model_selection_equals(selection, &head.model_selection));
         if let Some(changed_model) = &changed_model {
             let meta = ThreadMetaUpdatedPayload { model_selection: Some(changed_model.clone()), ..Default::default() };
             events.push(self.build_event.build(&runtime.id, meta, under(command_id, Some(&occurred_at))));
@@ -396,7 +396,7 @@ impl Core {
             events.push(self.build_event.build(&runtime.id, decline, answering(command_id, Some(&occurred_at), request_id)));
         }
         if let Some(selection) = &model_selection
-            && !model_selection_equals(Some(selection), Some(&head.model_selection))
+            && !model_selection_equals(selection, &head.model_selection)
         {
             let meta = ThreadMetaUpdatedPayload { model_selection: Some(selection.clone()), ..Default::default() };
             events.push(self.build_event.build(&runtime.id, meta, under(command_id, Some(&occurred_at))));
@@ -821,7 +821,7 @@ impl Core {
             events.push(self.build_event.build(&runtime.id, ThreadRuntimeModeSetPayload { runtime_mode, origin: rt::Origin::new() }, under(command_id, Some(&occurred_at))));
         }
         if let Some(selection) = &model_selection
-            && !model_selection_equals(Some(selection), Some(&head.model_selection))
+            && !model_selection_equals(selection, &head.model_selection)
         {
             let meta = ThreadMetaUpdatedPayload { model_selection: Some(selection.clone()), ..Default::default() };
             events.push(self.build_event.build(&runtime.id, meta, under(command_id, Some(&occurred_at))));

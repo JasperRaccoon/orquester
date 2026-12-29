@@ -40,14 +40,7 @@ export interface DesiredSessionShape {
 }
 
 /** What the live session was started with. */
-export interface BoundSessionShape {
-  adapter: AgentAdapterId;
-  runtimeMode: RuntimeMode;
-  cwd: string;
-  accountKey: string;
-  modelSelection: ModelSelection;
-  profileKey: string;
-  autoCompactKey: string;
+export interface BoundSessionShape extends DesiredSessionShape {
   session: ProviderSession;
   /**
    * The prepared profile dir the live provider session STARTED on (absent = Global). It outlives
@@ -96,12 +89,7 @@ interface RestartDecision {
 }
 
 /** Deep structural equality over a `ModelSelection`, option order included. */
-export function modelSelectionEquals(
-  left: ModelSelection | undefined,
-  right: ModelSelection | undefined
-): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
+export function modelSelectionEquals(left: ModelSelection, right: ModelSelection): boolean {
   if (left.model !== right.model) return false;
   if ((left.instanceId ?? null) !== (right.instanceId ?? null)) return false;
   const leftOptions = left.options ?? [];
@@ -225,8 +213,10 @@ const GOAL_HELD_SWITCH_REFUSAL =
 
 /**
  * The refusal message for an account switch, or `null` when the thread is idle
- * enough to take one. One expression, so the host's 409 and the composer's
- * disabled chip can never disagree about what "idle" means.
+ * enough to take one. The composer mirrors this by hand
+ * (`packages/ui/src/lib/agent-chat/account-switch.ts`: `canSwitchChatAccount`,
+ * `chatAccountSwitchGate`, `chatAccountSwitchRefusal`): change both together;
+ * the host's 409 is authoritative.
  *
  * `subject` names what is being switched in the words: an Agent Profile
  * switch restarts the session exactly as an account switch does, so it is

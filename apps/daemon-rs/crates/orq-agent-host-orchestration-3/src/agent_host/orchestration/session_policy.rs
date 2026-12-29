@@ -85,8 +85,7 @@ pub struct RestartDecision {
 }
 
 /// Deep structural equality over a [`ModelSelection`], option order included.
-pub fn model_selection_equals(left: Option<&ModelSelection>, right: Option<&ModelSelection>) -> bool {
-    let (Some(left), Some(right)) = (left, right) else { return left.is_none() && right.is_none() };
+pub fn model_selection_equals(left: &ModelSelection, right: &ModelSelection) -> bool {
     left.model == right.model
         && left.instance_id == right.instance_id
         && left.options.as_deref().unwrap_or_default() == right.options.as_deref().unwrap_or_default()
@@ -116,8 +115,7 @@ pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessio
     }
 
     // Claude only, and compared by deep equality on the WHOLE selection object: thinking level and fast mode are launch configuration there.
-    let selection_restart =
-        desired.adapter == AgentAdapterId::Claude && !model_selection_equals(Some(&desired.model_selection), Some(&bound.model_selection));
+    let selection_restart = desired.adapter == AgentAdapterId::Claude && !model_selection_equals(&desired.model_selection, &bound.model_selection);
     if selection_restart {
         reasons.push("modelSelection");
     }
@@ -183,8 +181,9 @@ rt::string_enum! {
     }
 }
 
-/// The refusal message for an account switch, or `None` when the thread is idle enough to take one. One expression, so the host's 409 and the composer's
-/// disabled chip can never disagree about what "idle" means.
+/// The refusal message for an account switch, or `None` when the thread is idle enough to take one. The composer mirrors this by hand
+/// (`packages/ui/src/lib/agent-chat/account-switch.ts`: `canSwitchChatAccount`, `chatAccountSwitchGate`, `chatAccountSwitchRefusal`): change both together;
+/// the host's 409 is authoritative.
 ///
 /// `subject` names what is being switched in the words: an Agent Profile switch restarts the session exactly as an account switch does, so it is gated
 /// by the same rule and only says "profiles" instead.
