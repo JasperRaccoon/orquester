@@ -16,6 +16,7 @@ fn machine_ids_are_the_prefixed_part_and_an_impossible_part_is_an_error() {
 fn refused_ids_are_quoted_in_the_error() {
     assert_eq!(tailnet_machine_id("a\"\n").unwrap_err().message(), r#"Not a Tailscale StableID: "a\"\n""#);
     assert_eq!(box_machine_id("").unwrap_err().message(), r#"Not a box id: """#);
+    assert!(tailnet_machine_id("abc\n").is_err());
     assert!(box_machine_id(&"a".repeat(129)).is_err());
 }
 
