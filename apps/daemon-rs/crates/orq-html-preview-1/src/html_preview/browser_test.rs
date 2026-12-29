@@ -160,11 +160,11 @@ async fn captures_the_console_levels_uncaught_exceptions_with_page_html_stacks_b
         assert!(!rt::re!(r"orquester-page\.localhost|orq-theme").test(&message.text), "{}", message.text);
     }
 
-    let noisy = r#"<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat(2000) : "line " + i)</script>"#;
-    let noisy = browser.capture(page(noisy, 320)).await.unwrap().console_messages;
+    let before = MAX_CONSOLE_TEXT_CHARS - 1;
+    let noisy = format!(r#"<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat({before}) + "\u{{1F600}}" : "line " + i)</script>"#);
+    let noisy = browser.capture(page(noisy.as_str(), 320)).await.unwrap().console_messages;
     assert_eq!(noisy.len(), MAX_CONSOLE_MESSAGES + 1);
-    assert_eq!(str16::len(&noisy[0].text), MAX_CONSOLE_TEXT_CHARS + 1);
-    assert!(noisy[0].text.ends_with('…'));
+    assert_eq!(noisy[0].text, format!("{}…", "x".repeat(before)), "cut before the character on the limit");
     assert_eq!(noisy.last(), Some(&message(Warning, "10 more console messages were omitted.")));
 }
 

@@ -236,6 +236,16 @@ test("execute: host-tool actions (close_app, open_url, logs, emulator rotation) 
   assert.ok(isDeviceError(failed) && /Activity not started/.test(failed.message), String(failed));
 });
 
+test("execute: a cut message or log never holds half a character", async () => {
+  const host = new FakeDeviceHost();
+  host.runImpl = async (_tool, args) => ({ exitCode: 0, stdout: args.includes("logcat") ? `\u{1F600}${"a".repeat(31_999)}` : "1000\n", stderr: "" });
+  const agent = new ScriptedAgentDevice(() => ok({ message: `${"a".repeat(499)}\u{1F600}` }));
+  const executor = createDeviceActionExecutor({ agentDevice: agent, logger: quiet });
+  const ctx = { host, lease: lease() };
+  assert.equal((await executor.execute(ctx, { action: "press", key: "enter" }, signal)).text, "a".repeat(499));
+  assert.equal((await executor.execute(ctx, { action: "logs" }, signal)).text, "a".repeat(31_999));
+});
+
 const SCREENSHOT = solidPng(1, 1, [255, 0, 0, 255]);
 
 test("execute: a screenshot comes back as an image; a host that drives devices itself answers first", async () => {

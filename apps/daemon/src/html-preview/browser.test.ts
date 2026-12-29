@@ -149,13 +149,12 @@ describe("html preview browser", { skip }, () => {
     }
 
     const noisy = await browser.capture({
-      html: `<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat(2000) : "line " + i)</script>`,
+      html: `<script>for (let i = 0; i < 30; i++) console.log(i === 0 ? "x".repeat(${MAX_CONSOLE_TEXT_CHARS - 1}) + "\u{1F600}" : "line " + i)</script>`,
       width: 320,
       urlFragment: ""
     });
     assert.equal(noisy.consoleMessages.length, MAX_CONSOLE_MESSAGES + 1);
-    assert.equal(noisy.consoleMessages[0]!.text.length, MAX_CONSOLE_TEXT_CHARS + 1);
-    assert.ok(noisy.consoleMessages[0]!.text.endsWith("…"));
+    assert.equal(noisy.consoleMessages[0]!.text, `${"x".repeat(MAX_CONSOLE_TEXT_CHARS - 1)}…`, "cut before the character on the limit");
     assert.deepEqual(noisy.consoleMessages.at(-1), { level: "warning", text: "10 more console messages were omitted." });
   });
 

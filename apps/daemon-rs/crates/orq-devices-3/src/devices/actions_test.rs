@@ -342,6 +342,22 @@ async fn host_tool_actions_run_through_the_host() {
     matches(&failed.message, "Activity not started");
 }
 
+/// execute: a cut message or log never holds half a character
+#[rt::test]
+async fn a_cut_message_or_log_never_holds_half_a_character() {
+    let host = FakeDeviceHost::local();
+    host.run_impl.replace(Rc::new(|_tool, args| {
+        let answer = if args.iter().any(|arg| arg == "logcat") { format!("\u{1F600}{}", "a".repeat(31_999)) } else { "1000\n".to_owned() };
+        Box::pin(async move { Ok(printed(&answer)) })
+    }));
+    let (_, executor) = scripted(|_| ok(json!({ "message": format!("{}\u{1F600}", "a".repeat(499)) })));
+    let ctx = android(&host);
+    let pressed = execute(&executor, &ctx, json!({ "action": "press", "key": "enter" })).await.unwrap();
+    assert_eq!(pressed.text, Some("a".repeat(499)));
+    let logs = execute(&executor, &ctx, json!({ "action": "logs" })).await.unwrap();
+    assert_eq!(logs.text, Some("a".repeat(31_999)));
+}
+
 /// execute: a screenshot comes back as an image; a host that drives devices itself answers first
 #[rt::test]
 async fn a_screenshot_is_an_image_and_the_host_answers_first() {
