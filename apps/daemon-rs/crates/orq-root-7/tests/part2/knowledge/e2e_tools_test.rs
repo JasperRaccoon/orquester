@@ -230,7 +230,7 @@ impl Harness {
         let now = clock.clone();
         let behaviour = FakeAccountBehaviour { invalid_first: true, ..Default::default() };
         let answering =
-            FakeWorkerPortOptions { behaviour: [("acct-1".to_owned(), behaviour)].into(), answer_for: Some(Rc::new(answer_for)), tools: None };
+            FakeWorkerPortOptions { behaviour: [("acct-1".to_owned(), behaviour)].into(), answer_for: Some(Rc::new(answer_for)) };
         let workers = FakeWorkerPort::new(vec!["acct-1".into()], Rc::new(move || now.now()), answering);
         let (linkings, neutral_prompts, mykg) = (Linkings::default(), Rc::<RefCell<HashMap<String, bool>>>::default(), Rc::<Mykg>::default());
         let (events, pushes) = (Rc::<Published>::default(), Rc::<Cell<usize>>::default());

@@ -46,7 +46,7 @@ pub struct FakeWorkerSession {
     pub seen_instructions: RefCell<Vec<Option<String>>>,
     /// Every task's input, in order.
     pub inputs: RefCell<Vec<FakeWorkerInput>>,
-    /// `Some`: closed; true: its turn was interrupted first (by `interrupt` or `stop`).
+    /// `Some`: closed; true: its turn was interrupted first.
     pub stopped: Cell<Option<bool>>,
     /// The usage of the turn still running: reported (by `usage`) only once that turn ends.
     pub running_turn: Cell<Option<KnowledgeTokenCount>>,
@@ -112,8 +112,6 @@ pub struct FakeWorkerPortOptions {
     pub behaviour: IndexMap<String, FakeAccountBehaviour>,
     /// [`default_answer`] by default.
     pub answer_for: Option<AnswerFor>,
-    /// `broker`'s own calls by default.
-    pub tools: Option<Rc<dyn FakeWorkerTools>>,
 }
 
 /// The fake worker chats. The fields are the test's to read and change.
@@ -122,7 +120,7 @@ pub struct FakeWorkerPort {
     pub now: Rc<dyn Fn() -> Date>,
     pub behaviour: RefCell<IndexMap<String, FakeAccountBehaviour>>,
     pub answer_for: AnswerFor,
-    /// Set after construction where the tools need the port's own service.
+    /// `broker`'s own calls while `None`.
     pub tools: RefCell<Option<Rc<dyn FakeWorkerTools>>>,
     pub sessions: RefCell<Vec<Rc<FakeWorkerSession>>>,
     pub cool_downs: RefCell<Vec<FakeCoolDown>>,
@@ -134,6 +132,8 @@ pub struct FakeWorkerPort {
     pub unreadable: Cell<bool>,
     /// Every `start` fails with this error (TS tests replace `port.start`).
     pub start_error: RefCell<Option<Error>>,
+    /// Every `start` waits for it first.
+    pub start_gate: RefCell<Option<Deferred<()>>>,
     pub mode: Cell<FakeWorkerMode>,
     pub broker: RefCell<Option<Rc<dyn Fn() -> Option<Rc<InboxBroker>>>>>,
     pub running: RefCell<IndexSet<String>>,
@@ -150,20 +150,21 @@ pub struct FakeWorkerPort {
     this: Weak<Self>,
 }
 impl FakeWorkerPort {
-    /// `new FakeWorkerPort(accounts, now, behaviour, answerFor, tools)`.
+    /// `new FakeWorkerPort(accounts, now, behaviour, answerFor)`.
     pub fn new(accounts: Vec<String>, now: Rc<dyn Fn() -> Date>, options: FakeWorkerPortOptions) -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             accounts,
             now,
             behaviour: RefCell::new(options.behaviour),
             answer_for: options.answer_for.unwrap_or_else(|| Rc::new(default_answer)),
-            tools: RefCell::new(options.tools),
+            tools: RefCell::default(),
             sessions: RefCell::default(),
             cool_downs: RefCell::default(),
             limited: RefCell::default(),
             fail_starts: Cell::new(0),
             unreadable: Cell::default(),
             start_error: RefCell::default(),
+            start_gate: RefCell::default(),
             mode: Cell::new(FakeWorkerMode::Auto),
             broker: RefCell::default(),
             running: RefCell::default(),
@@ -311,6 +312,10 @@ impl WorkerSessionPort for FakeWorkerPort {
         }))
     }
     async fn start(&self, candidate: &WorkerCandidate, run_id: &str, _memory: &RefCell<FailoverMemory>) -> Result<String> {
+        let gate = self.start_gate.borrow().as_ref().map(Deferred::promise);
+        if let Some(gate) = gate {
+            gate.await;
+        }
         if let Some(error) = self.start_error.borrow().clone() {
             return Err(error);
         }

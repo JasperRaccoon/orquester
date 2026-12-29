@@ -67,6 +67,8 @@ struct FakeStore {
     link_contexts: RefCell<HashMap<String, i64>>,
     /// Linking-context writes fail (a disk error, a file that does not read back).
     fail_contexts: bool,
+    /// Link-state writes fail.
+    fail_states: Cell<bool>,
 }
 impl FakeStore {
     fn new(appdir: &TempDir, fail_contexts: bool) -> Rc<Self> {
@@ -77,6 +79,7 @@ impl FakeStore {
             bodies: RefCell::default(),
             link_contexts: RefCell::default(),
             fail_contexts,
+            fail_states: Cell::new(false),
         })
     }
     fn link_state(&self, id: &str) -> Option<KnowledgeLinkState> {
@@ -127,6 +130,9 @@ impl KnowledgeStorePort for FakeStore {
         Ok(self.get_meta(id).map(|meta| KnowledgeEntry { meta: (*meta).clone(), body }))
     }
     async fn set_link_state(&self, ids: &[String], state: KnowledgeLinkState) -> Result<()> {
+        if self.fail_states.get() {
+            return Err(Error::new("disk full"));
+        }
         for id in ids {
             self.link_states.borrow_mut().insert(id.clone(), state);
             if let Some(meta) = self.metas.borrow_mut().get_mut(id) {
@@ -368,7 +374,6 @@ fn harness(setup: Setup) -> Harness {
         FakeWorkerPortOptions {
             behaviour: setup.behaviour.into_iter().map(|(id, behaviour)| (id.to_owned(), behaviour)).collect(),
             answer_for: setup.answer_for,
-            tools: None,
         },
     );
     port.mode.set(if setup.manual { FakeWorkerMode::Manual } else { FakeWorkerMode::Auto });
@@ -1436,6 +1441,72 @@ async fn a_failed_rebuild_waits_for_the_error_retry() {
     stop_all().await;
 }
 
+/// a rebuild of a graph without entries has nothing to do: linking is idle, also after a restart
+#[rt::test]
+async fn a_rebuild_of_a_graph_without_entries_has_nothing_to_do() {
+    let h = harness(Setup::default());
+    h.service.start().await.unwrap();
+    h.service.rebuild().await.unwrap();
+    assert_eq!(h.service.status(), KnowledgeLinkingState::Idle);
+    assert!(!h.state().await.rebuild_requested);
+    stop_all().await;
+}
+
+/// a run or a rebuild whose record cannot be written is not left queued: the run waits for the error retry, the rebuild is refused
+#[rt::test]
+async fn a_run_or_rebuild_that_cannot_be_recorded_is_not_left_queued() {
+    let h = harness(Setup::default());
+    // A directory in its place: the write's rename fails.
+    let path = h.state_path();
+    h.service.start().await.unwrap();
+    fs::mkdir(&path, MkdirOptions::RECURSIVE).await.unwrap();
+    h.save(&id(1), "one").await;
+    h.debounce().await;
+    h.until(|h| paused(&h.service.status()).is_some()).await;
+    let status = h.service.status();
+    let KnowledgeLinkingState::Paused { reason: KnowledgePauseReason::Error, message, resumes_at, pending_entries: 1 } = &status else { panic!("{status:?}") };
+    assert!(message.contains("could not start"), "{message}");
+    assert_eq!(resumes_at.as_deref(), Some("2026-10-23T10:30:20.000Z"));
+    h.service.rebuild().await.unwrap_err();
+    assert_eq!(h.service.status(), status, "nothing is queued for the refused rebuild");
+    fs::rm(&path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    h.clock.advance(ERROR_RETRY_MS).await;
+    h.ran_ok(1).await;
+    assert_eq!(h.last_run().mode, KnowledgeRunMode::Full);
+    assert_eq!(h.store.link_state(&id(1)), LINKED);
+    stop_all().await;
+}
+
+/// a run whose end cannot be recorded, or that cannot be resumed, stays recorded and is resumed at the error retry
+#[rt::test]
+async fn a_run_whose_end_cannot_be_recorded_is_resumed_at_the_error_retry() {
+    let h = harness(Setup::default());
+    h.store.fail_states.set(true);
+    h.service.start().await.unwrap();
+    h.save(&id(1), "one").await;
+    h.debounce().await;
+    let paused_with = |why: &'static str| move |h: &Harness| paused(&h.service.status()).is_some_and(|(_, message, _)| message.contains(why));
+    h.until(paused_with("end could not be recorded: disk full")).await;
+    h.service.idle().await;
+    let run = h.state().await.current_run.unwrap().id;
+    h.store.fail_states.set(false);
+
+    // The retry cannot write myKG's config (a directory in its place).
+    let config = h.mykg("mykg_config.yaml");
+    fs::rm(&config, RmOptions::default()).await.unwrap();
+    fs::mkdir(&config, MkdirOptions::default()).await.unwrap();
+    h.clock.advance(ERROR_RETRY_MS).await;
+    h.until(paused_with("could not be resumed")).await;
+    assert_eq!(h.state().await.current_run.unwrap().id, run);
+
+    fs::rm(&config, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    h.clock.advance(ERROR_RETRY_MS).await;
+    h.ran_ok(1).await;
+    assert_eq!(h.last_run().id, run);
+    assert_eq!(h.store.link_state(&id(1)), LINKED);
+    stop_all().await;
+}
+
 /// only the run's own worker chats pass the worker gate
 #[rt::test]
 async fn only_the_runs_own_chats_pass_the_worker_gate() {
@@ -1555,6 +1626,21 @@ async fn the_pair_check_chats_a_crashed_daemon_left_are_closed() {
 // A state.json a newer Orquester wrote
 
 const NEWER_SESSION: &str = "2026-10-20T08-00-00";
+/// fails the start and is not written over
+#[rt::test]
+async fn a_state_that_cannot_be_read_fails_the_start() {
+    let h = harness(Setup::default());
+    let file = h.state_path();
+    fs::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).await.unwrap();
+    // A link to itself: every read fails, a write's rename would replace it.
+    fs::symlink(&file, &file).await.unwrap();
+    assert_eq!(h.service.start().await.unwrap_err().code(), Some("ELOOP"));
+    h.save(&id(1), "one").await;
+    h.service.stop().await;
+    assert!(fs::lstat(&file).await.unwrap().is_symbolic_link());
+    stop_all().await;
+}
+
 /// Writes a version 2 state with `pending` as its pending entries; its text.
 async fn newer_state(h: &Harness, pending: Value) -> String {
     write_in(&mykg_session_paths(&h.mykg_dir, NEWER_SESSION).nodes, "{\"id\":\"a\",\"type\":\"Person\"}\n").await;
@@ -2493,7 +2579,6 @@ async fn an_item_no_chat_answers_acceptably_is_given_up_on() {
     source.work();
     h.until(|h| h.service.pair_checks.gave_up(&round_task_key("bad"))).await;
     h.service.pair_checks_idle().await;
-    assert!(h.service.pair_checks.gave_up(&round_task_key("bad")), "given up after three rounds");
     let asked = asked_for(&h, "bad");
     source.work();
     flush_async_rounds(50).await;

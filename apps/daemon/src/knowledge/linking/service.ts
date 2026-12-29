@@ -234,7 +234,7 @@ interface ActiveRun {
   record: KnowledgeCurrentRunRecord;
   run: MykgRun;
   broker: InboxBroker;
-  pool: WorkerPool<WorkerCandidate>;
+  pool: WorkerPool;
   progressTimer: { cancel(): void } | null;
   step: string;
   progress: { done: number; total: number } | null;
@@ -260,7 +260,7 @@ type RoundItem = { key: string; label: string } & ({ kind: "pair"; pair: PairKey
 interface PairRound {
   id: string;
   broker: InboxBroker;
-  pool: WorkerPool<WorkerCandidate>;
+  pool: WorkerPool;
   /** Task id → what it asks. */
   tasks: Map<string, RoundItem>;
   /** Answers being recorded (then their files removed): awaited before the round's inbox is harvested. */
@@ -1000,7 +1000,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       validate: (step, value) => (step === "pass2" ? pass2AnswerProblem(value) : null)
     });
     let active!: ActiveRun;
-    const pool = new WorkerPool<WorkerCandidate>({
+    const pool = new WorkerPool({
       port: this.opts.workers,
       broker,
       runId: record.id,
@@ -1574,7 +1574,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     });
     const id = `kp_${randomBytes(6).toString("hex")}`;
     let round!: PairRound;
-    const pool = new WorkerPool<WorkerCandidate>({
+    const pool = new WorkerPool({
       port: this.opts.workers,
       broker,
       runId: id,

@@ -75,8 +75,6 @@ async fn harness(setup: Setup) -> Harness {
         concurrency: setup.concurrency,
         clock: clock.clone(),
         on_event: Rc::new(on_event),
-        retry_ms: None,
-        max_consecutive_failures: None,
         logger: None,
     });
     Harness { dir, clock, broker, port, pool, events, waiters, added: Cell::new(0) }
@@ -413,7 +411,6 @@ async fn an_answer_restarts_the_streak() {
     }
     assert!(h.errors().is_empty(), "three chats gave up, but never three in a row");
     assert_eq!(h.sessions().len(), 5);
-    assert_eq!(ids[1..].len(), 4);
 }
 
 /// gives up with an error after repeated start failures
@@ -446,6 +443,31 @@ async fn stop_interrupts_and_closes_every_chat() {
     h.pool.stop().await;
     assert!(h.sessions().iter().map(|session| session.stopped.get()).eq([Some(true); 2]));
     assert_eq!(h.pool.size(), 0);
+}
+
+/// settle() ends with a chat whose start finishes after stop(), not at its timeout
+#[rt::test]
+async fn settle_ends_with_a_chat_that_starts_after_stop() {
+    let h = harness(manual(1)).await;
+    let created = Deferred::new();
+    h.port.start_gate.replace(Some(created.clone()));
+    h.add_tasks(1).await;
+    flush_async().await;
+    h.pool.stop().await;
+    let settled = Rc::new(Cell::new(false));
+    let settling = h.pool.settle(120_000);
+    rt::spawn({
+        let settled = settled.clone();
+        async move {
+            settling.await;
+            settled.set(true);
+        }
+    })
+    .detach();
+    created.resolve(());
+    flush_async_rounds(20).await;
+    assert_eq!(h.sessions()[0].stopped.get(), Some(true), "the late chat is closed");
+    assert!(settled.get(), "no clock time passed");
 }
 
 /// A chat on a1 that a previous daemon left running.

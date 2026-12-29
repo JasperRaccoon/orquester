@@ -156,15 +156,14 @@ pub struct WorkerPoolOptions {
     pub concurrency: i64,
     pub clock: Rc<dyn Clock>,
     pub on_event: Rc<dyn Fn(WorkerPoolEvent)>,
-    /// Wait before trying again with no account and no known reset (5 min).
-    pub retry_ms: Option<i64>,
-    /// Chats in a row that ended or failed without answering a task before the pool gives up (3).
-    pub max_consecutive_failures: Option<i64>,
     pub logger: Option<Rc<dyn KnowledgeLinkingLogger>>,
 }
 
+/// Wait before trying again with no account and no known reset.
 const DEFAULT_RETRY_MS: i64 = 5 * 60_000;
 const START_RETRY_MS: i64 = 5_000;
+/// Chats in a row that ended or failed without answering a task before the pool gives up.
+const MAX_CONSECUTIVE_FAILURES: i64 = 3;
 
 struct Worker {
     record: KnowledgeWorkerRecord,
@@ -455,6 +454,7 @@ impl WorkerPool {
         if self.stopped.get() {
             let tokens = self.end_chat(&session_id, true).await;
             self.emit_tokens(&session_id, tokens);
+            self.check_idle();
             return;
         }
         self.options.broker.register(&session_id);
@@ -502,7 +502,7 @@ impl WorkerPool {
             return;
         }
         self.failures.set(self.failures.get() + 1);
-        if self.failures.get() >= self.max_failures() {
+        if self.failures.get() >= MAX_CONSECUTIVE_FAILURES {
             self.fail(format!("Worker chats could not be started: {message}"));
             return;
         }
@@ -524,13 +524,10 @@ impl WorkerPool {
         // A usage limit is the account's doing, not the task's.
         broker.release(session_id, !limited);
         let answered = broker.tasks_of(session_id) > 0;
-        // A usage limit is the account's doing (failover handles it), not the task's.
         let gave_up = !limited && broker.gave_up(session_id);
         if let WorkerOutcome::Limit(limit) = &outcome {
             let _ = port.cool_down(&worker.record.account_id, &self.memory, limit).await;
         }
-        // Usage before `port.stop` (it deletes the chat, and its turns' usage with it), and after the turn ended (a turn still running reports its usage when
-        // it ends).
         let tokens = self.end_chat(session_id, outcome != WorkerOutcome::Done).await;
         // A chat that answered something proves the setup works; one that failed without doing so, or gave up on its task, counts.
         if gave_up {
@@ -542,7 +539,7 @@ impl WorkerPool {
         }
         let ended_well = limited || outcome == WorkerOutcome::Done;
         self.finish_worker(&worker, if ended_well { KnowledgeWorkerRecordState::Done } else { KnowledgeWorkerRecordState::Failed }, tokens);
-        if self.failures.get() >= self.max_failures() {
+        if self.failures.get() >= MAX_CONSECUTIVE_FAILURES {
             self.fail(match outcome {
                 WorkerOutcome::Failed { message } => format!("Worker chats keep failing: {message}"),
                 _ if gave_up => "Worker chats keep ending without answering their task.".to_owned(),
@@ -590,7 +587,7 @@ impl WorkerPool {
         let resumes_ms = pause.resumes_at.as_deref().filter(|at| !at.is_empty()).and_then(date::parse_ms);
         let wait = match resumes_ms {
             Some(resumes_ms) => (resumes_ms - self.options.clock.now().get_time() as i64).max(1_000),
-            None => self.options.retry_ms.unwrap_or(DEFAULT_RETRY_MS),
+            None => DEFAULT_RETRY_MS,
         };
         let this = self.clone();
         let resume = move || {
@@ -621,10 +618,6 @@ impl WorkerPool {
             return;
         }
         self.emit(WorkerPoolEvent::Error { message });
-    }
-
-    fn max_failures(&self) -> i64 {
-        self.options.max_consecutive_failures.unwrap_or(3)
     }
 
     fn check_idle(&self) {

@@ -33,7 +33,7 @@ export interface FakeWorkerSession {
   seenInstructions: (string | null)[];
   /** Every task's `input` as the chat was shown it (`step` first), in order. */
   inputs: { step: string; input: string }[];
-  /** Closed; `interrupt`: its turn was interrupted first (by `interrupt` or `stop`). */
+  /** Closed; `interrupt`: its turn was interrupted first. */
   stopped: { interrupt: boolean } | null;
   /** The usage of the turn still running: reported (by `usage`) only once that turn ends. */
   runningTurn: { in: number; out: number } | null;
@@ -107,12 +107,20 @@ export class FakeWorkerPort implements WorkerSessionPort<WorkerCandidate> {
       throw new Error("create refused");
     }
     const id = `w${++this.n}`;
+    const { session } = this.addSession(id, input.candidate.accountId, input.runId);
+    this.running.add(id);
+    if (this.mode === "auto") void this.work(session);
+    return { sessionId: id };
+  }
+
+  /** A new chat, not yet working; its outcome. */
+  private addSession(id: string, accountId: string, runId: string): { session: FakeWorkerSession; promise: Promise<WorkerOutcome> } {
     let resolve!: (outcome: WorkerOutcome) => void;
     const promise = new Promise<WorkerOutcome>((r) => (resolve = r));
     const session: FakeWorkerSession = {
       id,
-      accountId: input.candidate.accountId,
-      runId: input.runId,
+      accountId,
+      runId,
       answered: [],
       refused: 0,
       seenInstructions: [],
@@ -128,36 +136,14 @@ export class FakeWorkerPort implements WorkerSessionPort<WorkerCandidate> {
     };
     this.watches.set(id, { resolve, promise });
     this.sessions.push(session);
-    this.running.add(id);
-    if (this.mode === "auto") void this.work(session);
-    return { sessionId: id };
+    return { session, promise };
   }
 
   watch(sessionId: string, signal: AbortSignal): Promise<WorkerOutcome> {
     const watch = this.watches.get(sessionId);
     if (!watch) {
       // An adopted chat (from before a restart): it works too.
-      let resolve!: (outcome: WorkerOutcome) => void;
-      const promise = new Promise<WorkerOutcome>((r) => (resolve = r));
-      this.watches.set(sessionId, { resolve, promise });
-      const session: FakeWorkerSession = {
-        id: sessionId,
-        accountId: this.accounts[0] ?? "",
-        runId: "",
-        answered: [],
-        refused: 0,
-        seenInstructions: [],
-        inputs: [],
-        stopped: null,
-        runningTurn: null,
-        endedTurns: { in: 0, out: 0 },
-        interrupted: false,
-        end: (outcome) => {
-          this.running.delete(sessionId);
-          resolve(outcome);
-        }
-      };
-      this.sessions.push(session);
+      const { session, promise } = this.addSession(sessionId, this.accounts[0] ?? "", "");
       if (this.mode === "auto") void this.work(session);
       return this.withAbort(promise, signal);
     }

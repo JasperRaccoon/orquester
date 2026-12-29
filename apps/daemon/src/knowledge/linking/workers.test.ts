@@ -300,7 +300,7 @@ describe("WorkerPool", () => {
 
   it("an answer restarts the streak, even from a chat that keeps running: give-ups between answers never end the run", async () => {
     const h = await harness({ mode: "manual", concurrency: 2 });
-    const [hard, ...easy] = await h.addTasks(5);
+    const [hard] = await h.addTasks(5);
     await flushAsync(20);
     let giver = h.port.sessions[0]!;
     const steady = h.port.sessions[1]!;
@@ -319,7 +319,6 @@ describe("WorkerPool", () => {
     }
     assert.deepEqual(h.events.filter((e) => e.kind === "error"), [], "three chats gave up, but never three in a row");
     assert.equal(h.port.sessions.length, 5);
-    assert.equal(easy.length, 4);
   });
 
   it("gives up with an error after repeated start failures", async () => {
@@ -347,6 +346,26 @@ describe("WorkerPool", () => {
     await h.pool.stop();
     assert.ok(h.port.sessions.length === 2 && h.port.sessions.every((s) => s.stopped?.interrupt === true));
     assert.equal(h.pool.size, 0);
+  });
+
+  it("settle() ends with a chat whose start finishes after stop(), not at its timeout", async () => {
+    const h = await harness({ mode: "manual", concurrency: 1 });
+    const start = h.port.start.bind(h.port);
+    let created = (): void => undefined;
+    const creating = new Promise<void>((resolve) => (created = resolve));
+    h.port.start = async (input) => {
+      await creating;
+      return start(input);
+    };
+    await h.addTasks(1);
+    await flushAsync();
+    await h.pool.stop();
+    let settled = false;
+    void h.pool.settle(120_000).then(() => (settled = true));
+    created();
+    await flushAsync(20);
+    assert.equal(h.port.sessions[0]!.stopped?.interrupt, true, "the late chat is closed");
+    assert.equal(settled, true, "no clock time passed");
   });
 
   it("adopts a chat from before a restart that still works, and closes one that does not", async () => {
