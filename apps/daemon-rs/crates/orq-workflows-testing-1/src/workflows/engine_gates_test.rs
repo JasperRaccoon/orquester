@@ -21,7 +21,7 @@ use orq_workflows_1::workflows::contracts::{NodeExecutor, NodeExecutorRegistry, 
 use orq_workflows_2::workflows::gates::state::GateRefusal;
 use orq_workflows_gates_1::workflows::gates::host::{OpenPersonGateSpec, PersonGateResult};
 use orq_workflows_nodes_1::workflows::nodes::gate::{GateExecutorOptions, create_gate_executor};
-use rt::Result;
+use rt::{Error, Result};
 use rt::abort::AbortSignal;
 use rt::json::Value;
 use rt::regex::Regex;
@@ -386,6 +386,47 @@ async fn a_decision_made_while_the_push_is_being_recorded() {
     held.release();
     deciding.await.unwrap();
     assert_eq!(h.ended(&run_id).await["status"], "succeeded");
+}
+
+/// a decision that cannot be saved is refused, and the gate waits on until one is
+#[rt::test]
+async fn a_decision_that_cannot_be_saved_is_refused() {
+    let e = env(vec![gate_flow(json!({}))]);
+    let h = e.boot(execs![]);
+    let run_id = h.begin("w1", input("1")).await;
+    flush().await;
+    let gate = id_of(&only_gate(&h, &run_id).await);
+    h.run_store.on_save.set(|_| async { Err(Error::new("ENOSPC: no space left on device")) });
+    let message = rt::re!(r"^The decision could not be saved \(ENOSPC: no space left on device\); send it again\.$");
+    let decisions = ["approve", "reject"].map(|choice| h.deciding(&run_id, &gate, json!({ "choice": choice }), USER));
+    for decision in decisions {
+        assert_refused(decision.await, "WORKFLOWS_UNAVAILABLE", Some(message));
+    }
+    assert_eq!(only_gate(&h, &run_id).await.get("decision"), None);
+    assert_eq!(h.seen(&run_id).await["pendingGates"], 1);
+    h.run_store.on_save.clear();
+    assert!(!h.decide(&run_id, &gate, json!({ "choice": "reject" })).await.unwrap().already_decided);
+    assert_eq!(h.ended(&run_id).await["status"], "succeeded");
+    assert_eq!(h.stored(&run_id).await["blocks"]["No"]["status"], "succeeded");
+}
+
+/// a deadline whose choice cannot be saved fails the block
+#[rt::test]
+async fn a_deadline_whose_choice_cannot_be_saved() {
+    let e = env(vec![gate_flow(json!({ "timeout": { "minutes": 30, "then": { "kind": "choice", "choice": "approve" } } }))]);
+    let h = e.boot(execs![]);
+    let run_id = h.begin("w1", input("1")).await;
+    flush().await;
+    h.run_store.on_save.set(|run: PersistedRun| async move {
+        let decided = run.gates.iter().flat_map(|gates| gates.values()).any(|gate| gate.decision.is_some());
+        if decided { Err(Error::new("ENOSPC")) } else { Ok(None) }
+    });
+    e.advance(30 * MIN).await;
+    assert_eq!(h.ended(&run_id).await["status"], "failed");
+    let run = h.stored(&run_id).await;
+    assert_eq!(run["blocks"]["G"]["error"]["message"], "The block's progress could not be saved: ENOSPC");
+    let gate = only_gate(&h, &run_id).await;
+    assert_eq!((&gate["cancelled"], gate.get("decision"), run.get("pendingGates")), (&json!(true), None, None));
 }
 
 /// cancelling the run cancels the gate
@@ -794,6 +835,11 @@ async fn the_launcher_escalates_itself() {
     let bare = h.decide_as(&run_id, &gate, json!({ "escalate": true }), &agent_principal("chat-1")).await;
     assert_refused(bare, "INVALID_REQUEST", Some(rt::re!("why")));
     let hands_over = json!({ "escalate": true, "comment": "needs a human" });
+    h.run_store.on_save.set(|_| async { Err(Error::new("ENOSPC")) });
+    let unsaved = h.decide_as(&run_id, &gate, hands_over.clone(), &agent_principal("chat-1")).await;
+    assert_refused(unsaved, "WORKFLOWS_UNAVAILABLE", Some(rt::re!(r"^The escalation could not be saved \(ENOSPC\)")));
+    h.run_store.on_save.clear();
+    assert_eq!(only_gate(&h, &run_id).await["phase"], "agent", "an escalation that was not saved is undone");
     let escalated = h.decide_as(&run_id, &gate, hands_over, &agent_principal("chat-1")).await.unwrap();
     assert!(!escalated.already_decided);
     assert_eq!(escalated.decision, None);

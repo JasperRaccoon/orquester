@@ -255,6 +255,8 @@ interface RunSpec {
   parentAttempt?: number;
   /** gates: who started the run (a child run carries its top-level run's). */
   startedBy?: WorkflowRunStartedBy;
+  /** A child run: texts of its payload to redact besides the secrets, by name. */
+  secretTexts?: Record<string, string>;
 }
 
 interface PreparedOutput {
@@ -750,7 +752,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     },
     alive: () => alive(a),
     redact: (value) => a.redactor.value(value),
-    save: () => save(a).then(() => undefined),
+    save: () => save(a),
     touched: (gateId, persist = true) => {
       if (gateId !== undefined) a.gatesDirty.add(gateId);
       markDirty(a);
@@ -2308,7 +2310,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       throw new ChildRunUnknownError(`A run with id "${runId}" is already being started.`);
     }
     const secrets = opts.secrets.resolve(workflow.id);
-    const redactSecrets = chainSecrets(secrets, spec.parentRunId);
+    const redactSecrets = { ...spec.secretTexts, ...chainSecrets(secrets, spec.parentRunId) };
     const redactor = createRedactor(redactSecrets);
     const seeds =
       (spec.retryOf !== undefined || spec.fromNodeId !== undefined) && !spec.freshRetry
@@ -2433,6 +2435,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     attempt?: number;
     /** The input carries data someone else wrote: the child frames it in its prompts. */
     untrusted?: boolean;
+    secretTexts?: Record<string, string>;
   }): Promise<{ runId: string; wait: Promise<RunResult> }> => {
     const depth = input.depth + 1;
     if (depth > limits.maxSubWorkflowDepth) {
@@ -2497,8 +2500,14 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     let childInput = input.input;
     const declared = workflowRunInputs(workflow);
     if (declared !== undefined) {
-      const check = validateWorkflowInput(declared, input.input, { requireAll: !(parent?.run.test ?? false) });
-      if (check.errors.length > 0) throw invalidInput(`The input does not fit the inputs of the sub-workflow "${workflow.name}"`, check.errors);
+      const requireAll = !(parent?.run.test ?? false);
+      const check = validateWorkflowInput(declared, input.input, { requireAll });
+      if (check.errors.length > 0) {
+        // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
+        const redactor = createRedactor({ ...input.secretTexts, ...parent?.redactSecrets });
+        const { errors } = validateWorkflowInput(declared, redactor.value(input.input), { requireAll });
+        throw invalidInput(`The input does not fit the inputs of the sub-workflow "${workflow.name}"`, errors.length > 0 ? errors : redactor.value(check.errors));
+      }
       childInput = check.value;
     }
     const launched = await launch(structuredClone(workflow), {
@@ -2517,6 +2526,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       // gates: a child asks its top-level run's launcher.
       ...(parent?.run.startedBy !== undefined ? { startedBy: parent.run.startedBy } : {}),
       ...(boundId !== undefined ? { runId: boundId, parentAttempt: input.attempt } : {}),
+      ...(input.secretTexts !== undefined ? { secretTexts: input.secretTexts } : {}),
       // The child carries only its own subtree of the frozen map.
       ...(frozen !== undefined ? { subWorkflows: subtreeOf(input.workflowId, frozen) } : {})
     });

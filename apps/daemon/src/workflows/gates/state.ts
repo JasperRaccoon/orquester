@@ -128,7 +128,7 @@ export function ownGateCounts(gates: Record<string, WorkflowGateState> | undefin
 export class GateRefusal extends Error {
   constructor(
     readonly statusCode: number,
-    readonly code: "GATE_NOT_FOUND" | "GATE_NOT_DECIDER" | "INVALID_REQUEST" | "RUN_NOT_ACTIVE" | "ENGINE_UNAVAILABLE",
+    readonly code: "GATE_NOT_FOUND" | "GATE_NOT_DECIDER" | "INVALID_REQUEST" | "RUN_NOT_ACTIVE" | "ENGINE_UNAVAILABLE" | "WORKFLOWS_UNAVAILABLE",
     message: string
   ) {
     super(message);

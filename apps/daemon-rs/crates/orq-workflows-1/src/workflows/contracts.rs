@@ -1422,6 +1422,8 @@ pub struct RunChildRequest {
     pub attempt: Option<i64>,
     /// The input carries data someone else wrote: the child frames it in its prompts.
     pub untrusted: Option<bool>,
+    /// Texts in `input` the child redacts besides its and its ancestors' secrets, by name.
+    pub secret_texts: IndexMap<String, String>,
 }
 
 /// A child run, started or found.

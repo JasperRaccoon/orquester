@@ -922,7 +922,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
       } catch (error) {
         if (error instanceof GateRefusal) {
           if (error.code === "ENGINE_UNAVAILABLE") throw engineUnavailable();
-          throw new WorkflowError(error.statusCode as 400 | 403 | 404 | 409, error.code, error.message);
+          throw new WorkflowError(error.statusCode as 400 | 403 | 404 | 409 | 503, error.code, error.message);
         }
         throw error;
       }

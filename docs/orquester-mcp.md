@@ -2080,8 +2080,9 @@ card); for it the call is Act and opens no approval card, even from another proj
 workflow-owned chat — except that a planning turn gets the usual planning refusal. An agent must
 `comment`; a choice with `comment: "required"` needs one from anyone. The person may always decide
 first. The **first decision wins**: it is persisted before the run moves on, and a later call
-answers `alreadyDecided: true` with the decision that stands. `escalate: true` (agent deciders
-only, with a comment) hands the gate to the person.
+answers `alreadyDecided: true` with the decision that stands; one that could not be saved is undone
+and refused `WORKFLOWS_UNAVAILABLE` (send it again). `escalate: true` (agent deciders only, with a
+comment) hands the gate to the person.
 
 Time: the agent phase lasts `maxMinutes`; the person phase lasts `timeout.minutes` from its start
 (then `timeout.then`: take a choice, `decidedBy.kind: "timeout"`, or fail `gate_expired`, never

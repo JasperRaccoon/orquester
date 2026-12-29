@@ -4,8 +4,8 @@
 //! sleep.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus, WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun,
-    WorkflowRunSummary,
+    ExpressionContext, ExpressionPathKey, ExpressionRoot, TemplateSegment, WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus,
+    WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun, WorkflowRunSummary, evaluate_expression, parse_template,
 };
 use orq_config_3::config_pkg::WorkflowNodeConfig;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, PersistedBlockState, PersistedRun};
@@ -76,7 +76,7 @@ impl ErrorClass for EngineStoppedError {
 }
 
 /// `set_waiting_on`'s error when `run.json` could not be written: the executor must NOT go on to its side effect, which a restart would not find.
-/// The block fails, and may be retried.
+/// The block fails, and may be retried. The gate host answers with it too, for a gate's change it undid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WaitNotSavedError {
     pub detail: String,
@@ -265,6 +265,37 @@ pub fn output_preview(value: &Value, max_bytes: usize) -> String {
         value => json::stringify_pretty(value, 2),
     };
     format!("{}\n… (truncated — the whole output is available separately)", truncate_utf8(&text, max_bytes.saturating_sub(64)))
+}
+
+// Secrets
+
+/// The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by `X | upper`: a redactor of the raw
+/// values finds none of them. A text that `default` gives in place of an empty one is not a secret's.
+pub fn filtered_secret_texts(template: &str, secrets: &IndexMap<String, String>) -> IndexMap<String, String> {
+    let mut texts = IndexMap::new();
+    let context = ExpressionContext { secrets: secrets.clone(), ..Default::default() };
+    for mut expr in parse_template(template).segments.into_iter().filter_map(|segment| match segment {
+        TemplateSegment::Expr(expr) if expr.root == ExpressionRoot::Secrets => Some(expr),
+        _ => None,
+    }) {
+        let [ExpressionPathKey::Key(name)] = expr.path.as_slice() else { continue };
+        let mut name = name.clone();
+        let filters = std::mem::take(&mut expr.filters);
+        let mut value = evaluate_expression(&expr, &context).value;
+        for filter in filters {
+            if json::non_empty(value.as_ref().and_then(Value::as_str)).is_none() {
+                break;
+            }
+            let arg = filter.args.first().map(|arg| format!("({})", json::stringify(arg))).unwrap_or_default();
+            name.push_str(&format!(" | {}{arg}", filter.name));
+            expr.filters.push(filter);
+            value = evaluate_expression(&expr, &context).value;
+            if let Some(Value::String(text)) = &value {
+                texts.insert(name.clone(), text.clone());
+            }
+        }
+    }
+    texts
 }
 
 // Views

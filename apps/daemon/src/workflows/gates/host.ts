@@ -2,10 +2,11 @@
 // the engine hands it a narrow view of each active run (`GateRunAccess`). Every change to a gate goes
 // through here: it is made on the run's record, PERSISTED (the run's save), published, and only then
 // are the waiters (the gate executor, a loop-limit wait) woken and the person pushed — so a decision is
-// on disk before the engine moves on, and a restart re-arms exactly what was recorded.
+// on disk before the engine moves on, and a restart re-arms exactly what was recorded. A change that
+// cannot be written is undone and refused; until it is written, the waiters read the gate as it was.
 //
 // The first decision wins: JavaScript runs each check-and-set to completion, so of two decisions the
-// second always finds the first and answers `alreadyDecided`.
+// second always finds the first, waits until it is written and answers `alreadyDecided`.
 
 import {
   isGateWaiting,
@@ -22,7 +23,7 @@ import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { resolve } from "node:path";
 
 import type { Clock, GateChange, GateServices, MintId, PersistedRun, WorkflowLogger, WorkflowNotifier } from "../contracts.ts";
-import { EngineStoppedError, rootRun, sleepUntil } from "../run-context.ts";
+import { EngineStoppedError, rootRun, sleepUntil, WaitNotSavedError } from "../run-context.ts";
 import {
   actorFor,
   clipChars,
@@ -44,8 +45,8 @@ export interface GateRunAccess {
   readonly workflow: Workflow;
   alive(): boolean;
   redact<T>(value: T): T;
-  /** Persist the run (coalesced); resolves once the state asked for is written. */
-  save(): Promise<void>;
+  /** Persist the run (coalesced); resolves with null once the state asked for is written, else with why it was not. */
+  save(): Promise<string | null>;
   /**
    * A gate (or, without an id, only the run's summary) changed: publish it, and persist it unless
    * `persist` is false (the caller's own next save writes it).
@@ -105,7 +106,8 @@ export interface GateHost extends GateServices {
   waitingGateOf(runId: string): WorkflowGateState | undefined;
   /**
    * Engine-internal (loop limits): open a person-decided gate on a block — persisted, then the
-   * person is pushed. Its deadline is the 7-day maximum (then it expires).
+   * person is pushed. Its deadline is the 7-day maximum (then it expires). Throws
+   * `WaitNotSavedError` when it could not be written: the caller cancels it.
    */
   openPersonGate(runId: string, spec: OpenPersonGateSpec): Promise<WorkflowGateState>;
   /**
@@ -126,6 +128,12 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     const gates = a.run.gates;
     return gates !== undefined && Object.hasOwn(gates, gateId) ? gates[gateId] : undefined;
   };
+
+  /** Changes being written, by gate: the gate as it was, and the save that settles them. */
+  const unsaved = new Map<string, { before: WorkflowGateState; saved: Promise<string | null> }>();
+
+  /** The gate as its waiters may act on it: without a change that is not on disk yet. */
+  const settledRecord = (a: GateRunAccess, gateId: string): WorkflowGateState | undefined => unsaved.get(key(a.run.id, gateId))?.before ?? record(a, gateId);
 
   const emit = (runId: string, gateId: string, change: GateChange): void => {
     const set = waiters.get(key(runId, gateId));
@@ -173,6 +181,32 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     refreshCounts(a, persist);
   };
 
+  /** Publish and write the change just made to `gate`; one that cannot be written is undone and throws. */
+  const commit = async (a: GateRunAccess, gate: WorkflowGateState, before: WorkflowGateState): Promise<void> => {
+    changed(a, gate);
+    const pending = { before, saved: a.save() };
+    unsaved.set(key(a.run.id, gate.gateId), pending);
+    const failed = await pending.saved;
+    unsaved.delete(key(a.run.id, gate.gateId));
+    if (failed === null) return;
+    // A run that ended meanwhile keeps the change: its final save writes it.
+    if (a.alive()) {
+      a.run.gates![gate.gateId] = pending.before;
+      changed(a, pending.before);
+    }
+    throw new WaitNotSavedError(failed);
+  };
+
+  /** A request's change: one that was not written is refused, so the caller sends it again. */
+  const requested = async <T>(what: string, change: Promise<T>): Promise<T> => {
+    try {
+      return await change;
+    } catch (error) {
+      if (error instanceof WaitNotSavedError) throw new GateRefusal(503, "WORKFLOWS_UNAVAILABLE", `The ${what} could not be saved (${error.detail}); send it again.`);
+      throw error;
+    }
+  };
+
   const rootOf = (a: GateRunAccess): GateRunAccess => rootRun(a, (run) => run.parent());
 
   const notifyPerson = async (runId: string, gateId: string): Promise<void> => {
@@ -206,20 +240,22 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     if (gate.decision !== undefined) return { decision: structuredClone(gate.decision), alreadyDecided: true };
     if (!isGateWaiting(gate)) throw new GateRefusal(409, "RUN_NOT_ACTIVE", gate.expired ? "The gate expired before a decision." : "The gate was cancelled with its run.");
     if (deps.stopped()) throw new GateRefusal(503, "ENGINE_UNAVAILABLE", "The workflow engine is stopping; decide again once it is back.");
+    const before = structuredClone(gate);
     gate.decision = a.redact(structuredClone(decision));
-    changed(a, gate);
-    await a.save();
+    await commit(a, gate, before);
     emit(runId, gateId, { kind: "decided", byDecider: opts.byDecider });
     return { decision: structuredClone(gate.decision), alreadyDecided: false };
   };
 
   const escalate = async (runId: string, gateId: string, reason: string, opts: { byDecider: boolean }): Promise<WorkflowGateState | null> => {
+    while (unsaved.has(key(runId, gateId))) await unsaved.get(key(runId, gateId))!.saved;
     const a = deps.access(runId);
     // Nothing more reaches disk for this run: the waiter must stop, never spin on its deadline.
     if (!a || !a.alive()) throw new EngineStoppedError();
     const gate = record(a, gateId);
     if (!gate || !isGateWaiting(gate)) return null;
     if (gate.phase === "person") return structuredClone(gate);
+    const before = structuredClone(gate);
     const now = clock.now();
     gate.phase = "person";
     gate.escalated = true;
@@ -227,14 +263,19 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     gate.phaseStartedAt = now.toISOString();
     gate.phaseDeadlineAt = personDeadline(now, timeoutOf(a, gate)).toISOString();
     gate.escalationReason = a.redact(clipChars(reason, ESCALATION_REASON_CHARS).text);
-    changed(a, gate);
-    await a.save();
+    if (opts.byDecider) await commit(a, gate, before);
+    else {
+      // The engine's own stands unwritten too: a restart finds the agent's phase over and escalates again.
+      changed(a, gate);
+      await a.save();
+    }
     emit(runId, gateId, { kind: "escalated", byDecider: opts.byDecider });
     await notifyPerson(runId, gateId);
     return structuredClone(gate);
   };
 
   const expire = async (runId: string, gateId: string, then: { kind: "choice"; choice: string } | { kind: "fail" }): Promise<WorkflowGateState | null> => {
+    while (unsaved.has(key(runId, gateId))) await unsaved.get(key(runId, gateId))!.saved;
     const a = deps.access(runId);
     if (!a || !a.alive()) throw new EngineStoppedError();
     const gate = record(a, gateId);
@@ -242,9 +283,9 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     if (then.kind === "choice" && gate.choices.some((choice) => choice.id === then.choice)) {
       await decide(runId, gateId, { choice: then.choice, decidedBy: { kind: "timeout", label: "timeout" }, decidedAt: clock.now().toISOString() }, { byDecider: false });
     } else {
+      const before = structuredClone(gate);
       gate.expired = true;
-      changed(a, gate);
-      await a.save();
+      await commit(a, gate, before);
       emit(runId, gateId, { kind: "expired", byDecider: false });
     }
     return structuredClone(record(a, gateId) ?? gate);
@@ -253,6 +294,9 @@ export function createGateHost(deps: GateHostDeps): GateHost {
   const cancel = (runId: string, gateId: string): void => {
     const a = deps.access(runId);
     if (!a) return;
+    // A change being written may still be undone: what it returns to is cancelled too.
+    const pending = unsaved.get(key(runId, gateId));
+    if (pending) pending.before.cancelled = true;
     const gate = record(a, gateId);
     if (!gate || !isGateWaiting(gate)) return;
     gate.cancelled = true;
@@ -297,7 +341,7 @@ export function createGateHost(deps: GateHostDeps): GateHost {
   const host: GateHost = {
     get(runId, gateId) {
       const a = deps.access(runId);
-      const gate = a ? record(a, gateId) : undefined;
+      const gate = a ? settledRecord(a, gateId) : undefined;
       return gate ? structuredClone(gate) : undefined;
     },
 
@@ -307,6 +351,12 @@ export function createGateHost(deps: GateHostDeps): GateHost {
       if (!a || !a.alive() || deps.stopped()) return;
       a.run.gates ??= Object.create(null) as Record<string, WorkflowGateState>;
       const kept = a.redact(structuredClone(gate));
+      const pending = unsaved.get(key(runId, gate.gateId));
+      if (pending) {
+        // `gate` was read without the change being written: it is what an undo returns to.
+        pending.before = kept;
+        return;
+      }
       a.run.gates[gate.gateId] = kept;
       // Memory only: the caller's next save writes it (a Gate block's WaitingOn, a person gate's
       // own save) — a record never reaches disk before the wait that names it.
@@ -342,6 +392,7 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     },
 
     async decideRequest(runId, gateId, request, principal) {
+      while (unsaved.has(key(runId, gateId))) await unsaved.get(key(runId, gateId))!.saved;
       const a = deps.access(runId);
       if (!a) {
         // Not held by this engine: a finished run — its decision stands, or nothing was decided.
@@ -368,11 +419,11 @@ export function createGateHost(deps: GateHostDeps): GateHost {
         const comment = normalizeComment(request.comment);
         if (comment === undefined) throw new GateRefusal(400, "INVALID_REQUEST", "Say why you escalate: pass comment.");
         if (deps.stopped()) throw new GateRefusal(503, "ENGINE_UNAVAILABLE", "The workflow engine is stopping; try again once it is back.");
-        const after = await escalate(runId, gateId, `${gate.decider.label} escalated: ${comment}`, { byDecider: true });
+        const after = await requested("escalation", escalate(runId, gateId, `${gate.decider.label} escalated: ${comment}`, { byDecider: true }));
         return { alreadyDecided: false, gate: after ?? structuredClone(record(a, gateId) ?? gate) };
       }
       const decision = decisionFrom(gate, request, actor, clock.now());
-      const result = await decide(runId, gateId, decision, { byDecider: actor.kind === "decider" });
+      const result = await requested("decision", decide(runId, gateId, decision, { byDecider: actor.kind === "decider" }));
       return { alreadyDecided: result.alreadyDecided, decision: result.decision, gate: structuredClone(record(a, gateId) ?? gate) };
     },
 
@@ -458,7 +509,8 @@ export function createGateHost(deps: GateHostDeps): GateHost {
       const root = rootOf(a);
       if (root.run.id !== runId) gate.rootRunId = root.run.id;
       host.put(runId, gate);
-      await a.save();
+      const failed = await a.save();
+      if (failed !== null) throw new WaitNotSavedError(failed);
       await notifyPerson(runId, gate.gateId);
       return host.get(runId, gate.gateId) ?? gate;
     },
@@ -466,7 +518,7 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     async awaitGate(runId, gateId, signal) {
       for (;;) {
         const a = deps.access(runId);
-        const gate = a ? record(a, gateId) : undefined;
+        const gate = a ? settledRecord(a, gateId) : undefined;
         if (!a || !gate || gate.cancelled === true || !a.alive()) return { kind: "cancelled" };
         if (gate.decision !== undefined) return { kind: "decided", decision: structuredClone(gate.decision), gate: structuredClone(gate) };
         if (gate.expired === true) return { kind: "expired", gate: structuredClone(gate) };
@@ -478,7 +530,7 @@ export function createGateHost(deps: GateHostDeps): GateHost {
           // Listen before the push's save: a decision made meanwhile is never missed.
           const changedNext = nextChange(runId, gateId, round.signal).then(() => "changed" as const);
           if (gate.phase === "person") await notifyPerson(runId, gateId);
-          if (!isGateWaiting(record(a, gateId) ?? gate)) continue;
+          if (!isGateWaiting(settledRecord(a, gateId) ?? gate)) continue;
           const deadline = new Date(gate.phaseDeadlineAt ?? personDeadline(new Date(gate.phaseStartedAt ?? gate.openedAt), undefined).toISOString());
           const outcome = await Promise.race([
             changedNext,

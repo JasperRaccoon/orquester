@@ -3,6 +3,8 @@
 
 import {
   WORKFLOW_LIMITS,
+  evaluateExpression,
+  parseTemplate,
   type WorkflowBlockRun,
   type WorkflowErrorCode,
   type WorkflowInputError,
@@ -46,10 +48,11 @@ export class EngineStoppedError extends Error {
 
 /**
  * Thrown by `setWaitingOn` when `run.json` could not be written: the executor must NOT go on to its
- * side effect, which a restart would not find. The block fails, and may be retried.
+ * side effect, which a restart would not find. The block fails, and may be retried. The gate host
+ * throws it too, for a gate's change it undid.
  */
 export class WaitNotSavedError extends Error {
-  constructor(detail: string) {
+  constructor(readonly detail: string) {
     super(`The block's progress could not be saved: ${detail}`);
     this.name = "WaitNotSavedError";
   }
@@ -213,6 +216,32 @@ export function outputPreview(value: unknown, maxBytes: number): string {
     }
   })();
   return `${truncateUtf8(text, Math.max(0, maxBytes - 64))}\n… (truncated — the whole output is available separately)`;
+}
+
+// ---------------------------------------------------------------------------
+// Secrets
+// ---------------------------------------------------------------------------
+
+/**
+ * The texts `template`'s filters make of a secret (`{{ secrets.X | upper }}`), each filter's own, by
+ * `X | upper`: a redactor of the raw values finds none of them. A text that `default` gives in place
+ * of an empty one is not a secret's.
+ */
+export function filteredSecretTexts(template: string, secrets: Readonly<Record<string, string>>): Record<string, string> {
+  const texts: Record<string, string> = Object.create(null) as Record<string, string>;
+  const context = { nodes: {}, input: undefined, trigger: undefined, run: undefined, project: undefined, secrets };
+  for (const expr of parseTemplate(template).segments) {
+    if (expr.kind !== "expr" || expr.root !== "secrets") continue;
+    let name = String(expr.path[0]);
+    let { value } = evaluateExpression({ ...expr, filters: [] }, context);
+    for (const [index, filter] of expr.filters.entries()) {
+      if (typeof value !== "string" || value === "") break;
+      value = evaluateExpression({ ...expr, filters: expr.filters.slice(0, index + 1) }, context).value;
+      name += ` | ${filter.name}${filter.args.length > 0 ? `(${JSON.stringify(filter.args[0])})` : ""}`;
+      if (typeof value === "string") texts[name] = value;
+    }
+  }
+  return texts;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/workflows/engine.test.ts
 use super::test_kit::*;
 use super::testing::fakes::{controlled_executor, edge, edge_on, flush, flush_rounds, node, node_with, workflow};
-use super::testing::harness::{NotifiedRun, ScriptedBehavior, answers, answers_async, scripted};
+use super::testing::harness::{Harness, NotifiedRun, ScriptedBehavior, answers, answers_async, scripted};
 use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_api_5::api_pkg::{
     Workflow, WorkflowBlockError, WorkflowBlockErrorKind as Kind, WorkflowEdge, WorkflowNode, WorkflowNodeType, WorkflowRunSkipReason, WorkflowRunStatus, WorkflowTriggerKind,
@@ -1163,6 +1163,29 @@ async fn a_child_given_foreign_text_is_marked_untrusted() {
     let payload = child_payload_for("{{ trigger.sha }}").await;
     assert!(payload.is_object());
     assert_eq!(payload.get("untrusted"), None, "a sha is not");
+}
+
+/// a secret a filter changed is redacted in the child it is passed to, and in the refusal of its input
+#[rt::test]
+async fn a_filtered_secret_is_redacted_in_the_child() {
+    async fn run(input: &str, target: Rc<Workflow>) -> (Harness, Value) {
+        let sub = node("S", WORKFLOW, json!({ "workflowId": "c", "input": input }));
+        let h = harness(vec![workflow("p", vec![t(), sub], vec![edge("T", "S")], None), target], execs![scripted(Code, [])]);
+        h.secrets.set("KEY", " s3cret \"value\"\n", None).await.unwrap();
+        let run_id = h.run_to_end("p", json!({})).await.run_id;
+        let block = h.stored(&run_id).await["blocks"]["S"].take();
+        (h, block)
+    }
+    let input = r#"{{ secrets.KEY | trim | json }} {{ secrets.KEY | upper }} {{ secrets.NONE | default("dev") }}"#;
+    let (h, block) = run(input, child("c")).await;
+    let payload = h.stored(&text(&block["childRunId"])).await["triggerPayload"].take();
+    assert_eq!(payload["input"], "«secret:KEY | trim | json» «secret:KEY | upper» dev");
+
+    let typed = node("T", TriggerManual, json!({ "inputs": [{ "name": "n", "type": "number" }] }));
+    let typed = workflow("c", vec![typed, code_node("X")], vec![edge("T", "X")], None);
+    let (_, block) = run(r#"{"n": {{ secrets.KEY | trim | upper | json }}}"#, typed).await;
+    assert_eq!(block["error"]["kind"], "validation");
+    assert!(!rt::re!("s3cret", "i").test(&block["error"].to_string()));
 }
 
 /// a failing child fails the block with child_run_failed

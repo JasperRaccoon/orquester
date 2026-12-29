@@ -270,6 +270,8 @@ struct RunSpec {
     parent_attempt: Option<i64>,
     /// gates: who started the run (a child run carries its top-level run's).
     started_by: Option<WorkflowRunStartedBy>,
+    /// A child run: texts of its payload to redact besides the secrets, by name.
+    secret_texts: IndexMap<String, String>,
 }
 impl RunSpec {
     /// Not a test, not forced, top level; nothing optional.
@@ -290,6 +292,7 @@ impl RunSpec {
             run_id: None,
             parent_attempt: None,
             started_by: None,
+            secret_texts: IndexMap::new(),
         }
     }
     /// A trigger's fire.
@@ -3177,7 +3180,8 @@ impl WorkflowRuntimeEngine {
             return Err(ChildRunUnknownError::new(format!("A run with id \"{run_id}\" is already being started.")).into());
         }
         let secrets = self.opts.secrets.resolve(&workflow.id);
-        let redact_secrets = self.chain_secrets(&secrets, spec.parent_run_id.as_deref());
+        let mut redact_secrets = spec.secret_texts.clone();
+        redact_secrets.extend(self.chain_secrets(&secrets, spec.parent_run_id.as_deref()));
         let redactor = create_redactor(&redact_secrets);
         let mut seeds = self.build_seeds(&workflow, &spec, &run_id, &*redactor).await?;
 
@@ -3374,10 +3378,24 @@ impl WorkflowRuntimeEngine {
         // not need every required input.
         let mut child_input = input.input.clone();
         if let Some(declared) = workflow_run_inputs(&workflow.nodes, None) {
-            let check = validate_workflow_input(Some(declared), Some(&input.input), ValidateWorkflowInputOptions { require_all: Some(!test) })?;
+            let validate = |input: &Value| {
+                validate_workflow_input(Some(declared), Some(input), ValidateWorkflowInputOptions { require_all: Some(!test) })
+            };
+            let check = validate(&input.input)?;
             if !check.errors.is_empty() {
+                // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
+                let mut secrets = input.secret_texts.clone();
+                secrets.extend(parent.iter().flat_map(|parent| (**parent.redact_secrets.borrow()).clone()));
+                let redactor = create_redactor(&secrets);
+                let mut errors = validate(&redactor.value(input.input.clone()))?.errors;
+                if errors.is_empty() {
+                    errors = check.errors;
+                    for error in &mut errors {
+                        error.message = redactor.text(&error.message);
+                    }
+                }
                 let lead = format!("The input does not fit the inputs of the sub-workflow \"{}\"", workflow.name);
-                return Err(invalid_input(&lead, check.errors));
+                return Err(invalid_input(&lead, errors));
             }
             child_input = check.value.unwrap_or_default();
         }
@@ -3394,6 +3412,7 @@ impl WorkflowRuntimeEngine {
             started_by,
             parent_attempt: input.attempt.filter(|_| bound_id.is_some()),
             run_id: bound_id,
+            secret_texts: input.secret_texts.clone(),
             // The child carries only its own subtree of the frozen map.
             sub_workflows: frozen.as_ref().map(|frozen| subtree_of(id, frozen)),
             ..RunSpec::new(
@@ -4016,11 +4035,8 @@ impl GateRunAccess for RunAccess {
     fn redactor(&self) -> Rc<dyn Redactor> {
         self.a.redactor()
     }
-    fn save(&self) -> Promise<()> {
-        let saved = self.engine.save(&self.a, false);
-        rt::spawn(async move {
-            saved.await;
-        })
+    fn save(&self) -> Promise<Option<String>> {
+        self.engine.save(&self.a, false)
     }
     fn touched(&self, gate_id: Option<&str>, persist: bool) {
         if let Some(gate_id) = gate_id {

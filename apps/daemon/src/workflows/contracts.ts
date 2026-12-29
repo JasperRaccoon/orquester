@@ -544,9 +544,13 @@ export interface GateChange {
   byDecider: boolean;
 }
 
-/** The engine's gate records as the gate executor (nodes/gate.ts) reads and changes them. */
+/**
+ * The engine's gate records as the gate executor (nodes/gate.ts) reads and changes them. `decide`,
+ * `expire` and an `escalate` by the decider undo a change that could not be written and throw
+ * `WaitNotSavedError`.
+ */
 export interface GateServices {
-  /** The gate's live record (a copy), or undefined. */
+  /** The gate's record (a copy) without a change that is still being written, or undefined. */
   get(runId: string, gateId: string): WorkflowGateState | undefined;
   /**
    * Store (or replace) a record, redacted — in memory only: persisted with the caller's next save
@@ -606,8 +610,9 @@ export interface EngineServices {
   /**
    * Start the child run of one attempt of a Run workflow block — idempotent per (parent run, block,
    * `attempt`): the child's id is derived from them, and asking again returns the run that exists.
+   * `secretTexts`: texts in `input` the child redacts besides its and its ancestors' secrets, by name.
    */
-  runChild(input: { workflowId: string; input: unknown; parentRunId: string; parentNodeId: string; depth: number; signal: AbortSignal; attempt?: number; untrusted?: boolean }): Promise<{ runId: string; wait: Promise<WorkflowRunSummary & { finalOutput?: unknown }> }>;
+  runChild(input: { workflowId: string; input: unknown; parentRunId: string; parentNodeId: string; depth: number; signal: AbortSignal; attempt?: number; untrusted?: boolean; secretTexts?: Record<string, string> }): Promise<{ runId: string; wait: Promise<WorkflowRunSummary & { finalOutput?: unknown }> }>;
   /** Re-attach to a child run after a restart. */
   awaitRun(runId: string, signal: AbortSignal): Promise<WorkflowRunSummary & { finalOutput?: unknown }>;
   /** The run's gates (the engine's; absent in hand-built test contexts). */

@@ -142,7 +142,7 @@ pub fn own_gate_counts(gates: Option<&IndexMap<String, WorkflowGateState>>) -> G
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateRefusal {
     pub status_code: i64,
-    /// `GateNotFound`, `GateNotDecider`, `InvalidRequest`, `RunNotActive` or `EngineUnavailable`.
+    /// `GateNotFound`, `GateNotDecider`, `InvalidRequest`, `RunNotActive`, `EngineUnavailable` or `WorkflowsUnavailable`.
     pub code: WorkflowErrorCode,
     pub message: String,
 }

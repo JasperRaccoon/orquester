@@ -272,6 +272,48 @@ describe("gate: the person decides", () => {
     assert.equal((await h.engine.waitForRun(runId!)).status, "succeeded");
   });
 
+  test("a decision that cannot be saved is refused, and the gate waits on until one is", async () => {
+    const e = env([gateFlow()]);
+    const h = e.boot();
+    const { runId } = await h.engine.run("w1", { input: { v: "1" } });
+    await flush();
+    const { gateId } = await onlyGate(h, runId!);
+    const { runStore } = e.shared;
+    const save = runStore.save.bind(runStore);
+    runStore.save = async () => {
+      throw new Error("ENOSPC: no space left on device");
+    };
+    const decisions = ["approve", "reject"].map((choice) =>
+      refusal(h.engine.decideGate!(runId!, gateId, { choice }, USER), "WORKFLOWS_UNAVAILABLE", /^The decision could not be saved \(ENOSPC: no space left on device\); send it again\.$/)
+    );
+    await Promise.all(decisions);
+    assert.equal((await onlyGate(h, runId!)).decision, undefined);
+    assert.equal((await h.engine.getRun(runId!))!.pendingGates, 1);
+    runStore.save = save;
+    assert.equal((await h.engine.decideGate!(runId!, gateId, { choice: "reject" }, USER)).alreadyDecided, false);
+    assert.equal((await h.engine.waitForRun(runId!)).status, "succeeded");
+    assert.equal((await runStore.load(runId!))!.blocks.No!.status, "succeeded");
+  });
+
+  test("a deadline whose choice cannot be saved fails the block", async () => {
+    const e = env([gateFlow({ timeout: { minutes: 30, then: { kind: "choice", choice: "approve" } } })]);
+    const h = e.boot();
+    const { runId } = await h.engine.run("w1", { input: { v: "1" } });
+    await flush();
+    const { runStore } = e.shared;
+    const save = runStore.save.bind(runStore);
+    runStore.save = async (run) => {
+      if (Object.values(run.gates ?? {}).some((gate) => gate.decision !== undefined)) throw new Error("ENOSPC");
+      return save(run);
+    };
+    await e.shared.clock.advance(30 * MIN);
+    assert.equal((await h.engine.waitForRun(runId!)).status, "failed");
+    const run = (await runStore.load(runId!))!;
+    assert.equal(run.blocks.G!.error!.message, "The block's progress could not be saved: ENOSPC");
+    const [gate] = Object.values(run.gates!);
+    assert.deepEqual([gate!.cancelled, gate!.decision, run.pendingGates], [true, undefined, undefined]);
+  });
+
   test("cancelling the run cancels the gate", async () => {
     const e = env([gateFlow()]);
     const h = e.boot();
@@ -608,6 +650,13 @@ describe("gate: the launching chat decides", () => {
     await flush();
     const gate = await onlyGate(h, runId!);
     await refusal(h.engine.decideGate!(runId!, gate.gateId, { escalate: true }, agentPrincipal("chat-1")), "INVALID_REQUEST", /why/);
+    const save = h.runStore.save.bind(h.runStore);
+    h.runStore.save = async () => {
+      throw new Error("ENOSPC");
+    };
+    await refusal(h.engine.decideGate!(runId!, gate.gateId, { escalate: true, comment: "needs a human" }, agentPrincipal("chat-1")), "WORKFLOWS_UNAVAILABLE", /^The escalation could not be saved \(ENOSPC\)/);
+    h.runStore.save = save;
+    assert.equal((await onlyGate(h, runId!)).phase, "agent", "an escalation that was not saved is undone");
     const escalated = await h.engine.decideGate!(runId!, gate.gateId, { escalate: true, comment: "needs a human" }, agentPrincipal("chat-1"));
     assert.equal(escalated.alreadyDecided, false);
     assert.equal(escalated.decision, undefined);
