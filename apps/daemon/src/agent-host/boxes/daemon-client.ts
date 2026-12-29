@@ -13,7 +13,7 @@
 
 import { request as httpRequest } from "node:http";
 
-import type { AgentTokenGrant, BoxSyncScope, BoxTranscriptSync } from "../../boxes/contracts.ts";
+import type { AgentTokenGrant, BoxSyncScope, BoxTranscriptRequest } from "../../boxes/contracts.ts";
 import { agentHostAuthValue, daemonRoutesForHost, type BoxSyncRequest, type BoxTokenRequest } from "../host-protocol.ts";
 
 /** The token broker, as a box launch sees it. */
@@ -21,13 +21,11 @@ export interface BoxTokenSource {
   getToken(request: BoxTokenRequest, signal?: AbortSignal): Promise<AgentTokenGrant>;
 }
 
-type TranscriptRequest = Parameters<BoxTranscriptSync["pullAfterTurn"]>[1];
-
 /** The sync seams, as a box launch sees them (the daemon owns the implementations). */
 export interface BoxSyncClient {
   ensureSynced(boxId: string, scope: BoxSyncScope, signal?: AbortSignal): Promise<void>;
-  pushForResume(boxId: string, request: TranscriptRequest, signal?: AbortSignal): Promise<void>;
-  pullAfterTurn(boxId: string, request: TranscriptRequest, signal?: AbortSignal): Promise<void>;
+  pushForResume(boxId: string, request: BoxTranscriptRequest, signal?: AbortSignal): Promise<void>;
+  pullAfterTurn(boxId: string, request: BoxTranscriptRequest, signal?: AbortSignal): Promise<void>;
   turnEnded(boxId: string, threadId: string, signal?: AbortSignal): Promise<void>;
   /** A live turn started: the box changes it makes wait for its {@link turnEnded}. */
   turnStarted(boxId: string, threadId: string, signal?: AbortSignal): Promise<void>;
