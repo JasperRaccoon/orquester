@@ -8,6 +8,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { accountLendRoutes } from "@orquester/api";
 
+import { pattern } from "../../agent-chat/route-support.ts";
 import { requestPrincipal } from "../../agent-chat/tool-approvals.ts";
 import { AccountLendError, type AccountLends } from "./service.ts";
 
@@ -16,7 +17,7 @@ const BODY_LIMIT = 16 * 1024;
 
 /** `lends` is read per request: the service is built once the broker exists. */
 export function registerAccountLendRoutes(app: FastifyInstance, lends: () => AccountLends | null): void {
-  const box = decodeURIComponent(accountLendRoutes.box(":id"));
+  const box = pattern(accountLendRoutes.box(":id"));
 
   async function answer(reply: FastifyReply, call: (service: AccountLends) => unknown): Promise<unknown> {
     const service = lends();
@@ -40,11 +41,11 @@ export function registerAccountLendRoutes(app: FastifyInstance, lends: () => Acc
     return answer(reply, (service) => service.endAll(requestPrincipal(request), request.params.id, threadId));
   });
 
-  app.post<{ Params: { id: string } }>(decodeURIComponent(accountLendRoutes.preview(":id")), { bodyLimit: BODY_LIMIT }, async (request, reply) =>
+  app.post<{ Params: { id: string } }>(pattern(accountLendRoutes.preview(":id")), { bodyLimit: BODY_LIMIT }, async (request, reply) =>
     answer(reply, (service) => service.preview(requestPrincipal(request), request.params.id, request.body))
   );
 
-  app.delete<{ Params: { id: string; lendId: string } }>(decodeURIComponent(accountLendRoutes.lend(":id", ":lendId")), async (request, reply) =>
+  app.delete<{ Params: { id: string; lendId: string } }>(pattern(accountLendRoutes.lend(":id", ":lendId")), async (request, reply) =>
     answer(reply, (service) => service.endOne(requestPrincipal(request), request.params.id, request.params.lendId))
   );
 }

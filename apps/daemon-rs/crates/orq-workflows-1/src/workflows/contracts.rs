@@ -42,7 +42,6 @@ fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> std::
     Ok(Map::deserialize(from)?.into_iter().filter_map(|(key, value)| Some((key, serde_json::from_value(value).ok()?))).collect())
 }
 
-
 // Clock / ids (injectable for tests: no sleeps anywhere)
 
 /// The clock and timers of the workflow code, used as `Rc<dyn Clock>`.

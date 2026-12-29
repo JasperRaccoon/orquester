@@ -4,6 +4,7 @@
 //! the ownership rule with the request's server-stamped principal ([`request_principal`]; none = a person). The box MCP tools
 //! reach them through `DaemonApi::request`, which carries the calling chat's agent principal.
 use fastify::{Fastify, Payload, Reply, RouteOptions};
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_agent_chat_2::agent_chat::tool_approvals::request_principal;
 use orq_api_5::api_pkg::{BoxResponse, BoxSummary, TemporaryBoxDestroyReason, TemporaryBoxesResponse, temporary_box_routes};
 use orq_boxes_temporary_1::boxes::temporary::tools::{BoxOutcome, TemporaryBoxTools};
@@ -27,8 +28,7 @@ fn box_response(summary: BoxSummary) -> Payload {
 
 /// List, create, read and destroy temporary boxes. A refusal answers `{code, message}` with its own status.
 pub fn register_temporary_box_routes(app: &Fastify, tools: Rc<TemporaryBoxTools>) {
-    let encoded = temporary_box_routes::box_(":id");
-    let box_pattern = rt::uri::decode_uri_component(&encoded).unwrap_or(encoded);
+    let box_pattern = pattern(&temporary_box_routes::box_(":id"));
 
     let list_tools = tools.clone();
     app.get(temporary_box_routes::LIST, move |request, reply| {
