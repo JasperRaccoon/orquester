@@ -42,7 +42,7 @@ import {
   withForkHandoff,
   type ForkHandoffStore
 } from "./fork.ts";
-import { activities, createScriptedAdapter, createTestHost, logOf, sessionSet, type TestHost } from "./testing/index.ts";
+import { activities, createScriptedAdapter, createTestHost, logOf, pushActivity, sessionSet, type TestHost } from "./testing/index.ts";
 import type { ScriptedAdapter } from "./testing/scripted-adapter.ts";
 
 let seq = 0;
@@ -666,21 +666,11 @@ describe("forkThread", () => {
         // The reviewer's window: the delivery mark is written before the turn is adopted,
         // and an ingestion batch lands right there (a cold child's first message).
         if (record.deliveredTurnId !== undefined && (marks += 1) === 1) {
-          await host!.orchestrator.ingestionSink(threadId, [
-            domainEvent(threadId, host!, "thread.activity-appended", {
-              activity: {
-                id: "between",
-                kind: "activity",
-                tone: "info",
-                activityKind: "runtime.warning",
-                summary: "a frame between the send and the adoption",
-                payload: null,
-                turnId: null,
-                createdAt: host!.clock.nowIso(),
-                updatedAt: host!.clock.nowIso()
-              }
-            })
-          ]);
+          await pushActivity(host!, threadId, {
+            id: "between",
+            activityKind: "runtime.warning",
+            summary: "a frame between the send and the adoption"
+          });
         }
       }
     };
@@ -1269,21 +1259,14 @@ async function pushPageRow(
   data: unknown,
   itemType = "mcp_tool_call"
 ): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    domainEvent(threadId, host as unknown as TestHost, "thread.activity-appended", {
-      activity: {
-        id,
-        kind: "activity",
-        tone: "tool",
-        activityKind: "tool.completed",
-        summary: "orquester: html_render",
-        payload: { itemType, toolUseId: id, status: "completed", data },
-        turnId,
-        createdAt: host.clock.nowIso(),
-        updatedAt: host.clock.nowIso()
-      }
-    })
-  ]);
+  await pushActivity(host as unknown as TestHost, threadId, {
+    id,
+    tone: "tool",
+    activityKind: "tool.completed",
+    summary: "orquester: html_render",
+    payload: { itemType, toolUseId: id, status: "completed", data },
+    turnId
+  });
   await host.settle();
 }
 

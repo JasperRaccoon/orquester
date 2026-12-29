@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import type { DomainEvent } from "@orquester/api/agent-chat";
 
 import { isAgentChatCommandError } from "./errors.ts";
-import { createTestHost, openApproval, type TestHost } from "./testing/index.ts";
+import { createTestHost, openApproval, pushActivity, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `cmd-${(commandSeq += 1)}`;
@@ -126,27 +126,13 @@ describe("idle compaction on the host", () => {
 
     // The approval is answered: the SAME id, retried inside the window, compacts — no receipt
     // replays the refusal.
-    await host.orchestrator.ingestionSink(threadId, [
-      ingested(
-        host,
-        threadId,
-        "thread.activity-appended",
-        {
-          activity: {
-            kind: "activity",
-            id: "approval-resolved:r1",
-            tone: "approval",
-            activityKind: "approval.resolved",
-            summary: "Approval resolved",
-            payload: { requestId: "r1", decision: "accept" },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        "approval-resolved-1"
-      )
-    ]);
+    await pushActivity(host, threadId, {
+      id: "approval-resolved:r1",
+      tone: "approval",
+      activityKind: "approval.resolved",
+      summary: "Approval resolved",
+      payload: { requestId: "r1", decision: "accept" }
+    });
     await host.settle();
     await host.orchestrator.command(threadId, "compact", { commandId, idle: { turnId } });
     await host.settle();

@@ -2087,22 +2087,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     payload: Record<string, unknown>
   ): Promise<void> {
     taskRows += 1;
-    const at = host.clock.nowIso();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `task-row-${taskRows}`, "thread.activity-appended", {
-        activity: {
-          kind: "activity",
-          id: `task-row-${taskRows}`,
-          tone: "info",
-          activityKind,
-          summary: activityKind,
-          payload,
-          turnId: null,
-          createdAt: at,
-          updatedAt: at
-        }
-      })
-    ]);
+    await pushActivity(host, threadId, { id: `task-row-${taskRows}`, activityKind, payload });
   }
   /** A thread with a live session running a Claude workflow run. */
   async function withWorkflow(capabilities: { supportsTaskStop?: boolean } = { supportsTaskStop: true }) {
@@ -2730,25 +2715,6 @@ async function bulkActivities(
   );
 }
 
-/** A settled compaction marker, as ingestion writes the `compact_boundary`. */
-async function compactionMarker(host: TestHost, id: string, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    sinkEvent(host, threadId, id, "thread.activity-appended", {
-      activity: {
-        kind: "activity",
-        id,
-        tone: "info",
-        activityKind: "context-compaction",
-        summary: "Context compacted",
-        payload: { state: "compacted" },
-        turnId: null,
-        createdAt: host.clock.nowIso(),
-        updatedAt: host.clock.nowIso()
-      }
-    })
-  ]);
-}
-
 async function snapshotRead(host: TestHost, threadId = "thread-1", options?: { window?: "recent" }) {
   const read = await host.orchestrator.readThread(threadId, undefined, options);
   assert.equal(read.kind, "snapshot");
@@ -3250,9 +3216,14 @@ describe("orchestrator — the thread index", () => {
     const { index, host } = await indexedHost(t);
     const threadId = await host.createThread();
     await seedTurn(host, "k-1", { settle: false });
-    // A compaction marker is exempt from the window: it outlives the rows
-    // around it, and must not become where history begins.
-    await compactionMarker(host, "kept-marker", threadId);
+    // A settled compaction marker, as ingestion writes the `compact_boundary`: exempt from the
+    // window, it outlives the rows around it, and must not become where history begins.
+    await pushActivity(host, threadId, {
+      id: "kept-marker",
+      activityKind: "context-compaction",
+      summary: "Context compacted",
+      payload: { state: "compacted" }
+    });
     await bulkActivities(host, "k-1", 600, threadId);
     const thread = await snapshotRead(host, threadId);
     assert.ok(thread.items.some((item) => item.id === "kept-marker"));
