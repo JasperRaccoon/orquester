@@ -123,6 +123,8 @@ struct RelayClient {
     retry_ms: Cell<i64>,
     retry_timer: RefCell<Option<Timer>>,
     ever_connected: Cell<bool>,
+    /// The current relay socket is not the first and the box was not connected on it yet.
+    replay_owed: Cell<bool>,
     first_result: RefCell<Option<FirstResult>>,
 }
 impl RelayClient {
@@ -136,6 +138,7 @@ impl RelayClient {
             retry_ms: Cell::new(RETRY_MIN_MS),
             retry_timer: RefCell::default(),
             ever_connected: Cell::new(false),
+            replay_owed: Cell::new(false),
             first_result: RefCell::default(),
         })
     }
@@ -222,10 +225,13 @@ impl RelayClient {
             self.connection.replace(Some(connection.clone()));
             connection
         });
+        if from_welcome {
+            self.replay_owed.set(self.ever_connected.get());
+        }
         if connected {
             // A new relay socket means a new daemon (or hub) that knows nothing of our watches: replay them. Box
             // reconnects are replayed by the hub.
-            connection.attach_link(mux, info, Some(from_welcome && self.ever_connected.get()));
+            connection.attach_link(mux, info, Some(self.replay_owed.take()));
         } else {
             connection.update_info(info);
             connection.detach_link(Some(mux));

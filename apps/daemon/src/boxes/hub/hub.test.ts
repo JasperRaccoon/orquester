@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { lstat, mkdtemp, rm } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -552,6 +552,44 @@ describe("box hub relay across a dropped link", () => {
       assert.equal(await connectedAtDetach, false, "the relay reported the drop before the channel closed");
     } finally {
       relay.close();
+    }
+  });
+
+  test("a relay that reconnects while the box is away asks for its watches once the box is back", async () => {
+    const path = join(appdir, "watches.sock");
+    const asked: unknown[] = [];
+    const relays: Socket[] = [];
+    const server = createServer((socket) => {
+      const decoder = new RelayFrameDecoder();
+      const send = (t: string, connected: boolean) =>
+        socket.write(encodeRelayText(JSON.stringify({ t, boxId: "b1", connected, sys: localSysInfo(), paths: { kind: "identity" }, agentVersion: "t", procs: [] })));
+      relays.push(socket);
+      socket.on("data", (chunk: Buffer) => {
+        for (const frame of decoder.push(chunk)) {
+          const message = frame.kind === "text" ? parseRelayJson(frame.text) : null;
+          if (message?.t === "relay-hello") {
+            // The second daemon's box connects only after the relay did.
+            send("relay-welcome", relays.length === 1);
+            if (relays.length > 1) send("relay-status", true);
+          } else if (message?.t === "req") {
+            socket.write(encodeRelayText(JSON.stringify({ t: "res", id: message.id, ok: true, result: {} })));
+            asked.push(message.method);
+          }
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    const relay = await connectBoxRelay(path, { boxId: "b1" });
+    try {
+      await relay.request("fs.watch", { watchId: "w", path: "/d", recursive: true });
+      const down = new Promise<void>((resolve) => relay.onStatus((connected) => !connected && resolve()));
+      relays[0]!.destroy();
+      await down;
+      await relay.request("fs.stat", { path: "/d" });
+      assert.deepEqual(asked, ["fs.watch", "fs.watch", "fs.stat"]);
+    } finally {
+      relay.close();
+      server.close();
     }
   });
 
