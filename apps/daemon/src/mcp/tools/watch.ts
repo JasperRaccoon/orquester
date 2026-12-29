@@ -1,4 +1,4 @@
-// Catalog family module `watch` (Waiting: wait_for_session) (unified MCP).
+// Catalog family module `watch` (Waiting: wait_for_session).
 //
 // `wait_for_session` for both audiences. Content rights, the
 // scope claim, the chat result frame and the Attention Center order are `./session-access.ts`'s.
@@ -138,7 +138,7 @@ async function attentionWait(args: WaitArgs, ctx: ScopeContext, after: string, t
     if (report !== null) {
       const summary = (await listSessions(api)).find((s) => s.id === args.sessionId);
       const ok = summary === undefined ? false : await readable(summary);
-      if (ok && caller !== null && report.reply !== undefined) words = true;
+      if (ok && caller !== null && (report.reply !== undefined || report.error !== undefined)) words = true;
       Object.assign(result, { state: report.state, ...(ok ? pickWords(report) : { contentOmitted: true, hint: CONTENT_OMITTED_HINT }) });
     }
   }
@@ -200,7 +200,6 @@ export const waitForSessionTool = defineTool({
     return { title: `${agentLabel(ctx.caller)} wants to wait on chats in another project`, scopeLabel: "Another project", sections };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     checkWaitArgs(args);
     const after = args.after ?? new Date(ctx.now()).toISOString();

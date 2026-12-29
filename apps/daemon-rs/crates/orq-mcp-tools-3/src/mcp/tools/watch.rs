@@ -5,7 +5,7 @@
 use super::session_access::{
     SessionCardMore, agent_label, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
 };
-use super::{object_of, row, set, spread};
+use super::{object_of, row, set};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_2::agent_chat::waits::register_wait;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary, ToolsetId};
@@ -20,7 +20,7 @@ use orq_mcp_5::mcp::wait::{
 };
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
-    ToolResultKind, ToolSpec, define_tool,
+    ToolSpec, define_tool,
 };
 use rt::json::{self, Map, Value};
 use rt::{Result, date, path};
@@ -128,12 +128,12 @@ async fn settle_wait(caller: &ThreadCaller, ctx: &ScopeContext, targets: &[Strin
             words = true;
         }
         let mut row = if readable { object_of(report) } else { report_without_content(report) };
-        spread(&mut row, chat_thread_ref(&ctx.caller, &sessions, summary, None));
+        row.extend(chat_thread_ref(&ctx.caller, &sessions, summary, None));
         rows.push(row);
     }
     let mut result = noticed(words);
     if single {
-        spread(&mut result, rows.into_iter().next().unwrap_or_default());
+        result.extend(rows.into_iter().next().unwrap_or_default());
     } else {
         set(&mut result, "sessions", rows);
     }
@@ -214,19 +214,19 @@ async fn attention_wait(args: &WaitArgs, ctx: &ScopeContext, after: String, time
                 Some(summary) => rights.readable(summary).await,
                 None => false,
             };
-            if ok && caller.is_some() && report.reply.is_some() {
+            if ok && caller.is_some() && (report.reply.is_some() || report.error.is_some()) {
                 words = true;
             }
             set(&mut result, "state", report.state);
             if ok {
-                spread(&mut result, pick_words(&report));
+                result.extend(pick_words(&report));
             } else {
                 omit_content(&mut result);
             }
         }
     }
     let mut framed = noticed(words);
-    spread(&mut framed, result);
+    framed.extend(result);
     Ok(framed)
 }
 
@@ -330,7 +330,6 @@ fn build_wait_for_session() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_wait_for_session, run_wait_for_session)
