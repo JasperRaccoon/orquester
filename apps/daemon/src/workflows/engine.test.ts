@@ -913,6 +913,17 @@ describe("engine: sub-workflows", () => {
     const refused = await run('{"n": {{ secrets.KEY | trim | upper | json }}}', typed);
     assert.equal(refused.block.error!.kind, "validation");
     assert.doesNotMatch(JSON.stringify(refused.block.error), /s3cret/i);
+
+    // Two workflows of the chain filter a secret of the same name.
+    const passOn = (id: string, to: string) => workflow(id, [T(), node("S", "workflow", { workflowId: to, input: "{{ secrets.KEY | upper }}" })], [edge("T", "S")]);
+    const h2 = createHarness({ workflows: [passOn("p", "c"), passOn("c", "d"), child("d")], executors: { code: scripted("code") } });
+    await h2.secrets.set("KEY", "outer-key", "p");
+    await h2.secrets.set("KEY", "inner-key", "c");
+    const { runId } = await h2.engine.run("p", {});
+    await h2.engine.waitForRun(runId!);
+    const middle = (await h2.runStore.load((await h2.runStore.load(runId!))!.blocks.S!.childRunId!))!;
+    const inner = (await h2.runStore.load(middle.blocks.S!.childRunId!))!;
+    assert.equal((inner.triggerPayload as { input: unknown }).input, "«secret:KEY | upper»");
   });
 
   test("a failing child fails the block with child_run_failed", async () => {

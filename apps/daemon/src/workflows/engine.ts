@@ -2310,7 +2310,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       throw new ChildRunUnknownError(`A run with id "${runId}" is already being started.`);
     }
     const secrets = opts.secrets.resolve(workflow.id);
-    const redactSecrets = { ...spec.secretTexts, ...chainSecrets(secrets, spec.parentRunId) };
+    const redactSecrets = chainSecrets({ ...spec.secretTexts, ...secrets }, spec.parentRunId);
     const redactor = createRedactor(redactSecrets);
     const seeds =
       (spec.retryOf !== undefined || spec.fromNodeId !== undefined) && !spec.freshRetry
@@ -2504,7 +2504,7 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
       const check = validateWorkflowInput(declared, input.input, { requireAll });
       if (check.errors.length > 0) {
         // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
-        const redactor = createRedactor({ ...input.secretTexts, ...parent?.redactSecrets });
+        const redactor = createRedactor(chainSecrets(input.secretTexts ?? {}, input.parentRunId));
         const { errors } = validateWorkflowInput(declared, redactor.value(input.input), { requireAll });
         throw invalidInput(`The input does not fit the inputs of the sub-workflow "${workflow.name}"`, errors.length > 0 ? errors : redactor.value(check.errors));
       }

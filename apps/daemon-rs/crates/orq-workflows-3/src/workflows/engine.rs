@@ -3180,8 +3180,9 @@ impl WorkflowRuntimeEngine {
             return Err(ChildRunUnknownError::new(format!("A run with id \"{run_id}\" is already being started.")).into());
         }
         let secrets = self.opts.secrets.resolve(&workflow.id);
-        let mut redact_secrets = spec.secret_texts.clone();
-        redact_secrets.extend(self.chain_secrets(&secrets, spec.parent_run_id.as_deref()));
+        let mut own = spec.secret_texts.clone();
+        own.extend(secrets.clone());
+        let redact_secrets = self.chain_secrets(&own, spec.parent_run_id.as_deref());
         let redactor = create_redactor(&redact_secrets);
         let mut seeds = self.build_seeds(&workflow, &spec, &run_id, &*redactor).await?;
 
@@ -3384,9 +3385,7 @@ impl WorkflowRuntimeEngine {
             let check = validate(&input.input)?;
             if !check.errors.is_empty() {
                 // A refusal quotes (escaped, cut) what it was given: that is the redacted input, unless it fits.
-                let mut secrets = input.secret_texts.clone();
-                secrets.extend(parent.iter().flat_map(|parent| (**parent.redact_secrets.borrow()).clone()));
-                let redactor = create_redactor(&secrets);
+                let redactor = create_redactor(&self.chain_secrets(&input.secret_texts, Some(&input.parent_run_id)));
                 let mut errors = validate(&redactor.value(input.input.clone()))?.errors;
                 if errors.is_empty() {
                     errors = check.errors;

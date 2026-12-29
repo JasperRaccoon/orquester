@@ -1186,6 +1186,19 @@ async fn a_filtered_secret_is_redacted_in_the_child() {
     let (_, block) = run(r#"{"n": {{ secrets.KEY | trim | upper | json }}}"#, typed).await;
     assert_eq!(block["error"]["kind"], "validation");
     assert!(!rt::re!("s3cret", "i").test(&block["error"].to_string()));
+
+    // Two workflows of the chain filter a secret of the same name.
+    let pass_on = |id: &str, to: &str| {
+        let sub = node("S", WORKFLOW, json!({ "workflowId": to, "input": "{{ secrets.KEY | upper }}" }));
+        workflow(id, vec![t(), sub], vec![edge("T", "S")], None)
+    };
+    let h = harness(vec![pass_on("p", "c"), pass_on("c", "d"), child("d")], execs![scripted(Code, [])]);
+    h.secrets.set("KEY", "outer-key", Some("p")).await.unwrap();
+    h.secrets.set("KEY", "inner-key", Some("c")).await.unwrap();
+    let run_id = h.run_to_end("p", json!({})).await.run_id;
+    let middle = h.stored(&run_id).await["blocks"]["S"]["childRunId"].take();
+    let inner = h.stored(&text(&middle)).await["blocks"]["S"]["childRunId"].take();
+    assert_eq!(h.stored(&text(&inner)).await["triggerPayload"]["input"], "«secret:KEY | upper»");
 }
 
 /// a failing child fails the block with child_run_failed
