@@ -20,6 +20,7 @@ import { Button, IconButton, Skeleton } from "../ui";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { ActivityPulse } from "../ui/activity-pulse";
 import { cn } from "../../lib/cn";
+import { errorStatus } from "../../lib/error-text";
 import { deleteKnowledgeEntry, knowledgeStore, mergeKnowledgeEntries, type KnowledgeApi } from "../../lib/knowledge/store";
 import { CollectionChip, ConceptTag, EntrySource, ErrorLine, KNOWLEDGE_CONTAINER, QUIET_ROW, SectionLabel } from "./parts";
 import { KnowledgeEntryEditor } from "./KnowledgeEntryEditor";
@@ -117,8 +118,7 @@ function useKnowledgeItem(
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        const status = (error as { status?: unknown } | null)?.status;
-        if (knowledgeErrorCode(error) === "KNOWLEDGE_NOT_FOUND" || status === 404) {
+        if (knowledgeErrorCode(error) === "KNOWLEDGE_NOT_FOUND" || errorStatus(error) === 404) {
           held.current = null;
           setLoad({ status: "gone" });
         } else setLoad({ status: "error", message: knowledgeErrorText(error), item: held.current });

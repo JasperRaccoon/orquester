@@ -14,6 +14,7 @@ import {
 } from "@orquester/api";
 
 import { formatKnowledgeDate, knowledgeErrorText } from "./knowledge.logic";
+import { errorStatus } from "../../lib/error-text";
 import { listenerSet } from "../../lib/listeners";
 
 // ---------------------------------------------------------------------------
@@ -234,8 +235,8 @@ export function mergeConfirmMessage(plan: KnowledgeMergePlan): string {
  */
 export function mergeErrorText(error: unknown): string {
   const reason = knowledgeErrorText(error);
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" && status >= 400 && status < 500 ? `Nothing was merged: ${reason}` : `The merge may not have finished: ${reason}`;
+  const status = errorStatus(error);
+  return status !== null && status >= 400 && status < 500 ? `Nothing was merged: ${reason}` : `The merge may not have finished: ${reason}`;
 }
 
 // ---------------------------------------------------------------------------

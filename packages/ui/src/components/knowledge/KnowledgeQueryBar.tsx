@@ -10,6 +10,7 @@ import type { KnowledgeFacetCount, KnowledgeFacetsRequest, KnowledgeFacetsRespon
 
 import { AdaptiveMenu, Button, Input, Segmented, Skeleton } from "../ui";
 import { cn } from "../../lib/cn";
+import { errorStatus } from "../../lib/error-text";
 import { isComposingKey } from "../../lib/ime";
 import { useKnowledgeState } from "../../lib/knowledge/store";
 import { ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
@@ -64,8 +65,7 @@ const FacetOptions: React.FC<{
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         // An older daemon has no facets route.
-        const status = (error as { status?: unknown } | null)?.status;
-        const message = status === 404 && knowledgeErrorCode(error) === null ? "Filters need a newer Orquester server." : knowledgeErrorText(error);
+        const message = errorStatus(error) === 404 && knowledgeErrorCode(error) === null ? "Filters need a newer Orquester server." : knowledgeErrorText(error);
         setLoad({ status: "error", message });
       });
     return () => controller.abort();

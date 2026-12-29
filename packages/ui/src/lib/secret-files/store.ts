@@ -54,6 +54,7 @@ import {
   type UpdateSecretFilesRequest
 } from "@orquester/api";
 import { isValidName } from "@orquester/config";
+import { errorStatus } from "../error-text";
 import { isRecord } from "../json-record";
 import { timeOf } from "../relative-time";
 
@@ -447,8 +448,7 @@ function bindConnection(api: SecretFilesApi): void {
   boundConnectionId = id;
 }
 
-const isNotFound = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && (error as { status?: unknown }).status === 404;
+const isNotFound = (error: unknown): boolean => errorStatus(error) === 404;
 
 /**
  * Replace the map with the daemon's vaults — except for vaults a change

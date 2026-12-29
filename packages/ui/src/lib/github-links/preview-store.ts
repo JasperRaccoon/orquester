@@ -3,6 +3,7 @@ import {
   type GitHubLinkPreview,
   type GitHubPreviewTarget
 } from "@orquester/api";
+import { errorStatus } from "../error-text";
 import { listenerSet } from "../listeners";
 
 /**
@@ -57,7 +58,7 @@ interface Job {
 
 /** How a failed ask reads: 404/400 → not found, 429 → rate limited (with the daemon's wait), else an error. */
 function classifyPreviewError(error: unknown, now: number): { reason: LinkPreviewUnavailableReason; retryAt: number } {
-  const status = typeof error === "object" && error !== null ? (error as { status?: unknown }).status : undefined;
+  const status = errorStatus(error);
   if (status === 404 || status === 400) return { reason: "not_found", retryAt: now + NOT_FOUND_RETRY_MS };
   if (status === 429) {
     const body = (error as { body?: unknown }).body;

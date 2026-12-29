@@ -42,6 +42,7 @@ import {
 } from "@orquester/api/agent-chat";
 import type { SessionUploadResponse } from "@orquester/api";
 
+import { errorStatus } from "../error-text";
 import { isRecord } from "../json-record";
 import type { BinaryBody, StreamHandle, Transporter } from "../transporter";
 import { onWake, scheduleRetry, type PendingRetry } from "../connection/backoff";
@@ -687,7 +688,7 @@ function openAgentChatStream(
         if (closed || gone) {
           return;
         }
-        if ((error as { status?: unknown } | null)?.status === 401) {
+        if (errorStatus(error) === 401) {
           unauthorized = true;
           clearStall();
         }

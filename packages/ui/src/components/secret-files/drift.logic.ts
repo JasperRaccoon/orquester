@@ -18,6 +18,8 @@ import {
   type SecretVaultSummary
 } from "@orquester/api";
 
+import { errorStatus } from "../../lib/error-text";
+
 // ---------------------------------------------------------------------------
 // State labels
 // ---------------------------------------------------------------------------
@@ -454,9 +456,9 @@ export function secretFilesErrorText(error: unknown): string {
     if (typeof server === "string" && server.trim().length > 0) return server.trim();
     const text = typeof code === "string" ? codeText(code) : null;
     if (text !== null) return text;
-    const status = (error as { status?: unknown }).status;
+    const status = errorStatus(error);
     if (status === 404) return "This daemon doesn't support secret files yet — update it.";
-    if (typeof status === "number") return `The daemon refused the request (${status}).`;
+    if (status !== null) return `The daemon refused the request (${status}).`;
     const message = (error as { message?: unknown }).message;
     if (typeof message === "string" && message.trim().length > 0) return message.trim();
   }

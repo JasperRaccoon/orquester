@@ -8,6 +8,7 @@
 
 import type { SessionSummary, ThreadItem, ThreadLineage } from "@orquester/api";
 import { isMessageStreaming, type MessageStreamingContext } from "@orquester/api/agent-chat";
+import { errorStatus } from "../error-text";
 
 /**
  * The chip's verb: what the child is to its parent. A chat another chat's agent opened
@@ -122,10 +123,9 @@ export function defaultMergeBackText(entries: readonly ThreadItem[], streaming: 
  * `ApiError`'s `status`, so this stays free of the client.
  */
 export function isForkOutcomeUnknown(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
+  const status = errorStatus(error);
   // No HTTP answer at all (the connection went): the daemon may have forked.
-  if (typeof status !== "number") return true;
-  return status >= 500;
+  return status === null || status >= 500;
 }
 
 /**
