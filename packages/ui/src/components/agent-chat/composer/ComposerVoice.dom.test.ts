@@ -1,48 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
+import { installDom } from "../../../testing/dom";
 import type { ApiClient } from "../../../lib/api-client";
 import { DEFAULT_VOICE } from "../../../lib/voice/preferences";
 
-test("replacing the API client during dictation and transcription preserves audio and the send intent", async t => {
-  const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
-  const global = (name: string, value: unknown) => {
-    const saved = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
-    t.after(() => {
-      if (saved) Object.defineProperty(globalThis, name, saved);
-      else Reflect.deleteProperty(globalThis, name);
-    });
-  };
-  global("window", dom.window);
-  global("document", dom.window.document);
-  global("IS_REACT_ACT_ENVIRONMENT", true);
-  Object.assign(dom.window, { isSecureContext: true });
-  const track = { stop() {} };
-  const tracks = () => [track];
-  global("navigator", { userAgent: dom.window.navigator.userAgent, mediaDevices: { getUserMedia: async () => ({ getTracks: tracks, getAudioTracks: tracks }) } });
-  global("AudioContext", class {
-    audioWorklet = { addModule: async () => {} };
-    async resume() {}
-    async close() {}
-    createMediaStreamSource() { return { connect() {} }; }
-  });
-  // Node loads the worklet module itself where Vite would return its URL.
-  global("AudioWorkletProcessor", class {});
-  global("registerProcessor", () => {});
+test("replacing the API client during dictation and transcription preserves audio and the send intent", async () => {
   let started!: () => void;
   const recording = new Promise<void>(resolve => { started = resolve; });
   let frame!: (data: Int16Array | "stopped") => void;
-  global("AudioWorkletNode", class {
-    constructor() { frame = data => this.port.onmessage({ data }); }
-    port = {
-      close() {},
-      onmessage(_event: unknown) {},
-      postMessage(message: string) { if (message === "start") started(); else frame("stopped"); }
-    };
-    disconnect() {}
-  });
   class Socket {
     static current: Socket;
     constructor() { Socket.current = this; }
@@ -54,7 +20,30 @@ test("replacing the API client during dictation and transcription preserves audi
     close() { this.closed = true; }
     receive(event: object) { this.onmessage({ data: JSON.stringify(event) }); }
   }
-  global("WebSocket", Socket);
+  const dom = installDom({}, {
+    isSecureContext: true,
+    AudioContext: class {
+      audioWorklet = { addModule: async () => {} };
+      async resume() {}
+      async close() {}
+      createMediaStreamSource() { return { connect() {} }; }
+    },
+    // Node loads the worklet module itself where Vite would return its URL.
+    AudioWorkletProcessor: class {},
+    registerProcessor: () => {},
+    AudioWorkletNode: class {
+      constructor() { frame = data => this.port.onmessage({ data }); }
+      port = {
+        close() {},
+        onmessage(_event: unknown) {},
+        postMessage(message: string) { if (message === "start") started(); else frame("stopped"); }
+      };
+      disconnect() {}
+    },
+    WebSocket: Socket
+  });
+  const tracks = () => [{ stop() {} }];
+  Object.assign(dom.window.navigator, { mediaDevices: { getUserMedia: async () => ({ getTracks: tracks, getAudioTracks: tracks }) } });
   const { createRoot } = await import("react-dom/client");
   const { OrquesterProvider } = await import("../../../context/orquester-context");
   const { useAppStore } = await import("../../../store/app");
@@ -95,6 +84,5 @@ test("replacing the API client during dictation and transcription preserves audi
   } finally {
     act(() => root.unmount());
     useAppStore.setState({ chatPrefs });
-    dom.window.close();
   }
 });

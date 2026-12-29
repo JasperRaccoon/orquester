@@ -13,9 +13,10 @@ const PAGE_GLOBALS = [
 ];
 
 /**
- * Makes a page the global one until the test file ends; `extras` are what the test adds to its window
- * and globals. Call it at module level, and `await import` in a `before` whatever must load with the
- * page there. An `after` that still needs the page is registered above the call.
+ * Makes a page the global one until the test file, or the test that calls it, ends; `extras` are what
+ * the test adds to its window and globals. Outside a test call it at module level, and `await import`
+ * in a `before` whatever must load with the page there. An `after` that still needs the page is
+ * registered above the call.
  */
 export function installDom(options: ConstructorOptions = {}, extras: Record<string, unknown> = {}): JSDOM {
   const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/", ...options });
