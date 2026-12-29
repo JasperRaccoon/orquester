@@ -16,7 +16,6 @@ export class FakeCli extends EventEmitter {
     super();
     this.spawnOptions = spawn;
     this.lines = [];
-    this.ended = false;
     this.killed = false;
     this.exitCode = null;
     this.signalCode = null;
@@ -35,7 +34,6 @@ export class FakeCli extends EventEmitter {
         done();
       },
       final: (done) => {
-        this.ended = true;
         this.emit("stdin-end");
         done();
       }
@@ -51,7 +49,7 @@ export class FakeCli extends EventEmitter {
     this.stdout.end();
     this.emit("exit", code, signal);
   }
-  kill(signal) {
+  kill() {
     if (this.exitCode !== null || this.signalCode !== null) return false;
     this.killed = true;
     return true;

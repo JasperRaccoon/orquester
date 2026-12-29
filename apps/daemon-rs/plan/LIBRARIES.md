@@ -365,6 +365,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 
 **Not covered**
 - The `Options` the daemon does not set, `onElicitation` among them (every elicitation is declined), and `startup`, `listSessions`, `tool` and `createSdkMcpServer`: the daemon uses none of them.
+- The `Query` methods the daemon does not call, `setMcpServers`, `streamInput` and `reinitialize` among them, and subagents' transcripts in `import_session_to_store`.
 - It was not run against the live Claude CLI, which needs an account and the network.
 
 ## cdp
