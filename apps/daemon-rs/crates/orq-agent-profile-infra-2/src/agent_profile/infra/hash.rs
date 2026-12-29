@@ -49,7 +49,7 @@ fn short_sha256(data: &[u8]) -> String {
     hex
 }
 
-/// What [`content_hash`] hashes: a string or bytes as they are (a file's text), any other value through [`stable_stringify`], so key
+/// What [`content_hash`] hashes: a string as it is (a file's text), any other value through [`stable_stringify`], so key
 /// order never moves it.
 #[derive(Clone, Debug)]
 pub struct HashInput<'a>(Cow<'a, [u8]>);
@@ -61,16 +61,6 @@ impl<'a> From<&'a str> for HashInput<'a> {
 impl<'a> From<&'a String> for HashInput<'a> {
     fn from(text: &'a String) -> Self {
         text.as_str().into()
-    }
-}
-impl<'a> From<&'a [u8]> for HashInput<'a> {
-    fn from(bytes: &'a [u8]) -> Self {
-        Self(Cow::Borrowed(bytes))
-    }
-}
-impl<'a> From<&'a Vec<u8>> for HashInput<'a> {
-    fn from(bytes: &'a Vec<u8>) -> Self {
-        bytes.as_slice().into()
     }
 }
 impl<'a> From<&'a Value> for HashInput<'a> {
