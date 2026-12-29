@@ -54,6 +54,7 @@ let answerGitScan: (scan: ProfileImportScanResponse) => void;
 let saved: ProfileItemDraft | undefined;
 
 const fakeApi = {
+  connection: { id: "c1" },
   getAgentProfileItem: async () => ({
     item: mcp, kind: "mcp", mcp: { name: "jira", transport: "stdio", command: "jira-mcp", advanced: { startup_timeout_sec: 45, tool_timeout_sec: 60 } }
   }),

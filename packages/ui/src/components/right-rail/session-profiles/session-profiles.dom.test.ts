@@ -195,13 +195,13 @@ describe("Agent Profiles panel", () => {
     useAppStore.setState(initial, true);
   });
 
-  const render = async () => {
+  const render = async (api = fakeApi(server)) => {
     useAppStore.setState({ connectionStatus: "connected" } as never);
     await act(async () => {
       root.render(
         createElement(OrquesterProvider, {
           runtime: "web",
-          api: fakeApi(server),
+          api,
           useTitlebar: false,
           children: createElement(SessionProfilesPanel, { sessionId: null, projectPath: "", variant: "docked" })
         })
@@ -382,6 +382,16 @@ describe("Agent Profiles panel", () => {
     await click(buttonNamed("Add server"));
     assert.deepEqual(server.creates.map((create) => (create.body as { revision: string }).revision), ["2", "3", "7"]);
     assert.equal(document.querySelector('[role="dialog"]'), null, "saved and closed");
+  });
+
+  it("an edit survives a reconnect, which replaces the client", async () => {
+    await openDeveloper();
+    await openJiraEditor();
+    const nameField = () => [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find((input) => input.value.startsWith("jira"));
+    await type(nameField()!, "jira-typed");
+    const reading = { getSessionProfileItem: () => new Promise<never>(() => {}) };
+    await render({ ...fakeApi(server), ...reading } as unknown as ApiClient);
+    assert.equal(nameField()?.value, "jira-typed");
   });
 
   it("an edit survives a change to another item, but not a change to the item it edits", async () => {

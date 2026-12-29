@@ -89,7 +89,11 @@ const CreateEditor: React.FC<{ kind: ProfileItemKind }> = ({ kind }) => {
 const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   const { agent, api } = useEditorEnv();
   const read = useCallback((signal: AbortSignal) => api.getAgentProfileItem(agent, itemId, signal), [api, agent, itemId]);
-  return <ItemLoader read={read}>{(detail, reload) => <DetailEditor detail={detail} onReload={reload} />}</ItemLoader>;
+  return (
+    <ItemLoader read={read} source={`${api.connection.id} ${agent} ${itemId}`}>
+      {(detail, reload) => <DetailEditor detail={detail} onReload={reload} />}
+    </ItemLoader>
+  );
 };
 
 const DetailEditor: React.FC<{ detail: ProfileItemDetail; onReload: () => void }> = ({ detail, onReload }) => {

@@ -301,7 +301,7 @@ const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   );
   return (
     // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
-    <ItemLoader read={read} subtitle={profileName}>
+    <ItemLoader read={read} source={`${api.connection.id} ${profileId} ${itemId}`} subtitle={profileName}>
       {({ detail, revision }, reload) => {
         const base: ItemSaveBase = { revision, item: detail.item };
         switch (detail.kind) {
@@ -608,16 +608,21 @@ const InstructionsBody: React.FC = () => {
   const [load, setLoad] = useState<InstructionsLoad>({ status: "loading" });
   const [text, setText] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const loadedRef = useRef<string | null>(null);
   const submit = useSessionSubmit();
   const loaded = load.status === "loaded" ? load : null;
   const dirty = loaded !== null && text !== loaded.text;
   useReportDirty(dirty);
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded text keeps what was typed in it.
+    const wanted = `${api.connection.id} ${profileId} ${attempt}`;
+    if (loadedRef.current === wanted) return;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     api.readSessionProfileInstructions(profileId, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const record = typeof raw === "object" && raw !== null ? (raw as unknown as Record<string, unknown>) : {};
         const revision = typeof record.revision === "string" ? record.revision : currentRevision(profileId);
         if (revision === null) {
@@ -625,6 +630,7 @@ const InstructionsBody: React.FC = () => {
           return;
         }
         const body = typeof record.text === "string" ? record.text : "";
+        loadedRef.current = wanted;
         setLoad({ status: "loaded", text: body, revision });
         setText(body);
       },
