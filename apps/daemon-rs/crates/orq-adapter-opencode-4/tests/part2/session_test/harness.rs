@@ -14,7 +14,7 @@ use orq_adapter_opencode_4::agent_host::adapters::opencode::session::{
 use orq_adapter_opencode_4::agent_host::adapters::opencode::testing::host::HostIngestion;
 use orq_agent_host_1::agent_host::services::LivenessRegistry;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, SendTurnInput};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock, Quiet};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{InteractionMode, ModelSelection, RuntimeEvent, RuntimeMode};
@@ -324,25 +324,11 @@ impl Harness {
             moved.moved.emit(&());
         });
         let ctx = AdapterContext {
-            logger: Rc::new(Quiet),
-            clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
-            ids: Rc::new(CountedIds::default()),
             resolve_attachment_path: Rc::new(|_, id| {
                 let path = if id == "att-gone" { Err(Error::new("agent-chat: attachment not found (removed or expired)")) } else { Ok(format!("/attachments/{id}")) };
                 Box::pin(async move { path })
             }),
-            attachments_dir: Rc::new(|_| "/attachments".to_owned()),
-            store_attachment: None,
-            log_raw_frame: Rc::new(|_, _| {}),
-            build_env: Rc::new(|_| Ok(Default::default())),
-            resolve_bin: Rc::new(|_| Box::pin(async { Ok(Some("/usr/bin/opencode".to_owned())) })),
-            tmp_dir: Rc::new(|| "/tmp".to_owned()),
-            leftover_work_path: None,
-            signal: AbortController::new().signal(),
-            session_tools: None,
-            boxes: None,
-            idle_compaction_mode: None,
-            auto_compact_limits: None,
+            ..adapter_context("/tmp", Some("/usr/bin/opencode".to_owned()), Default::default(), AbortController::new().signal())
         };
         let (exit, released, closed) = (Deferred::new(), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let (transport, dropped, told) = (fake.clone(), released.clone(), closed.clone());

@@ -12,7 +12,7 @@ use orq_adapter_grok_3::agent_host::adapters::grok::mcp_apps::{
 use orq_agent_host_boxes_1::agent_host::adapter::{
     AdapterContext, AgentAdapter, McpAppCallToolInput, McpAppReadResourceInput, SendTurnInput, StartSessionInput, StopSessionOptions,
 };
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock, Quiet};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, InteractionMode, ModelSelection, RuntimeEvent, RuntimeMode, mcp_app_reference_of_activity_payload,
@@ -171,18 +171,9 @@ async fn rig(scenario: &str, env: &[(&str, &str)]) -> Rig {
     let mut child_env: Env =
         [("PATH", path.as_str()), ("HOME", &cwd), ("TMPDIR", &cwd), ("GROK_MOCK_SCENARIO", scenario)].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
     child_env.extend(env.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())));
-    let here = |dir: &str| dir.to_owned();
-    let (attachment, attachments, tmp) = (here(&cwd), here(&cwd), here(&cwd));
+    let mock = fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs");
     let (stores, sends) = (stored.clone(), sent.clone());
     let adapter = create_grok_adapter(AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(FixedClock("2026-10-14T00:00:00.000Z")),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, _| {
-            let path = attachment.clone();
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
         store_attachment: Some(Rc::new(move |_, input| {
             stores.borrow_mut().push(input.bytes);
             Box::pin(async { Ok(STORED_ID.to_owned()) })
@@ -192,15 +183,7 @@ async fn rig(scenario: &str, env: &[(&str, &str)]) -> Rig {
                 sends.push(entry["frame"].clone());
             }
         }),
-        build_env: Rc::new(move |_| Ok(child_env.clone())),
-        resolve_bin: Rc::new(|_| Box::pin(async { Ok(Some(fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs"))) })),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: controller.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&cwd, Some(mock), child_env, controller.signal())
     })
     .await
     .unwrap();

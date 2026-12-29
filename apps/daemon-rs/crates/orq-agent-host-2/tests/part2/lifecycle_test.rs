@@ -9,7 +9,7 @@
 //! Nothing here sleeps: every wait is on an emitted event.
 use crate::assert_matches_re;
 use crate::support::{
-    LoggedMessages, Recorded, absent, adapter_context, index_of, is, model, of, path_env, runtime_event, system_home, text, turn_input,
+    LoggedMessages, Recorded, absent, index_of, is, model, of, path_env, runtime_event, system_home, text, turn_input,
 };
 use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions};
@@ -18,6 +18,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
     AdapterContext, AgentAdapter, ApprovalResponseOptions, RefreshSnapshotInput, RollbackTarget, SendTurnInput, SendTurnResult, StartSessionInput,
     StopSessionOptions, UserInputResponseOptions,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen, settle};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::with_fork_handoff;

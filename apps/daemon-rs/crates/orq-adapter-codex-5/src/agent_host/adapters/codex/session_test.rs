@@ -2,7 +2,7 @@
 //! drive the scripted mock) are in `orq-adapter-codex-7`.
 use super::*;
 use orq_agent_host_boxes_1::agent_host::adapter::IdGen;
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{FixedClock, Quiet};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEventBody;
 use rt::abort::AbortSignal;
@@ -10,6 +10,7 @@ use rt::json;
 use rt::stream::{PassThrough, Writable};
 use rt::testing::temp_dir;
 
+/// Ids a test can name: an approval's request id is made of the `uuid`.
 struct Fixed;
 impl IdGen for Fixed {
     fn event_id(&self) -> String {
@@ -132,25 +133,13 @@ fn world(server: &Rc<Server>, change: impl FnOnce(&mut CodexSessionOptions)) -> 
     let (events, raw_frames): (Rc<RefCell<Vec<_>>>, Rc<RefCell<Vec<_>>>) = Default::default();
     let (emitted, logged) = (events.clone(), raw_frames.clone());
     let context = AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(FixedClock("1970-01-01T00:00:00.000Z")),
         ids: Rc::new(Fixed),
         resolve_attachment_path: Rc::new(|_, id| {
             let path = format!("/attachments/{id}");
             Box::pin(async move { Ok(path) })
         }),
-        attachments_dir: Rc::new(|_| "/attachments".to_owned()),
-        store_attachment: None,
         log_raw_frame: Rc::new(move |_, frame| logged.borrow_mut().push(frame.clone())),
-        build_env: Rc::new(|_| Ok(Env::new())),
-        resolve_bin: Rc::new(|_| Box::pin(async { Ok(None) })),
-        tmp_dir: Rc::new(String::new),
-        leftover_work_path: None,
-        signal: AbortSignal::never(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context("", None, Env::new(), AbortSignal::never())
     };
     let mut options = CodexSessionOptions {
         context,

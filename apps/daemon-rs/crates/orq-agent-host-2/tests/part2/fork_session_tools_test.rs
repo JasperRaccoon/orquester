@@ -5,14 +5,14 @@
 //!
 //! The REAL adapter and server pool against a real peer process (`testing/peer.rs`) forwarding to an in-process OpenCode fake, as `recycle_test.rs`
 //! does. Nothing sleeps: every wait is on a recorded request or a completed response.
-use crate::support::{Recorded, adapter_context, model, path_env, system_home, text};
+use crate::support::{Recorded, model, path_env, system_home, text};
 use indexmap::IndexMap;
 use orq_adapter_opencode_1::agent_host::adapters::opencode::session_tools::open_code_session_tools_server_name;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::{Peer, make_peer};
 use orq_adapter_opencode_5::agent_host::adapters::opencode::create_open_code_adapter;
 use orq_agent_host_2::agent_host::session_tools::testing::{RecordingSessionTools, RecordingSessionToolsOptions, recording_session_tools};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, ForkConversationInput, ForkCut, StartSessionInput};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::FixedClock;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ProviderSession, RuntimeMode};
 use rt::abort::AbortController;
 use rt::http::{IncomingMessage, Server, ServerResponse, create_server};
@@ -166,7 +166,6 @@ impl Rig {
             ("MOCK_UPSTREAM".to_owned(), format!("http://127.0.0.1:{}", http.port())),
         ]);
         let context = AdapterContext {
-            clock: Rc::new(FixedClock("2026-10-14T00:00:00.000Z")),
             session_tools: Some(tools.clone()),
             ..adapter_context(&peer.dir, Some(peer.bin.clone()), env, abort.signal())
         };

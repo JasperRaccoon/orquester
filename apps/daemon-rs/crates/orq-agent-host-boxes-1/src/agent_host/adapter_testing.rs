@@ -1,7 +1,10 @@
 //! Fakes of the seams of [`super::adapter`] for the adapters' tests. Nothing here is used at runtime.
-use super::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+use super::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail};
+use rt::Env;
+use rt::abort::AbortSignal;
 use rt::date::Date;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// A logger that says nothing.
 pub struct Quiet;
@@ -37,7 +40,7 @@ impl Clock for FixedClock {
 
 /// `e1`, `<prefix>-2`, `u3`.
 #[derive(Default)]
-pub struct CountedIds(Cell<i64>);
+struct CountedIds(Cell<i64>);
 impl CountedIds {
     fn next(&self) -> i64 {
         self.0.set(self.0.get() + 1);
@@ -53,5 +56,38 @@ impl IdGen for CountedIds {
     }
     fn uuid(&self) -> String {
         format!("u{}", self.next())
+    }
+}
+
+/// The parts of an [`AdapterContext`] most adapter tests answer alike: nothing logged, a fixed clock, counted ids, nothing registered beside the adapter,
+/// and `dir` as every path it asks for.
+pub fn adapter_context(dir: &str, bin: Option<String>, env: Env, signal: AbortSignal) -> AdapterContext {
+    let (attachments, tmp) = (dir.to_owned(), dir.to_owned());
+    AdapterContext {
+        logger: Rc::new(Quiet),
+        clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
+        ids: Rc::new(CountedIds::default()),
+        resolve_attachment_path: {
+            let dir = dir.to_owned();
+            Rc::new(move |_, _| {
+                let path = dir.clone();
+                Box::pin(async move { Ok(path) })
+            })
+        },
+        attachments_dir: Rc::new(move |_| attachments.clone()),
+        store_attachment: None,
+        log_raw_frame: Rc::new(|_, _| {}),
+        build_env: Rc::new(move |_| Ok(env.clone())),
+        resolve_bin: Rc::new(move |_| {
+            let bin = bin.clone();
+            Box::pin(async move { Ok(bin) })
+        }),
+        tmp_dir: Rc::new(move || tmp.clone()),
+        leftover_work_path: None,
+        signal,
+        session_tools: None,
+        boxes: None,
+        idle_compaction_mode: None,
+        auto_compact_limits: None,
     }
 }

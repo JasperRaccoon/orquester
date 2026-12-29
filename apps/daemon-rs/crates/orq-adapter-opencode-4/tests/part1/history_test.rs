@@ -13,8 +13,7 @@ use orq_adapter_opencode_3::agent_host::adapters::opencode::server::OpenCodeServ
 use orq_adapter_opencode_4::agent_host::adapters::opencode::session::{
     OpenCodeStopInput, OpenCodeThreadSession, OpenCodeThreadSessionDeps, StartOpenCodeSessionInput,
 };
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, IdGen};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{FixedClock, Quiet};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HISTORICAL_RAW_SOURCE, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::abort::AbortController;
@@ -35,19 +34,6 @@ fn history_for(fixture: &str, session_id: &str) -> Vec<Value> {
     });
     let found = found.unwrap_or_else(|| panic!("{fixture} has no GET {path}"));
     found.data["responseBody"].as_array().unwrap().clone()
-}
-
-struct Fixed;
-impl IdGen for Fixed {
-    fn event_id(&self) -> String {
-        "event".to_owned()
-    }
-    fn message_id(&self, _: &str) -> String {
-        "message".to_owned()
-    }
-    fn uuid(&self) -> String {
-        "id".to_owned()
-    }
 }
 
 fn answer(body: &Value) -> Response {
@@ -79,25 +65,7 @@ fn serve(url: &str, init: &RequestInit, messages: &Value) -> Result<Response> {
 /// Captured HTTP bytes enter through the same read interface as a resumed thread.
 async fn project(thread_id: &str, messages: Vec<Value>) -> Vec<RuntimeEvent> {
     let abort = AbortController::new();
-    let unused = || "/unused".to_owned();
-    let ctx = AdapterContext {
-        logger: Rc::new(Quiet),
-        clock: Rc::new(FixedClock(NOW)),
-        ids: Rc::new(Fixed),
-        resolve_attachment_path: Rc::new(move |_, _| Box::pin(async move { Ok(unused()) })),
-        attachments_dir: Rc::new(move |_| unused()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        build_env: Rc::new(|_| Ok(Default::default())),
-        resolve_bin: Rc::new(move |_| Box::pin(async move { Ok(Some(unused())) })),
-        tmp_dir: Rc::new(unused),
-        leftover_work_path: None,
-        signal: abort.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
-    };
+    let ctx = adapter_context("/unused", Some("/unused".to_owned()), Default::default(), abort.signal());
     let messages = Rc::new(Value::from(messages));
     let exited = Deferred::new();
     let server = Rc::new(OpenCodeServerHandle {

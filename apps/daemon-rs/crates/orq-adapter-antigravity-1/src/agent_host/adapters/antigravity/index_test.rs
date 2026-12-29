@@ -6,7 +6,7 @@ use mcp_sdk::types::CallToolResult;
 use orq_agent_host_boxes_1::agent_host::adapter::{
     AdapterContext, AgentAdapter, Clock, IdGen, SendTurnInput, StartSessionInput,
 };
-use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_session_tools_1::agent_host::session_tools::mcp_server::SessionToolsListSource;
 use orq_agent_host_session_tools_2::agent_host::session_tools::{
     InProcessSessionTools, LiveSessionToolsListener, PreparedSessionTools, PreparedSessionToolsSource, SessionToolsApplied, SessionToolsCallInput,
@@ -20,7 +20,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::testing::{TempDir, temp_dir};
-use rt::{Error, Promise, Result};
+use rt::{Env, Error, Promise, Result};
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -112,9 +112,8 @@ pub(super) async fn setup_with(cli: &str, ids: Rc<dyn IdGen>) -> Setup {
     let dir = cwd.path().to_owned();
     let session_path = || rt::env::get("PATH").unwrap_or_default();
     let env_dir = dir.clone();
-    let (tmp_dir, attachments_dir, image) = (dir.clone(), dir.clone(), cwd.join("image"));
+    let image = cwd.join("image");
     let adapter = create_antigravity_adapter(AdapterContext {
-        logger: Rc::new(Quiet),
         clock: Rc::new(Now),
         ids,
         resolve_bin: Rc::new(move |ref_id| {
@@ -134,20 +133,12 @@ pub(super) async fn setup_with(cli: &str, ids: Rc<dyn IdGen>) -> Setup {
                 node_preload_path: None,
             }))
         }),
-        signal: AbortSignal::never(),
-        tmp_dir: Rc::new(move || tmp_dir.clone()),
-        attachments_dir: Rc::new(move |_| attachments_dir.clone()),
         resolve_attachment_path: Rc::new(move |_, _| {
             let image = image.clone();
             Box::pin(async move { Ok(image) })
         }),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        leftover_work_path: None,
         session_tools: Some(Rc::new(GrantingTools)),
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&dir, None, Env::new(), AbortSignal::never())
     })
     .await
     .unwrap();

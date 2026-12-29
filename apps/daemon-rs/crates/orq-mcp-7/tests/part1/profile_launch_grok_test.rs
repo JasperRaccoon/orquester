@@ -13,8 +13,8 @@ use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{
     GrokPluginInspect, GrokProfileSpawn, GrokProfileSpawnInput, prepare_grok_profile_spawn,
 };
 use orq_adapters_1::agent_host::adapters::profile_manifest::ProfileLaunchError;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock};
+use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
 use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens};
 use orq_agent_host_index_1::agent_host::index::testing::test_logger;
@@ -348,33 +348,7 @@ async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
     let mut child_env =
         Env::from([("PATH".into(), path_env()), ("TMPDIR".into(), root.into()), ("GROK_MOCK_SCENARIO".into(), "happy".into())]);
     child_env.extend(extra);
-    let (attachment, attachments, tmp) = (root.to_owned(), root.to_owned(), root.to_owned());
-    let adapter = create_grok_adapter(AdapterContext {
-        logger: test_logger(),
-        clock: Rc::new(FixedClock("2026-10-18T00:00:00.000Z")),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, _| {
-            let path = attachment.clone();
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        build_env: Rc::new(move |_| Ok(child_env.clone())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(Some(bin)) })
-        }),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: controller.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
-    })
-    .await
-    .unwrap();
+    let adapter = create_grok_adapter(adapter_context(root, Some(bin), child_env, controller.signal())).await.unwrap();
     let (stream, turn_ended) = (adapter.events(), Deferred::new());
     let ended = turn_ended.clone();
     let drain = rt::spawn(async move {

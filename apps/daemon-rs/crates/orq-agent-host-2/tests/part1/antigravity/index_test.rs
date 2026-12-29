@@ -4,7 +4,8 @@ use orq_agent_host_2::agent_host::session_tools::testing::{RecordingSessionTools
 use orq_agent_host_boxes_1::agent_host::adapter::{
     AdapterContext, AgentAdapter, RefreshSnapshotInput, RuntimeEventStream, SendTurnInput, StartSessionInput,
 };
-use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_support_2::agent_host::support::env::{BuildProviderEnvInput, build_provider_env};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderAuth, ProviderAuthStatus,
@@ -13,12 +14,11 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::abort::AbortSignal;
 use rt::crypto::random_uuid;
 use rt::testing::{TempDir, temp_dir};
-use rt::{fs, json};
+use rt::{Env, fs, json};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::support::DebugLines;
 
 /// A synthetic ACP v1 subprocess. It has no network access requirements or Google credentials.
 const MOCK_CLI: &str = r#"#!/usr/bin/env node
@@ -148,18 +148,13 @@ async fn setup(logged_in: bool) -> Setup {
     let path = || rt::env::get("PATH").unwrap();
     let tools = recording_session_tools(None, Default::default());
     let dir = cwd.path().to_owned();
-    let (home, tmp, attachments, image) = (dir.clone(), dir.clone(), dir.clone(), cwd.join("image"));
+    let (home, image) = (dir.clone(), cwd.join("image"));
     let context = AdapterContext {
-        logger: Rc::new(DebugLines::default()),
         clock: system_clock(),
-        ids: system_id_gen(),
         resolve_attachment_path: Rc::new(move |_, _| {
             let image = image.clone();
             Box::pin(async move { Ok(image) })
         }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
         build_env: Rc::new(move |_| {
             Ok(build_provider_env(BuildProviderEnvInput {
                 adapter: AgentAdapterId::Antigravity,
@@ -179,13 +174,8 @@ async fn setup(logged_in: bool) -> Setup {
             let found = (ref_id == "agy").then(|| bin.clone());
             Box::pin(async move { Ok(found) })
         }),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: AbortSignal::never(),
         session_tools: Some(tools.clone()),
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&dir, None, Env::new(), AbortSignal::never())
     };
     let adapter = adapter_factory(AgentAdapterId::Antigravity)(context).await.unwrap();
     let start = StartSessionInput::new(

@@ -3,7 +3,7 @@
 //! A shared OpenCode server cannot honor a thread-specific account home. The context the directory's other tests start from is here too.
 use super::*;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, RuntimeMode};
 use rt::Env;
 use rt::abort::AbortSignal;
@@ -30,31 +30,10 @@ impl AdapterLogger for Warnings {
 
 /// A host whose `opencode` is `bin`, whose dirs are all `dir`, and whose every child gets `env`'s answer.
 pub(super) fn context(dir: &str, bin: &str, env: impl Fn() -> Env + 'static, warn: Rc<dyn Fn(&str, Value)>, signal: AbortSignal) -> AdapterContext {
-    let (attachment, attachments, tmp) = (dir.to_owned(), dir.to_owned(), dir.to_owned());
-    let bin = bin.to_owned();
     AdapterContext {
         logger: Rc::new(Warnings(warn)),
-        clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, id| {
-            let path = rt::path::join(&[&attachment, id]);
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
         build_env: Rc::new(move |_| Ok(env())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(Some(bin)) })
-        }),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal,
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(dir, Some(bin.to_owned()), Env::new(), signal)
     }
 }
 

@@ -2,12 +2,10 @@
 //! fake store, and the parts of an adapter's context a test only counts or silences.
 use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
 use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, AgentAdapter, LogDetail, SendTurnInput};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, AgentAdapter, LogDetail, SendTurnInput};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentChatCommandName, DomainEvent, InteractionMode, ModelSelection, RuntimeEvent, ThreadHead,
 };
-use rt::abort::AbortSignal;
 use rt::{Deferred, Env, json};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -253,39 +251,6 @@ pub fn warnings(events: &[Value]) -> Vec<String> {
 pub fn task_rows(events: &[Value], task_id: &str) -> Vec<Value> {
     let of_task = |event: &&Value| text(&event["type"]).starts_with("task.") && event["payload"]["taskId"] == task_id;
     events.iter().filter(of_task).cloned().collect()
-}
-
-/// The parts of an [`AdapterContext`] these tests give the same answer to: a fixed clock, counted ids, nothing registered beside the adapter, and `dir`
-/// as every directory it asks for.
-pub fn adapter_context(dir: &str, bin: Option<String>, env: Env, signal: AbortSignal) -> AdapterContext {
-    let (attachments, tmp) = (dir.to_owned(), dir.to_owned());
-    AdapterContext {
-        logger: Rc::new(LoggedMessages::default()),
-        clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: {
-            let dir = dir.to_owned();
-            Rc::new(move |_, _| {
-                let path = dir.clone();
-                Box::pin(async move { Ok(path) })
-            })
-        },
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
-        log_raw_frame: Rc::new(|_, _| {}),
-        build_env: Rc::new(move |_| Ok(env.clone())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(bin) })
-        }),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal,
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
-    }
 }
 
 /// `{ kind: "system", path }`.

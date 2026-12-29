@@ -17,7 +17,7 @@
 use super::create_grok_adapter;
 use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{GrokProfileSpawnInput, prepare_grok_profile_spawn};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, LogDetail, StartSessionInput};
-use orq_agent_host_boxes_1::agent_host::adapter_testing::CountedIds;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
 use orq_api_5::api_pkg::SessionProfileAgentId;
@@ -380,19 +380,11 @@ async fn a_real_sessions_catalog_and_hook() {
     let commands_ready: Deferred<Vec<String>> = Deferred::new();
     let commands_seen = commands_ready.clone();
     let controller = AbortController::new();
-    let (attachment, attachments, tmp) = (world.root.clone(), world.root.clone(), world.root.clone());
     let mut child_env = world.env.clone();
     child_env.insert("TMPDIR".to_owned(), world.root.clone());
     let adapter = create_grok_adapter(AdapterContext {
         logger: Rc::new(Verbose),
         clock: Rc::new(Now),
-        ids: Rc::new(CountedIds::default()),
-        resolve_attachment_path: Rc::new(move |_, _| {
-            let path = attachment.clone();
-            Box::pin(async move { Ok(path) })
-        }),
-        attachments_dir: Rc::new(move |_| attachments.clone()),
-        store_attachment: None,
         log_raw_frame: Rc::new(move |_, entry| {
             let Some(update) = json::get(entry, &["frame", "params", "update"]) else { return };
             if update["sessionUpdate"] == "available_commands_update" {
@@ -402,18 +394,7 @@ async fn a_real_sessions_catalog_and_hook() {
                 }
             }
         }),
-        build_env: Rc::new(move |_| Ok(child_env.clone())),
-        resolve_bin: Rc::new(move |_| {
-            let bin = bin.clone();
-            Box::pin(async move { Ok(Some(bin)) })
-        }),
-        tmp_dir: Rc::new(move || tmp.clone()),
-        leftover_work_path: None,
-        signal: controller.signal(),
-        session_tools: None,
-        boxes: None,
-        idle_compaction_mode: None,
-        auto_compact_limits: None,
+        ..adapter_context(&world.root, Some(bin), child_env, controller.signal())
     })
     .await
     .unwrap();

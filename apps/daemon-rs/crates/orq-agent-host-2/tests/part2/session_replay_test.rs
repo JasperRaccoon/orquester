@@ -7,12 +7,13 @@
 //! Nothing here sleeps: every wait is on an emitted event.
 use crate::assert_matches_re;
 use crate::support::{
-    Recorded, absent, adapter_context, created_ms, index_of, is, model, of, path_env, runtime_event, system_home, task_rows, text, turn_input,
+    Recorded, absent, created_ms, index_of, is, model, of, path_env, runtime_event, system_home, task_rows, text, turn_input,
     warnings,
 };
 use orq_agent_host_1::agent_host::services::LiveBackgroundTaskKind;
 use orq_agent_host_2::agent_host::orchestration::testing::create_test_clock;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, ApprovalResponseOptions, StartSessionInput, UserInputResponseOptions};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, BackgroundLiveness, RuntimeMode};
