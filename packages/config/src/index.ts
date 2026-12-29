@@ -625,7 +625,7 @@ export function agentProfileImportsDir(baseDir: string): string {
 //
 //   <appdir>/daemon/session-profiles/
 //     profiles/<profileId>/                       one profile's sources (`session-profile-store`)
-//     prepared/<profileId>/<agent>/<accountKey>/ one KEY's preparations (daemon `session-profiles/lifecycle.ts`)
+//     prepared/<profileId>/<agent>/<accountKey>/  one KEY's preparations (daemon `session-profiles/lifecycle.ts`)
 //       current.json                              the key's current version, replaced atomically (temp + rename)
 //       <version>/                                one immutable preparation: what a profile chat launches from
 //     staging/                                    preparations being built, renamed into `prepared/` when published

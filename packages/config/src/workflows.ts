@@ -3,7 +3,7 @@
 //   <appdir>/daemon/workflows.json          definitions (entry-wise tolerant)
 //   <appdir>/daemon/workflow-state.json     runtime state: schedule cursors, git cursors, cooldowns
 //   <appdir>/daemon/workflow-secrets.json   0600 secret values (names only ever leave the daemon)
-//   <appdir>/daemon/workflow-runs/<runId>/ run.json, events.ndjson, nodes/<nodeId>/<attempt>/…
+//   <appdir>/daemon/workflow-runs/<runId>/  run.json, events.ndjson, nodes/<nodeId>/<attempt>/…
 //
 // This module imports only zod: the path helpers live in index.ts, which re-exports this file.
 //

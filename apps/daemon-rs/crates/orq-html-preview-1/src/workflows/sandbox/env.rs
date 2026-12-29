@@ -10,7 +10,7 @@
 //! HOME, USER, LANG, TERM=dumb
 //! TMPDIR    <appdir>/tmp (`/tmp` is unavailable under ProtectSystem=strict)
 //! ORQUESTER_WORKFLOW_RUN_ID, ORQUESTER_WORKFLOW_ID
-//! ORQUESTER_AGENT_LAUNCH one fresh UUID per attempt: the launch marker every descendant inherits, so
+//! ORQUESTER_AGENT_LAUNCH  one fresh UUID per attempt: the launch marker every descendant inherits, so
 //!                         Settings → System lists (and can kill) a leftover
 //! + the block's own env (already rendered; secrets allowed there by the user's choice)
 //! NODE_OPTIONS the block's own, with the plugins' preload appended while one is active;

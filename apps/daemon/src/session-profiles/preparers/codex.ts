@@ -21,9 +21,9 @@
  *                  `agent-profile/convert.ts`'s `commandToSkillDocument`).
  *   hooks.json     the profile's Codex hooks, then Orquester's managed status hooks (`agent-hooks.ts`,
  *                  the same groups account homes get).
- *   plugins/cache/<marketplace>/<name>/<version|local>/ each profile Codex plugin, copied whole.
- *   state_5.sqlite (…) Codex's state DB, seeded by one `codex app-server` `initialize`.
- *   .personality_migration, .sandbox_migration copied from the system home when present (as account
+ *   plugins/cache/<marketplace>/<name>/<version|local>/  each profile Codex plugin, copied whole.
+ *   state_5.sqlite (…)  Codex's state DB, seeded by one `codex app-server` `initialize`.
+ *   .personality_migration, .sandbox_migration  copied from the system home when present (as account
  *                  homes do), so Codex runs no one-time config migration in here.
  *
  * Seeding runs in the staging dir: the state DB it creates records no path of its home (checked on

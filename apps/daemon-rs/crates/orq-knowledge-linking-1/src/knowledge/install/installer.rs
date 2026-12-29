@@ -13,7 +13,7 @@
 //!                               replaces only this dir (`install_knowledge_model`)
 //! versions/<mykg>/tiktoken/     tiktoken's cache (`TIKTOKEN_CACHE_DIR`): the encodings myKG loads, hash-checked, under tiktoken's own names
 //!                               (sha1 of the URL)
-//! versions/<mykg>/runtime.json written last, after the smoke test: what was installed
+//! versions/<mykg>/runtime.json  written last, after the smoke test: what was installed
 //! python/                       uv's managed CPython (`UV_PYTHON_INSTALL_DIR`), shared by the venvs (a venv points at its interpreter by
 //!                               absolute path)
 //! home/                         HOME and the XDG dirs of every uv and myKG child

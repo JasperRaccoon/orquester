@@ -3,10 +3,10 @@
 // A hand-written parser and evaluator: NO eval, NO Function, no WASM, no node-only import — it runs
 // in the daemon, the browser (whose CSP forbids eval) and the MCP alike. The grammar:
 //
-//   template   := (text | "\{{" | "{{" expression "}}" )*
+//   template   := ( text | "\{{" | "{{" expression "}}" )*
 //   expression := path ("|" filter )*
-//   path       := root ("." ident | "[" index "]" | "[" string "]" )*
-//   filter     := ident ("(" literal ("," literal )* ")" )?
+//   path       := root ( "." ident | "[" index "]" | "[" string "]" )*
+//   filter     := ident ( "(" literal ( "," literal )* ")" )?
 //   literal    := string | number | true | false | null
 //
 // Roots and filters: EXPRESSION_ROOTS and EXPRESSION_FILTERS below; default(x) and lines(n) take

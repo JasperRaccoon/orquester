@@ -8,7 +8,7 @@
 //!   refs      `git ls-remote` (push + tag triggers) every 60 s ± 10 %. The default branch (`--symref` reads the WHOLE advertisement) is asked
 //!             for only when a `branches: []` push trigger needs it: while unknown, then every 10th poll.
 //!   pulls     REST pull requests every 120 s (Bitbucket Cloud 180 s) ± 10 %, with an ETag.
-//!   releases REST releases (GitHub) on the same cadence, with an ETag.
+//!   releases  REST releases (GitHub) on the same cadence, with an ETag.
 //!
 //! Per trigger a cursor (`GitTriggerCursor`, keyed `<workflowId>:<nodeId>`) carries the repo key and event fingerprint it was built for (a
 //! change re-baselines), the `seen` state, the fired dedup ring, `last_poll_at`, `last_error` and `failures`. A trigger's first successful poll

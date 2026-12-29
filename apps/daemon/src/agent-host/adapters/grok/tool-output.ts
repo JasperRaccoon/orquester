@@ -11,8 +11,8 @@
  * for a one-line `echo hi`:
  *
  * ```
- * in_progress content=[{"text":""}]      rawOutput.output_for_prompt=""            total_bytes=0
- * in_progress content=[{"text":"hi\n"}]  rawOutput.output_for_prompt="hi\n"        total_bytes=3
+ * in_progress  content=[{"text":""}]      rawOutput.output_for_prompt=""            total_bytes=0
+ * in_progress  content=[{"text":"hi\n"}]  rawOutput.output_for_prompt="hi\n"        total_bytes=3
  * completed    content=[{"text":"hi\n"}]  rawOutput.output_for_prompt="exit: 0\nhi\n"
  * ```
  *

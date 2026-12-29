@@ -7,7 +7,7 @@
 //             reads the WHOLE advertisement) is asked for only when a `branches: []` push trigger
 //             needs it: while unknown, then every 10th poll.
 //   pulls     REST pull requests every 120 s (Bitbucket Cloud 180 s) ± 10 %, with an ETag.
-//   releases REST releases (GitHub) on the same cadence, with an ETag.
+//   releases  REST releases (GitHub) on the same cadence, with an ETag.
 //
 // Per trigger a cursor (`gitTriggerCursorSchema`, keyed `<workflowId>:<nodeId>`) carries the repo
 // key and event fingerprint it was built for (a change re-baselines), the `seen` state, the fired

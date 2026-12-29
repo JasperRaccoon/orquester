@@ -11,9 +11,9 @@
  *   versions/<mykg>/venv/      the relocatable venv with `mykg==<mykg>` and the prompt overlay
  *   versions/<mykg>/models/    the embedding model (`<models>/Xenova/multilingual-e5-small/…`); an update check
  *                              that finds another model here replaces only this dir ({@link installKnowledgeModel})
- *   versions/<mykg>/tiktoken/ tiktoken's cache (`TIKTOKEN_CACHE_DIR`): the encodings myKG loads,
+ *   versions/<mykg>/tiktoken/  tiktoken's cache (`TIKTOKEN_CACHE_DIR`): the encodings myKG loads,
  *                              hash-checked, under tiktoken's own names (sha1 of the URL)
- *   versions/<mykg>/runtime.json written last, after the smoke test: what was installed
+ *   versions/<mykg>/runtime.json  written last, after the smoke test: what was installed
  *   python/                    uv's managed CPython (`UV_PYTHON_INSTALL_DIR`), shared by the
  *                              venvs (a venv points at its interpreter by absolute path)
  *   home/                      HOME and the XDG dirs of every uv and myKG child

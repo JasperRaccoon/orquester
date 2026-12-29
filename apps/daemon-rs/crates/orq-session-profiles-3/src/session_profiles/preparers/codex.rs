@@ -17,9 +17,9 @@
 //! AGENTS.md      the profile's instructions (absent when it has none).
 //! skills/<name>/ the profile's skills, and its commands converted to skills (git/pr → git-pr).
 //! hooks.json     the profile's Codex hooks, then Orquester's managed status hooks (the same groups account homes get).
-//! plugins/cache/<marketplace>/<name>/<version|local>/ each profile Codex plugin, copied whole.
-//! state_5.sqlite (…) Codex's state DB, seeded by one `codex app-server` initialize.
-//! .personality_migration, .sandbox_migration copied from the system home when present (as account homes do), so Codex runs no one-time
+//! plugins/cache/<marketplace>/<name>/<version|local>/  each profile Codex plugin, copied whole.
+//! state_5.sqlite (…)  Codex's state DB, seeded by one `codex app-server` initialize.
+//! .personality_migration, .sandbox_migration  copied from the system home when present (as account homes do), so Codex runs no one-time
 //!                config migration in here.
 //! ```
 //!

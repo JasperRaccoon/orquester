@@ -1,7 +1,7 @@
 // Automated workflows — an agent block's later pass in a loop.
 //
 // A loop edge's `session` applies to every agent block of its reset set:
-//   continue a follow-up turn in the chat of the block's previous pass: a header ("Workflow loop:
+//   continue  a follow-up turn in the chat of the block's previous pass: a header ("Workflow loop:
 //             pass 2 of up to 3"), the feedback (the loop's target only) and the block's prompt
 //             rendered again against the new upstream outputs. A block that is not the target is told
 //             the earlier steps ran again and to re-check its earlier findings.

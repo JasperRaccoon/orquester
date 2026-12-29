@@ -4,7 +4,7 @@
  *     [glyph]  Name                 [state]
  *              what it does
  *              (a run: how it went)
- *                      a branch's name o   one row per output, when it branches
+ *                      a branch's name  o   one row per output, when it branches
  *
  * The state slot holds one thing: the run's status, else the validator's
  * count, else "Off", else a pin. The border repeats that state; the outline

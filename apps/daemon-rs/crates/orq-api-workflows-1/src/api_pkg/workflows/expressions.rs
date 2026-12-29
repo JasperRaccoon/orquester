@@ -3,10 +3,10 @@
 //! Automated workflows: the `{{ … }}` expression language, a hand-written parser and evaluator. The grammar:
 //!
 //! ```text
-//! template   := (text | "\{{" | "{{" expression "}}" )*
+//! template   := ( text | "\{{" | "{{" expression "}}" )*
 //! expression := path ("|" filter )*
-//! path       := root ("." ident | "[" index "]" | "[" string "]" )*
-//! filter     := ident ("(" literal ("," literal )* ")" )?
+//! path       := root ( "." ident | "[" index "]" | "[" string "]" )*
+//! filter     := ident ( "(" literal ( "," literal )* ")" )?
 //! literal    := string | number | true | false | null
 //! ```
 //!

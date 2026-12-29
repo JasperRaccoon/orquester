@@ -11,8 +11,8 @@
 //   sending       POST …/turn {commandId, input, interactionMode:"default"} (baseline persisted with it)
 //   watching      the unattended watcher from the persisted baseline
 //   answering     POST …/answer | …/approval for an open request, then back to watching
-//   interrupting POST …/interrupt {commandId} (no turnId), for a failover or a timeout
-//   waiting-idle until the session is idle (no turn, request, queued turn or background work)
+//   interrupting  POST …/interrupt {commandId} (no turnId), for a failover or a timeout
+//   waiting-idle  until the session is idle (no turn, request, queued turn or background work)
 //   failing-over pick the next candidate: same entry → switching; else handing-off
 //   switching     POST …/account {commandId, accountId}, then the continue message
 //   handing-off   build the handoff prompt (last messages + git status), then creating

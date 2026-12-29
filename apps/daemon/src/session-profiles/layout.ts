@@ -6,7 +6,7 @@
  *   profile.json              manifest (`@orquester/config` `session-profiles.ts`), 0600
  *   secrets.json              MCP env/header values by item id, 0600
  *   instructions.md           the profile's instructions (absent = none)
- *   skills/<itemId>/SKILL.md a skill (+ its other files); the directory is the item ID, not its name
+ *   skills/<itemId>/SKILL.md  a skill (+ its other files); the directory is the item ID, not its name
  *   commands/<itemId>.md      a command
  *   plugins/<itemId>/         a plugin's files: the per-profile plugin cache slot
  *
