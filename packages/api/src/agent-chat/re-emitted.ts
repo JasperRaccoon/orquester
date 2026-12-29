@@ -1,6 +1,6 @@
 /**
- * Re-emitted assistant copies in an old Claude log — one rule for
- * every reader that shows a thread's messages.
+ * Re-emitted assistant copies in an old Claude log: one rule for every reader
+ * that shows a thread's messages.
  *
  * Hosts before the pre-turn-stream fix wrote a CLI-started Claude turn's
  * opening paragraph a SECOND time at `result`, and `events.ndjson` is never

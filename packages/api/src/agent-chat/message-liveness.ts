@@ -1,6 +1,6 @@
 /**
- * Whether a message is still being written — one rule for
- * every reader that shows it.
+ * Whether a message is still being written: one rule for every reader that
+ * shows it.
  *
  * A message's `streaming` flag is the log's last word on it, and the log can
  * say `true` for good:
