@@ -226,7 +226,7 @@ async fn options_attach_the_server_its_pre_approval_and_its_instructions() {
 #[rt::test(paused)]
 async fn options_deny_every_daemon_pointing_server_twice() {
     let deny = ["orquester_remote", "my.remote", "orquester"].map(str::to_owned).to_vec();
-    let tools = recording_session_tools(None, RecordingSessionToolsOptions { deny, instructions: None });
+    let tools = recording_session_tools(None, RecordingSessionToolsOptions { deny });
     let options = options_with(Some(launch_on(&tools, "t", AbortSignal::never()).await));
     // `mcp__orquester` would remove our own server's tools: never.
     assert_eq!(options.disallowed_tools.as_deref().unwrap(), ["mcp__orquester_remote", "mcp__my_remote"]);

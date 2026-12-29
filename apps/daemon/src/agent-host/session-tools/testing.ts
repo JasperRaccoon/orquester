@@ -27,7 +27,6 @@ export interface RecordingSessionTools extends SessionToolsHost {
   readonly calls: SessionToolsCallInput[];
   /** Every grant issued, in order, with whether it was revoked. */
   readonly grants: Array<SessionToolsGrant & { revoked: boolean }>;
-  readonly abortedThreads: string[];
   /** The instruction block every prepared list carries. */
   readonly instructions: string;
   /** Resolves with the next call made from now on. */
@@ -37,19 +36,16 @@ export interface RecordingSessionTools extends SessionToolsHost {
 export interface RecordingSessionToolsOptions {
   /** MCP server names every thread denies. */
   deny?: readonly string[];
-  /** The instruction block (default {@link TEST_INSTRUCTIONS}). */
-  instructions?: string;
 }
 
 export function recordingSessionTools(
   chatTools: readonly AnyOrquesterTool[] = TEST_CHAT_TOOLS,
   options: RecordingSessionToolsOptions = {}
 ): RecordingSessionTools {
-  const instructions = options.instructions ?? TEST_INSTRUCTIONS;
+  const instructions = TEST_INSTRUCTIONS;
   const calls: SessionToolsCallInput[] = [];
   const callWaiters: Array<(call: SessionToolsCallInput) => void> = [];
   const grants: Array<SessionToolsGrant & { revoked: boolean }> = [];
-  const abortedThreads: string[] = [];
   const entries: Promise<Tool[]> = serializeChatTools(chatTools);
   const knownNames = new Set(chatTools.map((tool) => tool.name));
   const launched = new Map<string, { prepared: PreparedSessionTools; live?: LiveSessionToolsListener }>();
@@ -72,7 +68,6 @@ export function recordingSessionTools(
   return {
     calls,
     grants,
-    abortedThreads,
     instructions,
     nextCall: () => new Promise((resolve) => callWaiters.push(resolve)),
     knownNames,
@@ -136,9 +131,7 @@ export function recordingSessionTools(
       grants.push(grant);
       return grant;
     },
-    abortThreadCalls: (threadId) => {
-      abortedThreads.push(threadId);
-    },
+    abortThreadCalls: () => {},
     forgetThread: (threadId) => {
       launched.delete(threadId);
     },
