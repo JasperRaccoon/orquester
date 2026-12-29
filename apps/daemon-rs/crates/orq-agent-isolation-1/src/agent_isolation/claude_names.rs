@@ -15,7 +15,7 @@
 //! - A plugin's `plugin.json` `skills` paths ADD to `skills/`; its `commands` paths REPLACE `commands/` (a file path is one command
 //!   named by its stem).
 //! - Project skills and commands come from `.claude/` of the cwd and every ancestor below the user's home (the home itself is the
-//!   user scope).
+//!   user scope), up to the root of the cwd's git checkout (2.1.354).
 //! - Project `.mcp.json` files are read from the cwd up to `/` (the home included); the nearest definition of a name wins. In an SDK
 //!   session they load without an approval prompt, minus `disabledMcpjsonServers`.
 //!
@@ -291,16 +291,17 @@ pub async fn claude_plugin_entry_ids(root: &str, plugin_name: &str, manifest: Op
     unique(command_names.iter().map(|name| format!("{plugin_name}:{name}")).chain(skill_ids))
 }
 
-/// `cwd` and each ancestor, nearest first, stopping BELOW `home` (whose `.claude` is the user scope).
-pub fn claude_project_dirs(cwd: &str, home: &str) -> Vec<String> {
+/// `cwd` and each ancestor, nearest first, up to the root of its git checkout and always stopping BELOW `home` (whose `.claude` is the
+/// user scope).
+pub async fn claude_project_dirs(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
     let mut dirs = Vec::new();
     let stop = resolve(&[home]);
     let mut dir = resolve(&[cwd]);
     while dir != stop {
         let parent = dirname(&dir);
-        let is_root = parent == dir;
+        let is_last = parent == dir || kind_of(&join(&[&dir, ".git"]), or_host(fs)).await.is_some();
         dirs.push(std::mem::replace(&mut dir, parent));
-        if is_root {
+        if is_last {
             break;
         }
     }
@@ -311,7 +312,7 @@ pub fn claude_project_dirs(cwd: &str, home: &str) -> Vec<String> {
 /// `.claude/commands` of each of its [`claude_project_dirs`]. `fs`: where the project's files are (a box project's box).
 pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
     let mut names = Vec::new();
-    for dir in claude_project_dirs(cwd, home) {
+    for dir in claude_project_dirs(cwd, home, fs).await {
         names.extend(claude_command_names_in(&join(&[&dir, ".claude", "commands"]), None, fs).await);
         names.extend(claude_skill_names_in(&join(&[&dir, ".claude", "skills"]), fs).await);
     }

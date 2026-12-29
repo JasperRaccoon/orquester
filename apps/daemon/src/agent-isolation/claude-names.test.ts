@@ -116,6 +116,8 @@ describe("Claude names (as observed on Claude Code 2.1.285)", () => {
     await write(join(project, ".claude", "commands", "git", "x.md"), "x");
     await mkdir(join(project, "sub"), { recursive: true });
     assert.deepEqual(await claudeProjectEntryNames(join(project, "sub"), home), ["git:x", "proj-skill", "above"]);
+    await mkdir(join(project, ".git"));
+    assert.deepEqual(await claudeProjectEntryNames(join(project, "sub"), home), ["git:x", "proj-skill"], "a checkout's root ends the walk");
   });
 
   it("project MCP: every `.mcp.json` from the cwd up, the nearest definition winning", async () => {

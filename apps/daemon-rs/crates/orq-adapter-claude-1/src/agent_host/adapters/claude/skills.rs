@@ -5,8 +5,9 @@
 //! Ported from T3 Code (MIT): `apps/server/src/provider/Drivers/ClaudeSkills.ts`, with T3's `yaml` dependency replaced by a
 //! line-scanner over the frontmatter keys this file actually reads.
 //!
-//! Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope), `.claude/skills` of the cwd and of each ancestor below the
-//! user's home (project scope, nearest first) and each enabled installed plugin (`plugin:skill`), one directory per skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a name
+//! Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope), `.claude/skills` of the cwd and of each ancestor up to
+//! its git checkout's root and below the user's home (project scope, nearest first; see [`claude_project_dirs`]) and each enabled
+//! installed plugin (`plugin:skill`), one directory per skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a name
 //! collision, matching the CLI. `.agents/skills` is a Codex location and is deliberately NOT scanned: verified against the CLI, a
 //! skill that lives only there is answered with `Unknown command`.
 //!
@@ -497,7 +498,7 @@ pub async fn discover_claude_skills(input: DiscoverClaudeSkillsInput) -> Vec<Ski
     let mut roots: Vec<ClaudeSkillRoot> =
         user_dir.map(|dir| root(join(&[dir, "skills"]), SkillScope::User)).into_iter().collect();
     if let Some(cwd) = json::non_empty(input.cwd.as_deref()) {
-        let project_dirs = claude_project_dirs(cwd, &os::homedir());
+        let project_dirs = claude_project_dirs(cwd, &os::homedir(), None).await;
         roots.extend(project_dirs.iter().map(|dir| root(join(&[dir, ".claude", "skills"]), SkillScope::Project)));
     }
     roots.extend(match &input.plugin_dirs {

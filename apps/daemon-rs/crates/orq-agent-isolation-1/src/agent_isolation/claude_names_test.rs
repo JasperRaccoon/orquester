@@ -121,6 +121,9 @@ async fn project_entries_of_the_cwd_and_its_ancestors_below_the_home() {
     let sub = dir.join("home/work/proj/sub");
     sync::mkdir(&sub, rt::fs::MkdirOptions::RECURSIVE).unwrap();
     assert_eq!(claude_project_entry_names(&sub, &dir.join("home"), None).await, ["git:x", "proj-skill", "above"]);
+    dir.write("home/work/proj/.git/HEAD", "");
+    let of_the_checkout = claude_project_entry_names(&sub, &dir.join("home"), None).await;
+    assert_eq!(of_the_checkout, ["git:x", "proj-skill"], "a checkout's root ends the walk");
 }
 
 /// project MCP: every `.mcp.json` from the cwd up, the nearest definition winning

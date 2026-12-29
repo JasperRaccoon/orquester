@@ -7,8 +7,9 @@
  * line-scanner over the frontmatter keys this file actually reads.
  *
  * Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope),
- * `.claude/skills` of the cwd and of each ancestor below the user's home
- * (project scope, nearest first) and each enabled installed plugin
+ * `.claude/skills` of the cwd and of each ancestor up to its git checkout's
+ * root and below the user's home (project scope, nearest first; see
+ * {@link claudeProjectDirs}) and each enabled installed plugin
  * (`plugin:skill`, see {@link discoverPluginSkillRoots}), one directory per
  * skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a
  * name collision, matching the CLI. `.agents/skills` is a Codex location and is
@@ -621,7 +622,7 @@ export async function discoverClaudeSkills(
     ...(loadsUserScope ? { configDir: input.configDir } : {}),
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {})
   });
-  const projectDirs = input.cwd ? claudeProjectDirs(input.cwd, nodeOs.homedir()) : [];
+  const projectDirs = input.cwd ? await claudeProjectDirs(input.cwd, nodeOs.homedir()) : [];
   const roots: ClaudeSkillRoot[] = [
     ...(loadsUserScope ? [{ directory: nodePath.join(input.configDir, "skills"), scope: "user" as const }] : []),
     ...projectDirs.map((dir) => ({ directory: nodePath.join(dir, ".claude", "skills"), scope: "project" as const })),

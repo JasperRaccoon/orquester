@@ -2714,18 +2714,15 @@ export class ClaudeSession {
       const pluginCacheDir = this.options.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
       const skills = await discoverClaudeSkills({
         configDir,
-        cwd: this.options.cwd,
+        // boxes: a box project's files are in its box; what this machine has around its path is not the CLI's.
+        ...(this.options.box === undefined ? { cwd: this.options.cwd } : {}),
         ...(pluginCacheDir !== undefined ? { pluginCacheDir } : {}),
-        // A profile chat loads its own plugins by path; every installed one is switched off.
+        // A profile chat loads its own plugins by path, and nothing of the user's.
         ...(profile !== undefined ? { pluginDirs: profile.plugins.map((plugin) => plugin.path) } : {})
       });
-      if (profile === undefined) return skills;
-      // An Agent Profile chat never loads the user's skills (`settingSources` drops that source),
-      // nor one its `skills` allow-list leaves out: dispatching `/name` for one would only answer
-      // "Unknown command".
-      return skills.filter(
-        (skill) => skill.scope !== "user" && (profile.skills === undefined || profile.skills.includes(skill.name))
-      );
+      // Dispatching `/name` for a skill the profile's allow-list leaves out would only answer "Unknown command".
+      const allowed = profile?.skills;
+      return allowed === undefined ? skills : skills.filter((skill) => allowed.includes(skill.name));
     } catch {
       // Discovery is best-effort: a broken skills dir must never fail a turn.
       return [];

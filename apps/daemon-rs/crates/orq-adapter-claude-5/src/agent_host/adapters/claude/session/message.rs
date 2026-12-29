@@ -14,7 +14,7 @@ use orq_adapters_1::agent_host::adapters::attachment_lines::{
 };
 use orq_agent_host_boxes_1::agent_host::adapter::SessionCatalog;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AttachmentRef, InteractionMode, ModelSelection, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, Skill, SkillScope,
+    AttachmentRef, InteractionMode, ModelSelection, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, Skill,
 };
 use rt::{Promise, Result, base64, fs, str16};
 use serde_json::{Value, json};
@@ -84,17 +84,16 @@ impl ClaudeSession {
             // The same directory the CLI reads its user-scope skills from. A system home carries no CLAUDE_CONFIG_DIR, and its `home.path` is the
             // daemon user's home dir itself, so that path would look in `<home>/skills` rather than `<home>/.claude/skills`.
             config_dir: claude_config_dir(&options.env),
-            cwd: Some(options.cwd.clone()),
+            // boxes: a box project's files are in its box; what this machine has around its path is not the CLI's.
+            cwd: options.box_.is_none().then(|| options.cwd.clone()),
             plugin_cache_dir: options.env.get("CLAUDE_CODE_PLUGIN_CACHE_DIR").cloned(),
-            // A profile chat loads its own plugins by path; every installed one is switched off.
+            // A profile chat loads its own plugins by path, and nothing of the user's.
             plugin_dirs: profile.map(|profile| profile.plugins.iter().map(|plugin| plugin.path.clone()).collect()),
         })
         .await;
-        let Some(profile) = profile else { return skills };
-        // An Agent Profile chat never loads the user's skills (`setting_sources` drops that source), nor one its `skills` allow-list leaves out:
-        // dispatching `/name` for one would only answer "Unknown command".
-        let listed = |skill: &Skill| profile.skills.as_ref().is_none_or(|names| names.contains(&skill.name));
-        skills.into_iter().filter(|skill| skill.scope != Some(SkillScope::User) && listed(skill)).collect()
+        // Dispatching `/name` for a skill the profile's allow-list leaves out would only answer "Unknown command".
+        let allowed = profile.and_then(|profile| profile.skills.as_ref());
+        skills.into_iter().filter(|skill| allowed.is_none_or(|names| names.contains(&skill.name))).collect()
     }
 
     /// Content-block order is load-bearing: optional leading text (skill dispatch) → base64 image blocks → the final text block **last**.

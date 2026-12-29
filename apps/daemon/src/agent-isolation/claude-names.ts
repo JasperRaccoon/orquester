@@ -21,7 +21,8 @@
  * - A plugin's `plugin.json` `skills` paths ADD to `skills/`; its `commands`
  *   paths REPLACE `commands/` (a file path is one command named by its stem).
  * - Project skills and commands come from `.claude/` of the cwd and every
- *   ancestor below the user's home (the home itself is the user scope).
+ *   ancestor below the user's home (the home itself is the user scope), up to
+ *   the root of the cwd's git checkout (2.1.354).
  * - Project `.mcp.json` files are read from the cwd up to `/` (the home
  *   included); the nearest definition of a name wins. In an SDK session they
  *   load without an approval prompt, minus `disabledMcpjsonServers`.
@@ -232,13 +233,16 @@ export async function claudePluginEntryIds(root: string, pluginName: string, man
   return unique([...commandNames.map((name) => `${pluginName}:${name}`), ...skillIds]);
 }
 
-/** `cwd` and each ancestor, nearest first, stopping BELOW `home` (whose `.claude` is the user scope). */
-export function claudeProjectDirs(cwd: string, home: string): string[] {
+/**
+ * `cwd` and each ancestor, nearest first, up to the root of its git checkout and always
+ * stopping BELOW `home` (whose `.claude` is the user scope).
+ */
+export async function claudeProjectDirs(cwd: string, home: string, fs: ClaudeNamesFs = HOST_FS): Promise<string[]> {
   const dirs: string[] = [];
   const stop = resolve(home);
   for (let dir = resolve(cwd); dir !== stop; dir = dirname(dir)) {
     dirs.push(dir);
-    if (dirname(dir) === dir) break;
+    if (dirname(dir) === dir || (await kindOf(join(dir, ".git"), fs)) !== null) break;
   }
   return dirs;
 }
@@ -251,7 +255,7 @@ export function claudeProjectDirs(cwd: string, home: string): string[] {
  */
 export async function claudeProjectEntryNames(cwd: string, home: string, fs: ClaudeNamesFs = HOST_FS): Promise<string[]> {
   const names: string[] = [];
-  for (const dir of claudeProjectDirs(cwd, home)) {
+  for (const dir of await claudeProjectDirs(cwd, home, fs)) {
     names.push(...(await claudeCommandNamesIn(join(dir, ".claude", "commands"), undefined, fs)));
     names.push(...(await claudeSkillNamesIn(join(dir, ".claude", "skills"), fs)));
   }

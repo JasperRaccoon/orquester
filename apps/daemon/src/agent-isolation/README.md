@@ -97,8 +97,8 @@ is display only (see `claude-names.ts` and its tests). A command is its path wit
 `:` between folders; a plugin's entries are prefixed `<plugin>:`, its
 `plugin.json` `skills` paths add to `skills/` and its `commands` paths replace
 `commands/`. Project skills and commands come from `.claude/` of the cwd and
-each ancestor below `$HOME`; project `.mcp.json` files from the cwd up to `/`,
-the nearest winning, loaded without approval in an SDK session minus
+each ancestor below `$HOME`, up to the root of its git checkout; project
+`.mcp.json` files from the cwd up to `/`, the nearest winning, loaded without approval in an SDK session minus
 `disabledMcpjsonServers`. `claudeInstalledPluginIds` reads
 `plugins/installed_plugins.json`: a project's `enabledPlugins` turns those on
 even without the user source, so the launcher switches them off.
