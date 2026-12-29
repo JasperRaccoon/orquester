@@ -969,6 +969,19 @@ test("a settings.json that does not parse: the snapshot is partial, its writes r
     f.adapter.create({ kind: "hook", hook: { event: "Stop", command: "x" } }, { onConflict: "fail" }),
     assertCode("CONFIG_UNREADABLE")
   );
+  // Whether the name is off is unknown: a rename could turn it on.
+  const claudeJson = await readFile(f.claudeJson, "utf8");
+  await assert.rejects(
+    f.adapter.update(centur.id, centur.revision, { kind: "mcp", mcp: { name: "renamed", transport: "stdio", command: "x" } }),
+    assertCode("CONFIG_UNREADABLE")
+  );
+  assert.equal(await readFile(f.claudeJson, "utf8"), claudeJson);
+  const handoff = byId(snapshot, "skill:handoff");
+  await assert.rejects(
+    f.adapter.update(handoff.id, handoff.revision, { kind: "skill", document: { name: "renamed", frontmatter: {}, body: "" } }),
+    assertCode("CONFIG_UNREADABLE")
+  );
+  assert.ok(await item(f.adapter, "skill:handoff"));
   assert.equal(await readFile(f.settingsPath, "utf8"), '{ "hooks": { oops');
   // .claude.json is its own file: MCP definitions can still be created.
   await f.adapter.create({ kind: "mcp", mcp: { name: "ok", transport: "sse", url: "https://sse.example/sse" } }, { onConflict: "fail" });

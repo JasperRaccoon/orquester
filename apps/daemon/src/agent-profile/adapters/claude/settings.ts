@@ -53,8 +53,8 @@ export function parseJsonText(text: string): unknown {
   }
 }
 
-/** Parses settings text; throws an `Error` naming the problem (never quoting the file) when it is not a JSON object. */
-export function parseSettings(text: string): SettingsDoc {
+/** Parses a file's text; throws an `Error` naming the problem (never quoting the file) when it is not a JSON object. */
+export function parseJsonObject(text: string): Record<string, unknown> {
   const parsed = parseJsonText(text);
   if (!isRecord(parsed)) {
     throw new Error("the top level is not a JSON object");
@@ -76,7 +76,7 @@ export async function patchSettings<T>(
   const text = await readTextIfExists(path);
   let doc: SettingsDoc;
   try {
-    doc = text === null ? {} : parseSettings(text);
+    doc = text === null ? {} : parseJsonObject(text);
   } catch (error) {
     throw profileErrors.unreadable(path, error instanceof Error ? error.message : String(error));
   }
@@ -89,7 +89,7 @@ export async function patchSettings<T>(
   await writeProfileFileVerified(path, `${JSON.stringify(doc, null, 2)}${trailingNewline}`, {
     ...options,
     defaultMode: 0o600,
-    verify: parseSettings
+    verify: parseJsonObject
   });
   return result;
 }
@@ -228,44 +228,37 @@ export function listSettingsHooks(doc: SettingsDoc | null): SettingsHook[] {
   return out;
 }
 
+/** The first handler with id `id` of a non-managed group, inside the document's own arrays. */
+function findUserHook(
+  hooks: Record<string, unknown>,
+  id: string
+): { event: string; groups: unknown[]; g: number; handlers: unknown[]; index: number } | null {
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) continue;
+    for (const [g, group] of groups.entries()) {
+      if (!isRecord(group) || !Array.isArray(group.hooks) || isManagedGroup(group)) continue;
+      const matcher = normalizeMatcher(group.matcher);
+      const index = group.hooks.findIndex((handler) => isRecord(handler) && claudeHookId(event, matcher, handler) === id);
+      if (index !== -1) return { event, groups, g, handlers: group.hooks, index };
+    }
+  }
+  return null;
+}
+
 /**
  * Removes the first handler whose id is `id` from a NON-managed group:
  * an emptied group is dropped, then an emptied event array, then an emptied
  * `hooks` object. Answers whether one was removed.
  */
 export function removeSettingsHook(doc: SettingsDoc, id: string): boolean {
-  const hooks = doc.hooks;
-  if (!isRecord(hooks)) return false;
-  for (const [event, groups] of Object.entries(hooks)) {
-    if (!Array.isArray(groups)) continue;
-    for (let g = 0; g < groups.length; g += 1) {
-      const group = groups[g];
-      if (!isRecord(group) || !Array.isArray(group.hooks) || isManagedGroup(group)) continue;
-      const matcher = normalizeMatcher(group.matcher);
-      const index = group.hooks.findIndex((handler) => isRecord(handler) && claudeHookId(event, matcher, handler) === id);
-      if (index === -1) continue;
-      const handlers = group.hooks.filter((_, i) => i !== index);
-      const nextGroups = [...groups];
-      if (handlers.length === 0) {
-        nextGroups.splice(g, 1);
-      } else {
-        nextGroups[g] = { ...group, hooks: handlers };
-      }
-      const nextHooks = { ...hooks };
-      if (nextGroups.length === 0) {
-        delete nextHooks[event];
-      } else {
-        nextHooks[event] = nextGroups;
-      }
-      if (Object.keys(nextHooks).length === 0) {
-        delete doc.hooks;
-      } else {
-        doc.hooks = nextHooks;
-      }
-      return true;
-    }
-  }
-  return false;
+  const { hooks } = doc;
+  const found = isRecord(hooks) ? findUserHook(hooks, id) : null;
+  if (!isRecord(hooks) || found === null) return false;
+  found.handlers.splice(found.index, 1);
+  if (found.handlers.length === 0) found.groups.splice(found.g, 1);
+  if (found.groups.length === 0) delete hooks[found.event];
+  if (Object.keys(hooks).length === 0) delete doc.hooks;
+  return true;
 }
 
 /**
@@ -298,23 +291,8 @@ export function insertSettingsHook(doc: SettingsDoc, fragment: HookFragment): vo
 
 /** Replaces, in place, the first non-managed handler with id `id` whose group keeps the same event and matcher. */
 export function replaceSettingsHook(doc: SettingsDoc, id: string, handler: Record<string, unknown>): boolean {
-  const hooks = doc.hooks;
-  if (!isRecord(hooks)) return false;
-  for (const [event, groups] of Object.entries(hooks)) {
-    if (!Array.isArray(groups)) continue;
-    for (let g = 0; g < groups.length; g += 1) {
-      const group = groups[g];
-      if (!isRecord(group) || !Array.isArray(group.hooks) || isManagedGroup(group)) continue;
-      const matcher = normalizeMatcher(group.matcher);
-      const index = group.hooks.findIndex((h) => isRecord(h) && claudeHookId(event, matcher, h) === id);
-      if (index === -1) continue;
-      const handlers = [...group.hooks];
-      handlers[index] = handler;
-      const nextGroups = [...groups];
-      nextGroups[g] = { ...group, hooks: handlers };
-      doc.hooks = { ...hooks, [event]: nextGroups };
-      return true;
-    }
-  }
-  return false;
+  const found = isRecord(doc.hooks) ? findUserHook(doc.hooks, id) : null;
+  if (found === null) return false;
+  found.handlers[found.index] = handler;
+  return true;
 }

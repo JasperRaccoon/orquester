@@ -26,7 +26,7 @@ pub mod plugins;
 pub mod settings;
 
 use async_trait::async_trait;
-use claude_json::{ClaudeJsonDoc, ClaudeJsonUpdateOptions, mcp_servers_of, parse_claude_json, update_claude_json_mcp_servers};
+use claude_json::{ClaudeJsonDoc, ClaudeJsonUpdateOptions, mcp_servers_of, update_claude_json_mcp_servers};
 use indexmap::{IndexMap, IndexSet};
 use mcp::{definition_from_draft, definition_from_portable, mcp_target, mcp_transport_of, mcp_view, portable_from_definition};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
@@ -62,7 +62,7 @@ use rt::{path, str16};
 use serde_json::json;
 use settings::{
     HookFragment, SettingsDoc, SettingsHook, allow_mcp, claude_hook_id, deny_mcp, insert_settings_hook, is_mcp_denied, is_plugin_enabled,
-    list_settings_hooks, normalize_matcher, parse_settings, patch_settings, remove_settings_hook, replace_settings_hook, set_plugin_enabled,
+    list_settings_hooks, normalize_matcher, parse_json_object, patch_settings, remove_settings_hook, replace_settings_hook, set_plugin_enabled,
     set_skill_override, skill_override,
 };
 use std::rc::Rc;
@@ -375,9 +375,9 @@ async fn read_document_view(file: &str) -> rt::Result<MarkdownDocumentView> {
 impl ClaudeProfileAdapter {
     async fn load(&self) -> rt::Result<LoadedState> {
         let mut file_errors = Vec::new();
-        let (settings, settings_error) = read_parsed(&self.settings_path(), parse_settings, &mut file_errors).await;
+        let (settings, settings_error) = read_parsed(&self.settings_path(), parse_json_object, &mut file_errors).await;
         let parse_live = |text: &str| {
-            let doc = parse_claude_json(text)?;
+            let doc = parse_json_object(text)?;
             mcp_servers_of(&doc)?;
             Ok(doc)
         };
@@ -946,6 +946,8 @@ impl ClaudeProfileAdapter {
         // validated.
         if next_name != name {
             assert_mcp_server_name(next_name)?;
+            // An off switch is keyed by name: without a readable settings.json a rename could lose one.
+            self.require_settings(state)?;
         }
         let enabled = !is_mcp_denied(state.settings.as_ref(), name);
         self.update_mcp_servers(|servers| {
@@ -966,7 +968,6 @@ impl ClaudeProfileAdapter {
         .await?;
         let mut result = mutated(ProfileItemKind::Mcp, next_name);
         if next_name != name && !enabled {
-            self.require_settings(state)?;
             self.patch_settings(|doc| {
                 allow_mcp(doc, name);
                 deny_mcp(doc, next_name);
@@ -987,10 +988,9 @@ impl ClaudeProfileAdapter {
             if name == SYNCED_DIR || path_kind(&next).await?.is_some() {
                 return Err(profile_errors::exists(&name).into());
             }
+            // As for an MCP server: the override is keyed by name.
+            self.require_settings(state)?;
             let override_ = skill_override(state.settings.as_ref(), &skill.name);
-            if override_.is_some() {
-                self.require_settings(state)?;
-            }
             // A rename loses nothing (a symlinked skill renames its link), so no backup is taken.
             fs::rename(&skill.dir, &next).await?;
             if let Some(override_) = override_ {

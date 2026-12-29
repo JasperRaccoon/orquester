@@ -972,6 +972,14 @@ async fn a_settings_json_that_does_not_parse_the_snapshot_is_partial_its_writes_
     assert!(!snapshot.items.iter().any(|item| item.kind == ProfileItemKind::Hook), "no hooks read from a broken file");
     refused(f.try_set(&by_id(&snapshot, "mcp:centur"), false).await, "CONFIG_UNREADABLE");
     refused(f.try_create(hook(json!({ "event": "Stop", "command": "x" })), Fail).await, "CONFIG_UNREADABLE");
+    // Whether the name is off is unknown: a rename could turn it on.
+    let claude_json = read(&f.claude_json).await;
+    let renamed = json!({ "kind": "mcp", "mcp": { "name": "renamed", "transport": "stdio", "command": "x" } });
+    refused(f.try_update(&by_id(&snapshot, "mcp:centur"), renamed).await, "CONFIG_UNREADABLE");
+    assert_eq!(read(&f.claude_json).await, claude_json);
+    let renamed = json!({ "kind": "skill", "document": { "name": "renamed", "frontmatter": {}, "body": "" } });
+    refused(f.try_update(&by_id(&snapshot, "skill:handoff"), renamed).await, "CONFIG_UNREADABLE");
+    f.item("skill:handoff").await;
     assert_eq!(read(&f.settings_path).await, broken);
     // .claude.json is its own file: MCP definitions can still be created.
     f.create(sse("ok"), Fail).await;

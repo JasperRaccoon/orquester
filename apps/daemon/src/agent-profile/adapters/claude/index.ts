@@ -91,7 +91,7 @@ import type {
   ProfileAdapter,
   ProfileAdapterContext
 } from "../types.ts";
-import { type ClaudeJsonDoc, mcpServersOf, parseClaudeJson, updateClaudeJsonMcpServers } from "./claude-json.ts";
+import { type ClaudeJsonDoc, mcpServersOf, updateClaudeJsonMcpServers } from "./claude-json.ts";
 import {
   definitionFromDraft,
   definitionFromPortable,
@@ -127,7 +127,7 @@ import {
   isRecord,
   listSettingsHooks,
   normalizeMatcher,
-  parseSettings,
+  parseJsonObject,
   patchSettings as patchSettingsFile,
   removeSettingsHook,
   replaceSettingsHook,
@@ -295,11 +295,11 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
 
   private async load(): Promise<LoadedState> {
     const fileErrors: ProfileFileError[] = [];
-    const settings = await this.readParsed(this.settingsPath, parseSettings, fileErrors);
+    const settings = await this.readParsed(this.settingsPath, parseJsonObject, fileErrors);
     const claudeJson = await this.readParsed(
       this.ctx.homes.claudeJson,
       (text) => {
-        const doc = parseClaudeJson(text);
+        const doc = parseJsonObject(text);
         mcpServersOf(doc);
         return doc;
       },
@@ -1063,7 +1063,11 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     const nextName = draft.name;
     // Claude itself accepts names this rule refuses (`1password`): an edit that
     // keeps the name must not be blocked by it; a rename is validated.
-    if (nextName !== name) assertMcpServerName(typeof nextName === "string" ? nextName : "");
+    if (nextName !== name) {
+      assertMcpServerName(typeof nextName === "string" ? nextName : "");
+      // An off switch is keyed by name: without a readable settings.json a rename could lose one.
+      this.requireSettings(state);
+    }
     const enabled = !isMcpDenied(state.settings, name);
     await updateClaudeJsonMcpServers(
       this.ctx.homes.claudeJson,
@@ -1088,7 +1092,6 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
     );
     const notes: string[] = [];
     if (nextName !== name && !enabled) {
-      this.requireSettings(state);
       await this.patchSettings((doc) => {
         allowMcp(doc, name);
         denyMcp(doc, nextName);
@@ -1106,8 +1109,9 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       if (document.name === SYNCED_DIR || (await pathKind(join(this.skillsRoot, document.name))) !== null) {
         throw profileErrors.exists(document.name);
       }
+      // As for an MCP server: the override is keyed by name.
+      this.requireSettings(state);
       const override = skillOverride(state.settings, skill.name);
-      if (override !== undefined) this.requireSettings(state);
       // A rename loses nothing (a symlinked skill renames its link), so no backup is taken.
       await rename(skill.dir, join(this.skillsRoot, document.name));
       name = document.name;
