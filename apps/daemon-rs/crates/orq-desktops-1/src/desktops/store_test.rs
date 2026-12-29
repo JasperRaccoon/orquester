@@ -2,8 +2,9 @@
 use super::*;
 use orq_config_3::config_pkg::DESKTOP_RECORD_SCHEMA;
 use rt::console::silent;
+use rt::fs;
 use rt::testing::{TempDir, read_json, temp_dir};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn store_in(dir: &TempDir) -> (Rc<DesktopStore>, String) {
     let file = dir.join("desktops.json");
