@@ -97,21 +97,15 @@ impl ErrorClass for CheckpointTurnRangeError {
     }
 }
 
-rt::string_enum! {
-    /// Which end of a diff [`CheckpointRefUnavailableError`] is about.
-    pub enum CheckpointDiffSide { From = "from", To = "to" }
-}
-
 /// A turn inside the range whose ref is gone (pruned, or never captured).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckpointRefUnavailableError {
     pub turn_count: i64,
-    pub side: CheckpointDiffSide,
 }
 impl CheckpointRefUnavailableError {
-    /// `new CheckpointRefUnavailableError(turnCount, side)`.
-    pub fn new(turn_count: i64, side: CheckpointDiffSide) -> Self {
-        Self { turn_count, side }
+    /// `new CheckpointRefUnavailableError(turnCount)`.
+    pub fn new(turn_count: i64) -> Self {
+        Self { turn_count }
     }
 }
 impl ErrorClass for CheckpointRefUnavailableError {
@@ -119,10 +113,10 @@ impl ErrorClass for CheckpointRefUnavailableError {
         "CheckpointRefUnavailableError".into()
     }
     fn message(&self) -> String {
-        format!("checkpoint ref for turn {} is unavailable ({})", self.turn_count, self.side)
+        format!("checkpoint ref for turn {} is unavailable", self.turn_count)
     }
     fn props(&self) -> Map<String, Value> {
-        props([("turnCount", self.turn_count.into()), ("side", self.side.as_str().into())])
+        props([("turnCount", self.turn_count.into())])
     }
 }
 
@@ -154,6 +148,8 @@ impl ErrorClass for CheckpointRefDeleteError {
 
 /// [`CheckpointServiceOptions::runner_for`]: a command's `cwd` to the runner of a repository elsewhere.
 pub type GitRunnerFor = Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<Option<Rc<dyn GitRunner>>>>>;
+/// [`CheckpointServiceOptions::repository_gone`]: whether the repository at a `cwd` is gone for good.
+pub type RepositoryGone = Rc<dyn Fn(String) -> LocalBoxFuture<'static, bool>>;
 /// [`CheckpointServiceOptions::log`]: a message and its detail object.
 pub type CheckpointLog = Rc<dyn Fn(&str, Option<&Value>)>;
 
@@ -162,9 +158,11 @@ pub type CheckpointLog = Rc<dyn Fn(&str, Option<&Value>)>;
 pub struct CheckpointServiceOptions {
     /// The complete environment for every git child on this machine.
     pub git_env: Env,
-    /// boxes: the git runner for a repository that is not on this machine (a box project's), by the command's `cwd`; `None`, a failure, or no
-    /// function runs git here. A box's runner fails the step when the box cannot be reached, which reports as any capture failure does.
+    /// boxes: the git runner for a repository that is not on this machine (a box project's), by the command's `cwd`; `None`, or no
+    /// function, runs git here. Fails when the box cannot be reached, which reports as any capture failure does.
     pub runner_for: Option<GitRunnerFor>,
+    /// boxes: true when the repository at `cwd` is gone for good (its box was destroyed): a deleted thread then has no refs left to delete.
+    pub repository_gone: Option<RepositoryGone>,
     /// Default: the system clock.
     pub clock: Option<Rc<dyn Clock>>,
     /// Best-effort diagnostics; never fails a turn.
@@ -175,6 +173,7 @@ pub struct CheckpointServiceOptions {
 struct Checkpoints {
     /// Picks the box's or the local runner per command, by its `cwd`.
     runner: Rc<dyn GitRunner>,
+    repository_gone: Option<RepositoryGone>,
     clock: Rc<dyn Clock>,
     log: CheckpointLog,
     /// Collapsed to `~` in any detail that reaches a timeline row. The git env is the only home this service knows, and it is the one git's
@@ -209,8 +208,7 @@ impl DiffCache {
             keep
         });
     }
-    /// Insertion-ordered eviction against BOTH bounds. The byte budget is the one that matters: a single patch may be 10 MB, so an
-    /// entry-count-only cap would hold ~320 MB resident on a box documented to run with 2 GB.
+    /// Insertion-ordered eviction against both cache bounds.
     fn insert(&mut self, key: String, diff: String) {
         let size = diff.len();
         if size > CHECKPOINT_DIFF_CACHE_MAX_BYTES {
@@ -349,6 +347,14 @@ impl Checkpoints {
         Ok(())
     }
 
+    /// Every turn count the thread has a ref for; `None` when `cwd` is in no git work tree. Fails when git, or its box, could not answer.
+    async fn published_turn_counts(&self, thread_id: &str, cwd: &str) -> Result<Option<Vec<i64>>> {
+        if !is_inside_work_tree(&*self.runner, cwd).await? {
+            return Ok(None);
+        }
+        self.list_ref_turn_counts(thread_id, cwd).await.map(Some)
+    }
+
     async fn capture_baseline(&self, input: CaptureBaselineInput) -> Result<Option<CaptureResult>> {
         let CaptureBaselineInput { thread_id, cwd, .. } = &input;
         // Recorded before the early returns: knowing which turn started is useful even when the ref is already there (the second, idempotent
@@ -356,12 +362,25 @@ impl Checkpoints {
         if let Some(turn_id) = input.turn_id.as_ref().filter(|turn_id| !turn_id.is_empty()) {
             self.started_turns.borrow_mut().insert(thread_id.clone(), turn_id.clone());
         }
-        if !is_inside_work_tree(&*self.runner, cwd).await {
-            return Ok(None);
-        }
-        let Ok(ref_turn_counts) = self.list_ref_turn_counts(thread_id, cwd).await else { return Ok(None) };
-        let turn_count = named_turn_count(input.turn_count, 0)
-            .unwrap_or_else(|| resolve_current_turn_count(&ref_turn_counts, input.checkpoints.as_ref().map_or(&[], |rows| rows.as_slice())));
+        let turn_count_above = |ref_turn_counts: &[i64]| {
+            named_turn_count(input.turn_count, 0)
+                .unwrap_or_else(|| resolve_current_turn_count(ref_turn_counts, input.checkpoints.as_ref().map_or(&[], |rows| rows.as_slice())))
+        };
+        let failed = |turn_count: i64, error: Error| {
+            let detail = self.describe_error(&error);
+            (self.log)(
+                "checkpoint baseline capture failed",
+                Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": detail })),
+            );
+            let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
+            Ok(Some(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Error, detail: Some(detail) }))
+        };
+        let ref_turn_counts = match self.published_turn_counts(thread_id, cwd).await {
+            Ok(Some(counts)) => counts,
+            Ok(None) => return Ok(None),
+            Err(error) => return failed(turn_count_above(&[]), error),
+        };
+        let turn_count = turn_count_above(&ref_turn_counts);
         let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
         if ref_turn_counts.contains(&turn_count) {
             // Idempotent: the baseline for this turn is already published. This answers `ready`, NOT `None`: `None` means "this project has no
@@ -370,12 +389,7 @@ impl Checkpoints {
             return Ok(Some(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Ready, detail: None }));
         }
         if let Err(error) = capture_checkpoint(&*self.runner, CaptureInput { cwd: cwd.clone(), r#ref: name.clone() }).await {
-            let detail = self.describe_error(&error);
-            (self.log)(
-                "checkpoint baseline capture failed",
-                Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": detail })),
-            );
-            return Ok(Some(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Error, detail: Some(detail) }));
+            return failed(turn_count, error);
         }
         self.drop_cache(thread_id);
         let _ = self.prune_to_cap(thread_id, cwd).await;
@@ -403,8 +417,8 @@ impl Checkpoints {
             }
             // A turn the host never recorded as started is not the session's turn either (T3: `CheckpointReactor.ts:981-987`). Only positive
             // knowledge skips: with no record at all the capture proceeds, as before.
-            let started_turn_id = input.started_turn_id.clone().or_else(|| self.started_turns.borrow().get(thread_id).cloned());
-            if started_turn_id.is_some_and(|started| started != *turn_id) && active_turn_id.as_ref() != Some(turn_id) {
+            let other_turn_started = self.started_turns.borrow().get(thread_id).is_some_and(|started| started != turn_id);
+            if other_turn_started && active_turn_id.as_ref() != Some(turn_id) {
                 return Ok(None);
             }
             // Only skip for a real (non-placeholder) checkpoint: ingestion may insert a `missing` placeholder before this runs, and that must
@@ -413,10 +427,6 @@ impl Checkpoints {
                 return Ok(None);
             }
         }
-        if !is_inside_work_tree(&*self.runner, cwd).await {
-            return Ok(None);
-        }
-        let Ok(ref_turn_counts) = self.list_ref_turn_counts(thread_id, cwd).await else { return Ok(None) };
 
         let placeholder = turn_id
             .as_ref()
@@ -424,36 +434,49 @@ impl Checkpoints {
         // The turn's own ordinal when the host names it: the numbers are the turns', not a counter over whatever happened to be captured.
         // Else a placeholder is reused at its own turn count rather than incremented past, or the turn the user sees would point at a ref
         // nothing captured.
-        let turn_count = named_turn_count(input.turn_count, 1).unwrap_or_else(|| match placeholder {
-            Some(placeholder) => placeholder.checkpoint_turn_count,
-            // A fold row may carry any count: one past every integer is refused below, as TS's `TypeError`.
-            None => resolve_current_turn_count(&ref_turn_counts, checkpoints).saturating_add(1),
-        });
-        let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
+        let turn_count_above = |ref_turn_counts: &[i64]| {
+            named_turn_count(input.turn_count, 1).unwrap_or_else(|| match placeholder {
+                Some(placeholder) => placeholder.checkpoint_turn_count,
+                // A fold row may carry any count: one past every integer is refused below, as TS's `TypeError`.
+                None => resolve_current_turn_count(ref_turn_counts, checkpoints).saturating_add(1),
+            })
+        };
         let assistant_message_id =
             input.assistant_message_id.clone().or_else(|| placeholder.and_then(|placeholder| placeholder.assistant_message_id.clone()));
+
+        // Stamped when the turn end was OBSERVED, deliberately not when the diff finished: the rule is that a late diff never extends the
+        // turn's recorded duration. (The turn itself is settled by the fold from session status; this event carries no turn timing at all.)
+        let completed_at = self.clock.now_iso();
+
+        let summary = |capture: CaptureResult, files: Vec<CheckpointFile>| TurnDiffSummary {
+            capture,
+            turn_id: turn_id.clone(),
+            files,
+            assistant_message_id: assistant_message_id.clone(),
+            completed_at: completed_at.clone(),
+        };
+        let failed = |turn_count: i64, error: Error| {
+            let detail = self.describe_error(&error);
+            (self.log)("checkpoint capture failed", Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": detail })));
+            let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
+            Ok(Some(summary(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Error, detail: Some(detail) }, vec![])))
+        };
+
+        let ref_turn_counts = match self.published_turn_counts(thread_id, cwd).await {
+            Ok(Some(counts)) => counts,
+            Ok(None) => return Ok(None),
+            Err(error) => return failed(turn_count_above(&[]), error),
+        };
+        let turn_count = turn_count_above(&ref_turn_counts);
+        let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
 
         let from_turn_count = (turn_count - 1).max(0);
         let from_ref = checkpoint_ref_for_thread_turn(thread_id, from_turn_count)?;
         // Git may have been initialised during this turn, leaving no baseline.
         let baseline_commit = resolve_checkpoint_commit(&*self.runner, cwd, &from_ref).await.unwrap_or(None);
 
-        // Stamped when the turn end was OBSERVED, deliberately not when the diff finished: the rule is that a late diff never extends the
-        // turn's recorded duration. (The turn itself is settled by the fold from session status; this event carries no turn timing at all.)
-        let completed_at = self.clock.now_iso();
-
-        let summary = |status: CheckpointStatus, files: Vec<CheckpointFile>, detail: Option<String>| TurnDiffSummary {
-            capture: CaptureResult { turn_count, r#ref: name.clone(), status, detail },
-            turn_id: turn_id.clone(),
-            files,
-            assistant_message_id: assistant_message_id.clone(),
-            completed_at: completed_at.clone(),
-        };
-
         if let Err(error) = capture_checkpoint(&*self.runner, CaptureInput { cwd: cwd.clone(), r#ref: name.clone() }).await {
-            let detail = self.describe_error(&error);
-            (self.log)("checkpoint capture failed", Some(&json!({ "threadId": thread_id, "turnCount": turn_count, "detail": detail })));
-            return Ok(Some(summary(CheckpointStatus::Error, vec![], Some(detail))));
+            return failed(turn_count, error);
         }
         self.drop_cache(thread_id);
         if let Some(turn_id) = turn_id {
@@ -499,7 +522,7 @@ impl Checkpoints {
 
         let _ = self.prune_to_cap(thread_id, cwd).await;
 
-        Ok(Some(summary(CheckpointStatus::Ready, files, detail)))
+        Ok(Some(summary(CaptureResult { turn_count, r#ref: name, status: CheckpointStatus::Ready, detail }, files)))
     }
 
     /// What a diff uses when the `from` checkpoint has no ref: the current HEAD commit, or the empty tree when the repository has no commit at
@@ -548,7 +571,7 @@ impl Checkpoints {
             return Ok(cached);
         }
 
-        let in_repo = is_inside_work_tree(&*self.runner, cwd).await;
+        let in_repo = is_inside_work_tree(&*self.runner, cwd).await?;
         let ref_turn_counts = if in_repo { self.list_ref_turn_counts(thread_id, cwd).await? } else { vec![] };
         let available_turn_count = ref_turn_counts.iter().copied().fold(0, i64::max);
         // A turn above the thread's highest checkpoint is a 404, not an empty diff.
@@ -556,7 +579,7 @@ impl Checkpoints {
             return Err(CheckpointTurnRangeError::new(to_turn_count, available_turn_count).into());
         }
         if !ref_turn_counts.contains(&to_turn_count) {
-            return Err(CheckpointRefUnavailableError::new(to_turn_count, CheckpointDiffSide::To).into());
+            return Err(CheckpointRefUnavailableError::new(to_turn_count).into());
         }
 
         let to_ref = checkpoint_ref_for_thread_turn(thread_id, to_turn_count)?;
@@ -600,7 +623,7 @@ impl Checkpoints {
         if let Some(started) = started {
             remember(&self.truncated_turns, thread_id, &started);
         }
-        if !is_inside_work_tree(&*self.runner, cwd).await {
+        if !is_inside_work_tree(&*self.runner, cwd).await? {
             return Ok(());
         }
         let turn_counts = self.list_ref_turn_counts(thread_id, cwd).await?;
@@ -619,13 +642,17 @@ impl Checkpoints {
         self.started_turns.borrow_mut().remove(thread_id);
         self.completed_turns.borrow_mut().remove(thread_id);
         self.truncated_turns.borrow_mut().remove(thread_id);
-        if !is_inside_work_tree(&*self.runner, cwd).await {
+        self.drop_cache(thread_id);
+        if let Some(repository_gone) = &self.repository_gone
+            && repository_gone(cwd.clone()).await
+        {
+            return Ok(());
+        }
+        if !is_inside_work_tree(&*self.runner, cwd).await? {
             return Ok(());
         }
         let refs = self.list_ref_names(thread_id, cwd).await?;
-        self.delete_refs(thread_id, cwd, &refs).await?;
-        self.drop_cache(thread_id);
-        Ok(())
+        self.delete_refs(thread_id, cwd, &refs).await
     }
 }
 
@@ -683,21 +710,21 @@ struct PickingRunner {
 }
 impl PickingRunner {
     /// The runner of a repository elsewhere; `None` is the local one.
-    async fn elsewhere(&self, cwd: &str) -> Option<Rc<dyn GitRunner>> {
+    async fn elsewhere(&self, cwd: &str) -> Result<Option<Rc<dyn GitRunner>>> {
         match &self.runner_for {
-            Some(runner_for) => runner_for(cwd.to_owned()).await.unwrap_or(None),
-            None => None,
+            Some(runner_for) => runner_for(cwd.to_owned()).await,
+            None => Ok(None),
         }
     }
 }
 #[async_trait(?Send)]
 impl GitRunner for PickingRunner {
     async fn run(&self, input: GitRunInput) -> Result<GitRunResult> {
-        let runner = self.elsewhere(&input.cwd).await.unwrap_or_else(|| self.local.clone());
+        let runner = self.elsewhere(&input.cwd).await?.unwrap_or_else(|| self.local.clone());
         runner.run(input).await
     }
     async fn files_for(&self, cwd: &str) -> Result<Option<Rc<dyn GitRunnerFiles>>> {
-        match self.elsewhere(cwd).await {
+        match self.elsewhere(cwd).await? {
             Some(runner) => runner.files_for(cwd).await,
             None => Ok(None),
         }
@@ -706,11 +733,12 @@ impl GitRunner for PickingRunner {
 
 /// A checkpoint service with its own git permit pool: the host builds one.
 pub fn create_checkpoint_service(options: CheckpointServiceOptions) -> Rc<dyn CheckpointService> {
-    let CheckpointServiceOptions { git_env, runner_for, clock, log } = options;
+    let CheckpointServiceOptions { git_env, runner_for, repository_gone, clock, log } = options;
     let home_dirs = ["HOME", "USERPROFILE"].iter().filter_map(|key| git_env.get(*key)).filter(|dir| str16::len(dir) > 1).cloned().collect();
     let local = create_git_runner(GitRunnerOptions { git_env, ..Default::default() });
     Rc::new(SharedCheckpoints(Rc::new(Checkpoints {
         runner: Rc::new(PickingRunner { local, runner_for }),
+        repository_gone,
         clock: clock.unwrap_or_else(|| Rc::new(DefaultClock)),
         log: log.unwrap_or_else(|| Rc::new(|_, _| {})),
         home_dirs,

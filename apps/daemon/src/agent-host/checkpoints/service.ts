@@ -13,7 +13,8 @@
 
 import type { AgentAdapterId, Checkpoint, CheckpointFile } from "@orquester/api/agent-chat";
 
-import type { CheckpointService, Clock } from "../services.ts";
+import { systemClock } from "../orchestration/runtime-seams.ts";
+import type { CaptureResult, CheckpointService, Clock, TurnDiffSummary } from "../services.ts";
 import {
   captureCheckpoint,
   isInsideWorkTree,
@@ -77,13 +78,11 @@ export class CheckpointTurnRangeError extends Error {
 /** A turn inside the range whose ref is gone (pruned, or never captured). */
 export class CheckpointRefUnavailableError extends Error {
   readonly turnCount: number;
-  readonly side: "from" | "to";
 
-  constructor(turnCount: number, side: "from" | "to") {
-    super(`checkpoint ref for turn ${turnCount} is unavailable (${side})`);
+  constructor(turnCount: number) {
+    super(`checkpoint ref for turn ${turnCount} is unavailable`);
     this.name = "CheckpointRefUnavailableError";
     this.turnCount = turnCount;
-    this.side = side;
   }
 }
 
@@ -105,10 +104,15 @@ export class CheckpointRefDeleteError extends Error {
 interface CheckpointServiceOptions extends GitRunnerOptions {
   /**
    * boxes: the git runner for a repository that is not on this machine (a box project's), by the
-   * command's `cwd`; null (or absent) runs git here. A box's runner fails the step when the box
-   * cannot be reached, which reports as any capture failure does.
+   * command's `cwd`; null (or absent) runs git here. Rejects when the box cannot be reached,
+   * which reports as any capture failure does.
    */
   runnerFor?: (cwd: string) => Promise<GitRunner | null>;
+  /**
+   * boxes: true when the repository at `cwd` is gone for good (its box was destroyed): a deleted
+   * thread then has no refs left to delete.
+   */
+  repositoryGone?: (cwd: string) => Promise<boolean>;
   clock?: Clock;
   /** Best-effort diagnostics; never throws into a turn. */
   log?: (message: string, detail?: Record<string, unknown>) => void;
@@ -129,13 +133,8 @@ function namedTurnCount(value: number | undefined, minimum: number): number | un
     : undefined;
 }
 
-const defaultClock: Clock = {
-  now: () => new Date(),
-  nowIso: () => new Date().toISOString()
-};
-
 export function createCheckpointService(options: CheckpointServiceOptions): CheckpointService {
-  const clock = options.clock ?? defaultClock;
+  const clock = options.clock ?? systemClock;
   const log = options.log ?? (() => {});
   const localRunner = createGitRunner({
     gitEnv: options.gitEnv
@@ -143,7 +142,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   // boxes: a box project's git runs in its box, and its refs live in the
   // box's repository. Picked per command by its `cwd`, so every step below is unchanged.
   const runnerFor = async (cwd: string): Promise<GitRunner> =>
-    (options.runnerFor !== undefined ? await options.runnerFor(cwd).catch(() => null) : null) ?? localRunner;
+    (await options.runnerFor?.(cwd)) ?? localRunner;
   const runner: GitRunner = {
     run: async (input) => (await runnerFor(input.cwd)).run(input),
     filesFor: async (cwd) => {
@@ -200,11 +199,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     }
   };
 
-  /**
-   * Insertion-ordered eviction against BOTH bounds. The byte budget is the one
-   * that matters: a single patch may be 10 MB, so an entry-count-only cap would
-   * hold ~320 MB resident on a box documented to run with 2 GB.
-   */
+  /** Insertion-ordered eviction against both cache bounds. */
   const cacheDiff = (key: string, diff: string): void => {
     const size = Buffer.byteLength(diff, "utf8");
     if (size > CHECKPOINT_DIFF_CACHE_MAX_BYTES) {
@@ -325,16 +320,8 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   const resolveCurrentTurnCount = (
     refTurnCounts: readonly number[],
     checkpoints: readonly Checkpoint[] | undefined
-  ): number => {
-    let current = 0;
-    for (const turnCount of refTurnCounts) {
-      current = Math.max(current, turnCount);
-    }
-    for (const checkpoint of checkpoints ?? []) {
-      current = Math.max(current, checkpoint.checkpointTurnCount);
-    }
-    return current;
-  };
+  ): number =>
+    Math.max(0, ...refTurnCounts, ...(checkpoints ?? []).map((row) => row.checkpointTurnCount));
 
   /** Keep the newest {@link CHECKPOINT_REF_LIMIT} refs; prune oldest-first. */
   const pruneToCap = async (threadId: string, cwd: string): Promise<void> => {
@@ -355,16 +342,24 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     if (typeof input.turnId === "string" && input.turnId.length > 0) {
       startedTurns.set(input.threadId, input.turnId);
     }
-    if (!(await isInsideWorkTree(runner, input.cwd))) {
-      return null;
-    }
-    const refTurnCounts = await listRefTurnCounts(input.threadId, input.cwd).catch(() => null);
-    if (refTurnCounts === null) {
-      return null;
-    }
-    const turnCount =
+    const turnCountAbove = (refTurnCounts: readonly number[]): number =>
       namedTurnCount(input.turnCount, 0) ??
       resolveCurrentTurnCount(refTurnCounts, input.checkpoints);
+    const failed = (turnCount: number, error: unknown): CaptureResult => {
+      const detail = describeError(error);
+      log("checkpoint baseline capture failed", { threadId: input.threadId, turnCount, detail });
+      return { turnCount, ref: checkpointRefForThreadTurn(input.threadId, turnCount), status: "error", detail };
+    };
+    let refTurnCounts: number[];
+    try {
+      if (!(await isInsideWorkTree(runner, input.cwd))) {
+        return null;
+      }
+      refTurnCounts = await listRefTurnCounts(input.threadId, input.cwd);
+    } catch (error) {
+      return failed(turnCountAbove([]), error);
+    }
+    const turnCount = turnCountAbove(refTurnCounts);
     const ref = checkpointRefForThreadTurn(input.threadId, turnCount);
     if (refTurnCounts.includes(turnCount)) {
       // Idempotent: the baseline for this turn is already published. This
@@ -377,12 +372,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     try {
       await captureCheckpoint(runner, { cwd: input.cwd, ref });
     } catch (error) {
-      log("checkpoint baseline capture failed", {
-        threadId: input.threadId,
-        turnCount,
-        detail: describeError(error)
-      });
-      return { turnCount, ref, status: "error", detail: describeError(error) };
+      return failed(turnCount, error);
     }
     dropCache(input.threadId);
     await pruneToCap(input.threadId, input.cwd).catch(() => undefined);
@@ -417,11 +407,10 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     // A turn the host never recorded as started is not the session's turn
     // either (T3: `CheckpointReactor.ts:981-987`). Only positive knowledge
     // skips — with no record at all the capture proceeds, as before.
-    const startedTurnId = input.startedTurnId ?? startedTurns.get(threadId);
+    const startedTurnId = startedTurns.get(threadId);
     if (
       turnId !== null &&
       startedTurnId !== undefined &&
-      startedTurnId !== null &&
       startedTurnId !== turnId &&
       input.activeTurnId !== turnId
     ) {
@@ -439,13 +428,6 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     ) {
       return null;
     }
-    if (!(await isInsideWorkTree(runner, cwd))) {
-      return null;
-    }
-    const refTurnCounts = await listRefTurnCounts(threadId, cwd).catch(() => null);
-    if (refTurnCounts === null) {
-      return null;
-    }
 
     const placeholder =
       turnId === null
@@ -457,19 +439,13 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     // the turns', not a counter over whatever happened to be captured. Else a
     // placeholder is reused at its own turn count rather than incremented
     // past, or the turn the user sees would point at a ref nothing captured.
-    const turnCount =
+    const turnCountAbove = (refTurnCounts: readonly number[]): number =>
       namedTurnCount(input.turnCount, 1) ??
       (placeholder
         ? placeholder.checkpointTurnCount
         : resolveCurrentTurnCount(refTurnCounts, checkpoints) + 1);
-    const ref = checkpointRefForThreadTurn(threadId, turnCount);
     const assistantMessageId =
       input.assistantMessageId ?? placeholder?.assistantMessageId ?? null;
-
-    const fromTurnCount = Math.max(0, turnCount - 1);
-    const fromRef = checkpointRefForThreadTurn(threadId, fromTurnCount);
-    // Git may have been initialised during this turn, leaving no baseline.
-    const baselineCommit = await resolveCheckpointCommit(runner, cwd, fromRef).catch(() => null);
 
     // Stamped when the turn end was OBSERVED, deliberately not when the diff
     // finished: the rule is that a late diff never extends the turn's
@@ -477,20 +453,42 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     // status; this event carries no turn timing at all.)
     const completedAt = clock.nowIso();
 
-    try {
-      await captureCheckpoint(runner, { cwd, ref });
-    } catch (error) {
-      log("checkpoint capture failed", { threadId, turnCount, detail: describeError(error) });
+    const failed = (turnCount: number, error: unknown): TurnDiffSummary => {
+      const detail = describeError(error);
+      log("checkpoint capture failed", { threadId, turnCount, detail });
       return {
         turnCount,
-        ref,
+        ref: checkpointRefForThreadTurn(threadId, turnCount),
         status: "error",
         turnId,
         files: [],
         assistantMessageId,
         completedAt,
-        detail: describeError(error)
+        detail
       };
+    };
+
+    let refTurnCounts: number[];
+    try {
+      if (!(await isInsideWorkTree(runner, cwd))) {
+        return null;
+      }
+      refTurnCounts = await listRefTurnCounts(threadId, cwd);
+    } catch (error) {
+      return failed(turnCountAbove([]), error);
+    }
+    const turnCount = turnCountAbove(refTurnCounts);
+    const ref = checkpointRefForThreadTurn(threadId, turnCount);
+
+    const fromTurnCount = Math.max(0, turnCount - 1);
+    const fromRef = checkpointRefForThreadTurn(threadId, fromTurnCount);
+    // Git may have been initialised during this turn, leaving no baseline.
+    const baselineCommit = await resolveCheckpointCommit(runner, cwd, fromRef).catch(() => null);
+
+    try {
+      await captureCheckpoint(runner, { cwd, ref });
+    } catch (error) {
+      return failed(turnCount, error);
     }
     dropCache(threadId);
     if (turnId !== null) {
@@ -591,7 +589,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
       throw new CheckpointTurnRangeError(input.toTurnCount, availableTurnCount);
     }
     if (!refTurnCounts.includes(input.toTurnCount)) {
-      throw new CheckpointRefUnavailableError(input.toTurnCount, "to");
+      throw new CheckpointRefUnavailableError(input.toTurnCount);
     }
 
     const toRef = checkpointRefForThreadTurn(input.threadId, input.toTurnCount);
@@ -662,12 +660,15 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     startedTurns.delete(input.threadId);
     completedTurns.delete(input.threadId);
     truncatedTurns.delete(input.threadId);
+    dropCache(input.threadId);
+    if ((await options.repositoryGone?.(input.cwd)) === true) {
+      return;
+    }
     if (!(await isInsideWorkTree(runner, input.cwd))) {
       return;
     }
     const refs = await listRefNames(input.threadId, input.cwd);
     await deleteRefs(input.threadId, input.cwd, refs);
-    dropCache(input.threadId);
   };
 
   const assertRollbackSupported: CheckpointService["assertRollbackSupported"] = (adapter) => {

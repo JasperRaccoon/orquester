@@ -62,6 +62,7 @@ import {
   SNAPSHOT_TIMEOUTS_MS,
   adapterFactory
 } from "./adapters/index.ts";
+import { isBoxGone } from "./checkpoints/box-git.ts";
 import { createCheckpointService } from "./checkpoints/index.ts";
 import type { AgentHostStopResponse } from "@orquester/api/agent-chat";
 import { AGENT_HOST_ENV, newHostInstanceId, type RetireHostResponse } from "./host-protocol.ts";
@@ -382,6 +383,10 @@ export async function startAgentHost(
     runnerFor: async (cwd) => {
       const box = orchestrator?.launchConfigForCwd(cwd)?.box;
       return box !== undefined ? boxes.gitRunner(box) : null;
+    },
+    repositoryGone: async (cwd) => {
+      const box = orchestrator?.launchConfigForCwd(cwd)?.box;
+      return box !== undefined && isBoxGone(appdir, box.boxId);
     },
     log: (message, detail) => logger.debug(message, detail)
   });
@@ -1061,7 +1066,6 @@ function deferredThreadIndex(): ThreadIndex & { open(index: ThreadIndex): void; 
     turnByOrdinal: (threadId, ordinal) => target.turnByOrdinal(threadId, ordinal),
     turnById: (threadId, turnId) => target.turnById(threadId, turnId),
     totalTurns: (threadId) => target.totalTurns(threadId),
-    turnsBefore: (threadId, input) => target.turnsBefore(threadId, input),
     rewindable: (threadId, turn) => target.rewindable(threadId, turn),
     itemPosition: (threadId, itemId) => target.itemPosition(threadId, itemId),
     itemPositionBySeq: (threadId, seq) => target.itemPositionBySeq(threadId, seq),

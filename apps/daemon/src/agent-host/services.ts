@@ -435,11 +435,6 @@ export interface CheckpointService {
     checkpoints?: readonly Checkpoint[];
     /** The session's active turn, when known — the guard above needs it. */
     activeTurnId?: string | null;
-    /**
-     * The turn the host recorded as started, when it tracks one itself;
-     * otherwise the service uses what `captureBaseline` told it.
-     */
-    startedTurnId?: string | null;
     /** The completing turn's ordinal — preferred over every derivation. */
     turnCount?: number;
   }): Promise<TurnDiffSummary | null>;

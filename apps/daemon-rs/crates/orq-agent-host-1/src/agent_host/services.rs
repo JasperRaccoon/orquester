@@ -368,8 +368,6 @@ pub struct CaptureTurnEndInput {
     pub checkpoints: Option<Rc<Vec<Checkpoint>>>,
     /// The session's active turn, when known: only it may produce a completion checkpoint. TS's `null` and absent mean the same here.
     pub active_turn_id: Option<String>,
-    /// The turn the host recorded as started, when it tracks one itself; otherwise the service uses what `capture_baseline` told it.
-    pub started_turn_id: Option<String>,
     /// The completing turn's ordinal, preferred over every derivation.
     pub turn_count: Option<i64>,
 }

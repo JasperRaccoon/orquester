@@ -15,6 +15,8 @@ if (mode === "env") {
 } else if (mode === "exit") {
   if (rest[1]) process.stderr.write(rest[1]);
   process.exit(Number(rest[0]));
+} else if (mode === "signal") {
+  process.kill(process.pid, "SIGHUP");
 } else if (mode === "spew") {
   process.stdout.write("x".repeat(Number(rest[0])));
 } else if (mode === "hang") {
@@ -109,6 +111,13 @@ async fn a_non_zero_exit_throws_unless_allowed() {
     let allowed = runner.run(GitRunInput { allow_non_zero_exit: true, ..input(&["exit", "3", "boom"]) }).await.unwrap();
     assert_eq!(allowed.exit_code, 3);
     assert!(allowed.stderr.contains("boom"));
+}
+
+/// "a git ended by a signal is a failure even when a non-zero exit is allowed"
+#[rt::test]
+async fn a_git_ended_by_a_signal_is_a_failure() {
+    let dir = fake_git().await;
+    exit_error(runner_for(&dir, &[]).run(GitRunInput { allow_non_zero_exit: true, ..input(&["signal"]) }).await);
 }
 
 /// "a hung child is killed at the deadline"

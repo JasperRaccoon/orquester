@@ -24,8 +24,9 @@ const CHECKPOINT_RECOVERY_MAX_CANDIDATES: usize = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT_MS: i64 = 5_000;
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
-/// `core.fsmonitor=false` keeps a user's fsmonitor daemon out of our private index; `sparse.expectFilesOutsideOfPatterns` stops git from
-/// pruning entries that exist on disk but sit outside the sparse cone.
+/// `core.fsmonitor=false` keeps a user's fsmonitor daemon out of our private index;
+/// `sparse.expectFilesOutsideOfPatterns=false` overrides a user's `true`, so git still clears skip-worktree on files present outside the cone
+/// and the capture sees their contents.
 const INDEX_CONFIG: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "sparse.expectFilesOutsideOfPatterns=false"];
 
 /// Git renames loose objects and refs into place without fsync by default, so an unclean restart can leave 0-byte files under
@@ -60,8 +61,9 @@ fn args(parts: &[&[&str]]) -> Vec<String> {
 }
 
 /// True when `cwd` sits inside a git work tree. A non-git project skips silently: a missing directory, no git binary, a hung probe all mean
-/// "no checkpoints here", never "fail the turn".
-pub async fn is_inside_work_tree(runner: &dyn GitRunner, cwd: &str) -> bool {
+/// "no checkpoints here", never "fail the turn". A box that cannot answer is an error, because whether it holds checkpoints is then unknown.
+pub async fn is_inside_work_tree(runner: &dyn GitRunner, cwd: &str) -> Result<bool> {
+    let in_box = runner.files_for(cwd).await?.is_some();
     let result = runner
         .run(GitRunInput {
             operation: "checkpoints.isInsideWorkTree".to_owned(),
@@ -73,7 +75,11 @@ pub async fn is_inside_work_tree(runner: &dyn GitRunner, cwd: &str) -> bool {
             ..Default::default()
         })
         .await;
-    result.is_ok_and(|result| result.exit_code == 0 && str16::trim(&result.stdout) == "true")
+    match result {
+        Ok(result) => Ok(result.exit_code == 0 && str16::trim(&result.stdout) == "true"),
+        Err(error) if in_box && !matches!(error.code().as_deref(), Some("ENOENT" | "ENOTDIR")) => Err(error),
+        Err(_) => Ok(false),
+    }
 }
 
 async fn resolve_git_common_dir(runner: &dyn GitRunner, cwd: &str) -> Result<String> {
@@ -87,22 +93,26 @@ async fn resolve_git_common_dir(runner: &dyn GitRunner, cwd: &str) -> Result<Str
         })
         .await?;
     let git_common_dir = str16::trim(&result.stdout);
-    Ok(if path::is_absolute(git_common_dir) { git_common_dir.to_owned() } else { path::resolve(&[cwd, git_common_dir]) })
+    // git in a Windows box prints an absolute path as `C:/…`.
+    let absolute = path::is_absolute(git_common_dir) || rt::re!(r"^[A-Za-z]:[\\/]").test(git_common_dir);
+    Ok(if absolute { git_common_dir.to_owned() } else { path::resolve(&[cwd, git_common_dir]) })
 }
 
-/// A probe inside the recovery budget must die with it (`signal`, `timeout_ms`): without the signal an unresponsive nested mount would run to
-/// the runner's 30 s default and turn "5 s total" into ~35 s.
-async fn has_head_commit(runner: &dyn GitRunner, cwd: &str, env: CaptureEnv, signal: Option<AbortSignal>, timeout_ms: Option<i64>) -> Result<bool> {
+/// `nested` is a repository below `cwd` and the recovery budget's signal. It is probed with `-C`, not from another `cwd`: the runner is picked
+/// by `cwd`, and the nested repository is where the project's is. The probe must die with the budget: without the signal an unresponsive nested
+/// mount would run to the runner's 30 s default and turn "5 s total" into ~35 s.
+async fn has_head_commit(runner: &dyn GitRunner, cwd: &str, env: CaptureEnv, nested: Option<(&str, &AbortSignal)>) -> Result<bool> {
+    let directory: &[&str] = &nested.map_or(vec![], |(directory, _)| vec!["-C", directory]);
     let result = runner
         .run(GitRunInput {
             operation: CHECKPOINT_CAPTURE_OPERATION.to_owned(),
             cwd: cwd.to_owned(),
-            args: args(&[&["rev-parse", "--verify", "HEAD"]]),
+            args: args(&[directory, &["rev-parse", "--verify", "HEAD"]]),
             allow_non_zero_exit: true,
             max_output_bytes: Some(4_096),
             env,
-            signal,
-            timeout_ms,
+            signal: nested.map(|(_, signal)| signal.clone()),
+            timeout_ms: nested.map(|_| CHECKPOINT_RECOVERY_TIMEOUT_MS),
             ..Default::default()
         })
         .await?;
@@ -178,10 +188,10 @@ impl Capture<'_> {
     }
 
     async fn publish(&self, r#ref: &str) -> Result<()> {
-        let head_exists = has_head_commit(self.runner, self.cwd, self.env.clone(), None, None).await?;
+        let head_exists = has_head_commit(self.runner, self.cwd, self.env.clone(), None).await?;
         let mut sparse_checkout = self.is_sparse_checkout().await?;
         if sparse_checkout {
-            // `git add --sparse` only exists from 2.25; without it the flag below would fail the whole capture on an old git.
+            // `git add --sparse` only exists from 2.34; without it the flag below would fail the whole capture on an old git.
             let help = self
                 .runner
                 .run(GitRunInput { allow_non_zero_exit: true, max_output_bytes: Some(64 * 1024), ..self.command(args(&[&["add", "-h"]])) })
@@ -376,11 +386,9 @@ impl Capture<'_> {
             if signal.aborted() {
                 return Ok(vec![]);
             }
-            let nested_cwd = path::join(&[self.cwd, entry]);
             // boxes: the nested checkout lives where the repository does.
-            let remote_files = self.runner.files_for(self.cwd).await?;
-            let git_dir = path::join(&[&nested_cwd, ".git"]);
-            let has_git_dir = match remote_files {
+            let git_dir = path::join(&[self.cwd, entry, ".git"]);
+            let has_git_dir = match &self.remote_files {
                 Some(files) => files.exists(&git_dir).await.unwrap_or(false),
                 None => fs::stat(&git_dir).await.is_ok(),
             };
@@ -390,9 +398,7 @@ impl Capture<'_> {
             // Discover the child's own repository instead of inheriting ours.
             let mut env = self.env.clone();
             env.extend(NESTED_REPO_ENV.map(|key| (key.to_owned(), None)));
-            let nested_has_commit =
-                has_head_commit(self.runner, &nested_cwd, env, Some(signal.clone()), Some(CHECKPOINT_RECOVERY_TIMEOUT_MS)).await?;
-            if !nested_has_commit {
+            if !has_head_commit(self.runner, self.cwd, env, Some((entry, signal))).await? {
                 exclusions.push(format!(":(exclude,literal){entry}"));
             }
         }

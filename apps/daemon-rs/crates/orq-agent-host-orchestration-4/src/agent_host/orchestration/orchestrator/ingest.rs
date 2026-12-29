@@ -71,6 +71,9 @@ impl Core {
         let Some(head) = self.head_of(runtime) else { return Promise::resolved(()) };
         let (core, thread) = (self.clone(), runtime.clone());
         let captured = runtime.captures.run(move || async move {
+            if thread.deleted.get() {
+                return Ok(());
+            }
             let checkpoints = thread.state.borrow().checkpoints.clone();
             let result = core
                 .checkpoints
@@ -108,6 +111,9 @@ impl Core {
         let Some(head) = self.head_of(runtime) else { return };
         let (core, thread, turn_id) = (self.clone(), runtime.clone(), turn_id.map(str::to_owned));
         let captured = runtime.captures.run(move || async move {
+            if thread.deleted.get() {
+                return Ok(());
+            }
             let (assistant_message_id, checkpoints) = {
                 let state = thread.state.borrow();
                 let turn = state.turns.iter().find(|entry| entry.turn_id == turn_id);
@@ -122,7 +128,6 @@ impl Core {
                     assistant_message_id,
                     checkpoints: Some(checkpoints),
                     active_turn_id: core.current_session(&thread).active_turn_id,
-                    started_turn_id: None,
                     turn_count,
                 })
                 .await?;

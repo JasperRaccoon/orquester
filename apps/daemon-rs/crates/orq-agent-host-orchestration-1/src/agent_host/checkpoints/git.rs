@@ -116,6 +116,8 @@ struct GitSpawnError {
     operation: String,
     /// The spawn failure's message.
     cause: String,
+    /// The spawn failure's own code: `ENOENT`, or what a box's link failed with.
+    code: Option<String>,
 }
 impl ErrorClass for GitSpawnError {
     fn name(&self) -> Cow<'static, str> {
@@ -123,6 +125,9 @@ impl ErrorClass for GitSpawnError {
     }
     fn message(&self) -> String {
         format!("git failed to start ({}): {}", self.operation, self.cause)
+    }
+    fn code(&self) -> Option<String> {
+        self.code.clone()
     }
     fn props(&self) -> Map<String, Value> {
         props([("operation", self.operation.clone().into())])
@@ -240,7 +245,6 @@ fn first_line(text: &str) -> String {
     if str16::len(line) > 200 { format!("{}…", str16::slice(line, 0, 200)) } else { line.to_owned() }
 }
 
-/// Classify before discarding stderr; keep paths and process output out of errors.
 fn is_transient_git_exit(stderr: &str) -> bool {
     rt::re!(r#"unable to create [^\n]*\.lock['"]?: file exists"#, "i").test(stderr)
         || rt::re!(r"(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory", "i").test(stderr)
@@ -412,7 +416,10 @@ async fn run_git(input: &GitRunInput, base_env: &Env, spawn: impl FnOnce(GitSpaw
             }
         }
     }
-    let failed = |error: &Error| Error::from(GitSpawnError { operation: input.operation.clone(), cause: error.message().to_owned() });
+    let failed = |error: &Error| {
+        let code = error.code().map(|code| code.to_string());
+        Error::from(GitSpawnError { operation: input.operation.clone(), cause: error.message().to_owned(), code })
+    };
     let child = spawn(start).map_err(|error| failed(&error))?;
 
     let stdout = Rc::new(CappedBuffer::new(max_output_bytes));
@@ -489,6 +496,10 @@ async fn run_git(input: &GitRunInput, base_env: &Env, spawn: impl FnOnce(GitSpaw
     };
     if limit_exceeded.get() && whole {
         return Err(GitOutputLimitError::new(&input.operation, max_output_bytes).into());
+    }
+    // A git ended by a signal, or by its box's link, gave no answer, whatever the caller allows.
+    if matches!(reason, ChildExitReason::Signal { .. }) {
+        return Err(GitExitError::new(&input.operation, exit_code, stderr.text("")).into());
     }
     let result = GitRunResult {
         exit_code,

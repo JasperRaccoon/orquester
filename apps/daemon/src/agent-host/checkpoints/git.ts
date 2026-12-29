@@ -70,9 +70,13 @@ export class GitError extends Error {
 }
 
 class GitSpawnError extends GitError {
+  /** The spawn failure's own code: `ENOENT`, or what a box's link failed with. */
+  readonly code: unknown;
+
   constructor(operation: string, cause: Error) {
     super(operation, `git failed to start (${operation}): ${cause.message}`);
     this.name = "GitSpawnError";
+    this.code = (cause as { code?: unknown }).code;
   }
 }
 
@@ -125,7 +129,6 @@ function firstLine(text: string): string {
   return line.length > 200 ? `${line.slice(0, 200)}…` : line;
 }
 
-/** Classify before discarding stderr; keep paths and process output out of errors. */
 function isTransientGitExit(stderr: string): boolean {
   return (
     /unable to create [^\n]*\.lock['"]?: file exists/i.test(stderr) ||
@@ -157,12 +160,7 @@ class Semaphore {
   }
 
   #release(): () => void {
-    let released = false;
     return () => {
-      if (released) {
-        return;
-      }
-      released = true;
       const next = this.#waiters.shift();
       if (next) {
         next();
@@ -352,8 +350,13 @@ async function runGit(
         reject(new GitOutputLimitError(input.operation, maxOutputBytes));
         return;
       }
+      // A git ended by a signal, or by its box's link, gave no answer, whatever the caller allows.
+      if (reason.kind === "signal") {
+        reject(new GitExitError(input.operation, 128, stderr.text("")));
+        return;
+      }
       const result: GitRunResult = {
-        exitCode: reason.kind === "exit" ? reason.code : 128,
+        exitCode: reason.code,
         stdout: stdout.text(input.appendTruncationMarker === true ? OUTPUT_TRUNCATED_MARKER : ""),
         stderr: stderr.text(""),
         stdoutTruncated: stdout.truncated
@@ -396,7 +399,6 @@ async function runGit(
     child.stdin.end();
   }
 
-  let timer: NodeJS.Timeout | null = null;
   let timedOut = false;
   let aborted = false;
   const onAbort = (): void => {
@@ -404,35 +406,22 @@ async function runGit(
     void child.kill();
   };
   input.signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    timer = setTimeout(() => {
-      timedOut = true;
-      void child.kill();
-    }, timeoutMs);
-    const result = await settled;
-    // A killed child can still exit 0-ish under `allowNonZeroExit`; the expiry
-    // or the abort is the outcome that matters, never the corpse's exit code.
-    if (timedOut) {
-      throw new GitTimeoutError(input.operation, timeoutMs);
-    }
-    if (aborted) {
-      throw new GitAbortedError(input.operation);
-    }
-    return result;
-  } catch (error) {
-    if (timedOut) {
-      throw new GitTimeoutError(input.operation, timeoutMs);
-    }
-    if (aborted) {
-      throw new GitAbortedError(input.operation);
-    }
-    throw error;
-  } finally {
-    if (timer !== null) {
-      clearTimeout(timer);
-    }
-    input.signal?.removeEventListener("abort", onAbort);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    void child.kill();
+  }, timeoutMs);
+  await settled.catch(() => {});
+  clearTimeout(timer);
+  input.signal?.removeEventListener("abort", onAbort);
+  // A killed child can still exit 0-ish under `allowNonZeroExit`; the expiry
+  // or the abort is the outcome that matters, never the corpse's exit code.
+  if (timedOut) {
+    throw new GitTimeoutError(input.operation, timeoutMs);
   }
+  if (aborted) {
+    throw new GitAbortedError(input.operation);
+  }
+  return settled;
 }
 
 /** Retains at most `max` bytes and counts what it dropped. */

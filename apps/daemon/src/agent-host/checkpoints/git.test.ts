@@ -27,6 +27,8 @@ if (mode === "env") {
 } else if (mode === "exit") {
   if (rest[1]) process.stderr.write(rest[1]);
   process.exit(Number(rest[0]));
+} else if (mode === "signal") {
+  process.kill(process.pid, "SIGHUP");
 } else if (mode === "spew") {
   process.stdout.write("x".repeat(Number(rest[0])));
 } else if (mode === "hang") {
@@ -116,6 +118,14 @@ test("a non-zero exit throws unless the caller allows it", async (t) => {
   });
   assert.equal(allowed.exitCode, 3);
   assert.match(allowed.stderr, /boom/);
+});
+
+test("a git ended by a signal is a failure even when a non-zero exit is allowed", async (t) => {
+  const { script } = await fakeGit(t);
+  await assert.rejects(
+    runnerFor(script).run({ operation: "test", cwd: process.cwd(), args: ["signal"], allowNonZeroExit: true }),
+    GitExitError
+  );
 });
 
 test("a hung child is killed at the deadline", async (t) => {
