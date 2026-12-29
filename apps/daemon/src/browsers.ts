@@ -10,7 +10,7 @@ import {
   type BrowserSummary,
   type BrowserViewportMode
 } from "@orquester/api";
-import { type BrowserRecord, createDefaultBrowsersFile, parseBrowsersFile } from "@orquester/config";
+import { type BrowserRecord, type BrowsersFile, parseBrowsersFile } from "@orquester/config";
 import {
   FOCUS_WATCH_SCRIPT,
   PICKER_SCRIPT,
@@ -128,6 +128,10 @@ export class BrowserManager {
   // Serialize on-disk writes: concurrent persist() calls (framenavigated + load
   // fire close together) would otherwise race the same tmp file and corrupt it.
   private persistChain: Promise<void> = Promise.resolve();
+  /** What of the index this build cannot use (records, top-level keys), written back verbatim. */
+  private kept: Pick<BrowsersFile, "rejected" | "extra"> = { rejected: [], extra: {} };
+  /** False when the index may hold tabs and could not be read or moved aside: this run's tabs are not saved over it. */
+  private indexWritable = true;
   private remoteChrome: RemoteChromeResolver | null;
   private beforeLoad: BrowserBeforeLoad | null = null;
 
@@ -153,18 +157,49 @@ export class BrowserManager {
     this.beforeLoad = beforeLoad;
   }
 
+  /**
+   * Read the tab index. Never throws: a missing file is the first run, a record this build cannot
+   * read stays in the file, a file that does not parse is moved aside, and one that cannot be read
+   * or moved is left alone (this run's tabs are then not saved).
+   */
   async load(): Promise<void> {
-    let file = createDefaultBrowsersFile();
+    let text: string;
     try {
-      file = parseBrowsersFile(JSON.parse(await readFile(this.opts.indexFile, "utf8")));
+      text = await readFile(this.opts.indexFile, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT") return;
+      this.indexWritable = false;
+      console.warn(`browsers.json could not be read (${code}); browser tabs are not saved until the next start.`);
+      return;
+    }
+    let file: BrowsersFile;
+    try {
+      file = parseBrowsersFile(JSON.parse(text));
     } catch {
-      /* first boot or unreadable — start empty; a corrupt file must not block boot */
+      await this.quarantine();
+      return;
+    }
+    this.kept = { rejected: file.rejected, extra: file.extra };
+    if (file.rejected.length > 0) {
+      console.warn(`browsers.json: ${file.rejected.length} tab(s) this build cannot read are not listed; they stay in the file untouched.`);
     }
     for (const record of file.browsers) {
       this.tabs.set(record.id, {
         record, status: "stopped", sandboxed: true, page: null, cdp: null,
         sinks: new Set(), streaming: false, picking: false, loading: false
       });
+    }
+  }
+
+  private async quarantine(): Promise<void> {
+    const aside = `${this.opts.indexFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      await rename(this.opts.indexFile, aside);
+      console.warn(`browsers.json did not parse; it was moved to ${aside}, and the browser tabs start empty.`);
+    } catch {
+      this.indexWritable = false;
+      console.warn("browsers.json did not parse and could not be moved aside; browser tabs are not saved until the next start.");
     }
   }
 
@@ -807,9 +842,11 @@ export class BrowserManager {
   }
 
   private async writeIndex(): Promise<void> {
+    if (!this.indexWritable) return;
     const file = {
       version: 1 as const,
-      browsers: [...this.tabs.values()].map((t) => t.record)
+      browsers: [...[...this.tabs.values()].map((t) => t.record), ...this.kept.rejected],
+      ...this.kept.extra
     };
     const tmp = `${this.opts.indexFile}.${randomUUID()}.tmp`;
     await mkdir(dirname(this.opts.indexFile), { recursive: true });

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { KNOWLEDGE_ROOT_GRAPH_ID } from "./knowledge-graphs.ts";
-import { SECRET_BLOBS_DIR_NAME } from "./secret-files.ts";
 import { readAccountPolicy, type AccountPolicy } from "./workflows.ts";
 
 export const ORQUESTER_DIR_NAME = ".orquester";
@@ -320,8 +319,6 @@ export function knowledgePairChecksInboxDir(baseDir: string, graphDir: string = 
   return joinPath(graphDir, "pair-checks");
 }
 
-// appendNodeRequireOption lives in ./tooling.ts (re-exported below) beside the per-target path helpers.
-
 /** Ephemeral AI VMs: box records and plugin settings (`boxes.ts`). */
 export function boxesStorePath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "boxes.json");
@@ -593,11 +590,6 @@ export function secretsStorePath(baseDir: string): string {
 /** The Secret files vaults: the index and the content blobs; mode 0700. */
 export function secretFilesDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "secret-files");
-}
-
-/** Secret file contents, each named by its sha256; files 0600. */
-export function secretBlobsDir(baseDir: string): string {
-  return joinPath(secretFilesDir(baseDir), SECRET_BLOBS_DIR_NAME);
 }
 
 /** Parent of every `<runId>/` run directory. */
@@ -1048,7 +1040,6 @@ export const daemonConfigSchema = z.object({
 });
 
 export type DaemonConfig = z.infer<typeof daemonConfigSchema>;
-export type HttpTransportConfig = z.infer<typeof httpTransportSchema>;
 
 /** Runtime-only daemon paths resolved from home/platform/appdir (not persisted). */
 export interface DaemonPaths {
@@ -1246,7 +1237,7 @@ export function serializeUsagePricingFile(file: UsagePricingFile): Record<string
 
 // daemon/usage-history.json — the hourly usage ledger (apps/daemon/src/usage-history.ts).
 //
-// `{ version: 1, recordedSince, sessions: string[], cwds: string[], buckets: Row[] }`, where a Row is
+// `{ version, recordedSince, sessions: string[], cwds: string[], buckets: Row[] }`, where a Row is
 // `[source, agent, model, speed, hour, cwdIndex | null, input, cacheRead, cacheWrite, cacheWrite1h,
 // output, reasoning, requests, reportedCostUsd, reportedRequests, sessionIndexes[]]` and the indexes
 // point into `cwds` and `sessions`. What this version can't read (unknown top-level fields, extra
@@ -1503,18 +1494,18 @@ export const agentPrefsSchema = z.object({
    */
   autoCompactLimits: autoCompactLimitsSchema,
   /**
-   * Per-account override of the mode above, keyed by managed account id (`"system"` for the
-   * system login): T3 Code's per-instance override, since an account is a separate Claude home
-   * with its own cache lifetime (an API key's 5 minutes, a subscription's hour). An absent entry
-   * means "use the default"; an unreadable one is dropped.
-   */
-  /**
    * Agent SSH (Settings → Agents): whether the daemon keeps one
    * `SSH_CONFIG_INCLUDE_LINE` in the daemon user's `~/.ssh/config` so a bare `ssh orq-<name>`
    * works. **Off** by default: that file is the owner's. Lives here because these are the
    * daemon-read, host-wide agent settings; the per-alias files are written either way.
    */
   sshConfigInclude: z.boolean().default(false),
+  /**
+   * Per-account override of `claudeIdleCompaction`, keyed by managed account id (`"system"` for
+   * the system login): T3 Code's per-instance override, since an account is a separate Claude home
+   * with its own cache lifetime (an API key's 5 minutes, a subscription's hour). An absent entry
+   * means "use the default"; an unreadable one is dropped.
+   */
   claudeIdleCompactionByAccount: z
     .record(z.string(), z.unknown())
     .catch({})
@@ -1716,7 +1707,6 @@ export function parseRemotesConfig(value: unknown): RemotesConfig {
 // rest (`0600`) and NEVER returned by any API — clients only see `repoAccess`.
 
 export const gitProviderIdSchema = z.enum(["github", "bitbucket-cloud", "bitbucket-server"]);
-export type GitProviderId = z.infer<typeof gitProviderIdSchema>;
 
 export const accountSchema = z.object({
   id: z.string(),
@@ -2174,13 +2164,18 @@ export const scheduledPromptRecordSchema = z
   .passthrough();
 export type ScheduledPromptRecord = z.infer<typeof scheduledPromptRecordSchema>;
 
-/** A chat's scheduled prompts: each record parsed on its own, the ones that do not read dropped. */
-export const scheduledPromptsRecordSchema = z.array(z.unknown()).transform((items) =>
-  items.flatMap((item) => {
-    const parsed = scheduledPromptRecordSchema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
-  })
-);
+/** A list read entry by entry: the ones that do not read are dropped, never the list. */
+function readableEntries<Entry extends z.ZodTypeAny>(entrySchema: Entry) {
+  return z.array(z.unknown()).transform((entries) =>
+    entries.flatMap((entry): z.output<Entry>[] => {
+      const parsed = entrySchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    })
+  );
+}
+
+/** A chat's scheduled prompts. */
+export const scheduledPromptsRecordSchema = readableEntries(scheduledPromptRecordSchema);
 
 /**
  * The agent-chat block on a tab record. `sessions.json` stays tab
@@ -2258,7 +2253,6 @@ export const workflowSessionOwnerSchema = z.object({
   runId: ownerIdSchema,
   nodeId: ownerIdSchema
 });
-export type WorkflowSessionOwnerRecord = z.infer<typeof workflowSessionOwnerSchema>;
 
 /**
  * A worker chat the Knowledge Graph plugin's indexer started for one linking run. Mirrors
@@ -2268,11 +2262,9 @@ export const knowledgeSessionOwnerSchema = z.object({
   kind: z.literal("knowledge-indexer"),
   runId: ownerIdSchema
 });
-export type KnowledgeSessionOwnerRecord = z.infer<typeof knowledgeSessionOwnerSchema>;
 
 /** Every owner a chat tab may carry; the daemon validates a create's `owner` against it (400 `INVALID_OWNER`). */
 export const sessionOwnerSchema = z.union([workflowSessionOwnerSchema, knowledgeSessionOwnerSchema]);
-export type SessionOwnerRecord = z.infer<typeof sessionOwnerSchema>;
 
 /**
  * A chat thread's parent. Mirrors `ThreadLineage` in
@@ -2305,7 +2297,6 @@ export const threadLineageRecordSchema = z.object({
   sourceAgent: z.string().min(1).max(64).regex(/\S/).optional().catch(undefined),
   sourceModel: lineageIdSchema.optional().catch(undefined)
 });
-export type ThreadLineageRecord = z.infer<typeof threadLineageRecordSchema>;
 
 export const sessionRecordSchema = z.object({
   id: z.string().min(1),
@@ -2389,11 +2380,9 @@ export const agentRuntimeModeSchema = z.enum([
   "auto",
   "full-access"
 ]);
-export type AgentRuntimeMode = z.infer<typeof agentRuntimeModeSchema>;
 
 /** Chat adapters. */
 export const agentAdapterIdSchema = z.enum(["claude", "codex", "opencode", "grok", "antigravity"]);
-export type AgentAdapterId = z.infer<typeof agentAdapterIdSchema>;
 
 export const agentModelSelectionSchema = z.object({
   instanceId: z.string().optional(),
@@ -2402,7 +2391,6 @@ export const agentModelSelectionSchema = z.object({
     .array(z.object({ id: z.string(), value: z.union([z.string(), z.boolean()]) }))
     .optional()
 });
-export type AgentModelSelection = z.infer<typeof agentModelSelectionSchema>;
 
 /** `idle` exists only on the head — a thread that has no session yet. */
 export const agentThreadSessionStatusSchema = z.enum([
@@ -2489,16 +2477,7 @@ export const agentThreadHeadSchema = z.object({
       // killed, and a cancelled request — each unreadable one reads as none, an unreadable entry
       // of the list is dropped. An older build strips all four and clears the marker.
       revival: z.literal(true).optional().catch(undefined),
-      stoppedWork: z
-        .array(z.unknown())
-        .transform((entries) =>
-          entries.flatMap((entry) => {
-            const parsed = continuationStoppedWorkSchema.safeParse(entry);
-            return parsed.success ? [parsed.data] : [];
-          })
-        )
-        .optional()
-        .catch(undefined),
+      stoppedWork: readableEntries(continuationStoppedWorkSchema).optional().catch(undefined),
       moreStoppedWork: z.number().int().nonnegative().optional().catch(undefined),
       requestCancelled: z.literal(true).optional().catch(undefined)
     })
@@ -2508,16 +2487,7 @@ export const agentThreadHeadSchema = z.object({
   backgroundWorkLive: z.literal(true).optional().catch(undefined),
   // Host updates: the automatic continue turns in a row, for the loop cap. Head-only; an
   // entry that does not read is dropped.
-  autoContinues: z
-    .array(z.unknown())
-    .transform((entries) =>
-      entries.flatMap((entry) => {
-        const parsed = autoContinueSchema.safeParse(entry);
-        return parsed.success ? [parsed.data] : [];
-      })
-    )
-    .optional()
-    .catch(undefined),
+  autoContinues: readableEntries(autoContinueSchema).optional().catch(undefined),
   // Crash-safe resume: the continuation a host started after an unexpected stop, and how many
   // in a row. Head-only; unreadable reads as none.
   crashResumedTurn: z
@@ -2530,14 +2500,7 @@ export const agentThreadHeadSchema = z.object({
   pendingWake: z
     .object({
       since: z.string().min(1),
-      tasks: z
-        .array(z.unknown())
-        .transform((entries) =>
-          entries.flatMap((entry) => {
-            const parsed = agentPendingWakeTaskSchema.safeParse(entry);
-            return parsed.success ? [parsed.data] : [];
-          })
-        ),
+      tasks: readableEntries(agentPendingWakeTaskSchema),
       moreTasks: z.number().int().nonnegative().optional().catch(undefined),
       prepared: z.boolean().optional().catch(undefined),
       attempt: z.number().int().positive().optional().catch(undefined)
@@ -2707,8 +2670,7 @@ export type ReplySubscriptionState = (typeof REPLY_SUBSCRIPTION_STATES)[number];
  * above it, was stopped and the delegate with it: nothing is delivered). A newer build's value is
  * kept as is.
  */
-export const REPLY_SUBSCRIPTION_ENDINGS = ["delivered", "waiter", "closed", "dropped", "refused", "discarded", "stopped"] as const;
-export type ReplySubscriptionEnding = (typeof REPLY_SUBSCRIPTION_ENDINGS)[number];
+export type ReplySubscriptionEnding = "delivered" | "waiter" | "closed" | "dropped" | "refused" | "discarded" | "stopped";
 
 const replyExchangeSchema = z.object({
   /** The exchange id (`CausedBy.exchangeId`). */
@@ -2761,7 +2723,7 @@ export const replySubscriptionSchema = z
       })
       .passthrough()
       .optional(),
-    /** How a `done` subscription ended ({@link REPLY_SUBSCRIPTION_ENDINGS}; any string kept). */
+    /** How a `done` subscription ended ({@link ReplySubscriptionEnding}; any string kept). */
     ended: z.string().min(1).max(40).optional().catch(undefined),
     /** The target's tab title when subscribed: names it in a notice after the tab closed. */
     toTitle: z.string().max(1000).optional().catch(undefined),
@@ -2997,11 +2959,10 @@ export type AgentCommandReceipt = z.infer<typeof agentCommandReceiptSchema>;
 /** `receipts.json` holds at most this many entries, oldest evicted first. */
 export const AGENT_RECEIPTS_RING_SIZE = 500;
 
-export const agentReceiptsFileSchema = z.object({
-  version: z.literal(1).default(1),
-  receipts: z.array(agentCommandReceiptSchema).default([])
-});
-export type AgentReceiptsFile = z.infer<typeof agentReceiptsFileSchema>;
+export interface AgentReceiptsFile {
+  version: 1;
+  receipts: AgentCommandReceipt[];
+}
 
 export function createDefaultAgentReceiptsFile(): AgentReceiptsFile {
   return { version: 1, receipts: [] };
@@ -3040,18 +3001,9 @@ export const agentDomainEventMetadataSchema = z
   .passthrough();
 
 /**
- * **`type` is an open string, deliberately.** The thread log is outside
- * every rollback: events appended by a NEWER host stay on disk and the older
- * host must still fold them. A closed enum here made an event type this build
- * has never heard of indistinguishable from a corrupt line, so an older host
- * silently dropped the entire tail of the log after it — items, activities,
- * checkpoints, the roster — and, when that event was the last line, seeded its
- * sequence behind it and re-used a `seq` already on disk.
- *
- * So: the ENVELOPE is validated (it is what a reader needs to order, filter and
- * replay), the type is not constrained, and a type this build does not know
- * folds to a no-op that still advances `seq`. Truncation is reserved for
- * genuinely malformed JSON or a missing envelope field.
+ * `type` is an open string, deliberately: an older host must still fold a newer host's events. An
+ * unknown type folds to a no-op that advances `seq`; a closed enum would truncate the log there and
+ * reuse a `seq`. Only malformed JSON or a missing envelope field truncates.
  */
 export const agentDomainEventEnvelopeSchema = z.object({
   seq: z.number().int().positive(),
@@ -3079,6 +3031,40 @@ export function parseAgentDomainEvent(value: unknown): AgentDomainEventEnvelope 
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * A version-1 store whose list `key` is read record by record. A record that fails its schema or
+ * repeats an earlier id goes to `rejected`, and every other top-level key to `extra`, both exactly
+ * as found. The OUTER shape throws, a `version` other than 1 included.
+ */
+function readRecordStore<Entry extends { id: string }>(
+  raw: unknown,
+  what: string,
+  key: string,
+  recordSchema: z.ZodType<Entry, z.ZodTypeDef, unknown>
+): { records: Entry[]; rejected: unknown[]; extra: Record<string, unknown> } {
+  const outer = z.object({ version: z.literal(1).default(1), [key]: z.array(z.unknown()).default([]) }).safeParse(raw);
+  if (!outer.success) {
+    const issue = outer.error.issues[0];
+    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
+    throw new Error(`Not a version-1 ${what} file (${where}: ${issue?.message ?? "invalid"})`);
+  }
+  const records: Entry[] = [];
+  const rejected: unknown[] = [];
+  const ids = new Set<string>();
+  for (const entry of outer.data[key] as unknown[]) {
+    const parsed = recordSchema.safeParse(entry);
+    if (parsed.success && !ids.has(parsed.data.id)) {
+      ids.add(parsed.data.id);
+      records.push(parsed.data);
+    } else {
+      rejected.push(entry);
+    }
+  }
+  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
+  const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([name]) => name !== "version" && name !== key));
+  return { records, rejected, extra };
+}
+
 /** One persisted browser tab. The Chromium PROCESS does not survive a daemon
  *  restart (it is a daemon child, unlike tmux) — only the tab record does;
  *  first subscribe after boot relaunches and re-navigates. */
@@ -3092,20 +3078,22 @@ export const browserRecordSchema = z.object({
   createdAt: z.string()
 });
 
-export const browsersFileSchema = z.object({
-  version: z.literal(1),
-  browsers: z.array(browserRecordSchema).default([])
-});
-
 export type BrowserRecord = z.infer<typeof browserRecordSchema>;
-export type BrowsersFile = z.infer<typeof browsersFileSchema>;
 
-export function parseBrowsersFile(value: unknown): BrowsersFile {
-  return browsersFileSchema.parse(value);
+/** A read `browsers.json`: the tabs, plus what this build cannot use, kept verbatim so every rewrite puts it back. */
+export interface BrowsersFile {
+  version: 1;
+  browsers: BrowserRecord[];
+  /** The `browsers` entries that fail the record schema or repeat an earlier id, exactly as found, in file order. */
+  rejected: unknown[];
+  /** Every top-level key but `version` and `browsers`, exactly as found. */
+  extra: Record<string, unknown>;
 }
 
-export function createDefaultBrowsersFile(): BrowsersFile {
-  return { version: 1, browsers: [] };
+/** Entry-wise tolerant, like `parseSavedPromptsConfig`: only the OUTER shape throws, and the daemon then moves the file aside. */
+export function parseBrowsersFile(raw: unknown): BrowsersFile {
+  const { records, ...kept } = readRecordStore(raw, "browsers", "browsers", browserRecordSchema);
+  return { version: 1, browsers: records, ...kept };
 }
 
 /** Desktop display size bounds (Xvnc geometry). */
@@ -3248,35 +3236,12 @@ export function createDefaultDesktopsFile(): DesktopsFile {
  * the file instead of writing an empty list over it.
  */
 export function parseDesktopsFile(raw: unknown): DesktopsFile {
-  const outer = z
-    .object({
-      version: z.literal(1).default(1),
-      desktops: z.array(z.unknown()).default([]),
-      recent: z.record(z.unknown()).catch({}).default({})
-    })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 desktops file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const desktops: DesktopRecord[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.desktops) {
-    const parsed = desktopRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      desktops.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
+  const { records: desktops, rejected, extra: { recent: launchLists, ...extra } } = readRecordStore(raw, "desktops", "desktops", desktopRecordSchema);
   // `recent` is a convenience list: a `recent` that is not an object at all is
-  // dropped (.catch above), but unreadable entries inside it are kept verbatim.
+  // dropped, but unreadable entries inside it are kept verbatim.
   const recent: Record<string, RecentLaunchRecord[]> = {};
   const recentRejected: Record<string, unknown[]> = {};
-  for (const [projectPath, list] of Object.entries(outer.data.recent)) {
+  for (const [projectPath, list] of Object.entries(z.record(z.unknown()).catch({}).parse(launchLists))) {
     if (!Array.isArray(list)) {
       recentRejected[projectPath] = [list];
       continue;
@@ -3289,11 +3254,6 @@ export function parseDesktopsFile(raw: unknown): DesktopsFile {
     }
     if (launches.length > 0) recent[projectPath] = launches.slice(0, DESKTOP_MAX_RECENT_LAUNCHES);
   }
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(
-      ([key]) => key !== "version" && key !== "desktops" && key !== "recent"
-    )
-  );
   return { version: 1, desktops, recent, recentRejected, rejected, extra };
 }
 
@@ -3381,31 +3341,8 @@ export interface TodosFile {
 
 /** Entry-wise tolerant, like `parseSavedPromptsConfig`: only the OUTER shape throws, and the daemon then moves the file aside. */
 export function parseTodosConfig(raw: unknown): TodosFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), todos: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 todos file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const todos: TodoRecord[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.todos) {
-    const parsed = todoRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      todos.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "todos")
-  );
-  return { version: 1, todos, rejected, extra };
+  const { records, ...kept } = readRecordStore(raw, "todos", "todos", todoRecordSchema);
+  return { version: 1, todos: records, ...kept };
 }
 
 // recent-projects.json — the daemon-owned "recently interacted with" list, so
@@ -3425,13 +3362,11 @@ export const recentProjectSchema = z.object({
   interactionCount: z.number().int().nonnegative().default(1)
 });
 
-export const recentProjectsConfigSchema = z.object({
-  version: z.literal(1).default(1),
-  projects: z.array(recentProjectSchema).default([])
-});
-
 export type RecentProject = z.infer<typeof recentProjectSchema>;
-export type RecentProjectsConfig = z.infer<typeof recentProjectsConfigSchema>;
+export interface RecentProjectsConfig {
+  version: 1;
+  projects: RecentProject[];
+}
 
 /** Newest first, capped — the list only ever grows by re-marking a project. */
 export const MAX_RECENT_PROJECTS = 30;
@@ -3530,17 +3465,14 @@ export const savedPromptRecordSchema = z
 
 export type SavedPromptRecord = z.infer<typeof savedPromptRecordSchema>;
 
-export interface SavedPromptsConfig {
-  version: 1;
-  prompts: SavedPromptRecord[];
-}
-
 /**
  * A read `saved-prompts.json`: the library, plus everything in the file this
  * build cannot use, kept VERBATIM so every rewrite puts it back unchanged — a
  * record in a newer shape must survive an older build's next write.
  */
-export interface SavedPromptsFile extends SavedPromptsConfig {
+export interface SavedPromptsFile {
+  version: 1;
+  prompts: SavedPromptRecord[];
   /**
    * The `prompts` entries not in `prompts`, exactly as found, in file order:
    * each one that fails the record schema, and each record whose id an earlier
@@ -3560,31 +3492,8 @@ export interface SavedPromptsFile extends SavedPromptsConfig {
  * writing an empty library over the user's prompts.
  */
 export function parseSavedPromptsConfig(raw: unknown): SavedPromptsFile {
-  const outer = z
-    .object({ version: z.literal(1).default(1), prompts: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 saved prompts file (${where}: ${issue?.message ?? "invalid"})`);
-  }
-  const prompts: SavedPromptRecord[] = [];
-  const rejected: unknown[] = [];
-  const ids = new Set<string>();
-  for (const entry of outer.data.prompts) {
-    const parsed = savedPromptRecordSchema.safeParse(entry);
-    if (parsed.success && !ids.has(parsed.data.id)) {
-      ids.add(parsed.data.id);
-      prompts.push(parsed.data);
-    } else {
-      rejected.push(entry);
-    }
-  }
-  // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
-  const extra = Object.fromEntries(
-    Object.entries(raw as Record<string, unknown>).filter(([key]) => key !== "version" && key !== "prompts")
-  );
-  return { version: 1, prompts, rejected, extra };
+  const { records, ...kept } = readRecordStore(raw, "saved prompts", "prompts", savedPromptRecordSchema);
+  return { version: 1, prompts: records, ...kept };
 }
 
 // push.json — Web Push state for the PWA: the daemon's VAPID keypair (lazily
@@ -3616,12 +3525,7 @@ export function createDefaultPushConfig(): PushConfig {
 
 /** Entry-wise tolerant: a subscription that does not read is dropped alone. The OUTER shape still throws. */
 export function parsePushConfig(raw: unknown): PushConfig {
-  const outer = pushConfigSchema.extend({ subscriptions: z.array(z.unknown()) }).parse(raw);
-  const subscriptions = outer.subscriptions.flatMap((entry) => {
-    const parsed = pushSubscriptionRecordSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
-  return { ...outer, subscriptions };
+  return pushConfigSchema.extend({ subscriptions: readableEntries(pushSubscriptionRecordSchema) }).parse(raw);
 }
 
 // ClientConfig — what the daemon reports about how to reach itself.
@@ -3659,8 +3563,6 @@ export function isValidName(name: string | undefined): name is string {
     !name.includes("\\")
   );
 }
-
-// assertInsideFsRoot / FsSandboxError moved to ./fs.ts (node-only; see that file).
 
 export * from "./workflows.ts";
 export * from "./agent-tools.ts";

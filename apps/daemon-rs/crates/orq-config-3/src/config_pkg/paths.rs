@@ -10,7 +10,6 @@
 //! Workspaces live wherever daemon.json `workspacesDir` points (default `$userhome/workspaces`). A trailing optional TS
 //! parameter is explicit here: `graph_dir: None` is the root graph, `generation` 0 the default generation, `part` 0 the first.
 use super::KNOWLEDGE_ROOT_GRAPH_ID;
-use orq_config_1::config_pkg::secret_files::SECRET_BLOBS_DIR_NAME;
 use rt::date::Date;
 use rt::{Error, num, re, str16};
 
@@ -165,7 +164,7 @@ pub fn desktops_index_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "desktops.json"])
 }
 
-/// Built-in plugin state (enabled workspaces, installed versions); see plugins.json below.
+/// Built-in plugin state (enabled workspaces, installed versions); see plugins_config.rs.
 pub fn plugins_config_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "plugins.json"])
 }
@@ -582,11 +581,6 @@ pub fn secrets_store_path(base_dir: &str) -> String {
 /// The Secret files vaults: the index and the content blobs; mode 0700.
 pub fn secret_files_dir(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "secret-files"])
-}
-
-/// Secret file contents, each named by its sha256; files 0600.
-pub fn secret_blobs_dir(base_dir: &str) -> String {
-    join_path(&[&secret_files_dir(base_dir), SECRET_BLOBS_DIR_NAME])
 }
 
 /// Parent of every `<runId>/` run directory.

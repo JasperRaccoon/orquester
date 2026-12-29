@@ -1,7 +1,7 @@
 // vaults.json — the Secret files plugin's vault index: one record per vault,
 // keyed by (workspace, repoKey), holding each managed file's versions (newest first), the excluded
 // candidates, and per clone the version it last received or pushed. Content lives beside it as
-// blobs named by their sha256 (`secretBlobsDir`, index.ts). Host-only: nothing here is sent to a
+// blobs named by their sha256 (`SECRET_BLOBS_DIR_NAME`). Host-only: nothing here is sent to a
 // client as-is.
 //
 // This module imports only zod (and this package's own helpers): the path helpers live in

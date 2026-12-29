@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   isSecretBlobSha256,
   parseSecretVaultsConfig,
-  secretBlobsDir,
   secretFilesDir,
   secretVaultRecordSchema,
   serializeSecretVaultsFile
@@ -39,9 +38,8 @@ const vault = (overrides: Record<string, unknown> = {}): Record<string, unknown>
 
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
-test("the vault index and its blobs live under daemon/secret-files", () => {
+test("the vault index lives under daemon/secret-files", () => {
   assert.equal(secretFilesDir("/srv/orq"), "/srv/orq/daemon/secret-files");
-  assert.equal(secretBlobsDir("/srv/orq"), "/srv/orq/daemon/secret-files/blobs");
 });
 
 test("an empty or default file parses to no vaults; missing excluded/clones default", () => {

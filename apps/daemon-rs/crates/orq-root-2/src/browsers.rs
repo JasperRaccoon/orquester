@@ -9,8 +9,9 @@ use orq_api_5::api_pkg::{
     BrowserKeyKind, BrowserNavAction, BrowserPickPayload, BrowserPickRect, BrowserPointerButton, BrowserPointerKind, BrowserRunsIn,
     BrowserStateMessage, BrowserStatus, BrowserSummary, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode,
 };
-use orq_config_3::config_pkg::{self, BrowserRecord, BrowsersFile, create_default_browsers_file, parse_browsers_file};
+use orq_config_3::config_pkg::{self, BrowserRecord, parse_browsers_file};
 use rt::abort::{AbortController, AbortSignal};
+use rt::console::console;
 use rt::events::{Emitter, Subscription};
 use rt::fs::MkdirOptions;
 use rt::intl::locale_compare;
@@ -21,7 +22,7 @@ use rt::{ErrorClass, Promise, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -365,6 +366,12 @@ pub struct BrowserManager {
     launch_aborts: RefCell<IndexMap<String, Rc<AbortController>>>,
     /// The index writes, one after the other.
     persist_chain: RefCell<Promise<()>>,
+    /// The index's `browsers` entries this build cannot use, written back verbatim after the tabs.
+    rejected: RefCell<Vec<Value>>,
+    /// The index's unknown top-level keys, written back verbatim.
+    extra: RefCell<Map<String, Value>>,
+    /// False when the index may hold tabs and could not be read or moved aside: this run's tabs are not saved over it.
+    index_writable: Cell<bool>,
     remote_chrome: RefCell<Option<RemoteChromeResolver>>,
     before_load: RefCell<Option<BrowserBeforeLoad>>,
 }
@@ -380,6 +387,9 @@ impl BrowserManager {
             closing_chromes: RefCell::default(),
             launch_aborts: RefCell::default(),
             persist_chain: RefCell::new(Promise::resolved(())),
+            rejected: RefCell::default(),
+            extra: RefCell::default(),
+            index_writable: Cell::new(true),
             remote_chrome,
             before_load: RefCell::default(),
         })
@@ -402,13 +412,38 @@ impl BrowserManager {
         }
     }
 
-    /// Read the tab index; an unreadable or corrupt one starts empty.
+    /// Read the tab index. Never fails: a missing file is the first run, a record this build cannot read stays in the file, a file that
+    /// does not parse is moved aside, and one that cannot be read or moved is left alone (this run's tabs are then not saved).
     pub async fn load(&self) {
-        let read = async { parse_browsers_file(&json::parse(&rt::fs::read_file_to_string(&self.opts.index_file).await?)?) };
-        // First boot or unreadable: a corrupt file must not block boot.
-        let file = read.await.unwrap_or_else(|_| create_default_browsers_file());
+        let text = match rt::fs::read_file_to_string(&self.opts.index_file).await {
+            Ok(text) => text,
+            Err(error) if error.code() == Some("ENOENT") => return,
+            Err(error) => {
+                self.index_writable.set(false);
+                let code = error.code().unwrap_or("undefined");
+                return console().warn(&format!("browsers.json could not be read ({code}); browser tabs are not saved until the next start."));
+            }
+        };
+        let Ok(file) = json::parse(&text).and_then(|value| parse_browsers_file(&value)) else { return self.quarantine().await };
+        let unread = file.rejected.len();
+        self.rejected.replace(file.rejected);
+        self.extra.replace(file.extra);
+        if unread > 0 {
+            console().warn(&format!("browsers.json: {unread} tab(s) this build cannot read are not listed; they stay in the file untouched."));
+        }
         for record in file.browsers {
             self.tabs.borrow_mut().insert(record.id.clone(), Tab::stopped(record));
+        }
+    }
+
+    async fn quarantine(&self) {
+        let index = &self.opts.index_file;
+        let aside = format!("{index}.corrupt-{}", rt::date::now_iso().replace([':', '.'], "-"));
+        if rt::fs::rename(index, &aside).await.is_ok() {
+            console().warn(&format!("browsers.json did not parse; it was moved to {aside}, and the browser tabs start empty."));
+        } else {
+            self.index_writable.set(false);
+            console().warn("browsers.json did not parse and could not be moved aside; browser tabs are not saved until the next start.");
         }
     }
 
@@ -1199,8 +1234,14 @@ impl BrowserManager {
     }
 
     async fn write_index(&self) -> rt::Result<()> {
-        let browsers = self.all_tabs().iter().map(|t| t.0.borrow().record.clone()).collect();
-        let file = json::stringify_pretty(&BrowsersFile { version: 1, browsers }, 2);
+        if !self.index_writable.get() {
+            return Ok(());
+        }
+        let mut browsers: Vec<Value> = self.all_tabs().iter().map(|t| json::to_value(&t.0.borrow().record)).collect();
+        browsers.extend(self.rejected.borrow().iter().cloned());
+        let mut file = Map::from_iter([("version".to_owned(), 1.into()), ("browsers".to_owned(), browsers.into())]);
+        file.extend(self.extra.borrow().clone());
+        let file = json::stringify_pretty(&file, 2);
         let index = &self.opts.index_file;
         let tmp = format!("{index}.{}.tmp", rt::crypto::random_uuid());
         rt::fs::mkdir(&rt::path::dirname(index), MkdirOptions::RECURSIVE).await?;
@@ -1232,6 +1273,9 @@ fn base64_byte_length(data: &str) -> usize {
 #[cfg(test)]
 #[path = "browsers_close_for_project_test.rs"]
 mod browsers_close_for_project_test;
+#[cfg(test)]
+#[path = "browsers_index_test.rs"]
+mod browsers_index_test;
 #[cfg(test)]
 #[path = "browsers_subscribe_test.rs"]
 mod browsers_subscribe_test;

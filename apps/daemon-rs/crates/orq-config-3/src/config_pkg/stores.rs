@@ -1,13 +1,13 @@
 //! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
 //! `saved-prompts.json` and `push.json`.
 use indexmap::IndexMap;
+use super::auth_sessions::{first_problem, read_records, without_keys};
 use rt::json::{self, Value};
 use rt::{Error, num, string_enum};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
-use zod::{DatetimeOptions, Schema, Val, ZodError, z};
+use zod::{DatetimeOptions, Schema, Val, z};
 
 type Map = json::Map<String, Value>;
 
@@ -39,8 +39,7 @@ zod::schema! {
         ("createdAt", z::string()),
     ]);
 
-    pub static BROWSERS_FILE_SCHEMA =
-        z::object([("version", z::literal(1)), ("browsers", z::array(BROWSER_RECORD_SCHEMA.clone()).default(json!([])))]);
+    static BROWSERS_OUTER_SCHEMA = z::object([("version", z::literal(1).default(1)), ("browsers", z::array(z::unknown()).default(json!([])))]);
 }
 
 /// One persisted browser tab. The Chromium PROCESS does not survive a daemon restart, only the tab record does; the first
@@ -57,24 +56,24 @@ pub struct BrowserRecord {
     pub created_at: String,
 }
 
-/// `browsers.json`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// A read `browsers.json`: the tabs, plus what this build cannot use, kept verbatim so every rewrite puts it back.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct BrowsersFile {
     /// Always 1.
-    #[serde(with = "rt::serde_ext::int")]
     pub version: i64,
     pub browsers: Vec<BrowserRecord>,
+    /// The `browsers` entries that fail the record schema or repeat an earlier id, exactly as found, in file order.
+    pub rejected: Vec<Value>,
+    /// Every top-level key but `version` and `browsers`, exactly as found.
+    pub extra: Map,
 }
 
-/// `browsers.json`, validated; a `ZodError` otherwise.
-pub fn parse_browsers_file(value: &Value) -> rt::Result<BrowsersFile> {
-    BROWSERS_FILE_SCHEMA.parse_as(value)
-}
-
-/// No browser tabs.
-pub fn create_default_browsers_file() -> BrowsersFile {
-    BrowsersFile { version: 1, browsers: vec![] }
+/// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
+pub fn parse_browsers_file(raw: &Value) -> rt::Result<BrowsersFile> {
+    let (outer, extra) = version_1("browsers", raw, &BROWSERS_OUTER_SCHEMA, &["version", "browsers"])?;
+    let mut ids = HashSet::new();
+    let (browsers, rejected) = read_records(outer.get("browsers"), &BROWSER_RECORD_SCHEMA, |tab: &BrowserRecord| ids.insert(tab.id.clone()));
+    Ok(BrowsersFile { version: 1, browsers, rejected, extra })
 }
 
 // desktops.json
@@ -321,34 +320,18 @@ zod::schema! {
     ]);
 }
 
-/// The error of a file whose outer shape is not this build's: its first issue.
-fn not_version_1(what: &str, error: &ZodError) -> Error {
-    let issue = error.issues.first();
-    let at = issue.filter(|issue| !issue.path.is_empty()).map_or("the file".to_owned(), |issue| issue.path_join("."));
-    Error::new(format!("Not a version-1 {what} file ({at}: {})", issue.map_or("invalid", |issue| &issue.message)))
-}
-/// The entries of a list that read, and the others as found: a repeated id is one of those (the first keeps it).
-fn first_of_each_id<T: DeserializeOwned>(list: &Value, schema: &Schema, id: impl Fn(&T) -> &String) -> (Vec<T>, Vec<Value>) {
-    let (mut good, mut rejected, mut ids) = (vec![], vec![], HashSet::new());
-    for entry in list.as_array().into_iter().flatten() {
-        match schema.safe_parse_as::<T>(entry) {
-            Ok(parsed) if ids.insert(id(&parsed).clone()) => good.push(parsed),
-            _ => rejected.push(entry.clone()),
-        }
-    }
-    (good, rejected)
-}
-/// Every key of the document but `known`, exactly as found.
-fn keys_but(raw: &Value, known: &[&str]) -> Map {
-    let keys = raw.as_object().into_iter().flatten().filter(|(key, _)| !known.contains(&key.as_str()));
-    keys.map(|(key, value)| (key.clone(), value.clone())).collect()
+/// The outer shape of a version-1 file, and every top-level key but `known` as found; an error naming the first problem otherwise.
+fn version_1(what: &str, raw: &Value, outer: &Schema, known: &[&str]) -> rt::Result<(Value, Map)> {
+    let read = outer.safe_parse(raw).map_err(|error| Error::new(format!("Not a version-1 {what} file ({})", first_problem(&error))))?;
+    Ok((read, raw.as_object().map(|record| without_keys(record, known)).unwrap_or_default()))
 }
 
 /// Entry-wise tolerant. The OUTER shape is still an error (a `version` other than 1 included): the daemon reads one as "not
 /// mine to rewrite" and quarantines the file instead of writing an empty list over it.
 pub fn parse_desktops_file(raw: &Value) -> rt::Result<DesktopsFile> {
-    let outer = DESKTOPS_FILE_OUTER_SCHEMA.safe_parse(raw).map_err(|error| not_version_1("desktops", &error))?;
-    let (desktops, rejected) = first_of_each_id(&outer["desktops"], &DESKTOP_RECORD_SCHEMA, |record: &DesktopRecord| &record.id);
+    let (outer, extra) = version_1("desktops", raw, &DESKTOPS_FILE_OUTER_SCHEMA, &["version", "desktops", "recent"])?;
+    let mut ids = HashSet::new();
+    let (desktops, rejected) = read_records(outer.get("desktops"), &DESKTOP_RECORD_SCHEMA, |record: &DesktopRecord| ids.insert(record.id.clone()));
     // `recent` is a convenience list: one that is not an object at all is dropped, but unreadable entries in it are kept.
     let mut recent = IndexMap::new();
     let mut recent_rejected: IndexMap<String, Vec<Value>> = IndexMap::new();
@@ -369,7 +352,6 @@ pub fn parse_desktops_file(raw: &Value) -> rt::Result<DesktopsFile> {
             recent.insert(project_path.clone(), launches);
         }
     }
-    let extra = keys_but(raw, &["version", "desktops", "recent"]);
     Ok(DesktopsFile { version: 1, desktops, recent, recent_rejected: Some(recent_rejected), rejected, extra })
 }
 
@@ -449,9 +431,10 @@ pub struct TodosFile {
 
 /// Entry-wise tolerant, like [`parse_saved_prompts_config`]: only the OUTER shape is an error, and the daemon then moves the file aside.
 pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosFile> {
-    let outer = TODOS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| not_version_1("todos", &error))?;
-    let (todos, rejected) = first_of_each_id(&outer["todos"], &TODO_RECORD_SCHEMA, |record: &TodoRecord| &record.id);
-    Ok(TodosFile { version: 1, todos, rejected, extra: keys_but(raw, &["version", "todos"]) })
+    let (outer, extra) = version_1("todos", raw, &TODOS_OUTER_SCHEMA, &["version", "todos"])?;
+    let mut ids = HashSet::new();
+    let (todos, rejected) = read_records(outer.get("todos"), &TODO_RECORD_SCHEMA, |record: &TodoRecord| ids.insert(record.id.clone()));
+    Ok(TodosFile { version: 1, todos, rejected, extra })
 }
 
 // recent-projects.json: the daemon-owned "recently interacted with" list. The filesystem stays the source of truth for which
@@ -465,9 +448,6 @@ zod::schema! {
         ("lastInteractedAt", timestamp()),
         ("interactionCount", z::number().int().nonnegative().default(1)),
     ]);
-
-    pub static RECENT_PROJECTS_CONFIG_SCHEMA =
-        z::object([("version", z::literal(1).default(1)), ("projects", z::array(RECENT_PROJECT_SCHEMA.clone()).default(json!([])))]);
 }
 
 /// One recently used project.
@@ -612,18 +592,8 @@ rt::keys_as_set!(SavedPromptRecord: [
     "createdBy",
 ]);
 
-/// The library as clients of the store see it.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedPromptsConfig {
-    /// Always 1.
-    #[serde(with = "rt::serde_ext::int")]
-    pub version: i64,
-    pub prompts: Vec<SavedPromptRecord>,
-}
-
 /// A read `saved-prompts.json`: the library, plus everything in the file this build cannot use, kept VERBATIM so every rewrite
-/// puts it back unchanged. (TS `extends SavedPromptsConfig`: the fields are repeated here.)
+/// puts it back unchanged.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SavedPromptsFile {
     /// Always 1.
@@ -644,9 +614,11 @@ zod::schema! {
 /// Entry-wise tolerant: a record that fails its schema is set aside in `rejected`. The OUTER shape is still an error, a
 /// `version` other than 1 included: the daemon then moves the file aside rather than writing an empty library over it.
 pub fn parse_saved_prompts_config(raw: &Value) -> rt::Result<SavedPromptsFile> {
-    let outer = SAVED_PROMPTS_OUTER_SCHEMA.safe_parse(raw).map_err(|error| not_version_1("saved prompts", &error))?;
-    let (prompts, rejected) = first_of_each_id(&outer["prompts"], &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| &record.id);
-    Ok(SavedPromptsFile { version: 1, prompts, rejected, extra: keys_but(raw, &["version", "prompts"]) })
+    let (outer, extra) = version_1("saved prompts", raw, &SAVED_PROMPTS_OUTER_SCHEMA, &["version", "prompts"])?;
+    let mut ids = HashSet::new();
+    let (prompts, rejected) =
+        read_records(outer.get("prompts"), &SAVED_PROMPT_RECORD_SCHEMA, |record: &SavedPromptRecord| ids.insert(record.id.clone()));
+    Ok(SavedPromptsFile { version: 1, prompts, rejected, extra })
 }
 
 // push.json: Web Push state for the PWA. Written 0600: `vapid.privateKey` is secret and is NEVER returned by any API.
