@@ -96,17 +96,6 @@ export class SimPool {
     return sim ?? null;
   }
 
-  /** Ready simulators the pool no longer wants (a runtime that is not the newest any more, a profile turned off). */
-  surplus(keep: (sim: PoolSim) => boolean): PoolSim[] {
-    const out: PoolSim[] = [];
-    for (const [profile, list] of this.ready) {
-      const kept = list.filter((sim) => keep(sim));
-      out.push(...list.filter((sim) => !kept.includes(sim)));
-      this.ready.set(profile, kept);
-    }
-    return out;
-  }
-
   /** A lease boot is coming: abort a refill in progress so the boot slot frees now. */
   preempt(): void {
     this.refilling?.abort(new Error("preempted by a lease boot"));

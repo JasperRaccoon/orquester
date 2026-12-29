@@ -141,6 +141,7 @@ describe("BoxDeviceHost with simslim", () => {
     assert.equal(box.sims.get(udid)?.slim, true);
     await until(() => poolSims().length === 2, "refill after the boot");
     await until(() => box.log.includes(`simslim verify ${udid} --json`), "the slim check");
+    assert.ok(!box.log.some((line) => line.startsWith(`simslim on ${udid}`)), "it was slimmed when the pool made it");
 
     // Capacity: one slim simulator booted (0.9 GB) on 24 GB: the settings cap of 8 holds.
     leases = [lease("L1", udid)];

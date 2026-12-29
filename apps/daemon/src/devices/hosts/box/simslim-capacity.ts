@@ -52,10 +52,6 @@ export interface SimCapacity {
   total: number;
   /** The memory one more simulator is budgeted. */
   perSimBytes: number;
-  /** The ceiling by host RAM; null when the RAM is unknown. */
-  byMemory: number | null;
-  /** More that fit now by `top`; null without a sample. */
-  roomNow: number | null;
 }
 
 /**
@@ -72,16 +68,14 @@ function perSimulatorBytes(slim: boolean, top: SimslimTop | null): number {
 export function simulatorCapacity(input: SimCapacityInput): SimCapacity {
   const perSimBytes = perSimulatorBytes(input.slim, input.top);
   const cap = Math.max(0, input.settingCap);
-  if (input.hostBytes === null || !(input.hostBytes > 0)) return { total: cap, perSimBytes, byMemory: null, roomNow: null };
+  if (input.hostBytes === null || !(input.hostBytes > 0)) return { total: cap, perSimBytes };
   const usable = input.hostBytes - MAC_HOST_RESERVED_BYTES - Math.max(0, input.otherBytes ?? 0);
-  const byMemory = Math.max(0, Math.floor(usable / perSimBytes));
-  let roomNow: number | null = null;
-  let total = Math.min(cap, byMemory);
+  let total = Math.min(cap, Math.max(0, Math.floor(usable / perSimBytes)));
   if (input.top) {
     // Booted simulators use their measured tree plus the outside-the-tree share each.
     const inUse = input.top.totalBytes + input.top.sims.length * PER_SIM_EXTRA_BYTES;
-    roomNow = Math.max(0, Math.floor((usable - inUse) / perSimBytes));
+    const roomNow = Math.max(0, Math.floor((usable - inUse) / perSimBytes));
     total = Math.min(total, input.leased + roomNow);
   }
-  return { total: Math.max(0, total), perSimBytes, byMemory, roomNow };
+  return { total: Math.max(0, total), perSimBytes };
 }

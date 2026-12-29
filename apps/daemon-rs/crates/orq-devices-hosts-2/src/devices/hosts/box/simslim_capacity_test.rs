@@ -34,7 +34,7 @@ fn fits_8_slim_or_3_stock_simulators_on_a_24_gb_mac() {
 fn is_capped_by_settings_and_is_the_setting_alone_when_the_ram_is_unknown() {
     assert_eq!(simulator_capacity(&SimCapacityInput { setting_cap: 4, ..BASE }).total, 4);
     let unknown = simulator_capacity(&SimCapacityInput { setting_cap: 5, host_bytes: None, ..BASE });
-    assert_eq!(unknown, SimCapacity { total: 5, per_sim_bytes: 2.0 * GIB, by_memory: None, room_now: None });
+    assert_eq!(unknown, SimCapacity { total: 5, per_sim_bytes: 2.0 * GIB });
 }
 
 /// admits only while `top` shows headroom: other simulators' memory counts
@@ -43,16 +43,16 @@ fn admits_only_while_top_shows_headroom_other_simulators_memory_counts() {
     // Two slim leases measured at 0.9 GB each: 16 GB usable − 2 × (0.9 + 1) leaves room for 6 more.
     let leased_two = top(vec![sim(0.9, true, "A"), sim(0.9, true, "B")]);
     let two = simulator_capacity(&SimCapacityInput { top: Some(&leased_two), leased: 2, ..BASE });
-    assert_eq!(two, SimCapacity { total: 8, per_sim_bytes: 2.0 * GIB, by_memory: Some(8), room_now: Some(6) });
+    assert_eq!(two, SimCapacity { total: 8, per_sim_bytes: 2.0 * GIB });
+    assert_eq!(simulator_capacity(&SimCapacityInput { top: Some(&leased_two), leased: 0, ..BASE }).total, 6);
     // The owner's stock simulator on their Mac (4 GB + 1) takes 2.5 slim budgets.
     let with_owners = top(vec![sim(0.9, true, "A"), sim(0.9, true, "B"), sim(4.0, false, "MINE")]);
     let owners = simulator_capacity(&SimCapacityInput { top: Some(&with_owners), leased: 2, ..BASE });
-    assert_eq!(owners.room_now, Some(3));
     assert_eq!(owners.total, 5);
     // Apps that grew to 2.4 GB each: no room now, and the measured budget lowers the ceiling below the 5 running.
     let heavy = top((0..5).map(|i| sim(2.4, true, &format!("H{i}"))).collect());
-    let full = simulator_capacity(&SimCapacityInput { top: Some(&heavy), leased: 5, ..BASE });
-    assert_eq!((full.room_now, full.by_memory, full.total), (Some(0), Some(4), 4));
+    let full = |leased| simulator_capacity(&SimCapacityInput { top: Some(&heavy), leased, ..BASE }).total;
+    assert_eq!((full(0), full(5)), (0, 4));
 }
 
 /// budgets what this host's simulators really measure when it is more than the default
@@ -63,7 +63,7 @@ fn budgets_what_this_hosts_simulators_really_measure_when_it_is_more_than_the_de
     assert_eq!(with(true, &measured, 2).per_sim_bytes, 2.5 * GIB);
     assert_eq!(with(false, &measured, 2).per_sim_bytes, 6.0 * GIB);
     assert_eq!(with(true, &top(vec![sim(0.7, true, "U")]), 1).per_sim_bytes, 2.0 * GIB, "never below the default");
-    assert_eq!(with(true, &measured, 2).by_memory, Some(6));
+    assert_eq!(with(true, &measured, 6).total, 6, "the ceiling by memory");
 }
 
 /// never goes below zero

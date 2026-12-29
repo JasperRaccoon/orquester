@@ -185,18 +185,12 @@ impl BoxProcess for FakeProcess {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FakeMacBoxOptions {
-    /// Absent: `mac1`.
-    pub box_id: Option<String>,
-    /// Absent: `/Users/runner`.
-    pub home: Option<String>,
     /// Tools already restored from the cache.
     pub tools_installed: bool,
     /// Absent: true.
     pub vm: Option<bool>,
     /// Absent: `v22.11.0`; `Some(None)`: no Node.
     pub node_version: Option<Option<String>>,
-    /// Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats. Absent: 2.4 MB.
-    pub frames: Option<Vec<i64>>,
     /// simslim installs and runs (default: the Mac is "unsupported", simulators boot stock).
     pub simslim: bool,
 }
@@ -246,6 +240,7 @@ pub struct FakeMacBox {
     /// Hold publication of the external hub state file for startup-wait scenarios.
     pub hub_state_ready: RefCell<Option<Promise<()>>>,
     pub connected: Cell<bool>,
+    /// Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats.
     pub frames: RefCell<Vec<i64>>,
     pub vm: Cell<bool>,
     pub node_version: RefCell<Option<String>>,
@@ -267,7 +262,7 @@ impl FakeMacBox {
         let sys = local_sys_info(BoxSysInfoOverrides {
             os: Some(BoxOs::Darwin),
             arch: Some(BoxArch::Arm64),
-            home: Some(options.home.clone().unwrap_or_else(|| "/Users/runner".to_owned())),
+            home: Some("/Users/runner".to_owned()),
             user: Some("runner".to_owned()),
             ..Default::default()
         });
@@ -287,7 +282,7 @@ impl FakeMacBox {
             agent_running: Cell::new(false),
             hub_state_ready: RefCell::default(),
             connected: Cell::new(true),
-            frames: RefCell::new(options.frames.clone().unwrap_or_else(|| vec![2_400_000])),
+            frames: RefCell::new(vec![2_400_000]),
             vm: Cell::new(options.vm.unwrap_or(true)),
             node_version: RefCell::new(options.node_version.clone().unwrap_or_else(|| Some("v22.11.0".to_owned()))),
             fail_next: RefCell::default(),
@@ -761,7 +756,7 @@ struct FakeMacConnection {
 #[async_trait(?Send)]
 impl BoxConnection for FakeMacConnection {
     fn box_id(&self) -> &str {
-        self.mac.options.box_id.as_deref().unwrap_or("mac1")
+        "mac1"
     }
     fn sys(&self) -> Rc<BoxSysInfo> {
         self.mac.sys.clone()

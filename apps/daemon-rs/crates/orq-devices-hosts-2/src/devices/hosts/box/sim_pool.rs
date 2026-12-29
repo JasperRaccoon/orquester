@@ -120,20 +120,6 @@ impl SimPool {
         Some(list.remove(at))
     }
 
-    /// Ready simulators the pool no longer wants (a runtime that is not the newest any more, a profile turned off), now the caller's.
-    pub fn surplus(&self, keep: impl Fn(&PoolSim) -> bool) -> Vec<PoolSim> {
-        let all = std::mem::take(&mut *self.ready.borrow_mut());
-        let mut out = Vec::new();
-        let mut kept_by_profile = IndexMap::new();
-        for (profile, list) in all {
-            let (kept, dropped): (Vec<PoolSim>, Vec<PoolSim>) = list.into_iter().partition(&keep);
-            out.extend(dropped);
-            kept_by_profile.insert(profile, kept);
-        }
-        *self.ready.borrow_mut() = kept_by_profile;
-        out
-    }
-
     /// A lease boot is coming: abort a refill in progress so the boot slot frees now.
     pub fn preempt(&self) {
         let refilling = self.refilling.borrow().clone();

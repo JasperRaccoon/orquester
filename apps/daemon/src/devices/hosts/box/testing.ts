@@ -65,7 +65,8 @@ export const FAKE_MAC_MEM_BYTES = 24 * 1024 ** 3;
 export const FAKE_SLIM_SIM_BYTES = 0.9 * 1024 ** 3;
 export const FAKE_STOCK_SIM_BYTES = 3.8 * 1024 ** 3;
 
-class FakeProcess extends EventEmitter implements BoxProcess {
+/** A box process of a fake box: it ends when told to ({@link FakeProcess.finish}) or when it is killed. */
+export class FakeProcess extends EventEmitter implements BoxProcess {
   readonly stdin = new Writable({ write: (_chunk, _encoding, done) => done() });
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
@@ -105,14 +106,10 @@ class FakeProcess extends EventEmitter implements BoxProcess {
 }
 
 export interface FakeMacBoxOptions {
-  boxId?: string;
-  home?: string;
   /** Tools already restored from the cache. */
   toolsInstalled?: boolean;
   vm?: boolean;
   nodeVersion?: string | null;
-  /** Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats. */
-  frames?: number[];
   /** simslim installs and runs (default: the Mac is "unsupported", simulators boot stock). */
   simslim?: boolean;
 }
@@ -146,7 +143,8 @@ export class FakeMacBox {
   /** Hold publication of the external hub state file for startup-wait scenarios. */
   hubStateReady: Promise<void> | null = null;
   connected = true;
-  frames: number[];
+  /** Successive screenshot sizes (bytes) `simctl io screenshot` answers; the last repeats. */
+  frames = [2_400_000];
   vm: boolean;
   nodeVersion: string | null;
   /** Make the next `simctl <verb>` (or `simslim <verb>`) fail. */
@@ -167,8 +165,7 @@ export class FakeMacBox {
   private readonly openForwards = new Set<number>();
 
   constructor(private readonly options: FakeMacBoxOptions = {}) {
-    this.sys = localSysInfo({ os: "darwin", arch: "arm64", home: options.home ?? "/Users/runner", user: "runner" });
-    this.frames = [...(options.frames ?? [2_400_000])];
+    this.sys = localSysInfo({ os: "darwin", arch: "arm64", home: "/Users/runner", user: "runner" });
     this.vm = options.vm ?? true;
     this.nodeVersion = options.nodeVersion === undefined ? "v22.11.0" : options.nodeVersion;
     if (options.toolsInstalled) this.installTools("/var/lib/orquester/devices/tools");
@@ -386,7 +383,7 @@ export class FakeMacBox {
         : [];
 
     const connection = {
-      boxId: box.options.boxId ?? "mac1",
+      boxId: "mac1",
       sys: box.sys,
       paths: { kind: "identity" as const },
       get connected() {
