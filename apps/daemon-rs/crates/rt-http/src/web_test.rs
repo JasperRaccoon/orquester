@@ -516,7 +516,8 @@ fn programs_give_what_node_gives() {
                 let (next, all, wrong) = (next.clone(), all.clone(), wrong.clone());
                 spawn(async move {
                     while next.get() < all.len() {
-                        let (name, program, want) = &all[next.replace(next.get() + 1)];
+                        let index = next.replace(next.get() + 1);
+                        let (name, program, want) = &all[index];
                         // macOS answers with a reset what was sent to a connection closed already.
                         if cfg!(target_os = "macos") && name == "closed at once" {
                             continue;
@@ -529,7 +530,7 @@ fn programs_give_what_node_gives() {
                             }
                         }
                         if comparable(&got) != comparable(want) {
-                            wrong.borrow_mut().push(next.get() - 1);
+                            wrong.borrow_mut().push(index);
                             if wrong.borrow().len() <= 6 {
                                 println!("--- {name}: {}\n got {}\nwant {}\n", program, comparable(&got), comparable(want));
                             }
