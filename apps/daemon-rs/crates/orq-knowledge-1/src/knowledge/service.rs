@@ -1893,7 +1893,7 @@ impl KnowledgeService {
                 copy_dir: opening.dir.clone(),
                 unpacked_dir: dir.clone(),
                 unpacked,
-                baseline: baseline.clone(),
+                baseline,
                 profiles_for: Rc::new(move |collection_id| seen_by.get(collection_id).cloned().unwrap_or_default()),
                 concepts_before: opening.graph.counts().nodes,
             })
@@ -1907,7 +1907,7 @@ impl KnowledgeService {
             // One preview per copy: the newer one replaces it.
             self.drop_previews_of(&graph_id).await;
             let held = HeldPreview {
-                held: HeldKnowledgeGraphUpdate { preview_id: preview_id.clone(), graph_id, dir: dir.clone(), plan, baseline, expires_at },
+                held: HeldKnowledgeGraphUpdate { preview_id: preview_id.clone(), graph_id, dir: dir.clone(), plan, expires_at },
                 record,
                 store: opening.store.clone(),
                 fingerprint,
