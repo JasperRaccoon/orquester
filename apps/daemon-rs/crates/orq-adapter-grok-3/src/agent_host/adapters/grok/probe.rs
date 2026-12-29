@@ -37,7 +37,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Provider commands the host removes from the catalog.
-const FILTERED_SLASH_COMMANDS: [&str; 2] = [
+pub const FILTERED_SLASH_COMMANDS: [&str; 2] = [
     // Permission mode is a host chip; a provider-side change desynchronises it, and `/always-approve off` is additionally a no-op on this CLI.
     "always-approve",
     // Its ACP handler completes in 15 ms with no output at all, so the user would type it and see nothing happen.
@@ -99,7 +99,6 @@ pub struct ProbeDeps {
     pub env: Env,
     pub cwd: String,
     pub client_info: AcpClientInfo,
-    pub home_dirs: Vec<String>,
     /// Only its `warn` is called.
     pub logger: Option<Rc<dyn AdapterLogger>>,
 }
@@ -123,7 +122,7 @@ impl CommandOutput {
 fn collect(stream: &Readable, cap: usize) -> Rc<RefCell<String>> {
     let kept: Rc<RefCell<String>> = Rc::default();
     let (into, length) = (kept.clone(), Cell::new(0));
-    stream.on_data(move |chunk| {
+    stream.set_encoding_utf8().on_data(move |chunk| {
         if length.get() < cap {
             let text = rt::stream::text(chunk);
             length.set(length.get() + str16::len(&text));
@@ -460,7 +459,6 @@ async fn probe_initialize(command: &str, env: &Env, deps: &ProbeDeps) -> Result<
     let args = vec!["agent".to_owned(), "stdio".to_owned()];
     let logger = deps.logger.clone();
     let connection = AcpConnection::spawn(AcpConnectionOptions {
-        home_dirs: deps.home_dirs.clone(),
         handshake_timeout_ms: Some(8_000),
         on_warning: Some(Rc::new(move |message, detail| {
             if let Some(logger) = &logger {

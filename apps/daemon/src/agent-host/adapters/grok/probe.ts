@@ -46,7 +46,7 @@ import {
 import { modelStateOf } from "./xai-meta.ts";
 
 /** Provider commands the host removes from the catalog. */
-const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+export const FILTERED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   // Permission mode is a host chip; a provider-side change desynchronises it,
   // and `/always-approve off` is additionally a no-op on this CLI.
   "always-approve",
@@ -74,8 +74,6 @@ export const COMPACT_SLASH_COMMAND: SlashCommand = {
  *
  * *T3: `apps/server/src/provider/Layers/ClaudeProvider.ts:595-640` — a pending
  * provider carries its bundled catalog, not an empty list.*
- *
- * The live probe replaces this list wholesale.
  */
 export const FALLBACK_GROK_MODELS: readonly ProviderModel[] = [
   { slug: "grok-4.7", name: "Grok 4.7", isDefault: true, capabilities: null },
@@ -109,7 +107,6 @@ interface ProbeDeps {
   env: Record<string, string>;
   cwd: string;
   clientInfo: { name: string; version: string };
-  homeDirs?: readonly string[];
   logger?: { warn(message: string, detail?: unknown): void };
 }
 
@@ -132,14 +129,14 @@ async function runCommand(
   const child = spawnProviderChild({ command, args, env, cwd });
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => {
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     if (stdout.length < 1_000_000) {
-      stdout += chunk.toString("utf8");
+      stdout += chunk;
     }
   });
-  child.stderr.on("data", (chunk: Buffer) => {
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     if (stderr.length < 100_000) {
-      stderr += chunk.toString("utf8");
+      stderr += chunk;
     }
   });
 
@@ -555,7 +552,6 @@ async function probeInitialize(
     env,
     cwd: deps.cwd,
     clientInfo: deps.clientInfo,
-    homeDirs: deps.homeDirs,
     handshakeTimeoutMs: 8_000,
     onWarning: (message, detail) => deps.logger?.warn(message, detail)
   });
