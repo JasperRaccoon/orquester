@@ -66,6 +66,19 @@ fn other_hosts_keep_the_whole_path() {
     }
 }
 
+/// repoKeyOf: a folder named scm on a known cloud host is part of the path, not Bitbucket Server's marker
+#[test]
+fn scm_is_an_ordinary_folder_on_a_cloud_host() {
+    for (form, key) in [
+        ("https://gitlab.com/scm/acme/app.git", "gitlab.com/scm/acme/app"),
+        ("git@gitlab.com:corp/scm/backend/api.git", "gitlab.com/corp/scm/backend/api"),
+        ("https://github.com/acme/scm/tree/main", "github.com/acme/scm"),
+        ("https://bitbucket.org/acme/scm/src/main/", "bitbucket.org/acme/scm"),
+    ] {
+        assert_eq!(repo_key_of(form).as_deref(), Some(key), "{form}");
+    }
+}
+
 /// repoKeyOf: refuses what git would not be handed
 #[test]
 fn refuses_what_git_would_not_be_handed() {

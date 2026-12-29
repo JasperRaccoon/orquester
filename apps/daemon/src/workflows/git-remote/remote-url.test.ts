@@ -60,6 +60,13 @@ test("repoKeyOf: other hosts keep their whole path (GitLab subgroups)", () => {
   assert.equal(repoKeyOf("git@gitlab.com:group/sub/repo.git"), "gitlab.com/group/sub/repo");
 });
 
+test("repoKeyOf: a folder named scm on a known cloud host is part of the path, not Bitbucket Server's marker", () => {
+  assert.equal(repoKeyOf("https://gitlab.com/scm/acme/app.git"), "gitlab.com/scm/acme/app");
+  assert.equal(repoKeyOf("git@gitlab.com:corp/scm/backend/api.git"), "gitlab.com/corp/scm/backend/api");
+  assert.equal(repoKeyOf("https://github.com/acme/scm/tree/main"), "github.com/acme/scm");
+  assert.equal(repoKeyOf("https://bitbucket.org/acme/scm/src/main/"), "bitbucket.org/acme/scm");
+});
+
 test("repoKeyOf: refuses what git would not be handed", () => {
   for (const bad of [
     "",

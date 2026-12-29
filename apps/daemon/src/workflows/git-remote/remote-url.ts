@@ -21,6 +21,9 @@ const HOST_ALIASES: Record<string, string> = {
 /** Forges whose repo path is always exactly `owner/repo` (anything after is a browse suffix). */
 const TWO_SEGMENT_HOSTS = new Set(["github.com", "bitbucket.org"]);
 
+/** Hosts that are no Bitbucket Server: there `scm`, `projects` and `repos` are ordinary names. */
+const NOT_BITBUCKET_SERVER = new Set([...TWO_SEGMENT_HOSTS, "gitlab.com"]);
+
 /** Any whitespace or control character — never legitimate in a remote URL. */
 const UNSAFE_CHARS = /[\s\u0000-\u001f\u007f]/;
 
@@ -85,7 +88,9 @@ export function parseRemoteUrl(input: string): ParsedRemote | null {
   if (segments.length > 0) {
     segments[segments.length - 1] = segments[segments.length - 1].replace(/\.git$/i, "");
   }
-  segments = dcSegments(segments) ?? segments;
+  if (!NOT_BITBUCKET_SERVER.has(host)) {
+    segments = dcSegments(segments) ?? segments;
+  }
   if (TWO_SEGMENT_HOSTS.has(host)) {
     segments = segments.slice(0, 2).map((segment) => segment.replace(/\.git$/i, ""));
   }

@@ -25,6 +25,9 @@ const HOST_ALIASES: &[(&str, &str)] = &[
 /// Forges whose repo path is always exactly `owner/repo` (anything after is a browse suffix).
 const TWO_SEGMENT_HOSTS: &[&str] = &["github.com", "bitbucket.org"];
 
+/// Hosts that are no Bitbucket Server: there `scm`, `projects` and `repos` are ordinary names.
+const NOT_BITBUCKET_SERVER: [&str; 3] = ["github.com", "bitbucket.org", "gitlab.com"];
+
 /// Why `url` may not be handed to git, or `None` when it may. Accepted: `https://`, `http://`, `ssh://`, `git://` and the scp-like
 /// `[user@]host:path`. Refused: anything starting with `-` (an option to git), whitespace/control characters, `file://`, local paths
 /// and `ext::`-style transports (`ext::` runs a command).
@@ -75,7 +78,9 @@ pub fn parse_remote_url(input: &str) -> Option<ParsedRemote> {
     if let Some(last) = segments.last_mut() {
         *last = without_git_suffix(last);
     }
-    let mut segments = dc_segments(&segments).unwrap_or(segments);
+    if !NOT_BITBUCKET_SERVER.contains(&host.as_str()) {
+        segments = dc_segments(&segments).unwrap_or(segments);
+    }
     if TWO_SEGMENT_HOSTS.contains(&host.as_str()) {
         segments = segments.iter().take(2).map(|segment| without_git_suffix(segment)).collect();
     }
