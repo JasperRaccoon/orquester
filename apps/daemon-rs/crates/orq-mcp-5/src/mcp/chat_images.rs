@@ -18,6 +18,7 @@
 //!
 //! Reachable from the catalog, which the agent host loads: it reaches the daemon only through [`DaemonApi`].
 use indexmap::{IndexMap, IndexSet};
+use orq_agent_profile_infra_1::agent_profile::infra::tree::is_missing;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageMimeType, ChatImageSource, MAX_TURN_IMAGE_BYTES, THREAD_HISTORY_MAX_TURNS, ThreadHistoryBounds, ThreadItem, ThreadMessageRole,
     agent_chat_routes, chat_image_extension, image_tool_reference_of_activity_payload, parse_chat_image_source, sniff_chat_image, started_turns,
@@ -91,10 +92,6 @@ fn too_large(size: Option<i64>) -> Error {
 
 fn chat_thread(caller: &ToolCaller) -> Result<&ThreadCaller> {
     caller.thread().ok_or_else(|| ToolError::new("PERMISSION_DENIED", "Chat images belong to an agent chat.").into())
-}
-
-fn is_missing(error: &Error) -> bool {
-    matches!(error.code(), Some("ENOENT" | "ENOTDIR"))
 }
 
 /// What a resolved image says of where it came from.

@@ -17,7 +17,8 @@
 //! Nothing here fails for a transcript that is not there: that answers `None`, and the session's debug line says so. Other I/O errors do fail,
 //! and the session logs them at debug level too.
 use orq_adapter_claude_2::agent_host::adapters::claude::goal::{ClaudeGoalStatusRow, parse_goal_status_row};
-use rt::{Error, Result, buffer, fs, json, path};
+use orq_agent_profile_infra_1::agent_profile::infra::tree::is_missing;
+use rt::{Result, buffer, fs, json, path};
 use std::cell::{Cell, RefCell};
 
 /// At most this many bytes per `read()`.
@@ -273,10 +274,6 @@ impl ClaudeGoalTranscript {
             self.path.replace(None);
         }
     }
-}
-
-fn is_missing(error: &Error) -> bool {
-    matches!(error.code(), Some("ENOENT" | "ENOTDIR"))
 }
 
 struct ScanResult {

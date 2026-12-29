@@ -69,6 +69,7 @@ import {
   type KnowledgeGraphRecordConfig
 } from "@orquester/config";
 
+import { isMissing } from "../agent-profile/infra/tree.ts";
 import { oneLine } from "./search/text.ts";
 import { KnowledgeError, type KnowledgeLogger } from "./store/errors.ts";
 import { readTextOrNull, writeFileAtomic } from "./store/fs.ts";
@@ -136,17 +137,12 @@ export interface KnowledgeGraphReplacePatch {
   sourceLineageId?: string | null;
 }
 
-function isNotFound(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
   } catch (error) {
-    if (isNotFound(error)) return false;
+    if (isMissing(error)) return false;
     throw error;
   }
 }
@@ -155,7 +151,7 @@ async function namesIn(dir: string): Promise<string[]> {
   try {
     return await readdir(dir);
   } catch (error) {
-    if (isNotFound(error)) return [];
+    if (isMissing(error)) return [];
     throw error;
   }
 }
@@ -622,7 +618,7 @@ export class KnowledgeGraphRegistry {
       const moved = await rename(dir, aside).then(
         () => true,
         (error: unknown) => {
-          if (isNotFound(error)) return false;
+          if (isMissing(error)) return false;
           throw error;
         }
       );

@@ -38,6 +38,7 @@ import {
   type ThreadItem
 } from "@orquester/api/agent-chat";
 
+import { isMissing } from "../agent-profile/infra/tree.ts";
 import { isInside } from "../path-probes.ts";
 import { callerHostPath } from "./addressing.ts";
 import type { ThreadCaller, ToolCaller } from "./catalog/contract.ts";
@@ -97,8 +98,7 @@ function asImage(bytes: Buffer, name: string, extra: Pick<ResolvedChatImage, "at
 /** A realpath'd regular file read whole: never a FIFO or device, never past the cap, never through a final symlink. */
 async function readImageFile(real: string, name: string, extra: Pick<ResolvedChatImage, "attachmentId" | "path"> = {}): Promise<ResolvedChatImage> {
   const handle = await open(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW).catch((error: unknown) => {
-    const code = errnoOf(error);
-    throw code === "ENOENT" || code === "ENOTDIR" ? NOT_FOUND() : code === "ELOOP" ? NOT_ALLOWED() : new ToolError("INVALID_ARGUMENT", "file could not be read.");
+    throw isMissing(error) ? NOT_FOUND() : errnoOf(error) === "ELOOP" ? NOT_ALLOWED() : new ToolError("INVALID_ARGUMENT", "file could not be read.");
   });
   try {
     const st = await handle.stat();
@@ -154,8 +154,7 @@ async function readHostPath(api: DaemonApi, caller: ThreadCaller, raw: string): 
   } catch (error) {
     // Missing: "not found" only where a file could be shown from, so no other path is probed.
     if (![...roots.lexical, ...allowed].some((root) => isInside(resolve(root), target))) throw NOT_ALLOWED();
-    const code = errnoOf(error);
-    throw code === "ENOENT" || code === "ENOTDIR" ? NOT_FOUND() : new ToolError("INVALID_ARGUMENT", "file could not be read.");
+    throw isMissing(error) ? NOT_FOUND() : new ToolError("INVALID_ARGUMENT", "file could not be read.");
   }
   if (!allowed.some((root) => isInside(root, real))) throw NOT_ALLOWED();
   // Another thread's attachments and the pending uploads never, wherever they sit (a temp directory set above the appdir,

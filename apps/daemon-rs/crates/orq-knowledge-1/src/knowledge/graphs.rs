@@ -29,6 +29,7 @@
 //!
 //! Order: the root graph first, then oldest first. The first is the default graph.
 use indexmap::{IndexMap, IndexSet};
+use orq_agent_profile_infra_1::agent_profile::infra::tree::is_missing;
 use orq_api_5::api_pkg::{
     CreateKnowledgeGraphRequest, KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX, KNOWLEDGE_GRAPHS_MAX, KnowledgeErrorCode,
     KnowledgeGraphInfo, KnowledgeGraphPrompts, UpdateKnowledgeGraphRequest,
@@ -123,14 +124,10 @@ enum RecordRead {
     None,
 }
 
-fn is_not_found(error: &Error) -> bool {
-    matches!(error.code(), Some("ENOENT" | "ENOTDIR"))
-}
-
 async fn exists(path: &str) -> Result<bool> {
     match stat(path).await {
         Ok(_) => Ok(true),
-        Err(error) if is_not_found(&error) => Ok(false),
+        Err(error) if is_missing(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -138,7 +135,7 @@ async fn exists(path: &str) -> Result<bool> {
 async fn names_in(dir: &str) -> Result<Vec<String>> {
     match readdir(dir).await {
         Ok(names) => Ok(names),
-        Err(error) if is_not_found(&error) => Ok(Vec::new()),
+        Err(error) if is_missing(&error) => Ok(Vec::new()),
         Err(error) => Err(error),
     }
 }
@@ -704,7 +701,7 @@ impl KnowledgeGraphRegistry {
             let aside = join(&[&graphs_dir, &format!("{DELETED_PREFIX}{id}-{}", self.now_ms())]);
             return match rename(&dir, &aside).await {
                 Ok(()) => remove_tree(&aside).await,
-                Err(error) if is_not_found(&error) => Ok(()),
+                Err(error) if is_missing(&error) => Ok(()),
                 Err(error) => Err(error),
             };
         }

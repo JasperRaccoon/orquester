@@ -30,6 +30,7 @@
 import { promises as fs } from "node:fs";
 import * as nodePath from "node:path";
 
+import { isMissing } from "../../../agent-profile/infra/tree.ts";
 import { isFile } from "../../../path-probes.ts";
 import { parseGoalStatusRow, type ClaudeGoalStatusRow } from "./goal.ts";
 
@@ -299,11 +300,6 @@ export class ClaudeGoalTranscript {
       this.path = undefined;
     }
   }
-}
-
-function isMissing(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 interface ScanResult {

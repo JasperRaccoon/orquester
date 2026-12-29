@@ -16,6 +16,7 @@ orq-adapter-claude-3.workspace = true
 orq-adapters-1.workspace = true
 orq-agent-host-session-tools-1.workspace = true
 orq-agent-host-support-2.workspace = true
+orq-agent-profile-infra-1.workspace = true
 orq-api-agent-chat-13.workspace = true
 
 [dev-dependencies]

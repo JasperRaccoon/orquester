@@ -1358,6 +1358,7 @@ dependencies = [
  "orq-adapters-1",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-support-2",
+ "orq-agent-profile-infra-1",
  "orq-api-agent-chat-13",
  "rt",
  "serde",
@@ -3571,6 +3572,7 @@ dependencies = [
  "indexmap",
  "orq-agent-host-checkpoints-1",
  "orq-agent-host-session-tools-2",
+ "orq-agent-profile-infra-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-service-2",
@@ -3834,6 +3836,7 @@ version = "0.0.0"
 dependencies = [
  "indexmap",
  "orq-agent-chat-2",
+ "orq-agent-profile-infra-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
