@@ -42,11 +42,11 @@ use orq_knowledge_search_1::knowledge::search::concept_families::{ConceptFamily,
 use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_excerpt;
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
-use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
-use rt::{LocalBoxFuture, Promise, Result, fs, num, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, re, sort, str16};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -333,19 +333,10 @@ impl KnowledgeConceptFamilySummaries {
             this: this.clone(),
         })
     }
-    /// Reads the file; one that does not parse is moved aside and the records start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside and the records start empty, one that cannot be read is left as it is. Never fails.
     pub async fn load(&self) {
-        let mut file = empty_knowledge_concept_families_file();
-        if let Ok(text) = fs::read_file_to_string(&self.options.path).await {
-            match json::parse(&text) {
-                Ok(value) => file = read_knowledge_concept_families_file(&value),
-                Err(_) => {
-                    let aside = format!("{}.unreadable-{}", self.options.path, num::to_string(self.now().get_time()));
-                    let _ = fs::rename(&self.options.path, &aside).await;
-                    self.logger.warn(&format!("knowledge: concept-families.json did not read; moved to {aside}"));
-                }
-            }
-        }
+        let now = self.now();
+        let file = load_store_file(&self.options.path, read_knowledge_concept_families_file, |file| file.read_only = true, now, &*self.logger).await;
         self.set_file(file);
     }
     /// Called after a family was named.

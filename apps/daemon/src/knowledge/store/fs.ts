@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import type { KnowledgeLogger } from "./errors.ts";
 
 /** Temp files are hidden and end in `.tmp`, so neither the store nor myKG (`*.md`) ever reads one. */
 export const TMP_SUFFIX = ".tmp";
@@ -26,6 +27,30 @@ export async function readTextOrNull(path: string): Promise<string | null> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
+  }
+}
+
+/**
+ * The JSON file of a small record store as `read` takes it (`read(null)`: an empty one, when there is
+ * no file). One that does not parse is moved aside and the store starts empty; one that is there but
+ * cannot be read gives an empty, read-only store, so nothing is written over it. Never rejects.
+ */
+export async function loadStoreFile<T extends { readOnly: boolean }>(path: string, read: (value: unknown) => T, now: Date, logger: KnowledgeLogger): Promise<T> {
+  let text: string | null;
+  try {
+    text = await readTextOrNull(path);
+  } catch (error) {
+    logger.warn(`knowledge: ${basename(path)} could not be read, so nothing is written to it (${(error as Error).message})`);
+    return { ...read(null), readOnly: true };
+  }
+  if (text === null) return read(null);
+  try {
+    return read(JSON.parse(text));
+  } catch {
+    const aside = `${path}.unreadable-${now.getTime()}`;
+    await rename(path, aside).catch(() => undefined);
+    logger.warn(`knowledge: ${basename(path)} did not read; moved to ${aside}`);
+    return read(null);
   }
 }
 

@@ -1,7 +1,10 @@
 //! Port of apps/daemon/src/knowledge/store/fs.ts
+use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
+use rt::date::Date;
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file_to_string, rename, rm, write_file_with};
 use rt::path::{basename, dirname, join};
-use rt::{Result, crypto};
+use rt::json::{self, Value};
+use rt::{Result, crypto, num};
 
 /// Temp files are hidden and end in `.tmp`, so neither the store nor myKG (`*.md`) ever reads one.
 pub const TMP_SUFFIX: &str = ".tmp";
@@ -33,6 +36,30 @@ pub async fn read_text_or_null(path: &str) -> Result<Option<String>> {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.code() == Some("ENOENT") => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+/// The JSON file of a small record store as `read` takes it (`read(&Value::Null)`: an empty one, when there is no file). One that does not parse is moved
+/// aside and the store starts empty; one that is there but cannot be read gives an empty store that `set_read_only` marks, so nothing is written over it.
+/// Never fails.
+pub async fn load_store_file<T>(path: &str, read: fn(&Value) -> T, set_read_only: impl FnOnce(&mut T), now: Date, logger: &dyn KnowledgeLogger) -> T {
+    match read_text_or_null(path).await {
+        Ok(None) => read(&Value::Null),
+        Ok(Some(text)) => match json::parse(&text) {
+            Ok(value) => read(&value),
+            Err(_) => {
+                let aside = format!("{path}.unreadable-{}", num::to_string(now.get_time()));
+                let _ = rename(path, &aside).await;
+                logger.warn(&format!("knowledge: {} did not read; moved to {aside}", basename(path)));
+                read(&Value::Null)
+            }
+        },
+        Err(error) => {
+            logger.warn(&format!("knowledge: {} could not be read, so nothing is written to it ({})", basename(path), error.message()));
+            let mut file = read(&Value::Null);
+            set_read_only(&mut file);
+            file
+        }
     }
 }
 

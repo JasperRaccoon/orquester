@@ -1,8 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/concept-summaries.ts
 //!
-//! Neutral, attributed concept summaries (`KnowledgeConceptDetail::summary`). myKG describes a concept from the one entry it was
-//! extracted from first, so a generic concept carries one author's claim: "TikTok account warm-up" said "… first video after 1–2 days" while five
-//! guides say 48 hours, 1–2, 3, 3–5 and 5–7 days; "NordVPN" said "Shared-IP VPN the author advises against". So a concept with
+//! Neutral, attributed concept summaries (`KnowledgeConceptDetail::summary`). myKG describes a concept from the first entry it was extracted from, so
+//! a generic concept carries one author's claim ("1–2 days" of warm-up where five guides disagree). So a concept with
 //! [`CONCEPT_SUMMARY_MIN_ENTRIES`]+ entries is asked about once per member set: one or two neutral sentences on what it is, and each entry's own
 //! position on it (a [`KnowledgeRoundTaskSource`], step [`CONCEPT_SUMMARY_STEP`], at most [`CONCEPT_SUMMARY_MAX_PER_ROUND`] a round in linking's idle
 //! rounds).
@@ -43,11 +42,11 @@ use orq_knowledge_search_1::knowledge::search::concept_attribution::ConceptAttri
 use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_excerpt;
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
-use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
-use rt::{LocalBoxFuture, Promise, Result, crypto, fs, intl, num, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, crypto, intl, re, sort, str16};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -473,8 +472,6 @@ pub(super) fn naming_query(text: String, names: &[String]) -> ExcerptQuery {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConceptSummaryDue {
     pub concept_id: String,
-    pub name: String,
-    pub r#type: String,
     /// Its member entries.
     pub entries: usize,
     /// 2 for a claim-bearing type, +1 when two of its entries contradict each other: the higher first.
@@ -508,31 +505,20 @@ impl KnowledgeConceptSummaries {
             this: this.clone(),
         })
     }
-    /// Reads the file; one that does not parse is moved aside and the summaries start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside and the summaries start empty, one that cannot be read is left as it is. Never fails.
     pub async fn load(&self) {
-        let mut file = empty_knowledge_concept_summaries_file();
-        if let Ok(text) = fs::read_file_to_string(&self.options.path).await {
-            match json::parse(&text) {
-                Ok(value) => file = read_knowledge_concept_summaries_file(&value),
-                Err(_) => {
-                    let aside = format!("{}.unreadable-{}", self.options.path, num::to_string(self.now().get_time()));
-                    let _ = fs::rename(&self.options.path, &aside).await;
-                    self.logger.warn(&format!("knowledge: concept-summaries.json did not read; moved to {aside}"));
-                }
-            }
-        }
+        let now = self.now();
+        let file = load_store_file(&self.options.path, read_knowledge_concept_summaries_file, |file| file.read_only = true, now, &*self.logger).await;
         self.set_file(file);
     }
     /// Called after a summary was added.
     pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.change.on(move |()| listener())
     }
-    /// Concepts due for a summary now, most first (tests, the live evaluation).
+    /// Concepts due for a summary now, most first (tests).
     pub fn due(&self) -> Vec<ConceptSummaryDue> {
         let shown = |due: Due| ConceptSummaryDue {
             concept_id: due.concept.id().to_owned(),
-            name: due.concept.name().to_owned(),
-            r#type: due.concept.concept_type().to_owned(),
             entries: due.members.len(),
             tier: due.tier,
         };

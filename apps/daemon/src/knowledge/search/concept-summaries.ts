@@ -1,8 +1,7 @@
 /**
  * Neutral, attributed concept summaries (`KnowledgeConceptDetail.summary`). myKG
- * describes a concept from the one entry it was extracted from first, so a generic concept carries
- * one author's claim: "TikTok account warm-up" said "… first video after 1–2 days" while five guides
- * say 48 hours, 1–2, 3, 3–5 and 5–7 days; "NordVPN" said "Shared-IP VPN the author advises against".
+ * describes a concept from the first entry it was extracted from, so a generic concept carries one
+ * author's claim ("1–2 days" of warm-up where five guides disagree).
  * So a concept with {@link CONCEPT_SUMMARY_MIN_ENTRIES}+ entries is asked about once per member set:
  * one or two neutral sentences on what it is, and each entry's own position on it (a
  * `KnowledgeRoundTaskSource`, step {@link CONCEPT_SUMMARY_STEP}, at most
@@ -43,7 +42,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFile, rename } from "node:fs/promises";
 import type { KnowledgeConceptSummary, KnowledgeEntryMeta } from "@orquester/api";
 import {
   emptyKnowledgeConceptSummariesFile,
@@ -54,7 +52,7 @@ import {
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import type { KnowledgeLogger } from "../store/errors.ts";
-import { writeFileAtomic } from "../store/fs.ts";
+import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 import type { ConceptAttribution } from "./concept-attribution.ts";
 import { conceptExcerpt } from "./concept-merge-checks.ts";
 import { isSurveyEntry } from "./contradictions.ts";
@@ -78,7 +76,7 @@ export const CLAIM_TYPES: ReadonlySet<string> = new Set(["Tactic", "Tool", "Metr
 const SKIP_TYPES: ReadonlySet<string> = new Set(["Person"]);
 const DESCRIPTION_MAX = 600;
 /** Kinds of entries that write about other sources (a research note) rather than being one. */
-const SECONDARY_KINDS = /note|research|synthesis/i;
+export const SECONDARY_KINDS = /note|research|synthesis/i;
 
 export const CONCEPT_SUMMARY_SYSTEM = [
   "You summarize one concept from a knowledge base neutrally, and say what each of its source entries claims about it.",
@@ -109,7 +107,7 @@ export interface ConceptSummaryConcept {
   description: string | null;
 }
 
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+export const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The line an attributed entry carries in a task (`concept-attribution.ts`). */
 export const ATTRIBUTED_NOTE = "Linked: through its author, whom another entry names as recommending this; it may use other words for it.";
@@ -147,7 +145,7 @@ export function conceptSummaryInput(concept: ConceptSummaryConcept, entries: rea
 }
 
 /** The numbers of a text ("1–2 days" → 1, 2; "$5/mo" → 5; "4.3" → 4.3). */
-function numbersOf(text: string): Set<string> {
+export function numbersOf(text: string): Set<string> {
   return new Set(text.match(/\d+(?:[.,]\d+)*/g) ?? []);
 }
 
@@ -167,9 +165,14 @@ export function validateConceptSummaryAnswer(value: unknown, entryIds: readonly 
   const foreign = [...numbersOf(text)].filter((n) => !allowed.has(n));
   if (foreign.length > 0) return `"text" must not carry an entry's numbers (${foreign.slice(0, 3).join(", ")}): put them in that entry's position.`;
   if (!Array.isArray(record.positions)) return '"positions" must be an array (empty when no entry makes a claim about the concept).';
+  return validatePositions(record.positions, entryIds);
+}
+
+/** `null` when these are valid positions of entries `entryIds`, else why not. */
+export function validatePositions(positions: readonly unknown[], entryIds: readonly string[]): string | null {
   const known = new Set(entryIds);
   const seen = new Set<string>();
-  for (const [i, item] of record.positions.entries()) {
+  for (const [i, item] of positions.entries()) {
     if (item === null || typeof item !== "object" || Array.isArray(item)) return `positions[${i}] must be an object {"entryId": …, "claim": …}.`;
     const position = item as Record<string, unknown>;
     const keys = Object.keys(position).filter((key) => key !== "entryId" && key !== "claim");
@@ -299,6 +302,32 @@ export function attributedMembers(
   return { members, attributed, sources };
 }
 
+/** An entry read for a task, as {@link bySourceOrder} ranks it. */
+export interface RankedEntry {
+  meta: KnowledgeEntryMeta;
+  /** How well its text names the concept (`conceptExcerpt`). */
+  score: number;
+  survey: boolean;
+  note: boolean;
+  attributed: boolean;
+}
+
+/**
+ * The order entries are shown in: a survey after the entries that state their own claims; an
+ * author's own post the graph links only through the author first (the reason it is read: it may not
+ * name the concept); naming it best first; a source before notes about sources; newest.
+ */
+export function bySourceOrder(x: RankedEntry, y: RankedEntry): number {
+  return (
+    Number(x.survey) - Number(y.survey) ||
+    Number(y.attributed) - Number(x.attributed) ||
+    y.score - x.score ||
+    Number(x.note) - Number(y.note) ||
+    (y.meta.postedAt ?? y.meta.savedAt).localeCompare(x.meta.postedAt ?? x.meta.savedAt) ||
+    (x.meta.id < y.meta.id ? -1 : 1)
+  );
+}
+
 /** The summaries: the port concept details read and the round task source (see the module header). */
 export class KnowledgeConceptSummaries implements KnowledgeConceptSummariesPort, KnowledgeRoundTaskSource {
   readonly step = CONCEPT_SUMMARY_STEP;
@@ -312,25 +341,9 @@ export class KnowledgeConceptSummaries implements KnowledgeConceptSummariesPort,
     this.logger = options.logger ?? console;
   }
 
-  /** Reads the file; one that does not parse is moved aside and the summaries start empty. Never rejects. */
+  /** Reads the file; one that does not parse is moved aside and the summaries start empty, one that cannot be read is left as it is. Never rejects. */
   async load(): Promise<void> {
-    let text: string | null = null;
-    try {
-      text = await readFile(this.options.path, "utf8");
-    } catch {
-      text = null;
-    }
-    let file = emptyKnowledgeConceptSummariesFile();
-    if (text !== null) {
-      try {
-        file = readKnowledgeConceptSummariesFile(JSON.parse(text));
-      } catch {
-        const aside = `${this.options.path}.unreadable-${this.now().getTime()}`;
-        await rename(this.options.path, aside).catch(() => undefined);
-        this.logger.warn(`knowledge: concept-summaries.json did not read; moved to ${aside}`);
-      }
-    }
-    this.setFile(file);
+    this.setFile(await loadStoreFile(this.options.path, readKnowledgeConceptSummariesFile, this.now(), this.logger));
   }
 
   /** Called after a summary was added. */
@@ -362,9 +375,9 @@ export class KnowledgeConceptSummaries implements KnowledgeConceptSummariesPort,
     return { text: record.text, positions };
   }
 
-  /** Concepts due for a summary now, most first (tests, the live evaluation). */
-  due(): { conceptId: string; name: string; type: string; entries: number; tier: number }[] {
-    return this.dueConcepts().map((due) => ({ conceptId: due.concept.id, name: due.concept.name, type: due.concept.type, entries: due.members.length, tier: due.tier }));
+  /** Concepts due for a summary now, most first (tests). */
+  due(): { conceptId: string; entries: number; tier: number }[] {
+    return this.dueConcepts().map((due) => ({ conceptId: due.concept.id, entries: due.members.length, tier: due.tier }));
   }
 
   async tasks(options: KnowledgeRoundTaskOptions = {}): Promise<KnowledgeRoundTask[]> {
@@ -449,7 +462,7 @@ export class KnowledgeConceptSummaries implements KnowledgeConceptSummariesPort,
   private async task(due: Due): Promise<KnowledgeRoundTask | null> {
     const { concept } = due;
     const attributed = new Set(due.attributed);
-    const read: { meta: KnowledgeEntryMeta; body: string; score: number; survey: boolean; note: boolean; attributed: boolean }[] = [];
+    const read: (RankedEntry & { body: string })[] = [];
     for (const id of new Set([...concept.entryIds, ...due.attributed])) {
       const meta = this.options.meta(id);
       const body = meta ? await this.options.body(id).catch(() => null) : null;
@@ -457,18 +470,7 @@ export class KnowledgeConceptSummaries implements KnowledgeConceptSummariesPort,
       read.push({ meta, body, score: conceptExcerpt(body, concept).score, survey: isSurveyEntry(meta), note: SECONDARY_KINDS.test(meta.kind), attributed: attributed.has(id) });
     }
     if (read.length < CONCEPT_SUMMARY_MIN_ENTRIES) return null;
-    // A survey after the entries that state their own claims; an author's own post the graph links
-    // only through the author first (the reason it is read: it may not name the concept); naming it
-    // best first; a source before notes about sources; newest.
-    read.sort(
-      (x, y) =>
-        Number(x.survey) - Number(y.survey) ||
-        Number(y.attributed) - Number(x.attributed) ||
-        y.score - x.score ||
-        Number(x.note) - Number(y.note) ||
-        (y.meta.postedAt ?? y.meta.savedAt).localeCompare(x.meta.postedAt ?? x.meta.savedAt) ||
-        (x.meta.id < y.meta.id ? -1 : 1)
-    );
+    read.sort(bySourceOrder);
     const names = [concept.name, ...concept.aliases];
     const query = {
       text: [...names, concept.description ?? ""].join("\n"),

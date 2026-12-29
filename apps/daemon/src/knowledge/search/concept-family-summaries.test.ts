@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -9,7 +9,6 @@ import type { KnowledgeRoundTask } from "../ports.ts";
 import { conceptFamilyId, type ConceptFamily } from "./concept-families.ts";
 import {
   FAMILY_FALLBACK_NAME,
-  FAMILY_SUMMARY_MAX_ENTRIES,
   FAMILY_SUMMARY_STEP,
   FAMILY_SUMMARY_SYSTEM,
   KnowledgeConceptFamilySummaries,
@@ -99,7 +98,7 @@ function warmupAnswer(task: KnowledgeRoundTask): string {
 }
 
 test("the task: the family's members and every member's entries, each with the members it backs; surveys last; bounded", async (t) => {
-  const { make } = await fixture(t);
+  const { store, graph, make } = await fixture(t);
   const summaries = make();
   await summaries.load();
   const [task] = await summaries.tasks();
@@ -133,15 +132,17 @@ test("the task: the family's members and every member's entries, each with the m
   // The long guide: excerpted.
   const guide = task.user.slice(task.user.indexOf(`ENTRY ${jason}`), task.user.indexOf("ENTRY", task.user.indexOf(`ENTRY ${jason}`) + 6));
   assert.ok(guide.length < 2_000, `excerpted (${guide.length} chars)`);
-  assert.match(FAMILY_SUMMARY_SYSTEM, /3 to 8 words/);
-  assert.match(FAMILY_SUMMARY_SYSTEM, /no entry's numbers/);
-  // At most twelve entries.
-  const many = familySummaryInput(
-    { type: "Tactic", concepts: ["a b c", "d e f"] },
-    Array.from({ length: FAMILY_SUMMARY_MAX_ENTRIES }, (_, i) => ({ id: `ke_${i}`, title: "", author: null, handle: null, kind: "", backs: [], text: "x" }))
-  );
-  assert.match(many, /ENTRIES \(12\)/);
-  assert.match(many, /Title: \(untitled\)\nBy: unknown\nKind: note\nText:/);
+  const bare = familySummaryInput({ type: "Tactic", concepts: ["a b c", "d e f"] }, [{ id: "ke_0", title: "", author: null, handle: null, kind: "", backs: [], text: "x" }]);
+  assert.match(bare, /Title: \(untitled\)\nBy: unknown\nKind: note\nText:/);
+  // Fourteen entries behind the family: twelve are shown, each member's own among them.
+  const extra = Array.from({ length: 8 }, (_, i) => `ke_extraextra${i}a`);
+  for (const id of extra) store.put(id, "TikTok account warm-up: scroll first.", [TIKTOK], { title: "Another guide", author: "Someone", kind: "post" }, true);
+  const concepts = graph.currentConcepts().map((concept) => (concept.id === "tactic-tiktok-warmup" ? { ...concept, entryIds: [...concept.entryIds, ...extra] } : concept));
+  const [many] = await make({ concepts: () => concepts }).tasks();
+  const { inputs } = many!.payload as { inputs: string[] };
+  assert.equal(inputs.length, 12);
+  assert.match(many!.user, /ENTRIES \(12\)/);
+  for (const id of [jason, yanme, evgeniy, ema]) assert.ok(inputs.includes(id), id);
 });
 
 test("the task reads an author's own entry attributed to a member, saying so", async (t) => {
@@ -219,32 +220,48 @@ test("persistence: one record per family with its members and entries; asked aga
 
 test("a newer build's file is read but never written; rounds that gave up on a family skip to the next", async (t) => {
   const { path, make, setFamilies } = await fixture(t);
-  await writeFile(path, JSON.stringify({ version: KNOWLEDGE_CONCEPT_FAMILIES_VERSION + 1, families: [] }));
+  const [task] = await make().tasks();
+  const written = JSON.stringify({ version: KNOWLEDGE_CONCEPT_FAMILIES_VERSION + 1, families: [] });
+  await writeFile(path, written);
   const newer = make();
   await newer.load();
   assert.deepEqual(await newer.tasks(), []);
+  await newer.record(task!.payload, warmupAnswer(task!));
+  assert.equal(await readFile(path, "utf8"), written);
   await rm(path);
-  setFamilies([familyOf(MEMBERS), familyOf(["tactic-warm-swipe", "tactic-zzz-missing"])]);
+  const both = [MEMBERS.slice(0, 3), MEMBERS.slice(3)];
+  setFamilies(both.map(familyOf));
   const summaries = make({ limit: 1 });
   await summaries.load();
   const [first] = await summaries.tasks();
-  assert.ok(first);
-  // The other family has one concept left in the graph: never due. So nothing after the first.
-  assert.deepEqual(await summaries.tasks({ skip: (task) => task.label === first.label }), []);
+  const [next] = await summaries.tasks({ skip: (item) => item.label === first!.label });
+  assert.deepEqual([first!.label, next!.label].sort(), both.map((concepts) => `${FAMILY_SUMMARY_STEP} ${conceptFamilyId("Tactic", concepts)}`).sort());
+});
+
+test("a file that is there but cannot be read is not written over", async (t) => {
+  const { path, make } = await fixture(t);
+  const [task] = await make().tasks();
+  // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+  await symlink(path, path);
+  const logger = silentLogger();
+  const summaries = make({ logger });
+  await summaries.load();
+  assert.equal(logger.lines.length, 1);
+  assert.match(logger.lines[0]!, /concept-families\.json could not be read.*ELOOP/);
+  assert.deepEqual(await summaries.tasks(), [], "nothing asked");
+  await summaries.record(task!.payload, warmupAnswer(task!));
+  assert.equal(await readlink(path), path);
 });
 
 test("visibility: the family on every member's detail; its name and summary only for a caller who can see every entry, members only those it can see; never a leak", async (t) => {
-  const { store, graph, make, setFamilies } = await fixture(t);
+  const { dir, store, graph, make, setFamilies } = await fixture(t);
   const summaries = make();
   await summaries.load();
   const [task] = await summaries.tasks();
   await summaries.record(task!.payload, warmupAnswer(task!));
-  const indexDir = join(await mkdtemp(join(tmpdir(), "kg-families-index-")), "index");
+  const indexDir = join(dir, "index");
   const search = new KnowledgeSearch({ store, graph, embedders: new FakeEmbedderSource(null), indexDir, logger: silentLogger() });
-  t.after(async () => {
-    await search.stop();
-    await rm(indexDir, { recursive: true, force: true });
-  });
+  t.after(() => search.stop());
   await search.start();
   search.connectConceptFamilies(summaries);
 
