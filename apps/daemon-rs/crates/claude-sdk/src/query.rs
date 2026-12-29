@@ -1,6 +1,6 @@
 //! `query()` and the `Query` it gives.
 use crate::errors::{classed, unreadable};
-use crate::hooks::{DialogOptions, ElicitationRequest, HookCallback, HookCallbackOptions, OnElicitation, OnUserDialog, UserDialogRequest};
+use crate::hooks::{DialogOptions, HookCallback, HookCallbackOptions, OnUserDialog, UserDialogRequest};
 use crate::launch::{self, Initialize};
 use crate::mcp_servers::{Bridges, McpServerConfig};
 use crate::messages::{SDKMessage, SDKUserMessage};
@@ -71,14 +71,6 @@ pub struct InterruptReceipt {
     pub cancelled: Option<Vec<String>>,
 }
 
-/// The second argument of [`Query::read_file`].
-#[derive(Clone, Debug, Default)]
-pub struct ReadFileOptions {
-    pub max_bytes: Option<i64>,
-    /// `utf-8` or `base64`.
-    pub encoding: Option<String>,
-}
-
 fn absent<T: Clone>(name: &str) -> Promise<Result<T>> {
     Promise::resolved(Err(Error::type_error(format!("query.{name} is not a function"))))
 }
@@ -115,49 +107,21 @@ pub trait Query {
     fn set_permission_mode(&self, _mode: PermissionMode) -> Promise<Result<()>> {
         absent("setPermissionMode")
     }
-    /// `mode`: `default`, `auto`, or `None` to clear it. Gives `{ warning? }`.
-    fn set_mcp_permission_mode_override(&self, _server_name: &str, _mode: Option<&str>) -> Promise<Result<Value>> {
-        absent("setMcpPermissionModeOverride")
-    }
     /// `None` is the default model.
     fn set_model(&self, _model: Option<&str>) -> Promise<Result<()>> {
         absent("setModel")
-    }
-    /// `None` is no limit.
-    fn set_max_thinking_tokens(&self, _max_thinking_tokens: Option<i64>, _thinking_display: Option<&str>) -> Promise<Result<()>> {
-        absent("setMaxThinkingTokens")
     }
     /// Sets keys of the flag settings (`{ effortLevel }`); `null` takes one away.
     fn apply_flag_settings(&self, _settings: Value) -> Promise<Result<()>> {
         absent("applyFlagSettings")
     }
-    /// `source`: `localSettings` or `userSettings`.
-    fn update_settings(&self, _source: &str, _settings: Value) -> Promise<Result<()>> {
-        absent("updateSettings")
-    }
     /// `SDKControlInitializeResponse`: the answer to the `initialize` every query begins with; asks nothing.
     fn initialization_result(&self) -> Promise<Result<Value>> {
         absent("initializationResult")
     }
-    /// Sends `initialize` again; `initialization_result` keeps the first answer.
-    fn reinitialize(&self) -> Promise<Result<Value>> {
-        absent("reinitialize")
-    }
-    /// `commands` of the initialization result, a `SlashCommand[]`.
-    fn supported_commands(&self) -> Promise<Result<Value>> {
-        absent("supportedCommands")
-    }
     /// `models` of the initialization result, a `ModelInfo[]`.
     fn supported_models(&self) -> Promise<Result<Value>> {
         absent("supportedModels")
-    }
-    /// `agents` of the initialization result, an `AgentInfo[]`.
-    fn supported_agents(&self) -> Promise<Result<Value>> {
-        absent("supportedAgents")
-    }
-    /// `account` of the initialization result, an `AccountInfo`.
-    fn account_info(&self) -> Promise<Result<Value>> {
-        absent("accountInfo")
     }
     /// `McpServerStatus[]`.
     fn mcp_server_status(&self) -> Promise<Result<Value>> {
@@ -171,40 +135,8 @@ pub trait Query {
     fn usage_experimental(&self, _skip_behaviors: bool) -> Promise<Result<Value>> {
         absent("usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET")
     }
-    /// A file as the CLI sees it (`{ contents, … }`); `None` for any failure.
-    fn read_file(&self, _path: &str, _options: ReadFileOptions) -> Promise<Result<Option<Value>>> {
-        absent("readFile")
-    }
     fn reload_plugins(&self, _hold_on_cache_impact: bool) -> Promise<Result<Value>> {
         absent("reloadPlugins")
-    }
-    fn reload_skills(&self) -> Promise<Result<Value>> {
-        absent("reloadSkills")
-    }
-    fn reload_output_styles(&self) -> Promise<Result<Value>> {
-        absent("reloadOutputStyles")
-    }
-    /// Files back to where they were at that user message. Needs `enable_file_checkpointing`.
-    fn rewind_files(&self, _user_message_id: &str, _dry_run: Option<bool>) -> Promise<Result<Value>> {
-        absent("rewindFiles")
-    }
-    /// Counts the file, as of `mtime`, as read by the model.
-    fn seed_read_state(&self, _path: &str, _mtime: f64) -> Promise<Result<()>> {
-        absent("seedReadState")
-    }
-    fn reconnect_mcp_server(&self, _server_name: &str) -> Promise<Result<()>> {
-        absent("reconnectMcpServer")
-    }
-    fn toggle_mcp_server(&self, _server_name: &str, _enabled: bool) -> Promise<Result<()>> {
-        absent("toggleMcpServer")
-    }
-    /// Replaces the servers added so. An SDK server whose name stays is kept, not replaced. Gives `McpSetServersResult`.
-    fn set_mcp_servers(&self, _servers: IndexMap<String, McpServerConfig>) -> Promise<Result<Value>> {
-        absent("setMcpServers")
-    }
-    /// Sends these messages too, then closes stdin as the end of a prompt stream does.
-    fn stream_input(&self, _messages: LocalBoxStream<'static, Result<SDKUserMessage>>) -> Promise<Result<()>> {
-        absent("streamInput")
     }
     fn stop_task(&self, _task_id: &str) -> Promise<Result<()>> {
         absent("stopTask")
@@ -244,10 +176,9 @@ pub fn query(QueryParams { prompt, options }: QueryParams) -> Result<Rc<dyn Quer
         transport,
         controller,
         initialize: Initialize::new(&options, hooks),
-        answers_for: options.can_use_tool.is_some() || options.on_user_dialog.is_some() || options.on_elicitation.is_some() || options.hooks.as_ref().is_some_and(|h| !h.is_empty()),
+        answers_for: options.can_use_tool.is_some() || options.on_user_dialog.is_some() || options.hooks.as_ref().is_some_and(|h| !h.is_empty()),
         can_use_tool: options.can_use_tool,
         on_user_dialog: options.on_user_dialog,
-        on_elicitation: options.on_elicitation,
         hook_callbacks,
         initialized: RefCell::new(None),
         pending: RefCell::default(),
@@ -302,7 +233,6 @@ struct Core {
     answers_for: bool,
     can_use_tool: Option<CanUseTool>,
     on_user_dialog: Option<OnUserDialog>,
-    on_elicitation: Option<OnElicitation>,
     hook_callbacks: Vec<HookCallback>,
     initialized: RefCell<Option<Promise<Result<Answer>>>>,
     /// Our requests the CLI has not answered, by id.
@@ -537,7 +467,6 @@ impl Core {
         let Some(request) = request.filter(|r| !r.is_null()) else { return Err(unreadable(request, "subtype")) };
         let signal = controller.signal();
         let text = |key: &str| request.get(key).and_then(Value::as_str).map(String::from);
-        let dialog = || DialogOptions { signal: signal.clone(), request_id: id.into() };
         match json::get_str(request, &["subtype"]).unwrap_or_default() {
             "can_use_tool" => {
                 let ask = self.can_use_tool.as_ref().ok_or_else(|| Error::new("canUseTool callback is not provided."))?;
@@ -573,13 +502,13 @@ impl Core {
                 hook(input, text("tool_use_id"), HookCallbackOptions { signal: signal.clone() }).await.map(Some)
             }
             "request_user_dialog" => match &self.on_user_dialog {
-                Some(ask) => Ok(ask(read::<UserDialogRequest>(request), dialog()).await?.map(|r| json::to_value(&r))),
+                Some(ask) => {
+                    let request: UserDialogRequest = json::from_ref(request).unwrap_or_default();
+                    Ok(ask(request, DialogOptions { signal, request_id: id.into() }).await?.map(|r| json::to_value(&r)))
+                }
                 None => Ok(None),
             },
-            "elicitation" => match &self.on_elicitation {
-                Some(ask) => ask(read::<ElicitationRequest>(request), dialog()).await.map(Some),
-                None => Ok(Some(serde_json::json!({ "action": "decline" }))),
-            },
+            "elicitation" => Ok(Some(serde_json::json!({ "action": "decline" }))),
             "mcp_message" => self.bridges.receive(request).await,
             other => Err(Error::new(format!("Unsupported control request subtype: {other}"))),
         }
@@ -623,9 +552,6 @@ impl Core {
 fn typed<T: DeserializeOwned>(request: &Value, key: &str) -> Option<T> {
     request.get(key).and_then(|v| json::from_ref(v).ok())
 }
-fn read<T: DeserializeOwned + Default>(request: &Value) -> T {
-    json::from_ref(request).unwrap_or_default()
-}
 
 /// What an error result says went wrong.
 fn error_text(result: &Value) -> Result<Option<String>> {
@@ -664,14 +590,7 @@ impl Handle {
     }
     fn of_init(&self, key: &'static str) -> Promise<Result<Value>> {
         let answer = self.0.initialized();
-        rt::spawn(async move {
-            match answer.await? {
-                Some(Value::Null) | None if key == "commands" => {
-                    Err(Error::type_error("Cannot destructure property 'commands' of '(intermediate value)' as it is undefined."))
-                }
-                answer => field(answer, key).map(Option::unwrap_or_default),
-            }
-        })
+        rt::spawn(async move { field(answer.await?, key).map(Option::unwrap_or_default) })
     }
     fn leave<T: Clone + 'static>(&self, then: impl Future<Output = T> + 'static) -> Promise<T> {
         let core = self.0.clone();
@@ -729,42 +648,18 @@ impl Query for Handle {
     fn set_permission_mode(&self, mode: PermissionMode) -> Promise<Result<()>> {
         self.tell(request("set_permission_mode", &[("mode", Some(mode.as_str().into()))]))
     }
-    fn set_mcp_permission_mode_override(&self, server_name: &str, mode: Option<&str>) -> Promise<Result<Value>> {
-        let body = request("set_mcp_permission_mode_override", &[("serverName", Some(server_name.into())), ("mode", Some(mode.into()))]);
-        self.ask(body, |answer| Ok(answer.filter(|a| !a.is_null()).unwrap_or_else(|| Value::Object(Map::new()))))
-    }
     fn set_model(&self, model: Option<&str>) -> Promise<Result<()>> {
         self.tell(request("set_model", &[("model", model.map(Value::from))]))
     }
-    fn set_max_thinking_tokens(&self, max_thinking_tokens: Option<i64>, thinking_display: Option<&str>) -> Promise<Result<()>> {
-        let fields = [("max_thinking_tokens", Some(max_thinking_tokens.into())), ("thinking_display", thinking_display.map(Value::from))];
-        self.tell(request("set_max_thinking_tokens", &fields))
-    }
     fn apply_flag_settings(&self, settings: Value) -> Promise<Result<()>> {
         self.tell(request("apply_flag_settings", &[("settings", Some(settings))]))
-    }
-    fn update_settings(&self, source: &str, settings: Value) -> Promise<Result<()>> {
-        self.tell(request("update_settings", &[("source", Some(source.into())), ("settings", Some(settings))]))
     }
     fn initialization_result(&self) -> Promise<Result<Value>> {
         let answer = self.0.initialized();
         rt::spawn(async move { Ok(answer.await?.unwrap_or_default()) })
     }
-    fn reinitialize(&self) -> Promise<Result<Value>> {
-        let answer = self.0.initialize();
-        rt::spawn(async move { Ok(answer.await?.unwrap_or_default()) })
-    }
-    fn supported_commands(&self) -> Promise<Result<Value>> {
-        self.of_init("commands")
-    }
     fn supported_models(&self) -> Promise<Result<Value>> {
         self.of_init("models")
-    }
-    fn supported_agents(&self) -> Promise<Result<Value>> {
-        self.of_init("agents")
-    }
-    fn account_info(&self) -> Promise<Result<Value>> {
-        self.of_init("account")
     }
     fn mcp_server_status(&self) -> Promise<Result<Value>> {
         self.ask(request("mcp_status", &[]), |answer| field(answer, "mcpServers").map(Option::unwrap_or_default))
@@ -775,64 +670,8 @@ impl Query for Handle {
     fn usage_experimental(&self, skip_behaviors: bool) -> Promise<Result<Value>> {
         self.json(request("get_usage", &[("skip_behaviors", skip_behaviors.then_some(Value::Bool(true)))]))
     }
-    fn read_file(&self, path: &str, options: ReadFileOptions) -> Promise<Result<Option<Value>>> {
-        let fields = [("path", Some(path.into())), ("max_bytes", options.max_bytes.map(Value::from)), ("encoding", options.encoding.map(Value::from))];
-        let answer = self.0.request(request("read_file", &fields));
-        rt::spawn(async move { Ok(answer.await.ok().flatten().filter(|a| !a.is_null())) })
-    }
     fn reload_plugins(&self, hold_on_cache_impact: bool) -> Promise<Result<Value>> {
         self.json(request("reload_plugins", &[("hold_on_cache_impact", hold_on_cache_impact.then_some(Value::Bool(true)))]))
-    }
-    fn reload_skills(&self) -> Promise<Result<Value>> {
-        self.json(request("reload_skills", &[]))
-    }
-    fn reload_output_styles(&self) -> Promise<Result<Value>> {
-        self.json(request("reload_output_styles", &[]))
-    }
-    fn rewind_files(&self, user_message_id: &str, dry_run: Option<bool>) -> Promise<Result<Value>> {
-        self.json(request("rewind_files", &[("user_message_id", Some(user_message_id.into())), ("dry_run", dry_run.map(Value::from))]))
-    }
-    fn seed_read_state(&self, path: &str, mtime: f64) -> Promise<Result<()>> {
-        self.tell(request("seed_read_state", &[("path", Some(path.into())), ("mtime", Some(json::number(mtime)))]))
-    }
-    fn reconnect_mcp_server(&self, server_name: &str) -> Promise<Result<()>> {
-        self.tell(request("mcp_reconnect", &[("serverName", Some(server_name.into()))]))
-    }
-    fn toggle_mcp_server(&self, server_name: &str, enabled: bool) -> Promise<Result<()>> {
-        self.tell(request("mcp_toggle", &[("serverName", Some(server_name.into())), ("enabled", Some(enabled.into()))]))
-    }
-    fn set_mcp_servers(&self, servers: IndexMap<String, McpServerConfig>) -> Promise<Result<Value>> {
-        let bridges = &self.0.bridges;
-        let mut all = Map::new();
-        let mut of_sdk = vec![];
-        for (name, server) in servers {
-            match server {
-                McpServerConfig::Process(config) => {
-                    all.insert(name, config);
-                }
-                McpServerConfig::Sdk(server) => of_sdk.push((name, server)),
-            }
-        }
-        bridges.retain(|name| of_sdk.iter().any(|(kept, _)| kept == name));
-        for (name, server) in &of_sdk {
-            if !bridges.has(name) {
-                bridges.connect(name, server.clone());
-            }
-        }
-        for (name, server) in of_sdk {
-            let timeout = bridges.timeouts().into_iter().find(|(of, _)| *of == name).map(|(_, t)| t);
-            let timeout = if bridges.has(&name) { timeout } else { server.timeout };
-            let mut entry = Map::from_iter([("type".to_string(), Value::from("sdk")), ("name".to_string(), name.as_str().into())]);
-            if let Some(timeout) = timeout {
-                entry.insert("timeout".into(), timeout.into());
-            }
-            all.insert(name, entry.into());
-        }
-        self.json(request("mcp_set_servers", &[("servers", Some(all.into()))]))
-    }
-    fn stream_input(&self, messages: LocalBoxStream<'static, Result<SDKUserMessage>>) -> Promise<Result<()>> {
-        let core = self.0.clone();
-        rt::spawn(async move { core.pump(messages).await })
     }
     fn stop_task(&self, task_id: &str) -> Promise<Result<()>> {
         self.tell(request("stop_task", &[("task_id", Some(task_id.into()))]))

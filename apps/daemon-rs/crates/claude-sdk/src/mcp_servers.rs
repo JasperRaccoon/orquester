@@ -193,25 +193,15 @@ impl Bridges {
         })
         .detach();
     }
-    /// Closes the servers `keep` does not name.
-    pub fn retain(&self, keep: impl Fn(&str) -> bool) {
-        for name in self.names().into_iter().filter(|name| !keep(name)) {
-            self.disconnect(&name);
-        }
-    }
-    pub fn has(&self, name: &str) -> bool {
-        self.all.borrow().contains_key(name)
-    }
-    fn disconnect(&self, name: &str) {
-        let Some(Bridge { transport, .. }) = self.all.borrow_mut().shift_remove(name) else { return };
-        let waiting = transport.waiting.take();
-        rt::spawn(async move { transport.close().await }).detach();
-        for asked in waiting.into_values() {
-            asked.resolve(None);
-        }
-    }
+    /// Closes every server; their requests at hand stay without an answer.
     pub fn close(&self) {
-        self.retain(|_| false);
+        for Bridge { transport, .. } in self.all.take().into_values() {
+            let waiting = transport.waiting.take();
+            rt::spawn(async move { transport.close().await }).detach();
+            for asked in waiting.into_values() {
+                asked.resolve(None);
+            }
+        }
     }
     /// An `mcp_message` of the CLI: what to answer it with. `None`: the query ended first.
     pub async fn receive(&self, request: &Value) -> Result<Option<Value>> {

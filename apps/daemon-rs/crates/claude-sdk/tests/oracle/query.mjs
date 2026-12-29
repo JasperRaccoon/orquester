@@ -68,7 +68,6 @@ const play = async (scene) => {
   const options = { ...scene.options };
   if (options.canUseTool) options.canUseTool = callback("canUseTool");
   if (options.onUserDialog) options.onUserDialog = callback("onUserDialog");
-  if (options.onElicitation) options.onElicitation = callback("onElicitation");
   if (options.mcpServers) options.mcpServers = servers(options.mcpServers);
   let hooks = 0;
   if (options.hooks) options.hooks = Object.fromEntries(Object.entries(options.hooks).map(([event, matchers]) => [event, matchers.map((m) => ({ ...m, hooks: m.hooks.map(() => callback(`hook_${hooks++}`)) }))]));
@@ -145,8 +144,6 @@ const play = async (scene) => {
     set: (props) => Object.assign(cli, props),
     "stdin-breaks": () => (cli.stdin._write = (_c, _e, done) => done(failure({ message: "write EPIPE", code: "EPIPE" }))),
     call: (label, method, ...args) => void settled("calls", label, q[method](...args)),
-    "set-servers": (label, given) => void settled("calls", label, q.setMcpServers(servers(given))),
-    "stream-input": (label, ...items) => void settled("calls", label, q.streamInput((async function* () { yield* items; })())),
     read: (name) => void stream(name),
     next: (label) => void settled("calls", label, q.next().then(({ done, value }) => (done ? "done" : value))),
     return: (label) => void settled("calls", label, q.return().then(() => undefined)),
@@ -257,7 +254,7 @@ scene("abort, and the process exits 0", [start, ["exit-on-eof", 300, 0], ["abort
 scene("aborted before", [init, start, ["wait", 100], ["exit", 0], init], { aborted: true });
 scene("aborted before, with a prompt", [start, ["wait", 9000]], { aborted: true, prompt: "hi" });
 scene("abort with unread messages", [["send", { type: "a" }, { type: "b" }], ["abort"], start, ["exit", 0]]);
-scene("requests after an abort", [start, ["abort"], ...[["interrupt"], ["setModel", "x"], ["mcpServerStatus"], ["getContextUsage"], ["initializationResult"], ["supportedModels"], ["readFile", "x"], ["backgroundTasks"], ["stopTask", "x"], ["reinitialize"]].map((c) => ["call", c[0], ...c]), ["exit", 0], ["call", "late", "interrupt"]]);
+scene("requests after an abort", [start, ["abort"], ...[["interrupt"], ["setModel", "x"], ["mcpServerStatus"], ["getContextUsage"], ["initializationResult"], ["supportedModels"], ["backgroundTasks"], ["stopTask", "x"]].map((c) => ["call", c[0], ...c]), ["exit", 0], ["call", "late", "interrupt"]]);
 scene("abort after a bad exit", [start, ["exit-event", 3], ["abort"], ["stdout-end"]]);
 scene("abort after the output's end", [start, ["stdout-end"], ["abort"], ["exit-event", 3]]);
 scene("a process error after an abort", [start, ["together", ["abort"], ["process-error", { message: "The operation was aborted", name: "AbortError", code: "ABORT_ERR" }]], ["exit", 3]]);
@@ -283,7 +280,7 @@ scene("a text, and initialize fails", [start, init, ["wait", 500], ["exit", 0]],
 scene("a text and hooks", [start, ["send", result()], ["send", result()], ["exit", 0]], { prompt: "hi", options: { hooks: { Stop: [{ hooks: [F] }] } } });
 scene("a text and a task", [start, ["send", { type: "system", subtype: "task_started", task_id: "t", task_type: "local_agent" }, result()], ["send", { type: "system", subtype: "task_notification", task_id: "t", status: "completed" }], ["exit", 0]], { ...canUseTool, prompt: "hi" });
 scene("messages", [start, ["send", result()], ["exit", 0]], { prompt: { items: [user("a"), { ...user([{ type: "text", text: "b" }]), uuid: "u1", extra: "\u2028é" }], then: "end" } });
-for (const [name, options] of Object.entries({ canUseTool: { canUseTool: F }, onUserDialog: { onUserDialog: F }, onElicitation: { onElicitation: F }, "no hooks": { hooks: {} }, "an empty matcher": { hooks: { Stop: [] } }, "a matcher without hooks": { hooks: { Stop: [{ hooks: [] }] } }, hooks: { hooks: { Stop: [{ hooks: [F] }] } }, "a process server": { mcpServers: { s: { command: "x" } } }, "an SDK server": k.options, "stream input": { permissionPromptToolName: "t" } }))
+for (const [name, options] of Object.entries({ canUseTool: { canUseTool: F }, onUserDialog: { onUserDialog: F }, "no hooks": { hooks: {} }, "an empty matcher": { hooks: { Stop: [] } }, "a matcher without hooks": { hooks: { Stop: [{ hooks: [] }] } }, hooks: { hooks: { Stop: [{ hooks: [F] }] } }, "a process server": { mcpServers: { s: { command: "x" } } }, "an SDK server": k.options }))
   scene(`messages and ${name}`, [start, ["wait", 300], ["send", result()], ["send", result()], ["exit", 0]], { options, prompt: { items: [user("a")], then: "end" } });
 scene("no messages", [start, ["exit", 0]], { prompt: { then: "end" } });
 scene("no messages and canUseTool", [start, ["exit", 0]], { ...canUseTool, prompt: { then: "end" } });
@@ -299,10 +296,6 @@ scene("a message after the exit", [start, ["push", user("a")], ["exit", 0], ["pu
 scene("a message after an abort", [start, ["push", user("a")], ["abort"], ["push", user("b")], ["exit", 0]]);
 scene("a message after the exit event", [start, ["exit-event", 0], ["push", user("x")], ["stdout-end"]]);
 scene("a message after a bad exit event", [start, ["exit-event", 3], ["push", user("x")], ["stdout-end"]]);
-scene("more input", [start, ["stream-input", "input", user("x"), user("y")], ["send", result()], ["call", "model", "setModel", "x"], ["exit", 0]]);
-scene("more input and canUseTool", [start, ["stream-input", "input", user("x")], ["wait", 300], ["send", result()], ["exit", 0]], canUseTool);
-scene("more input after close", [start, ["close"], ["stream-input", "input", user("x")], ["exit", 0]]);
-scene("more input after the exit event", [start, ["exit-event", 0], ["stream-input", "input", user("x")], ["stdout-end"]]);
 
 // Writing to a process that is going away.
 scene("requests after the end of input", [start, ["call", "model", "setModel", "x"], ["exit", 0]], { prompt: { then: "end" } });
@@ -315,20 +308,20 @@ scene("the input breaks, then an abort", [start, ["stdin-breaks"], ["call", "one
 
 // Control methods.
 const usage = "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET";
-const calls = [["interrupt"], ["setPermissionMode", "plan"], ["setMcpPermissionModeOverride", "s", null], ["setMcpPermissionModeOverride", "s", "auto"], ["setModel"], ["setModel", "x"], ["setMaxThinkingTokens", null], ["setMaxThinkingTokens", 5, "summarized"], ["setMaxThinkingTokens", 0], ["applyFlagSettings", { effortLevel: "low", x: null }], ["updateSettings", "localSettings", { a: 1 }], ["initializationResult"], ["reinitialize"], ["supportedCommands"], ["supportedModels"], ["supportedAgents"], ["accountInfo"], ["mcpServerStatus"], ["getContextUsage"], ["getContextUsage", { detail: "summary" }], [usage], [usage, { skipBehaviors: true }], [usage, { skipBehaviors: false }], ["readFile", "/p"], ["readFile", "/p", { maxBytes: 5, encoding: "base64" }], ["reloadPlugins"], ["reloadPlugins", { holdOnCacheImpact: true }], ["reloadPlugins", { holdOnCacheImpact: false }], ["reloadSkills"], ["reloadOutputStyles"], ["rewindFiles", "u"], ["rewindFiles", "u", { dryRun: true }], ["rewindFiles", "u", { dryRun: false }], ["seedReadState", "/p", 12.5], ["reconnectMcpServer", "s"], ["toggleMcpServer", "s", false], ["stopTask", "t"], ["backgroundTasks"], ["backgroundTasks", "tu"]];
+const calls = [["interrupt"], ["setPermissionMode", "plan"], ["setModel"], ["setModel", "x"], ["applyFlagSettings", { effortLevel: "low", x: null }], ["initializationResult"], ["supportedModels"], ["mcpServerStatus"], ["getContextUsage"], ["getContextUsage", { detail: "summary" }], [usage], [usage, { skipBehaviors: true }], [usage, { skipBehaviors: false }], ["reloadPlugins"], ["reloadPlugins", { holdOnCacheImpact: true }], ["reloadPlugins", { holdOnCacheImpact: false }], ["stopTask", "t"], ["backgroundTasks"], ["backgroundTasks", "tu"]];
 const each = calls.map((c, i) => ["call", `${i} ${c[0]}`, ...c]);
-scene("methods, answered in full", [start, ...each, ["set-servers", "servers", { s: { command: "c" } }]], one({ ok: { got: 1, still_queued: [{ uuid: "u" }], mcpServers: [1], models: [2], warning: "w", contents: "c", encoding: "utf-8", backgrounded: false, canRewind: true, tasks: 1 } }));
+scene("methods, answered in full", [start, ...each], one({ ok: { got: 1, still_queued: [{ uuid: "u" }], mcpServers: [1], models: [2], backgrounded: false, tasks: 1 } }));
 for (const ok of [{ still_queued: ["u", 1, "v"], cancelled: ["c", 2], more: 1 }, { still_queued: [] }, { still_queued: "u" }, { still_queued: null }, { cancelled: ["c"] }, { still_queued: ["u"], cancelled: "c" }]) scene(`an interrupt answered with ${JSON.stringify(ok)}`, [["call", "interrupt", "interrupt"]], one({ ok }));
-scene("odd answers", [["call", "status", "mcpServerStatus"], ["call", "tasks", "backgroundTasks"], ["call", "file", "readFile", "/p"], ["call", "override", "setMcpPermissionModeOverride", "s", null]], one({ ok: { mcpServers: null, backgrounded: null } }));
-scene("answers that are null", [["call", "status", "mcpServerStatus"], ["call", "tasks", "backgroundTasks"], ["call", "file", "readFile", "/p"], ["call", "override", "setMcpPermissionModeOverride", "s", null], ["call", "interrupt", "interrupt"], ["call", "usage", "getContextUsage"]], one({ ok: null }));
-scene("methods, answered with nothing", [start, ...each, ["set-servers", "servers", {}]], one({ raw: { subtype: "success" } }));
-scene("methods, answered with an empty object", [start, ...each, ["set-servers", "servers", {}]]);
-scene("methods, refused", [start, ...each, ["set-servers", "servers", {}]], one({ fail: "bad thing" }));
+scene("odd answers", [["call", "status", "mcpServerStatus"], ["call", "tasks", "backgroundTasks"]], one({ ok: { mcpServers: null, backgrounded: null } }));
+scene("answers that are null", [["call", "status", "mcpServerStatus"], ["call", "tasks", "backgroundTasks"], ["call", "interrupt", "interrupt"], ["call", "usage", "getContextUsage"]], one({ ok: null }));
+scene("methods, answered with nothing", [start, ...each], one({ raw: { subtype: "success" } }));
+scene("methods, answered with an empty object", [start, ...each]);
+scene("methods, refused", [start, ...each], one({ fail: "bad thing" }));
 scene("a refusal without a text", [start, ["call", "model", "setModel", "x"]], one({ raw: { subtype: "error" } }));
 scene("an unknown kind of answer", [start, ["call", "model", "setModel", "x"], ["call", "status", "mcpServerStatus"]], one({ raw: { subtype: "odd", response: { mcpServers: [3] } } }));
-scene("initialize is refused", [start, init, ["call", "commands", "supportedCommands"], ["call", "model", "setModel", "x"], ["call", "again", "reinitialize"], ["exit", 0]], { auto: { initialize: { fail: "no init" } } });
-scene("initialize is refused, then not", [start, init, ["settle", "initialize", { ok: INIT }], init, ["together", ["call", "again", "reinitialize"], ["settle", "initialize", { ok: { commands: [], models: [], agents: [], account: {} } }]], init, ["call", "models", "supportedModels"]], mute);
-scene("initialize is answered with nothing", [start, init, ["call", "commands", "supportedCommands"], ["call", "models", "supportedModels"], ["call", "agents", "supportedAgents"], ["call", "account", "accountInfo"]], { auto: { initialize: { raw: { subtype: "success" } } } });
+scene("initialize is refused", [start, init, ["call", "models", "supportedModels"], ["call", "model", "setModel", "x"], ["exit", 0]], { auto: { initialize: { fail: "no init" } } });
+scene("initialize is answered twice", [start, init, ["settle", "initialize", { ok: INIT }], init, ["settle", "initialize", { ok: { commands: [], models: [], agents: [], account: {} } }], init, ["call", "models", "supportedModels"]], mute);
+scene("initialize is answered with nothing", [start, init, ["call", "models", "supportedModels"]], { auto: { initialize: { raw: { subtype: "success" } } } });
 scene("the answers come out of order", [start, ["call", "plan", "setPermissionMode", "plan"], ["call", "status", "mcpServerStatus"], ["settle", "mcp_status", { ok: { mcpServers: [1] } }], ["settle", "set_permission_mode", { ok: {} }], ["settle", "set_permission_mode", { fail: "twice" }]], { auto: { "*": null } });
 scene("nothing answers for minutes", [start, init, ["call", "model", "setModel", "x"], ["wait", 20000]], mute);
 
@@ -344,15 +337,13 @@ for (const [name, op] of Object.entries({ close: ["close"], exit: ["exit", 0], a
   scene(`callbacks pending at ${name}`, [start, ["send", tool("r1", "A")], op, ["exit", 0]], abortable);
   scene(`a callback settles after ${name}`, [start, ["send", tool("r1", "A")], op, ["go"], ["exit", 0]], { ...canUseTool, answers: { canUseTool: [{ until: "go", value: { behavior: "allow" } }] } });
 }
-scene("requests waiting at initialize", [start, ["wait", 100], ["call", "again", "reinitialize"], ["wait", 100], ["call", "once more", "reinitialize"], ["wait", 100]], { options: { canUseTool: F, onUserDialog: F }, answers: { canUseTool: [{ until: "go", value: { behavior: "allow" } }], onUserDialog: Array(3).fill({ value: { behavior: "cancelled" } }) }, auto: { initialize: { ok: INIT, beside: { pending_permission_requests: [tool("p1", "A")], pending_user_dialog_requests: [ask("p2", { subtype: "request_user_dialog", dialog_kind: "k", payload: {} })] } } } });
+scene("requests waiting at initialize", [start, ["wait", 100]], { options: { canUseTool: F, onUserDialog: F }, answers: { canUseTool: [{ until: "go", value: { behavior: "allow" } }], onUserDialog: [{ value: { behavior: "cancelled" } }] }, auto: { initialize: { ok: INIT, beside: { pending_permission_requests: [tool("p1", "A")], pending_user_dialog_requests: [ask("p2", { subtype: "request_user_dialog", dialog_kind: "k", payload: {} })] } } } });
 
-// Hooks, dialogs, elicitation.
+// Hooks and dialogs.
 const outputs = [{}, { continue: false, stopReason: "x" }, { async: true, asyncTimeout: 5 }, null, { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "é" } }];
 scene("hooks", [start, ...outputs.map((_, i) => ["send", hook(`h${i}`, "hook_0", { hook_event_name: "UserPromptSubmit", prompt: "p" })]), ["send", hook("b", "hook_1", {}, { tool_use_id: "t" })], ["send", hook("c", "hook_2", { a: 1 })]], { options: { hooks: { UserPromptSubmit: [{ hooks: [F, F] }], Stop: [{ matcher: "x", timeout: 5, hooks: [F] }] } }, answers: { hook_0: outputs.map((value) => ({ value })), hook_1: [{ throw: "hook boom" }] } });
 const dialog = (id, more = {}) => ask(id, { subtype: "request_user_dialog", dialog_kind: "k", payload: { p: 1 }, ...more });
 scene("dialogs", [start, ["send", dialog("d0", { tool_use_id: "tu" })], ["send", dialog("d1")], ["send", dialog("d2")], ["send", dialog("d3")]], { options: { onUserDialog: F, supportedDialogKinds: ["k"] }, answers: { onUserDialog: [{ value: { behavior: "completed", result: { a: 1 } } }, { value: { behavior: "cancelled" } }, { value: null }, { throw: "dialog failed" }] } });
-const elicit = (id, more = {}) => ask(id, { subtype: "elicitation", mcp_server_name: "s", message: "m", ...more });
-scene("elicitation", [start, ["send", elicit("e0", { mode: "form", url: "u", elicitation_id: "ei", requested_schema: { a: 1 }, title: "t", display_name: "dn", description: "de" })], ["send", elicit("e1")], ["send", elicit("e2")]], { options: { onElicitation: F }, answers: { onElicitation: [{ value: { action: "accept", content: { x: 1 } } }, { value: { action: "cancel" } }, { throw: "elicitation failed" }] } });
 
 // SDK MCP servers, at their transport.
 scene("an MCP server", [start,
@@ -367,12 +358,9 @@ scene("an MCP server", [start,
   ["send", mcp("m12", { id: 4, method: "slow" })], ["close"], ["mcp-send", "k", { jsonrpc: "2.0", id: 4, result: {} }]], k);
 scene("an MCP server at the exit", [start, ["send", mcp("m1", { id: 1, method: "slow" })], ["exit", 0], ["mcp-send", "k", { jsonrpc: "2.0", id: 1, result: {} }]], k);
 scene("an MCP server at an abort", [start, ["send", mcp("m1", { id: 1, method: "slow" })], ["abort"], ["mcp-send", "k", { jsonrpc: "2.0", id: 1, result: {} }], ["mcp-send", "k", { jsonrpc: "2.0", method: "n" }], ["exit", 0]], k);
-scene("an MCP server closes its transport", [start, ["mcp-close", "k"], ["mcp-close", "k"], ["send", mcp("m1", { id: 1, method: "ping" })], ["mcp-send", "k", { jsonrpc: "2.0", id: 1, result: {} }], ["call", "again", "reinitialize"], ["close"]], k);
-scene("an MCP server fails to connect", [start, init, ["send", mcp("m1", { id: 1, method: "ping" })], ["call", "again", "reinitialize"], ["close"]], { ...k, connect: { k: "fails" } });
+scene("an MCP server closes its transport", [start, ["mcp-close", "k"], ["mcp-close", "k"], ["send", mcp("m1", { id: 1, method: "ping" })], ["mcp-send", "k", { jsonrpc: "2.0", id: 1, result: {} }], ["close"]], k);
+scene("an MCP server fails to connect", [start, init, ["send", mcp("m1", { id: 1, method: "ping" })], ["close"]], { ...k, connect: { k: "fails" } });
 scene("an MCP server hangs connecting", [start, init, ["call", "model", "setModel", "x"], ["send", mcp("m1", { id: 1, method: "ping" })], ["close"]], { ...k, connect: { k: "hangs" } });
-const sdkServer = (instance, more = {}) => ({ type: "sdk", name: instance, instance, ...more });
-scene("other MCP servers", [start, ["set-servers", "one", { b: sdkServer("b", { timeout: 5 }), c: { command: "x" }, a: sdkServer("a2") }], ["set-servers", "two", { b: sdkServer("b2") }], ["send", mcp("m1", { id: 1, method: "ping" }, "a"), mcp("m2", { id: 1, method: "ping" }, "b")], ["call", "again", "reinitialize"], ["set-servers", "three", {}], ["send", mcp("m3", { id: 1, method: "ping" }, "b")], ["set-servers", "four", { b: sdkServer("b3"), d: sdkServer("d") }], ["call", "again", "reinitialize"], ["close"], ["set-servers", "five", { e: sdkServer("e") }]], { options: { mcpServers: { a: sdkServer("a") } }, connect: { d: "fails" }, ...one({ ok: { added: ["b"], removed: [], errors: {} } }) });
-scene("other MCP servers after an abort", [start, ["abort"], ["set-servers", "one", { b: sdkServer("b") }], ["exit", 0]]);
 
 const wanted = process.argv[2];
 const played = scenes.filter((s) => !wanted || s.name.includes(wanted));

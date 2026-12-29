@@ -58,10 +58,6 @@ pub(crate) fn real(given: &Value, callbacks: Rc<dyn Callbacks>) -> Options {
             async move { answer.await.map(|r| json::from_value(r).unwrap()) }
         })
     });
-    let c = callbacks.clone();
-    options.on_elicitation = given.get("onElicitation").map(|_| {
-        on_elicitation(move |request, DialogOptions { signal, request_id }| c.call("onElicitation", vec![json::to_value(&request), json!({ "requestId": request_id })], signal))
-    });
     options.stderr = given.get("stderr").map(|_| Rc::new(|_: &str| {}) as Rc<_>);
     let mut number = 0;
     let mut hook = || {
@@ -344,11 +340,6 @@ async fn play(scene: &Value) -> IndexMap<String, Vec<String>> {
                 }
                 "stdin-breaks" => cli.break_stdin(),
                 "call" => call(&me, &q, &label, word(1).unwrap(), &args[2..]),
-                "set-servers" => me.settled("calls", &label, q.set_mcp_servers(servers(&args[1], &callbacks)), Some),
-                "stream-input" => {
-                    let items: Vec<_> = args[1..].iter().map(|v| Ok(v.clone().into())).collect();
-                    me.settled("calls", &label, q.stream_input(stream::iter(items).boxed_local()), |()| None);
-                }
                 "read" => {
                     let (me, q) = (me.clone(), q.clone());
                     rt::spawn(async move {
@@ -411,31 +402,14 @@ fn call(me: &Rc<Scene>, q: &Rc<dyn Query>, label: &Value, method: &str, args: &[
     match method {
         "interrupt" => me.settled("calls", label, q.interrupt(), |r| r.map(|r| json::to_value(&r))),
         "setPermissionMode" => void(q.set_permission_mode(PermissionMode::parse(text(0).unwrap()).unwrap())),
-        "setMcpPermissionModeOverride" => json(q.set_mcp_permission_mode_override(text(0).unwrap(), text(1))),
         "setModel" => void(q.set_model(text(0))),
-        "setMaxThinkingTokens" => void(q.set_max_thinking_tokens(args[0].as_i64(), text(1))),
         "applyFlagSettings" => void(q.apply_flag_settings(args[0].clone())),
-        "updateSettings" => void(q.update_settings(text(0).unwrap(), args[1].clone())),
         "initializationResult" => json(q.initialization_result()),
-        "reinitialize" => json(q.reinitialize()),
-        "supportedCommands" => json(q.supported_commands()),
         "supportedModels" => json(q.supported_models()),
-        "supportedAgents" => json(q.supported_agents()),
-        "accountInfo" => json(q.account_info()),
         "mcpServerStatus" => json(q.mcp_server_status()),
         "getContextUsage" => json(q.get_context_usage(of("detail").and_then(Value::as_str))),
         "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET" => json(q.usage_experimental(flag("skipBehaviors"))),
-        "readFile" => {
-            let options = ReadFileOptions { max_bytes: of("maxBytes").and_then(Value::as_i64), encoding: of("encoding").map(json::string) };
-            me.settled("calls", label, q.read_file(text(0).unwrap(), options), |r| r);
-        }
         "reloadPlugins" => json(q.reload_plugins(flag("holdOnCacheImpact"))),
-        "reloadSkills" => json(q.reload_skills()),
-        "reloadOutputStyles" => json(q.reload_output_styles()),
-        "rewindFiles" => json(q.rewind_files(text(0).unwrap(), of("dryRun").and_then(Value::as_bool))),
-        "seedReadState" => void(q.seed_read_state(text(0).unwrap(), args[1].as_f64().unwrap())),
-        "reconnectMcpServer" => void(q.reconnect_mcp_server(text(0).unwrap())),
-        "toggleMcpServer" => void(q.toggle_mcp_server(text(0).unwrap(), args[1].as_bool().unwrap())),
         "stopTask" => void(q.stop_task(text(0).unwrap())),
         "backgroundTasks" => me.settled("calls", label, q.background_tasks(text(0)), |b| Some(b.into())),
         other => panic!("{other}"),
