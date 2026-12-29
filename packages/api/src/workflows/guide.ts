@@ -2,8 +2,9 @@
 // expressions and rules read data, and short recipes. ONE source for the MCP's guides
 // (`list_workflow_block_types`) and the editor's inspector help.
 //
-// Every sentence describes what the engine does today; guide.test.ts and the daemon's guide tests
-// hold it to the code (argument names, roots, filters, operators, limits; every recipe validates).
+// Every sentence describes what the engine does today. The tests check only that every recipe
+// validates and that the process environment is complete; update the other facts by hand when the
+// engine changes.
 // Texts are plain sentences in which `backticks` mark code, names and values.
 
 import { RULE_OPERATORS, type RuleOperator, type WorkflowNodeType } from "@orquester/config";
@@ -52,7 +53,7 @@ export const WORKFLOW_CODE_ARGUMENTS: Record<WorkflowCodeArgumentName, string> =
 /** How a Code module starts: its default export with every argument destructured. */
 export const WORKFLOW_CODE_SIGNATURE = `export default async function ({ ${WORKFLOW_CODE_ARGUMENT_NAMES.join(", ")} })`;
 
-/** The whole environment a Code or Shell process starts with (sandbox/env.ts) — never the daemon's own. */
+/** The environment every Code or Shell process starts with (sandbox/env.ts) — never the daemon's own. */
 export const WORKFLOW_SANDBOX_ENV_NAMES = [
   "PATH",
   "HOME",
@@ -65,7 +66,8 @@ export const WORKFLOW_SANDBOX_ENV_NAMES = [
   "ORQUESTER_AGENT_LAUNCH"
 ] as const;
 
-const SANDBOX_ENV_TEXT = WORKFLOW_SANDBOX_ENV_NAMES.map((name) => (name === "TERM" ? "`TERM=dumb`" : `\`${name}\``)).join(", ");
+/** The whole environment: a plugin's preload adds NODE_OPTIONS. */
+const SANDBOX_ENV_TEXT = `${WORKFLOW_SANDBOX_ENV_NAMES.map((name) => (name === "TERM" ? "`TERM=dumb`" : `\`${name}\``)).join(", ")} and, while an active plugin loads code into Node processes, \`NODE_OPTIONS\``;
 
 const CODE_GUIDE: readonly WorkflowGuideSection[] = [
   {
@@ -202,7 +204,7 @@ export const WORKFLOW_FAILURE_GUIDE: readonly WorkflowGuideItem[] = [
 export const WORKFLOW_LOOP_LIMIT_TEXT =
   "A loop edge taken after `maxLoops` loops opens a loop-limit gate on its source for the person (a gate like any other, source `loop_limit`): `allow` raises that edge's limit by one for this run and loops; `stop`, or no decision in 7 days, fails the source with `loop_limit`, so its `error` connection runs, else the run fails.";
 
-/** How loop edges behave: the facts the MCP's authoring guide and the editor's help share. */
+/** How loop edges behave: the facts of the MCP's authoring guide. */
 export const WORKFLOW_LOOP_GUIDE: readonly WorkflowGuideItem[] = [
   {
     term: "loop edge",
@@ -352,7 +354,7 @@ export const WORKFLOW_BLOCK_GUIDES: Record<WorkflowNodeType, readonly WorkflowGu
           text: "Values reach the script only through `env`: each `{ name, value }` has a template value rendered to text, read as `\"$NAME\"`. `{{ … }}` in `script` is refused (`shell_template`)."
         },
         {
-          text: `The environment is ${SANDBOX_ENV_TEXT} plus the \`env\` entries (which cannot replace the three \`ORQUESTER_\` ones).`
+          text: `The environment is ${SANDBOX_ENV_TEXT}, plus the \`env\` entries (which cannot replace the three \`ORQUESTER_\` ones).`
         }
       ]
     },
@@ -634,7 +636,7 @@ function tableCell(text: string): string {
   return text.replace(/\|/g, "\\|");
 }
 
-/** The `{{ … }}` / `{variable}` guide, markdown (the editor's help and the MCP's block-types answer). */
+/** The `{{ … }}` / `{variable}` guide, markdown (the MCP's block-types answer). */
 export const WORKFLOW_EXPRESSION_GUIDE = `# Expressions
 
 Template fields read the run's data with \`{{ path | filter }}\`.
@@ -963,7 +965,7 @@ export const WORKFLOW_RECIPES: readonly WorkflowRecipe[] = [
 // Markdown renderers (the MCP; the editor renders the structures itself)
 // ---------------------------------------------------------------------------
 
-/** Sections as markdown bullets: `- **Title**: term — text; …`. */
+/** Sections as markdown bullets: `- Title — term: text …`. */
 export function renderWorkflowGuideSections(sections: readonly WorkflowGuideSection[]): string {
   return sections
     .map((section) => {

@@ -1,4 +1,5 @@
 use super::*;
+use orq_api_5::api_pkg::{WORKFLOW_BLOCK_GUIDES, WorkflowNodeType};
 use crate::plugins::session_env::set_session_node_preload;
 
 const PRELOAD: &str = "/srv/orq/daemon/plugins/ts-rust/preload.cjs";
@@ -29,4 +30,17 @@ async fn a_preload_active_is_required_alone_or_appended_after_the_blocks_node_op
     assert_eq!(sandbox_env(&[])["NODE_OPTIONS"], r#"--require "/srv/orq/daemon/plugins/ts-rust/preload.cjs""#);
     assert_eq!(sandbox_env(&[("NODE_OPTIONS", "--no-warnings")])["NODE_OPTIONS"], format!("--no-warnings --require {}", json::quote(PRELOAD)));
     set_session_node_preload(None);
+}
+
+/// the Code and Shell guides name every variable a process can start with
+#[rt::test]
+async fn the_code_and_shell_guides_name_every_variable_a_process_can_start_with() {
+    set_session_node_preload(Some(PRELOAD));
+    let env = sandbox_env(&[]);
+    set_session_node_preload(None);
+    for r#type in [WorkflowNodeType::Code, WorkflowNodeType::Shell] {
+        let guide = json::stringify(&WORKFLOW_BLOCK_GUIDES[&r#type]);
+        let missing: Vec<_> = env.keys().filter(|name| !guide.contains(&format!("`{name}"))).collect();
+        assert!(missing.is_empty(), "{type:?}: {missing:?}");
+    }
 }
