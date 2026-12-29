@@ -95,7 +95,7 @@ struct LocalRig {
     execs: Rc<RefCell<Vec<BoxExecOptions>>>,
     host: Rc<HostRunner>,
     runner: Rc<dyn DetailedSandboxRunner>,
-    _boxes: FakeBoxes,
+    boxes: FakeBoxes,
 }
 fn agent_path() -> BoxSysInfoOverrides {
     BoxSysInfoOverrides { agent_path: Some("/opt/orq/orq-agent".into()), ..Default::default() }
@@ -111,7 +111,7 @@ fn local_rig(dirs: &Dirs) -> LocalRig {
     let boxes = dirs.boxes(connection.clone());
     let host = Rc::new(HostRunner::default());
     let runner = create_box_aware_sandbox_runner(host.clone(), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
-    LocalRig { connection, execs, host, runner, _boxes: boxes }
+    LocalRig { connection, execs, host, runner, boxes }
 }
 impl LocalRig {
     fn detached(&self) -> BoxExecOptions {
@@ -199,6 +199,21 @@ async fn a_block_whose_exit_arrives_with_its_spawn_still_ends() {
     r.connection.exec.replace(Rc::new(|_| Ok(short_process("done\n", 4))));
     let (exit, stdout, _) = r.run(dirs.request(SandboxKind::Shell, "echo done; exit 4").await).await;
     assert_eq!((exit.code, exit.timed_out, exit.interrupted), (Some(4), false, None));
+    assert_eq!(stdout, "done\n");
+}
+
+/// "a link that comes up while a block's start awaits the box does not end the block"
+#[rt::test]
+async fn a_link_that_comes_up_while_a_blocks_start_awaits_the_box_does_not_end_the_block() {
+    let dirs = Dirs::new().await;
+    let r = local_rig(&dirs);
+    let boxes = r.boxes.clone();
+    r.connection.exec.replace(Rc::new(move |_| {
+        boxes.emit_connection("box-1", true);
+        Ok(short_process("done\n", 4))
+    }));
+    let (exit, stdout, _) = r.run(dirs.request(SandboxKind::Shell, "echo done; exit 4").await).await;
+    assert_eq!((exit.code, exit.interrupted), (Some(4), None));
     assert_eq!(stdout, "done\n");
 }
 

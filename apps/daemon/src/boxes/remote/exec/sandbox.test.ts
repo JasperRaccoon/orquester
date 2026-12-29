@@ -152,6 +152,17 @@ test("a block whose exit arrives with its spawn still ends", async () => {
   assert.equal(stdout, "done\n");
 });
 
+test("a link that comes up while a block's start awaits the box does not end the block", async () => {
+  const r = localRig();
+  r.connection.exec = () => {
+    r.boxes.emitConnection("box-1", true);
+    return shortProcess("done\n", 4);
+  };
+  const { exit, stdout } = await runIn(r.runner, request({ kind: "shell", source: "echo done; exit 4", attemptDir: await freshDir() }));
+  assert.deepEqual([exit.code, exit.interrupted], [4, undefined]);
+  assert.equal(stdout, "done\n");
+});
+
 describe("code blocks in a box", () => {
   test("input and secrets travel on stdin only; the result comes back and is cut out of the log", async () => {
     const r = localRig();

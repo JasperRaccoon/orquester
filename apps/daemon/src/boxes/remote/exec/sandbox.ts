@@ -280,7 +280,8 @@ class BoxAttempt {
   private queue: Promise<void> = Promise.resolve();
   private resultWritten = false;
   private exitStatus: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  private reattaching = false;
+  /** Its exec or an attach awaits the box's answer: a reconnect opens no second stream meanwhile. */
+  opening = false;
   private finishing = false;
   readonly logListeners = new Set<(bytes: { stdout: number; stderr: number }) => void>();
   readonly done: Promise<SandboxExitDetail>;
@@ -458,10 +459,10 @@ class BoxAttempt {
 
   /** Re-establish the stream after a reconnect or a restart. */
   async reattach(): Promise<void> {
-    if (this.finished || this.proc || this.reattaching) return;
+    if (this.finished || this.proc || this.opening) return;
     const connection = this.connection();
     if (!connection) return;
-    this.reattaching = true;
+    this.opening = true;
     // Once the stream is followed the reattach is over, and another may run by the time this returns.
     let followed = false;
     let linkLost = false;
@@ -484,7 +485,7 @@ class BoxAttempt {
       try {
         await waitSpawned(proc, () => {
           followed = true;
-          this.reattaching = false;
+          this.opening = false;
           this.pump(proc, start);
         });
       } catch (error) {
@@ -497,7 +498,7 @@ class BoxAttempt {
       linkLost = isLinkLost(error);
       this.runner.logger?.warn("box sandbox reattach failed", { attemptDir: this.attemptDir, error: String(error) });
     } finally {
-      if (!followed) this.reattaching = false;
+      if (!followed) this.opening = false;
     }
     // A link that is already back announced itself while this one was failing.
     if (linkLost) await this.reattach();
@@ -804,14 +805,19 @@ export function createBoxAwareSandboxRunner(host: DetailedSandboxRunner, deps: B
 
     const attempt = new BoxAttempt(attemptDir, state, runnerContext);
     attempt.input = input;
+    attempt.opening = true;
     attempts.set(attemptDir, attempt);
     void attempt.done.then(() => attempts.delete(attemptDir));
     let pid: number | null = null;
     try {
       const proc = connection.exec({ command, args, cwd, env, detach: { procId: state.procId, bufferBytes: DETACH_BUFFER_BYTES } });
-      await waitSpawned(proc, () => attempt.pump(proc, 0));
+      await waitSpawned(proc, () => {
+        attempt.opening = false;
+        attempt.pump(proc, 0);
+      });
       pid = proc.pid;
     } catch (error) {
+      attempt.opening = false;
       // It may be running in the box: the reconnect follows it, or finds it never started.
       if (!isLinkLost(error)) {
         attempts.delete(attemptDir);

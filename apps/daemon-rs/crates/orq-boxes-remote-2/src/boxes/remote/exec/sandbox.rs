@@ -345,7 +345,8 @@ struct BoxAttempt {
     queue: RefCell<Promise<()>>,
     result_written: Cell<bool>,
     exit_status: RefCell<Option<BoxExit>>,
-    reattaching: Cell<bool>,
+    /// Its exec or an attach awaits the box's answer: a reconnect opens no second stream meanwhile.
+    opening: Cell<bool>,
     finishing: Cell<bool>,
     log_listeners: RefCell<Vec<LogListener>>,
     grace_timer: RefCell<Option<ClockTimer>>,
@@ -384,7 +385,7 @@ impl BoxAttempt {
             queue: RefCell::new(Promise::resolved(())),
             result_written: Cell::default(),
             exit_status: RefCell::default(),
-            reattaching: Cell::default(),
+            opening: Cell::default(),
             finishing: Cell::default(),
             log_listeners: RefCell::default(),
             grace_timer: RefCell::default(),
@@ -634,11 +635,11 @@ impl BoxAttempt {
 
     /// Re-establish the stream after a reconnect or a restart.
     fn reattach(self: &Rc<Self>) {
-        if self.finished() || self.proc.borrow().is_some() || self.reattaching.get() {
+        if self.finished() || self.proc.borrow().is_some() || self.opening.get() {
             return;
         }
         let Some(connection) = self.connection() else { return };
-        self.reattaching.set(true);
+        self.opening.set(true);
         let this = self.clone();
         rt::spawn(async move {
             let mut link_lost = false;
@@ -651,7 +652,7 @@ impl BoxAttempt {
                     this.warn("box sandbox reattach failed", error.to_string());
                 }
             }
-            this.reattaching.set(false);
+            this.opening.set(false);
             // A link that is already back announced itself while this one was failing.
             if link_lost {
                 this.reattach();
@@ -678,7 +679,7 @@ impl BoxAttempt {
         let proc = connection.attach(&proc_id, start)?;
         let (this, running) = (self.clone(), proc.clone());
         let followed = wait_spawned(&*proc, move || {
-            this.reattaching.set(false);
+            this.opening.set(false);
             this.pump(&running, start);
         });
         if let Err(error) = followed.await {
@@ -1043,18 +1044,26 @@ impl BoxRunner {
         let detach = BoxDetachSpec { proc_id: state.proc_id.clone(), buffer_bytes: Some(DETACH_BUFFER_BYTES) };
         let attempt = BoxAttempt::new(&attempt_dir, state, self);
         attempt.input.replace(Some(input));
+        attempt.opening.set(true);
         self.track(&attempt);
         let spawned = async {
             let options = BoxExecOptions { command: command.to_owned(), args, cwd: Some(cwd), env: Some(env), detach: Some(detach), ..Default::default() };
             let proc = connection.exec(options)?;
             let (following, running) = (attempt.clone(), proc.clone());
-            wait_spawned(&*proc, move || following.pump(&running, 0)).await?;
+            let listen = move || {
+                following.opening.set(false);
+                following.pump(&running, 0);
+            };
+            wait_spawned(&*proc, listen).await?;
             Ok::<_, Error>(proc)
         };
         let pid = match spawned.await {
             Ok(proc) => proc.pid().filter(|pid| *pid > 0),
             // It may be running in the box: the reconnect follows it, or finds it never started.
-            Err(error) if is_link_lost(&error) => None,
+            Err(error) if is_link_lost(&error) => {
+                attempt.opening.set(false);
+                None
+            }
             Err(error) => {
                 self.untrack(&attempt_dir);
                 remove(&[STATE_FILE, "handle.json"]).await?;
