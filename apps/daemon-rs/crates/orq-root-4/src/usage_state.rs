@@ -73,6 +73,7 @@ fn parse_usage_record(value: &Value) -> Option<ClaudeUsageRecord> {
         retry_at: finite_number(value.get("retryAt")),
         live_at: finite_number(value.get("liveAt")) as i64,
         failed: json::get_bool(value, &["failed"]) == Some(true),
+        account: json::get_str(value, &["account"]).map(str::to_owned),
     })
 }
 /// `usage-state.json`.

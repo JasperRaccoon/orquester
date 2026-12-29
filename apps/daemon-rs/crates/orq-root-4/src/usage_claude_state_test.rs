@@ -199,6 +199,32 @@ async fn historical_quotas_outlive_the_credentials() {
     reloaded.flush().await;
 }
 
+/// another login in the same home starts without the previous one's reading and backoff
+#[rt::test]
+async fn another_login_starts_without_the_previous_reading() {
+    let home = claude_home();
+    let store = Rc::new(Records::default());
+    let sign_in = |account: &str| {
+        home.write(".claude.json", json!({ "oauthAccount": { "accountUuid": account, "organizationUuid": "o-1" } }).to_string());
+    };
+    let api = endpoint([ok(usage_body(10, 90)), limited("1800"), ok(usage_body(1, 2))]);
+    let weekly = async |at: i64| percent(&restarted(&home, start() + at, &store).await.unwrap().weekly);
+
+    // A login the home does not name yet is not a change once it does.
+    weekly(0).await;
+    sign_in("u-1");
+    assert_eq!(weekly(MIN).await, Some(90.0));
+    assert_eq!(weekly(6 * MIN).await, Some(90.0));
+    assert_eq!(api.calls.get(), 2);
+
+    sign_in("u-2");
+    assert_eq!(weekly(7 * MIN).await, Some(2.0));
+    assert_eq!(api.calls.get(), 3);
+    // Signed out: the last reading stays.
+    home.write(".claude.json", "{}");
+    assert_eq!(weekly(8 * MIN).await, Some(2.0));
+}
+
 /// a 429's Retry-After survives a restart and the last reading is served greyed meanwhile
 #[rt::test]
 async fn a_retry_after_survives_a_restart() {
@@ -268,7 +294,7 @@ async fn a_stamp_from_the_future_does_not_block() {
     let store = Rc::new(Records::default());
     store.set(
         "claude:a",
-        ClaudeUsageRecord { last_good: None, last_fetch_at: start() + 60 * MIN, retry_at: (start() + 100 * DAY) as f64, live_at: 0, failed: false },
+        ClaudeUsageRecord { last_good: None, last_fetch_at: start() + 60 * MIN, retry_at: (start() + 100 * DAY) as f64, ..Default::default() },
     );
     let _api = endpoint([ok(usage_body(5, 6))]);
     assert_eq!(percent(&restarted(&home, start(), &store).await.unwrap().session), Some(5.0));
@@ -307,6 +333,7 @@ async fn the_state_file_round_trips() {
         retry_at: 0.0,
         live_at: start(),
         failed: false,
+        account: Some("u-1/o-1".into()),
     };
     written.set("claude:/a", record.clone());
     written.flush().await;

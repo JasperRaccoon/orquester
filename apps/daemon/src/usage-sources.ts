@@ -69,6 +69,21 @@ export interface ClaudeUsageRecord {
   liveAt: number;
   /** The last attempt failed with nothing newer since: the reading is served greyed. */
   failed: boolean;
+  /** The login the rest is about ({@link claudeLoginIdentity}); absent while unknown. */
+  account?: string;
+}
+
+const NO_CLAUDE_USAGE: ClaudeUsageRecord = { lastGood: null, lastFetchAt: 0, retryAt: 0, liveAt: 0, failed: false };
+
+/** The account and organization a `.claude.json` names as signed in, or null when it names none. */
+async function claudeLoginIdentity(configFile: string): Promise<string | null> {
+  try {
+    const login = JSON.parse(await readFile(configFile, "utf8"))?.oauthAccount;
+    if (typeof login?.accountUuid !== "string" || !login.accountUuid) return null;
+    return typeof login.organizationUuid === "string" ? `${login.accountUuid}/${login.organizationUuid}` : login.accountUuid;
+  } catch {
+    return null;
+  }
 }
 
 export interface ClaudeUsageStateStore {
@@ -120,15 +135,11 @@ export function createClaudeSource(opts: {
   /** Persisted state, under `key` (default: in memory only). */
   state?: { store: ClaudeUsageStateStore; key: string };
 }): ClaudeUsageSource {
-  const claudeHome = opts.claudeHome || process.env.CLAUDE_CONFIG_DIR || join(opts.userhome, ".claude");
-  const credsFile = join(claudeHome, ".credentials.json");
-  let record: ClaudeUsageRecord = opts.state?.store.get(opts.state.key) ?? {
-    lastGood: null,
-    lastFetchAt: 0,
-    retryAt: 0,
-    liveAt: 0,
-    failed: false
-  };
+  const configDir = opts.claudeHome || process.env.CLAUDE_CONFIG_DIR;
+  const credsFile = join(configDir || join(opts.userhome, ".claude"), ".credentials.json");
+  // Beside `~/.claude`, not in it, unless a config dir is set.
+  const configFile = join(configDir || opts.userhome, ".claude.json");
+  let record: ClaudeUsageRecord = opts.state?.store.get(opts.state.key) ?? NO_CLAUDE_USAGE;
   const save = (next: ClaudeUsageRecord): void => {
     record = next;
     opts.state?.store.set(opts.state.key, next);
@@ -142,6 +153,11 @@ export function createClaudeSource(opts: {
       oauth = (parsed as { claudeAiOauth?: typeof oauth } | null)?.claudeAiOauth;
     } catch {
       // A login disappearing must not erase the last successful reading.
+    }
+    const account = await claudeLoginIdentity(configFile);
+    if (account !== null && account !== record.account) {
+      // Another login's numbers and endpoint timing say nothing about this one.
+      save({ ...(record.account === undefined ? record : NO_CLAUDE_USAGE), account });
     }
     if (!oauth?.accessToken && !record.lastGood) return null;
     const login = claudeLoginStatus(parsed);

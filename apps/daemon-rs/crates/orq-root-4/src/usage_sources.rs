@@ -85,6 +85,17 @@ pub struct ClaudeUsageRecord {
     pub live_at: i64,
     /// The last attempt failed with nothing newer since: the reading is served greyed.
     pub failed: bool,
+    /// The login the rest is about ([`claude_login_identity`]); `None` while unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// The account and organization a `.claude.json` names as signed in, or `None` when it names none.
+async fn claude_login_identity(config_file: &str) -> Option<String> {
+    let config = read_json(config_file).await.ok()?;
+    let login = |key: &str| json::get_str(&config, &["oauthAccount", key]);
+    let account = login("accountUuid").filter(|id| !id.is_empty())?;
+    Some(login("organizationUuid").map_or_else(|| account.to_owned(), |organization| format!("{account}/{organization}")))
 }
 
 /// Where the Claude sources keep their [`ClaudeUsageRecord`]s.
@@ -150,6 +161,7 @@ pub struct ClaudeSourceOptions {
 pub struct ClaudeUsageSource {
     opts: ClaudeSourceOptions,
     creds_file: String,
+    config_file: String,
     record: RefCell<ClaudeUsageRecord>,
 }
 impl ClaudeUsageSource {
@@ -157,6 +169,13 @@ impl ClaudeUsageSource {
     pub async fn read(&self) -> Result<Option<AgentUsage>> {
         // A login disappearing must not erase the last successful reading.
         let parsed = read_json(&self.creds_file).await.unwrap_or(Value::Null);
+        let account = claude_login_identity(&self.config_file).await;
+        let held = self.record.borrow().clone();
+        if account.is_some() && account != held.account {
+            // Another login's numbers and endpoint timing say nothing about this one.
+            let kept = if held.account.is_none() { held } else { ClaudeUsageRecord::default() };
+            self.save(ClaudeUsageRecord { account, ..kept });
+        }
         let oauth_str = |key: &str| json::get_str(&parsed, &["claudeAiOauth", key]).map(str::to_owned);
         let access_token = oauth_str("accessToken").filter(|t| !t.is_empty());
         if access_token.is_none() && self.record.borrow().last_good.is_none() {
@@ -323,8 +342,10 @@ impl ClaudeUsageSource {
 /// The usage source of a Claude home (the System login's when none is given).
 pub fn create_claude_source(opts: ClaudeSourceOptions) -> Rc<ClaudeUsageSource> {
     let claude_home = home_or(opts.claude_home.as_deref(), "CLAUDE_CONFIG_DIR", &opts.userhome, ".claude");
+    // Beside `~/.claude`, not in it, unless a config dir is set.
+    let config_file = join(&[&home_or(opts.claude_home.as_deref(), "CLAUDE_CONFIG_DIR", &opts.userhome, ""), ".claude.json"]);
     let record = opts.state.as_ref().and_then(|state| state.store.get(&state.key)).unwrap_or_default();
-    Rc::new(ClaudeUsageSource { opts, creds_file: join(&[&claude_home, ".credentials.json"]), record: RefCell::new(record) })
+    Rc::new(ClaudeUsageSource { opts, creds_file: join(&[&claude_home, ".credentials.json"]), config_file, record: RefCell::new(record) })
 }
 
 struct GrokCredential {
