@@ -24,10 +24,11 @@ import test from "node:test";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
-import type { AgentAdapter, AdapterContext, StartSessionInput } from "../../adapter.ts";
+import type { AgentAdapter, StartSessionInput } from "../../adapter.ts";
 import { opencodeProfilePoolKey } from "../../../session-profiles/manifest/opencode.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { ProfileLaunchError } from "../profile-manifest.ts";
 import { createOpenCodeAdapter } from "./index.ts";
 import { createHostIngestion, HOST_THREAD_ID } from "./testing/host.ts";
@@ -183,19 +184,7 @@ async function makeHarness(t: test.TestContext): Promise<Harness> {
   const project = await mkdtemp(join(tmpdir(), "orq-opencode-recycle-"));
   const events: RuntimeEvent[] = [];
   const waiters = new Set<{ type: string; from: number; resolve: (event: RuntimeEvent) => void }>();
-  const abort = new AbortController();
-  let ids = 0;
-  const ctx: AdapterContext = {
-    logger: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined },
-    clock: { now: () => new Date(0), nowIso: () => "2026-09-28T00:00:00.000Z" },
-    ids: {
-      eventId: () => `evt-${(ids += 1)}`,
-      messageId: (prefix: string) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `uuid-${(ids += 1)}`
-    },
-    resolveAttachmentPath: async (_threadId, attachmentId) => join(peer.dir, attachmentId),
-    attachmentsDir: () => peer.dir,
-    logRawFrame: () => undefined,
+  const { context, abort } = createFakeContext({
     buildEnv: () => ({
       PATH: process.env.PATH ?? "",
       HOME: peer.dir,
@@ -207,9 +196,8 @@ async function makeHarness(t: test.TestContext): Promise<Harness> {
       DROP_ME: "launcher"
     }),
     resolveBin: async () => peer.bin,
-    tmpDir: () => peer.dir,
-    signal: abort.signal
-  };
+    tmpDir: () => peer.dir
+  });
   const input: StartSessionInput = {
     threadId: HOST_THREAD_ID,
     projectPath: project,
@@ -218,7 +206,7 @@ async function makeHarness(t: test.TestContext): Promise<Harness> {
     modelSelection: { model: "openrouter/google/gemini-3.1-flash-lite" },
     runtimeMode: "approval-required"
   };
-  const adapter = await createOpenCodeAdapter(ctx);
+  const adapter = await createOpenCodeAdapter(context);
   assert.ok(adapter.recycleIdleServers !== undefined);
   // The host's one consumer of the adapter's stream.
   const consumed = (async () => {

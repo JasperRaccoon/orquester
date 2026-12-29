@@ -12,10 +12,10 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 
 import type { AdapterContext } from "../../adapter.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createOpenCodeAdapter } from "./index.ts";
 import { MINIMUM_OPENCODE_VERSION } from "./semver.ts";
 import { makePeer, type Peer } from "./testing/peer.ts";
@@ -25,18 +25,8 @@ function peerCtx(
   env: Record<string, string>,
   onWarn: (message: string, fields?: unknown) => void = () => undefined
 ): AdapterContext {
-  return {
-    logger: {
-      debug: () => undefined,
-      info: () => undefined,
-      warn: onWarn,
-      error: () => undefined
-    },
-    clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: { eventId: () => "e", messageId: (p) => p, uuid: () => "u" },
-    resolveAttachmentPath: async () => join(peer.dir, "a"),
-    attachmentsDir: () => peer.dir,
-    logRawFrame: () => undefined,
+  return createFakeContext({
+    logger: { debug() {}, info() {}, warn: onWarn, error() {} },
     buildEnv: () => ({
       PATH: process.env.PATH ?? "",
       HOME: peer.dir,
@@ -44,9 +34,8 @@ function peerCtx(
       ...env
     }),
     resolveBin: async () => peer.bin,
-    tmpDir: () => peer.dir,
-    signal: new AbortController().signal
-  } as AdapterContext;
+    tmpDir: () => peer.dir
+  }).context;
 }
 
 // ---------------------------------------------------------------------------

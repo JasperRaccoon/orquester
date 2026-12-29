@@ -22,6 +22,7 @@ import {
 
 import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext } from "../../adapter.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { OpenCodeThreadSession } from "./session.ts";
 import type { OpenCodeServerHandle } from "./server.ts";
 import { OpenCodeClient } from "./http.ts";
@@ -295,7 +296,6 @@ function makeHarness(): Harness {
   const fake = new FakeOpenCode();
   const events: RuntimeEvent[] = [];
   const eventStream = new EventEmitter();
-  const abort = new AbortController();
   const exit = deferred<{ kind: "exit"; code: number; signal: null }>();
 
   const emit = (event: RuntimeEvent): void => {
@@ -303,28 +303,12 @@ function makeHarness(): Harness {
     eventStream.emit(event.type);
   };
 
-  let ids = 0;
-  const ctx: AdapterContext = {
-    logger: {
-      debug: () => undefined,
-      info: () => undefined,
-      warn: () => undefined,
-      error: () => undefined
-    },
+  const { context: ctx, abort } = createFakeContext({
     clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: {
-      eventId: () => `evt-${(ids += 1)}`,
-      messageId: (prefix: string) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `uuid-${(ids += 1)}`
-    },
     resolveAttachmentPath: async (_threadId, attachmentId) => `/attachments/${attachmentId}`,
-    attachmentsDir: () => "/attachments",
-    logRawFrame: () => undefined,
     buildEnv: () => ({}),
-    resolveBin: async () => "/usr/bin/opencode",
-    tmpDir: () => "/tmp",
-    signal: abort.signal
-  };
+    resolveBin: async () => "/usr/bin/opencode"
+  });
 
   const server: OpenCodeServerHandle = {
     url: "http://127.0.0.1:1",

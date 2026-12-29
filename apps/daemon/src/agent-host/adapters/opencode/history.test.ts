@@ -22,9 +22,9 @@ import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { CONTINUATION_PROMPT } from "../../host-protocol.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { projectOpenCodeHistory } from "./history.ts";
 import type { OpenCodeMessageWithParts } from "./routes.ts";
-import type { AdapterContext } from "../../adapter.ts";
 import { OpenCodeClient } from "./http.ts";
 import { OpenCodeThreadSession } from "./session.ts";
 
@@ -79,15 +79,7 @@ function historyFor(fixture: string, sessionId: string): OpenCodeMessageWithPart
 /** Captured HTTP bytes enter through the same read interface as a resumed thread. */
 async function project(threadId: string, messages: OpenCodeMessageWithParts[]): Promise<RuntimeEvent[]> {
   let counter = 0;
-  const abort = new AbortController();
-  const ctx: AdapterContext = {
-    logger: { debug() {}, info() {}, warn() {}, error() {} },
-    clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: { eventId: () => "event", messageId: () => "message", uuid: () => "id" },
-    resolveAttachmentPath: async () => "/unused", attachmentsDir: () => "/unused",
-    logRawFrame() {}, buildEnv: () => ({}), resolveBin: async () => "/unused",
-    tmpDir: () => "/unused", signal: abort.signal
-  };
+  const { context: ctx, abort } = createFakeContext();
   const fetchImpl: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path === "/event") {

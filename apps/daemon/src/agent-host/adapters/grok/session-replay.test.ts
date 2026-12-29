@@ -18,9 +18,9 @@ import { fileURLToPath } from "node:url";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
-import type { AdapterContext } from "../../adapter.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { GROK_FIXTURES_DIR } from "./fixtures.ts";
 import { createGrokAdapter } from "./index.ts";
 
@@ -41,20 +41,9 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
   const cwd = await mkdtemp(join(tmpdir(), "grok-replay-"));
   const events: RuntimeEvent[] = [];
   const waiters: Array<() => void> = [];
-  const controller = new AbortController();
-  let ids = 0;
-  const context: AdapterContext = {
-    logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+  const { context, abort } = createFakeContext({
     // The registry observes the same ordered event timestamps as the host.
     clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
-    ids: {
-      eventId: () => `e${(ids += 1)}`,
-      messageId: (prefix) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `u${(ids += 1)}`
-    },
-    resolveAttachmentPath: async () => await Promise.resolve(cwd),
-    attachmentsDir: () => cwd,
-    logRawFrame: () => {},
     buildEnv: () => ({
       PATH: process.env["PATH"] ?? "",
       HOME: cwd,
@@ -63,9 +52,8 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       GROK_MOCK_REPLAY: join(GROK_FIXTURES_DIR, fixture)
     }),
     resolveBin: async () => await Promise.resolve(MOCK),
-    tmpDir: () => cwd,
-    signal: controller.signal
-  };
+    tmpDir: () => cwd
+  });
   const adapter = await createGrokAdapter(context);
   void (async () => {
     for await (const event of adapter.events) {
@@ -96,7 +84,7 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
       waitForNth(1, predicate, label),
     waitForNth,
     dispose: async () => {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
       await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
     }

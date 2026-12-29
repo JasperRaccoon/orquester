@@ -19,6 +19,7 @@ import test, { type TestContext } from "node:test";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createOpenCodeAdapter } from "./index.ts";
 import { openCodeSessionToolsServerName } from "./session-tools.ts";
 import { makePeer } from "./testing/peer.ts";
@@ -134,19 +135,7 @@ async function rig(t: TestContext, tools: NonNullable<AdapterContext["sessionToo
   const upstream = `http://127.0.0.1:${(fake.http.address() as AddressInfo).port}`;
   const peer = makePeer();
   const project = await mkdtemp(join(tmpdir(), "orq-opencode-session-tools-"));
-  const abort = new AbortController();
-  let ids = 0;
-  const ctx: AdapterContext = {
-    logger: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined },
-    clock: { now: () => new Date(0), nowIso: () => "2026-10-14T00:00:00.000Z" },
-    ids: {
-      eventId: () => `evt-${(ids += 1)}`,
-      messageId: (prefix: string) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `uuid-${(ids += 1)}`
-    },
-    resolveAttachmentPath: async (_threadId, attachmentId) => join(peer.dir, attachmentId),
-    attachmentsDir: () => peer.dir,
-    logRawFrame: () => undefined,
+  const { context, abort } = createFakeContext({
     buildEnv: () => ({
       PATH: process.env.PATH ?? "",
       HOME: peer.dir,
@@ -156,10 +145,9 @@ async function rig(t: TestContext, tools: NonNullable<AdapterContext["sessionToo
     }),
     resolveBin: async () => peer.bin,
     tmpDir: () => peer.dir,
-    signal: abort.signal,
     sessionTools: tools
-  };
-  const adapter = await createOpenCodeAdapter(ctx);
+  });
+  const adapter = await createOpenCodeAdapter(context);
   // The host's one consumer of the adapter's stream.
   const consumed = (async () => {
     for await (const _event of adapter.events) void _event;

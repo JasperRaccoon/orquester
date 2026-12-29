@@ -42,6 +42,7 @@ import { withForkHandoff } from "../../orchestration/fork.ts";
 import { resumeCursorFor } from "../../orchestration/resume.ts";
 import { isLifelineWatcher } from "../../support/lifeline.ts";
 import { readLeftoverWork } from "../../support/leftover-work.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createGrokAdapter } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 
@@ -99,8 +100,6 @@ async function rig(
   const events: RuntimeEvent[] = [];
   const waiters: Array<{ predicate: (event: RuntimeEvent) => boolean; resolve: (event: RuntimeEvent) => void }> = [];
 
-  const controller = new AbortController();
-  let ids = 0;
   const logs: string[] = [];
   const logWaiters: Array<{ pattern: RegExp; resolve: () => void }> = [];
   const log = (message: string): void => {
@@ -111,16 +110,10 @@ async function rig(
       }
     }
   };
-  const context: AdapterContext = {
+  const { context, abort } = createFakeContext({
     logger: { debug: log, info: log, warn: log, error: log },
     clock: { now: () => new Date(0), nowIso: () => "2026-09-21T00:00:00.000Z" },
-    ids: {
-      eventId: () => `e${(ids += 1)}`,
-      messageId: (prefix) => `${prefix}-${(ids += 1)}`,
-      uuid: () => `u${(ids += 1)}`
-    },
     resolveAttachmentPath: async () => await Promise.resolve(cwd),
-    attachmentsDir: () => cwd,
     logRawFrame: (_threadId, frame) => {
       options.rawFrames?.push(frame);
     },
@@ -138,9 +131,8 @@ async function rig(
     }),
     resolveBin: async () => await Promise.resolve(options.bin === undefined ? MOCK : options.bin),
     tmpDir: () => cwd,
-    leftoverWorkPath: (threadId) => (threadId === "t1" ? leftoverWork : join(cwd, "threads", threadId, "leftover-work.json")),
-    signal: controller.signal
-  };
+    leftoverWorkPath: (threadId) => (threadId === "t1" ? leftoverWork : join(cwd, "threads", threadId, "leftover-work.json"))
+  });
 
   const adapter = await createGrokAdapter(context);
   void (async () => {
@@ -183,7 +175,7 @@ async function rig(
         });
       }),
     teardown: async () => {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
     },
     dispose: async () => {

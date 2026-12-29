@@ -35,6 +35,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
+import { MAX_WORKSPACE_SNAPSHOTS } from "../../support/workspace-snapshots.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import type { OpenCodeClient } from "./http.ts";
 import {
@@ -463,21 +464,6 @@ export function buildSnapshot(input: {
     capabilities: OPENCODE_CAPABILITIES
   };
 }
-
-/**
- * A probe that comes back **empty never blanks** a non-empty cached
- * list. Applied to both arrays, for the machine snapshot and every workspace
- * overlay.
- */
-export function keepNonEmpty<T>(next: readonly T[], previous: readonly T[] | undefined): T[] {
-  if (next.length > 0 || previous === undefined) {
-    return [...next];
-  }
-  return [...previous];
-}
-
-/** At most 16 cwds are retained per provider, oldest evicted. */
-export const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 export function retainWorkspaceSnapshots(
   snapshots: Map<string, WorkspaceSnapshot>

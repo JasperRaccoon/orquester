@@ -22,10 +22,10 @@ import { recordingSync, recordingTokens } from "../../boxes/testing.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import { grokPreparer } from "../../../session-profiles/preparers/grok.ts";
 import { GROK_FIXTURE_SECRETS, makeGrokProfileFixture } from "../../../session-profiles/preparers/grok.testing.ts";
-import type { AdapterContext } from "../../adapter.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
 import { ProfileLaunchError } from "../profile-manifest.ts";
 import { boxGrokPluginNames } from "./box-launch.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import { createGrokAdapter } from "./index.ts";
 import { prepareGrokProfileSpawn } from "./profile-launch.ts";
 
@@ -245,21 +245,11 @@ describe("Grok adapter — profile starts", () => {
       ].join("\n")
     );
     await chmod(bin, 0o755);
-    const controller = new AbortController();
-    let ids = 0;
-    const quiet = (): void => undefined;
-    const context: AdapterContext = {
-      logger: { debug: quiet, info: quiet, warn: quiet, error: quiet },
-      clock: { now: () => new Date(0), nowIso: () => "2026-10-18T00:00:00.000Z" },
-      ids: { eventId: () => `e${(ids += 1)}`, messageId: (prefix) => `${prefix}-${(ids += 1)}`, uuid: () => `u${(ids += 1)}` },
-      resolveAttachmentPath: async () => await Promise.resolve(root),
-      attachmentsDir: () => root,
-      logRawFrame: () => undefined,
+    const { context, abort } = createFakeContext({
       buildEnv: () => ({ PATH: process.env.PATH ?? "", TMPDIR: root, GROK_MOCK_SCENARIO: "happy", ...env }),
       resolveBin: async () => await Promise.resolve(bin),
-      tmpDir: () => root,
-      signal: controller.signal
-    };
+      tmpDir: () => root
+    });
     const adapter = await createGrokAdapter(context);
     let turnEnded!: () => void;
     const turnEnd = new Promise<void>((resolve) => {
@@ -271,7 +261,7 @@ describe("Grok adapter — profile starts", () => {
       }
     })();
     const stop = async (): Promise<void> => {
-      controller.abort();
+      abort.abort();
       await adapter.stopAll();
       await drain;
     };

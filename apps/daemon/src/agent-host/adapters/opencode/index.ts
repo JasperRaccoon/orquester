@@ -78,6 +78,7 @@ import type {
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
 import { spawnProviderChild } from "../../support/spawn.ts";
 import { StderrCapture } from "../../support/stderr.ts";
+import { keepNonEmpty } from "../../support/workspace-snapshots.ts";
 import { OpenCodeThreadSession, parseOpenCodeResume } from "./session.ts";
 import { forkOpenCodeSession, OPENCODE_FORK_NO_SESSION } from "./fork.ts";
 import { OpenCodeServerPool, type OpenCodeServerHandle } from "./server.ts";
@@ -87,7 +88,6 @@ import { projectOpenCodeHistory } from "./history.ts";
 import {
   OPENCODE_CAPABILITIES,
   buildSnapshot,
-  keepNonEmpty,
   loadOpenCodeCatalog,
   loadOpenCodeInventory,
   modelContextLimits,

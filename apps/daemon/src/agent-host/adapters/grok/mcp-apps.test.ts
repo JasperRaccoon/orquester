@@ -18,8 +18,8 @@ import test, { afterEach, describe } from "node:test";
 
 import { mcpAppReferenceOfActivityPayload, type RuntimeEvent } from "@orquester/api/agent-chat";
 
-import type { AdapterContext } from "../../adapter.ts";
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
+import { createFakeContext } from "../codex/testing.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { createGrokAdapter } from "./index.ts";
 import { grokCallToolResult, grokMcpAppCallOf, grokMcpTools, grokResourceContents, withGrokMcpApp } from "./mcp-apps.ts";
@@ -120,15 +120,7 @@ async function rig(scenario: string, env: Record<string, string> = {}) {
   const sent: Array<{ method?: string; params?: unknown }> = [];
   const sentWaiters: Array<{ method: string; after: number; resolve: () => void }> = [];
   const stored: Array<{ name: string; bytes: string }> = [];
-  const controller = new AbortController();
-  let ids = 0;
-  const noop = () => undefined;
-  const context: AdapterContext = {
-    logger: { debug: noop, info: noop, warn: noop, error: noop },
-    clock: { now: () => new Date(0), nowIso: () => "2026-10-14T00:00:00.000Z" },
-    ids: { eventId: () => `e${(ids += 1)}`, messageId: (prefix) => `${prefix}-${(ids += 1)}`, uuid: () => `u${(ids += 1)}` },
-    resolveAttachmentPath: async () => cwd,
-    attachmentsDir: () => cwd,
+  const { context, abort } = createFakeContext({
     storeAttachment: async (_threadId, input) => {
       stored.push({ name: input.name, bytes: input.bytes });
       return STORED_ID;
@@ -143,9 +135,8 @@ async function rig(scenario: string, env: Record<string, string> = {}) {
     },
     buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: cwd, TMPDIR: cwd, GROK_MOCK_SCENARIO: scenario, ...env }),
     resolveBin: async () => MOCK,
-    tmpDir: () => cwd,
-    signal: controller.signal
-  };
+    tmpDir: () => cwd
+  });
   const adapter = await createGrokAdapter(context);
   void (async () => {
     for await (const event of adapter.events) {
@@ -156,7 +147,7 @@ async function rig(scenario: string, env: Record<string, string> = {}) {
     }
   })();
   rigs.push(async () => {
-    controller.abort();
+    abort.abort();
     await adapter.stopAll();
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
   });
