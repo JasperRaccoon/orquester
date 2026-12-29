@@ -6,6 +6,7 @@
 //! (architecture). Pure: the installer runs them.
 use super::probe::{BoxPackageManager, PROBE_PATH, PackageChoice};
 use orq_root_1::shell_quote::sh_quote;
+use orq_root_4::boxes::service::toolchain::SUDO_STOP_TRAP;
 
 /// Google's Linux package signing key.
 pub const GOOGLE_SIGNING_KEY_URL: &str = "https://dl.google.com/linux/linux_signing_key.pub";
@@ -65,11 +66,10 @@ fn prelude(manager: BoxPackageManager) -> Vec<String> {
     lines
 }
 
-/// Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root. A signal sent as that user does not reach what root's shell started (sudo
-/// passes it to the shell alone), so on SIGTERM/SIGHUP root signals the whole process group, whose leader this script is.
+/// Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root; it ends with everything it started ([`SUDO_STOP_TRAP`]).
 pub fn sudo_runner_script() -> String {
     [
-        r#"trap 'trap "" TERM HUP; sudo -n /bin/sh -c "kill -TERM -$$"; wait; exit 143' TERM HUP"#,
+        SUDO_STOP_TRAP,
         r#"sudo -n /bin/sh "$@" &"#,
         r#"wait "$!""#,
     ]

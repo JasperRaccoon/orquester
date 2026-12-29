@@ -7,6 +7,7 @@
  */
 
 import { shQuote } from "../../../shell-quote.ts";
+import { SUDO_STOP_TRAP } from "../../service/toolchain.ts";
 import { PROBE_PATH, type BoxPackageManager, type PackageChoice } from "./probe.ts";
 
 /** Google's Linux package signing key, and the fingerprint of its primary key (stable since 2016; subkeys rotate). */
@@ -57,14 +58,10 @@ function prelude(manager: BoxPackageManager): string[] {
   return lines;
 }
 
-/**
- * Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root. A signal sent as that
- * user does not reach what root's shell started (sudo passes it to the shell alone), so on
- * SIGTERM/SIGHUP root signals the whole process group, whose leader this script is.
- */
+/** Runs `sh "$@"` as root through `sudo -n`, for a box user who is not root; it ends with everything it started ({@link SUDO_STOP_TRAP}). */
 export function sudoRunnerScript(): string {
   return [
-    "trap 'trap \"\" TERM HUP; sudo -n /bin/sh -c \"kill -TERM -$$\"; wait; exit 143' TERM HUP",
+    SUDO_STOP_TRAP,
     'sudo -n /bin/sh "$@" &',
     'wait "$!"'
   ].join("\n");

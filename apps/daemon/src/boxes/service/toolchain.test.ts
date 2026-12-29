@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -73,7 +74,7 @@ test("an .nvmrc that names an LTS line installs that line; one no build knows is
   assert.deepEqual(labels("lts/iron\n"), ["install mise", "mise use -g node@20"]);
   assert.deepEqual(labels("lts/Jod\n"), ["install mise", "mise use -g node@22"]);
   assert.deepEqual(labels("lts/*\n"), ["install mise", "mise use -g node@lts"]);
-  assert.deepEqual(labels("lts-jod\n"), ["install mise", "mise use -g node@22"]);
+  assert.deepEqual(labels("lts-lithium\n"), ["install mise", "mise use -g node@26"]);
   assert.deepEqual(labels("lts-latest\n"), ["install mise", "mise use -g node@lts"]);
   for (const nvmrc of ["lts/nosuchline\n", "lts-nosuchline\n"]) {
     const unknown = plan({ ".nvmrc": nvmrc });
@@ -166,6 +167,27 @@ test("a non-root user installs git through sudo -n; without sudo the script says
   const { code, out } = await runGitClientScript(without.bin);
   assert.equal(code, 1);
   assert.match(out, /no root access/);
+});
+
+test("a stopped setup script ends what it runs through sudo, and what it pipes there arrives", async (t) => {
+  const { bin } = await gitStubs(t, { uid: 1000, sudo: true, aptGet: false });
+  await stub(bin, "apt-get", "echo started; (/bin/sleep 3; echo survived)");
+  const child = spawn("/bin/sh", ["-c", gitClientScript()], { env: { PATH: bin }, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    out += chunk.toString();
+    if (out.endsWith("started\n")) child.kill("SIGTERM");
+  });
+  // stdout closes only once nothing the script started holds it.
+  await once(child, "close");
+  assert.match(out, /started\n$/);
+
+  const { dir, bin: swapBin } = await swapStubs(t, { uid: 1000, availKiB: 100 * 1024 * 1024 });
+  await stub(swapBin, "true", "exit 0");
+  await stub(swapBin, "sudo", 'shift; exec "$@"');
+  const swapped = await runSwapScript(dir, swapBin);
+  assert.equal(swapped.code, 0, swapped.out);
+  assert.equal(await readFile(join(dir, "fstab"), "utf8"), `${dir}/swapfile none swap sw 0 0\n`);
 });
 
 test("a failed install refreshes the package lists, retries, then fails with a message; no package manager fails too", async (t) => {

@@ -93,7 +93,8 @@ const NODE_LTS_MAJORS: Readonly<Record<string, string>> = {
   hydrogen: "18",
   iron: "20",
   jod: "22",
-  krypton: "24"
+  krypton: "24",
+  lithium: "26"
 };
 
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
@@ -169,12 +170,24 @@ function packageManagerOf(text: string | undefined): string | null {
   }
 }
 
-/** Sets `$SUDO` for the commands after it: empty as root, `sudo -n` where that works, else the script says `message` and exits. */
+/**
+ * Stops what runs through `sudo -n` with the script: a signal sent as the box's user does not reach what root's shell
+ * started (sudo passes it to the shell alone), so on SIGTERM/SIGHUP root signals the whole process group, whose leader the
+ * script is. The shell runs a trap only while it waits: what runs as root goes to the background, then `wait`.
+ */
+export const SUDO_STOP_TRAP = "trap 'trap \"\" TERM HUP; sudo -n /bin/sh -c \"kill -TERM -$$\"; wait; exit 143' TERM HUP";
+
+/**
+ * Sets `$SUDO` for the commands after it: empty as root; `as_root` (`sudo -n`, ended with the script) where that works; else
+ * the script says `message` and exits. `as_root` hands its stdin over by itself: the shell gives a background command none.
+ */
 function sudoOr(message: string, exitCode: number): string {
   return [
     'SUDO=""',
     'if [ "$(id -u)" != 0 ]; then',
-    `  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo '${message}'; exit ${exitCode}; fi`,
+    `  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO=as_root; else echo '${message}'; exit ${exitCode}; fi`,
+    '  as_root() { { sudo -n "$@" <&3 3<&- & } 3<&0; wait "$!"; }',
+    `  ${SUDO_STOP_TRAP}`,
     "fi"
   ].join("\n");
 }
@@ -240,6 +253,8 @@ export function swapScript(sizeGiB: number, path = "/swapfile", fstab = "/etc/fs
  * and a failed Node.js install says what it missed.
  */
 const LIBATOMIC_INSTALL = [
+  // The script outlives the subshell, whose own trap stops what runs as root.
+  "trap 'exit 143' TERM HUP",
   "(",
   sudoOr("No root access: skipped libatomic.", 0),
   installPackages(

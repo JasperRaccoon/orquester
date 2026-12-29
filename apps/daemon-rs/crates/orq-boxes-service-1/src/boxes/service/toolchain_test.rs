@@ -7,7 +7,7 @@ use orq_root_4::boxes::service::toolchain::{
 };
 use rt::fs::{self, MkdirOptions};
 use rt::path::join;
-use rt::process::{ExecException, ExecFileOptions, exec_file};
+use rt::process::{ExecException, ExecFileOptions, SIGTERM, SpawnOptions, Stdio, exec_file, spawn};
 use rt::re;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
@@ -80,7 +80,7 @@ fn an_nvmrc_lts_line_installs_that_line() {
     assert_eq!(install("lts/iron\n"), "mise use -g node@20");
     assert_eq!(install("lts/Jod\n"), "mise use -g node@22");
     assert_eq!(install("lts/*\n"), "mise use -g node@lts");
-    assert_eq!(install("lts-jod\n"), "mise use -g node@22");
+    assert_eq!(install("lts-lithium\n"), "mise use -g node@26");
     assert_eq!(install("lts-latest\n"), "mise use -g node@lts");
     for nvmrc in ["lts/nosuchline\n", "lts-nosuchline\n"] {
         let unknown = plan(&[(".nvmrc", nvmrc)]);
@@ -183,6 +183,32 @@ async fn a_non_root_user_installs_git_through_sudo() {
     let ran = run_git_client_script(&without).await;
     assert_eq!(ran.code, 1);
     assert!(ran.out.contains("no root access"), "{}", ran.out);
+}
+
+/// a stopped setup script ends what it runs through sudo, and what it pipes there arrives
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn a_stopped_setup_script_ends_what_it_runs_through_sudo() {
+    let stubs = git_stubs(GitStubsOptions { uid: 1000, sudo: true, apt_get: false, install_fails: false }).await;
+    stub(stubs.bin.path(), "apt-get", "echo started; (/bin/sleep 3; echo survived)").await;
+    let env = [("PATH".to_owned(), stubs.bin.path().to_owned())].into_iter().collect();
+    let stdio = [Stdio::Ignore, Stdio::Pipe, Stdio::Ignore].into();
+    let child = spawn("/bin/sh", &["-c", &git_client_script()], SpawnOptions { env: Some(env), detached: true, stdio, ..Default::default() }).unwrap();
+    let closed = child.close_event();
+    let output = rt::readline::create_interface(&child.stdout());
+    let mut lines = output.lines();
+    while lines.next().await.unwrap().unwrap() != "started" {}
+    child.kill(SIGTERM);
+    // stdout closes only once nothing the script started holds it.
+    closed.await.unwrap();
+    assert!(lines.next().await.is_none());
+
+    let swap = swap_stubs(1000, 100 * 1024 * 1024).await;
+    stub(&swap.bin, "true", "exit 0").await;
+    stub(&swap.bin, "sudo", r#"shift; exec "$@""#).await;
+    let ran = swap.run().await;
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(read(&swap.at("fstab")).await, format!("{} none swap sw 0 0\n", swap.at("swapfile")));
 }
 
 /// a failed install refreshes the package lists, retries, then fails with a message; no package manager fails too

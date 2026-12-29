@@ -107,6 +107,7 @@ const NODE_LTS_MAJORS: &[(&str, &str)] = &[
     ("iron", "20"),
     ("jod", "22"),
     ("krypton", "24"),
+    ("lithium", "26"),
 ];
 
 fn script<S: Into<String>>(lines: impl IntoIterator<Item = S>) -> String {
@@ -183,14 +184,22 @@ fn has_package_manager(text: Option<&str>) -> bool {
     text.and_then(|text| json::parse(text).ok()).is_some_and(|parsed| json::get_str(&parsed, &["packageManager"]).is_some_and(|v| !v.is_empty()))
 }
 
-/// Sets `$SUDO` for the commands after it: empty as root, `sudo -n` where that works, else the script says `message` and exits.
+/// Stops what runs through `sudo -n` with the script: a signal sent as the box's user does not reach what root's shell started (sudo
+/// passes it to the shell alone), so on SIGTERM/SIGHUP root signals the whole process group, whose leader the script is. The shell runs
+/// a trap only while it waits: what runs as root goes to the background, then `wait`.
+pub const SUDO_STOP_TRAP: &str = r#"trap 'trap "" TERM HUP; sudo -n /bin/sh -c "kill -TERM -$$"; wait; exit 143' TERM HUP"#;
+
+/// Sets `$SUDO` for the commands after it: empty as root; `as_root` (`sudo -n`, ended with the script) where that works; else the script
+/// says `message` and exits. `as_root` hands its stdin over by itself: the shell gives a background command none.
 fn sudo_or(message: &str, exit_code: i32) -> String {
     [
         r#"SUDO="""#,
         r#"if [ "$(id -u)" != 0 ]; then"#,
         &format!(
-            "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO='sudo -n'; else echo '{message}'; exit {exit_code}; fi"
+            "  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then SUDO=as_root; else echo '{message}'; exit {exit_code}; fi"
         ),
+        r#"  as_root() { { sudo -n "$@" <&3 3<&- & } 3<&0; wait "$!"; }"#,
+        &format!("  {SUDO_STOP_TRAP}"),
         "fi",
     ]
     .join("\n")
@@ -274,6 +283,8 @@ pub fn swap_script(size_gib: i64, path: &str, fstab: &str) -> String {
 /// so its exits end only this part: an image may have it already, and a failed Node.js install says what it missed.
 fn libatomic_install() -> String {
     [
+        // The script outlives the subshell, whose own trap stops what runs as root.
+        "trap 'exit 143' TERM HUP",
         "(",
         &sudo_or("No root access: skipped libatomic.", 0),
         &install_packages(
