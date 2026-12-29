@@ -369,9 +369,9 @@ fn task_closer(agent: &RuntimeSubagent, rows: &TaskRows<'_>, input: LeftoverWork
 }
 
 /// The note a closer left running says ([`LeftoverWorkInput::background_left_running_note`]). Settings → System lists such processes from
-/// `/proc`, so only Linux points there. `platform`: `None` is this process's.
-pub fn left_running_after_host_stop_note(platform: Option<&str>) -> &'static str {
-    if platform.unwrap_or_else(|| rt::process::platform()) == "linux" {
+/// `/proc`, so only Linux points there.
+pub fn left_running_after_host_stop_note() -> &'static str {
+    if rt::process::platform() == "linux" {
         "Left running when the agent host stopped — stop it from Settings → System."
     } else {
         "Left running when the agent host stopped."

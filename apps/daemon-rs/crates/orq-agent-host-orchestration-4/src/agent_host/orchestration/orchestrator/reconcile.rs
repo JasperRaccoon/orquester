@@ -137,7 +137,7 @@ impl Core {
             let closings = leftover_work_closings(
                 &runtime.state.borrow(),
                 LeftoverWorkInput {
-                    background_left_running_note: shells_outlive.then(|| left_running_after_host_stop_note(None)),
+                    background_left_running_note: shells_outlive.then(left_running_after_host_stop_note),
                     closed: Some(&closed),
                     running_turn_id,
                     ..LeftoverWorkInput::new(&occurred_at, &next_id)

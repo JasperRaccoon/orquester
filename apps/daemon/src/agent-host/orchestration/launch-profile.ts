@@ -71,14 +71,7 @@ export function parseLaunchProfileResponse(value: unknown): ThreadLaunchProfileR
     value.fallback.notice.length > 0
     ? { previousProfileId: value.fallback.previousProfileId, notice: value.fallback.notice.slice(0, 500) }
     : undefined;
-  return {
-    profile,
-    ...(fields.launchEnv ? { launchEnv: fields.launchEnv } : {}),
-    ...(fields.unsetEnv ? { unsetEnv: fields.unsetEnv } : {}),
-    ...(fields.homePath ? { homePath: fields.homePath } : {}),
-    ...(fields.serverPool ? { serverPool: fields.serverPool } : {}),
-    ...(fallback ? { fallback } : {})
-  };
+  return { ...fields, profile, ...(fallback ? { fallback } : {}) };
 }
 
 /** `POST daemonRoutesForHost.threadLaunchProfile` with the host's bearer. Never throws. */
