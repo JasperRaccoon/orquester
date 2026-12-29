@@ -56,7 +56,8 @@ function typesOf(host: TestHost, threadId = "thread-1"): string[] {
 async function openApproval(
   host: TestHost,
   requestId: string,
-  threadId = "thread-1"
+  threadId = "thread-1",
+  extra: Record<string, unknown> = {}
 ): Promise<void> {
   await host.orchestrator.ingestionSink(threadId, [
     {
@@ -70,7 +71,7 @@ async function openApproval(
           tone: "approval",
           activityKind: "approval.requested",
           summary: "Run a command?",
-          payload: { requestId, requestKind: "command" },
+          payload: { requestId, requestKind: "command", ...extra },
           turnId: null,
           createdAt: host.clock.nowIso(),
           updatedAt: host.clock.nowIso()
@@ -623,18 +624,14 @@ function consumed(host: TestHost, threadId: string) {
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  /** Every emitted event handled — without `settle()`, so an effect may wait on it. */
-  const caughtUp = async (): Promise<void> => {
+  const handledAll = async (): Promise<void> => {
     for (let turn = 0; turn < 10_000 && handled.length < emitted; turn += 1) {
       await new Promise((resolve) => setImmediate(resolve));
     }
     assert.equal(handled.length, emitted, "the host handled every event emitted");
-  };
-  const handledAll = async (): Promise<void> => {
-    await caughtUp();
     await host.settle();
   };
-  return { emit, caughtUp, handledAll, loop };
+  return { emit, handledAll, loop };
 }
 
 describe("orchestrator — a card waiting on the user is never a stall", () => {
@@ -765,6 +762,7 @@ describe("orchestrator — interrupt", () => {
   it("ends the thread's session-tool calls before the adapter is interrupted", async () => {
     const order: string[] = [];
     const host = createTestHost({ onTurnInterrupt: (threadId) => order.push(`tools:${threadId}`) });
+    host.adapter.interruptTurn = async () => void order.push("interrupt");
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
@@ -773,9 +771,7 @@ describe("orchestrator — interrupt", () => {
       turnId: host.adapter.turnIds[0]
     });
     await host.settle();
-    const interrupt = host.adapter.calls.findIndex((call) => call.kind === "interruptTurn");
-    assert.ok(interrupt >= 0);
-    assert.deepEqual(order, [`tools:${threadId}`]);
+    assert.deepEqual(order, [`tools:${threadId}`, "interrupt"]);
     await host.stop();
   });
 
@@ -926,16 +922,7 @@ describe("orchestrator — compaction", () => {
     await host.settle();
     // Settle the turn so /compact is allowed.
     await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
     ]);
 
     // Hold the compaction open so the next /turn genuinely lands during it.
@@ -978,16 +965,7 @@ describe("orchestrator — compaction", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
     await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
     ]);
 
     let releaseCompact: () => void = () => undefined;
@@ -1020,16 +998,7 @@ describe("orchestrator — compaction", () => {
       await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
       await host.settle();
       await host.orchestrator.ingestionSink(threadId, [
-        {
-          eventId: "settle",
-          threadId,
-          type: "thread.session-set",
-          payload: { session: { status: "ready", activeTurnId: null } },
-          occurredAt: host.clock.nowIso(),
-          commandId: null,
-          causationEventId: null,
-          metadata: {}
-        }
+        sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
       ]);
       // The compaction ends only when the provider is stopped, as an error.
       let asked: () => void = () => undefined;
@@ -1073,16 +1042,7 @@ describe("orchestrator — compaction", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
     await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
     ]);
     let asked: () => void = () => undefined;
     const compacting = new Promise<void>((resolve) => (asked = resolve));
@@ -1148,16 +1108,7 @@ describe("orchestrator — compaction", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "hello" });
     await host.settle();
     await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
     ]);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: " /Compact " });
     await host.settle();
@@ -1259,16 +1210,7 @@ describe("orchestrator — session restart policy", () => {
     await host.settle();
     // The provider finished: ingestion settles the session (`thread.session-set`, as identity.test does).
     await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: `turn-end-${threadId}`,
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, `turn-end-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
     ]);
     await host.settle();
     assert.equal(host.orchestrator.threadContext(threadId)?.session?.activeTurnId ?? null, null, "idle");
@@ -1454,6 +1396,32 @@ function sinkEvent<TType extends AppendableDomainEvent["type"]>(
     causationEventId: null,
     metadata: {}
   } as AppendableDomainEvent;
+}
+
+/** One row of a subagent (`agentId`), or its anchor in the main timeline (none). */
+function agentRow(
+  host: TestHost,
+  threadId: string,
+  id: string,
+  turnId: string | null,
+  activityKind: string,
+  payload: Record<string, unknown>,
+  agentId?: string
+): AppendableDomainEvent {
+  return sinkEvent(host, threadId, `ingest-${id}`, "thread.activity-appended", {
+    activity: {
+      kind: "activity",
+      id,
+      tone: "tool",
+      activityKind,
+      summary: activityKind,
+      payload,
+      turnId,
+      createdAt: host.clock.nowIso(),
+      updatedAt: host.clock.nowIso(),
+      ...(agentId !== undefined ? { agentId } : {})
+    }
+  });
 }
 
 /**
@@ -1857,18 +1825,11 @@ describe("orchestrator — revert", () => {
 });
 
 describe("orchestrator — error state and session stop", () => {
-  const errorSession = (host: ReturnType<typeof createTestHost>, threadId: string) =>
+  const errorSession = (host: TestHost, threadId: string) =>
     host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "err",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "error", activeTurnId: null, lastError: "boom" } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, "err", "thread.session-set", {
+        session: { status: "error", activeTurnId: null, lastError: "boom" }
+      })
     ]);
 
   it("refuses interrupt in an error session while accepting session stop", async () => {
@@ -2102,6 +2063,7 @@ describe("orchestrator — readiness gate", () => {
       .readThread("thread-1")
       .then(() => order.push("read"));
 
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(order, [], "nothing runs before the gate opens");
     host.orchestrator.openGate();
     await Promise.all([first, second]);
@@ -2138,31 +2100,7 @@ describe("orchestrator — reads", () => {
     const host = createTestHost();
     const threadId = await host.createThread();
     // Grow the log past the 1 000-row replay budget.
-    await host.orchestrator.ingestionSink(
-      threadId,
-      Array.from({ length: 1_001 }, (_unused, index) => ({
-        eventId: `bulk-${index}`,
-        threadId,
-        type: "thread.activity-appended" as const,
-        payload: {
-          activity: {
-            kind: "activity" as const,
-            id: `bulk-${index}`,
-            tone: "info" as const,
-            activityKind: "runtime.warning",
-            summary: "noise",
-            payload: {},
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }))
-    );
+    await bulkActivities(host, null, 1_001, threadId);
     const read = await host.orchestrator.readThread(threadId, 1);
     assert.equal(read.kind, "snapshot");
     await host.stop();
@@ -2213,9 +2151,7 @@ describe("orchestrator — queue while the session is down", () => {
     );
     assert.ok(failure);
 
-    // A retry re-adopts the thread: session/stop clears the error state first.
-    await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
-    await host.settle();
+    // A retry starts the session again.
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "again" });
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "sendTurn").length, 1);
@@ -2283,28 +2219,19 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     taskRows += 1;
     const at = host.clock.nowIso();
     await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: `task-row-${taskRows}`,
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: `task-row-${taskRows}`,
-            tone: "info",
-            activityKind,
-            summary: activityKind,
-            payload,
-            turnId: null,
-            createdAt: at,
-            updatedAt: at
-          }
-        },
-        occurredAt: at,
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(host, threadId, `task-row-${taskRows}`, "thread.activity-appended", {
+        activity: {
+          kind: "activity",
+          id: `task-row-${taskRows}`,
+          tone: "info",
+          activityKind,
+          summary: activityKind,
+          payload,
+          turnId: null,
+          createdAt: at,
+          updatedAt: at
+        }
+      })
     ]);
   }
   /** A thread with a live session running a Claude workflow run. */
@@ -2431,16 +2358,7 @@ describe("orchestrator — answering a question", () => {
     await first.settle();
     await openQuestion(first, "codex-async:t:3", { dismissible: true });
     await first.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "settle",
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: first.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
+      sinkEvent(first, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
     ]);
     await first.stop();
 
@@ -2970,8 +2888,8 @@ async function compactionMarker(host: TestHost, id: string, threadId = "thread-1
   ]);
 }
 
-async function snapshotRead(host: TestHost, threadId = "thread-1") {
-  const read = await host.orchestrator.readThread(threadId);
+async function snapshotRead(host: TestHost, threadId = "thread-1", options?: { window?: "recent" }) {
+  const read = await host.orchestrator.readThread(threadId, undefined, options);
   assert.equal(read.kind, "snapshot");
   if (read.kind !== "snapshot") throw new Error("unreachable");
   return read.thread;
@@ -3552,12 +3470,7 @@ describe("orchestrator — the thread index", () => {
     return threadId;
   }
 
-  async function recentRead(host: TestHost, threadId: string) {
-    const read = await host.orchestrator.readThread(threadId, undefined, { window: "recent" });
-    assert.equal(read.kind, "snapshot");
-    if (read.kind !== "snapshot") throw new Error("unreachable");
-    return read.thread;
-  }
+  const recentRead = (host: TestHost, threadId: string) => snapshotRead(host, threadId, { window: "recent" });
 
   const rowKey = (item: ThreadItem) => `${item.kind}:${item.id}`;
 
@@ -3663,21 +3576,6 @@ describe("orchestrator — the thread index", () => {
   it("a bounded snapshot with on-demand agent rows: the trim first, then the settled agents' rows; their anchors stay in trimmed turns, and the frame brings every row back", async (t) => {
     const { index, host } = await indexedHost(t);
     const threadId = await host.createThread();
-    const agentRow = (id: string, turnId: string, activityKind: string, payload: Record<string, unknown>, agentId?: string) =>
-      sinkEvent(host, threadId, `ingest-${id}`, "thread.activity-appended", {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind,
-          summary: activityKind,
-          payload,
-          turnId,
-          createdAt: host.clock.nowIso(),
-          updatedAt: host.clock.nowIso(),
-          ...(agentId !== undefined ? { agentId } : {})
-        }
-      });
     for (let n = 1; n <= 15; n += 1) {
       host.clock.advance(1_000);
       await seedTurn(host, `w-${n}`, { threadId });
@@ -3686,10 +3584,10 @@ describe("orchestrator — the thread index", () => {
         const agent = n === 2 ? "old-a" : "new-b";
         const turnId = `w-${n}`;
         await host.orchestrator.ingestionSink(threadId, [
-          agentRow(`${agent}-launch`, turnId, "task.started", { taskId: agent, agentKind: "agent", title: agent }),
-          agentRow(`${agent}-1-start`, turnId, "tool.started", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
-          agentRow(`${agent}-1-done`, turnId, "tool.completed", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
-          agentRow(`${agent}-end`, turnId, "task.completed", { taskId: agent, agentKind: "agent", status: "completed" })
+          agentRow(host, threadId, `${agent}-launch`, turnId, "task.started", { taskId: agent, agentKind: "agent", title: agent }),
+          agentRow(host, threadId, `${agent}-1-start`, turnId, "tool.started", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
+          agentRow(host, threadId, `${agent}-1-done`, turnId, "tool.completed", { toolUseId: `${agent}-1`, title: "Bash" }, agent),
+          agentRow(host, threadId, `${agent}-end`, turnId, "task.completed", { taskId: agent, agentKind: "agent", status: "completed" })
         ]);
       }
     }
@@ -4317,32 +4215,6 @@ describe("orchestrator — a question is answered once, whoever answers first", 
 });
 
 describe("orchestrator — a message over a subagent's approval goes to that subagent", () => {
-  async function openSubagentApproval(host: TestHost, requestId: string, agentId: string | null): Promise<void> {
-    await host.orchestrator.ingestionSink("thread-1", [
-      {
-        eventId: `ingest-${requestId}`,
-        threadId: "thread-1",
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: `approval:${requestId}`,
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId, requestKind: "command", ...(agentId !== null ? { requestingAgentId: agentId } : {}) },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
-  }
   const feedbackHost = (supports = true) =>
     createTestHost({
       adapters: {
@@ -4357,7 +4229,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     const host = feedbackHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openSubagentApproval(host, "req-sub", "task-1");
+    await openApproval(host, "req-sub", threadId, { requestingAgentId: "task-1" });
     await host.settle();
     const sendsBefore = host.adapter.calls.filter((call) => call.kind === "sendTurn").length;
     const startsBefore = (host.store.logs.get(threadId) ?? []).filter((event) => event.type === "thread.turn-start-requested").length;
@@ -4401,8 +4273,8 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     const host = feedbackHost();
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openSubagentApproval(host, "req-main", null);
-    await openSubagentApproval(host, "req-sub", "task-1");
+    await openApproval(host, "req-main");
+    await openApproval(host, "req-sub", threadId, { requestingAgentId: "task-1" });
     await host.settle();
     await host.orchestrator.command(threadId, "turn", {
       commandId: cmd(),
@@ -4425,7 +4297,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     const host = feedbackHost(false);
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
-    await openSubagentApproval(host, "req-sub", "child-1");
+    await openApproval(host, "req-sub", threadId, { requestingAgentId: "child-1" });
     await host.settle();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "do it later", declineApprovals: ["req-sub"] });
     await host.settle();
@@ -4442,37 +4314,13 @@ describe("orchestrator — on-demand agent rows", () => {
   /** A settled agent `a` (a big call), a running agent `b`, as an adapter's ingested rows. */
   async function fleet(host: TestHost): Promise<string> {
     const threadId = await host.createThread();
-    const at = "1970-01-01T00:00:01.000Z";
-    const row = (id: string, activityKind: string, payload: Record<string, unknown>, agentId?: string): AppendableDomainEvent => ({
-      eventId: `ingest-${id}`,
-      threadId,
-      type: "thread.activity-appended",
-      payload: {
-        activity: {
-          kind: "activity",
-          id,
-          tone: "tool",
-          activityKind,
-          summary: activityKind,
-          payload,
-          turnId: null,
-          createdAt: at,
-          updatedAt: at,
-          ...(agentId !== undefined ? { agentId } : {})
-        }
-      },
-      occurredAt: at,
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    });
     await host.orchestrator.ingestionSink(threadId, [
-      row("a-launch", "task.started", { taskId: "a", agentKind: "agent" }),
-      row("b-launch", "task.started", { taskId: "b", agentKind: "agent" }),
+      agentRow(host, threadId, "a-launch", null, "task.started", { taskId: "a", agentKind: "agent" }),
+      agentRow(host, threadId, "b-launch", null, "task.started", { taskId: "b", agentKind: "agent" }),
       // Persisted whole, slimmed on the way to the wire.
-      row("a1-done", "tool.completed", { toolUseId: "a1", output: "x".repeat(200_000) }, "a"),
-      row("b1-start", "tool.started", { toolUseId: "b1" }, "b"),
-      row("a-end", "task.completed", { taskId: "a", agentKind: "agent", status: "completed" })
+      agentRow(host, threadId, "a1-done", null, "tool.completed", { toolUseId: "a1", output: "x".repeat(200_000) }, "a"),
+      agentRow(host, threadId, "b1-start", null, "tool.started", { toolUseId: "b1" }, "b"),
+      agentRow(host, threadId, "a-end", null, "task.completed", { taskId: "a", agentKind: "agent", status: "completed" })
     ]);
     await host.settle();
     return threadId;

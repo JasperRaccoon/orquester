@@ -6,7 +6,7 @@ use ScriptedCallKind::{
 };
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_agent_host_1::agent_host::services::{AttachmentPutInput, Ingestion, ThreadStore};
+use orq_agent_host_1::agent_host::services::{AppendableDomainEvent, AttachmentPutInput, Ingestion, ThreadStore};
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RuntimeEventStream, SendTurnInput, SendTurnResult, StopSessionOptions};
 use orq_agent_host_index_1::agent_host::index::testing::OverriddenThreadIndex;
 use orq_agent_host_index_1::agent_host::index::{
@@ -476,13 +476,9 @@ impl Consumed {
         // Handled once the loop asks for the next: emit one more, never waited on.
         self.wait_for(self.emitted.get() - 1).await;
     }
-    /// Every emitted event handled, without `settle()`, so an effect may wait on it.
-    async fn caught_up(&self) {
+    async fn handled_all(&self) {
         self.wait_for(self.emitted.get()).await;
         assert_eq!(self.handled.get(), self.emitted.get(), "the host handled every event emitted");
-    }
-    async fn handled_all(&self) {
-        self.caught_up().await;
         settle(&self.host).await;
     }
     async fn finish(self) {
@@ -607,12 +603,16 @@ async fn ends_the_session_tool_calls_before_the_interrupt() {
     let told = order.clone();
     let on_turn_interrupt: Rc<dyn Fn(&str)> = Rc::new(move |thread_id| told.borrow_mut().push(format!("tools:{thread_id}")));
     let host = create_test_host(TestHostOptions { on_turn_interrupt: Some(on_turn_interrupt), ..Default::default() });
+    let interrupted = order.clone();
+    host.adapter.overrides.interrupt_turn.set(Rc::new(move |_, _| {
+        interrupted.borrow_mut().push("interrupt".to_owned());
+        Promise::resolved(Ok(()))
+    }));
     let id = thread(&host).await;
     turn(&host, &id, "go").await;
     send(&host, &id, "interrupt", json!({ "turnId": turn_id(&host.adapter, 0) })).await;
     settle(&host).await;
-    assert!(kinds(&host.adapter).contains(&InterruptTurn));
-    assert_eq!(*order.borrow(), [format!("tools:{id}")]);
+    assert_eq!(*order.borrow(), [format!("tools:{id}"), "interrupt".to_owned()]);
     stop(&host).await;
 }
 
@@ -1801,9 +1801,7 @@ async fn persists_the_user_message_before_any_provider_work() {
     // The message survives; the failure is a timeline row, not a lost turn.
     assert!(!rows(&host, &id, "provider.turn.start.failed").is_empty());
 
-    // A retry re-adopts the thread: session/stop clears the error state first.
-    send(&host, &id, "session/stop", json!({})).await;
-    settle(&host).await;
+    // A retry starts the session again.
     turn(&host, &id, "again").await;
     assert_eq!(sends(&host), 1);
     stop(&host).await;
@@ -3047,6 +3045,24 @@ async fn a_page_asked_with_the_windows_cut_never_ends_below_it() {
     indexed.finish().await;
 }
 
+/// One row of a subagent (`agent_id`), or its anchor in the main timeline (none).
+fn agent_row(
+    host: &TestHost,
+    thread_id: &str,
+    row_id: &str,
+    turn_id: Option<&str>,
+    kind: &str,
+    payload: Value,
+    agent_id: Option<&str>,
+) -> AppendableDomainEvent {
+    let mut more = json!({ "payload": payload, "turnId": turn_id });
+    if let Some(agent_id) = agent_id {
+        more["agentId"] = json!(agent_id);
+    }
+    let row = activity(host, row_id, "tool", kind, kind, more);
+    sink_event(host, thread_id, &format!("ingest-{row_id}"), "thread.activity-appended", json!({ "activity": row }))
+}
+
 /// "a bounded snapshot with on-demand agent rows: the trim first, then the settled agents' rows; their anchors stay in trimmed turns, and the frame
 /// brings every row back"
 #[rt::test]
@@ -3066,21 +3082,22 @@ async fn a_bounded_snapshot_with_on_demand_agent_rows() {
         }) else {
             continue;
         };
-        let row = |suffix: &str, kind: &str, payload: Value, agent_id: Option<&str>| {
-            let row_id = format!("{agent}-{suffix}");
-            let mut more = json!({ "payload": payload, "turnId": turn_id });
-            if let Some(agent_id) = agent_id {
-                more["agentId"] = json!(agent_id);
-            }
-            let row = activity(host, &row_id, "tool", kind, kind, more);
-            sink_event(host, &id, &format!("ingest-{row_id}"), "thread.activity-appended", json!({ "activity": row }))
-        };
+        let turn = Some(turn_id.as_str());
         let call = json!({ "toolUseId": format!("{agent}-1"), "title": "Bash" });
+        let end = json!({ "taskId": agent, "agentKind": "agent", "status": "completed" });
         let rows = vec![
-            row("launch", "task.started", json!({ "taskId": agent, "agentKind": "agent", "title": agent }), None),
-            row("1-start", "tool.started", call.clone(), Some(agent)),
-            row("1-done", "tool.completed", call, Some(agent)),
-            row("end", "task.completed", json!({ "taskId": agent, "agentKind": "agent", "status": "completed" }), None),
+            agent_row(
+                host,
+                &id,
+                &format!("{agent}-launch"),
+                turn,
+                "task.started",
+                json!({ "taskId": agent, "agentKind": "agent", "title": agent }),
+                None,
+            ),
+            agent_row(host, &id, &format!("{agent}-1-start"), turn, "tool.started", call.clone(), Some(agent)),
+            agent_row(host, &id, &format!("{agent}-1-done"), turn, "tool.completed", call, Some(agent)),
+            agent_row(host, &id, &format!("{agent}-end"), turn, "task.completed", end, None),
         ];
         host.orchestrator.ingestion_sink(&id, rows).await.unwrap();
     }
@@ -3684,24 +3701,13 @@ const ON_DEMAND: ThreadReadOptions = ThreadReadOptions { window: None, agent_row
 /// A settled agent `a` (a big call), a running agent `b`, as an adapter's ingested rows.
 async fn fleet(host: &TestHost) -> String {
     let id = thread(host).await;
-    let row = |row_id: &str, kind: &str, payload: Value, agent_id: Option<&str>| {
-        let at = "1970-01-01T00:00:01.000Z";
-        let mut more = json!({ "payload": payload, "createdAt": at, "updatedAt": at });
-        if let Some(agent_id) = agent_id {
-            more["agentId"] = json!(agent_id);
-        }
-        let row = activity(host, row_id, "tool", kind, kind, more);
-        let mut event = sink_event(host, &id, &format!("ingest-{row_id}"), "thread.activity-appended", json!({ "activity": row }));
-        event.occurred_at = at.to_owned();
-        event
-    };
     let rows = vec![
-        row("a-launch", "task.started", json!({ "taskId": "a", "agentKind": "agent" }), None),
-        row("b-launch", "task.started", json!({ "taskId": "b", "agentKind": "agent" }), None),
+        agent_row(host, &id, "a-launch", None, "task.started", json!({ "taskId": "a", "agentKind": "agent" }), None),
+        agent_row(host, &id, "b-launch", None, "task.started", json!({ "taskId": "b", "agentKind": "agent" }), None),
         // Persisted whole, slimmed on the way to the wire.
-        row("a1-done", "tool.completed", json!({ "toolUseId": "a1", "output": "x".repeat(200_000) }), Some("a")),
-        row("b1-start", "tool.started", json!({ "toolUseId": "b1" }), Some("b")),
-        row("a-end", "task.completed", json!({ "taskId": "a", "agentKind": "agent", "status": "completed" }), None),
+        agent_row(host, &id, "a1-done", None, "tool.completed", json!({ "toolUseId": "a1", "output": "x".repeat(200_000) }), Some("a")),
+        agent_row(host, &id, "b1-start", None, "tool.started", json!({ "toolUseId": "b1" }), Some("b")),
+        agent_row(host, &id, "a-end", None, "task.completed", json!({ "taskId": "a", "agentKind": "agent", "status": "completed" }), None),
     ];
     host.orchestrator.ingestion_sink(&id, rows).await.unwrap();
     settle(host).await;
