@@ -27,7 +27,7 @@ use rt::process::{SIGKILL, SIGTERM, SpawnOptions, Stdio, spawn};
 use rt::time::{Timer, set_timeout};
 use rt::{Deferred, Env, Error, ErrorClass, num, str16};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ops::Deref;
 use std::os::fd::RawFd;
 use std::rc::Rc;
@@ -47,8 +47,6 @@ pub struct AgentDeviceResult {
     pub stderr: String,
     /// The parsed `--json` output, when the command printed one.
     pub json: Option<Value>,
-    /// An output stream hit its cap (the rest was dropped).
-    pub truncated: bool,
 }
 
 /// The options of [`AgentDeviceClient::run`].
@@ -67,11 +65,6 @@ pub struct AgentDeviceRunOptions {
 pub trait AgentDeviceClient {
     /// Run `agent-device <command> …args` for the target's device. Rejects only when it could not run (missing, timeout, abort).
     async fn run(&self, target: &AgentDeviceTarget, command: &str, args: &[String], options: AgentDeviceRunOptions) -> rt::Result<AgentDeviceResult>;
-    /// Warm up a freshly ready host (iOS: build the XCTest runner) so the first snapshot is fast. Optional in TS: does nothing here
-    /// unless the client has it.
-    async fn prepare(&self, _host: &Rc<dyn DeviceHost>, _signal: &AbortSignal) -> rt::Result<()> {
-        Ok(())
-    }
 }
 
 /// What [`create_agent_device_client`] needs.
@@ -341,13 +334,11 @@ fn stdin_file(text: &str) -> rt::Result<RawFd> {
 #[derive(Default)]
 struct Capture {
     chunks: RefCell<Vec<u8>>,
-    truncated: Cell<bool>,
 }
 impl Capture {
     fn push(&self, chunk: &Bytes, cap: usize) {
         let mut kept = self.chunks.borrow_mut();
         if kept.len() >= cap {
-            self.truncated.set(true);
             return;
         }
         let room = cap - kept.len();
@@ -455,7 +446,6 @@ async fn run_process(executable: &str, argv: &[String], env: Env, label: &str, o
             stderr: run.err.text(),
             json: parse_agent_device_json(&stdout),
             stdout,
-            truncated: run.out.truncated.get() || run.err.truncated.get(),
         }));
     });
     done.promise().await

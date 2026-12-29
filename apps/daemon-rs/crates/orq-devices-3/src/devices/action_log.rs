@@ -14,8 +14,6 @@ const SUMMARY_MAX_CHARS: usize = 200;
 /// A row before the log stamps it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceActionDraft {
-    /// ISO time; `None`: now.
-    pub at: Option<String>,
     pub actor: DeviceActor,
     pub kind: DeviceActionKind,
     pub summary: String,
@@ -29,7 +27,7 @@ pub struct DeviceActionDraft {
 impl DeviceActionDraft {
     /// `{ actor, kind, summary, ok }`.
     pub fn new(actor: DeviceActor, kind: DeviceActionKind, summary: impl Into<String>, ok: bool) -> Self {
-        Self { at: None, actor, kind, summary: summary.into(), point: None, from: None, to: None, target: None, ok, error: None }
+        Self { actor, kind, summary: summary.into(), point: None, from: None, to: None, target: None, ok, error: None }
     }
 }
 
@@ -63,7 +61,7 @@ impl DeviceActionLog {
         let entry = DeviceActionEntry {
             id: rt::crypto::random_uuid(),
             lease_id: lease_id.to_owned(),
-            at: draft.at.unwrap_or_else(|| rt::date::iso(self.options.now.as_ref().map_or_else(rt::time::now_ms, |now| now()))),
+            at: rt::date::iso(self.options.now.as_ref().map_or_else(rt::time::now_ms, |now| now())),
             actor: draft.actor,
             kind: draft.kind,
             summary,
