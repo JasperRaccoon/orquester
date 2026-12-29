@@ -731,21 +731,9 @@ fn is_inside_or_same(root: &str, path: &str) -> bool {
     path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || root.ends_with('/') || rest.starts_with('/'))
 }
 
-/// `path` with its deepest existing ancestor realpath'd ON THIS HOST (what the host handlers would touch). The desktop routes refuse
-/// a path that leads into a box project the same way.
+/// The path on THIS host the host handlers would touch for `path`; `path` itself when they would refuse it.
 pub async fn host_realpath(path: &str) -> String {
-    let mut ancestor = path.to_owned();
-    loop {
-        if let Ok(real) = rt::fs::realpath(&ancestor).await {
-            let tail = posix::relative(&ancestor, path);
-            return if tail.is_empty() { real } else { posix::join(&[&real, &tail]) };
-        }
-        let parent = posix::dirname(&ancestor);
-        if parent == ancestor {
-            return path.to_owned();
-        }
-        ancestor = parent;
-    }
+    assert_inside_fs_root("/", path).await.unwrap_or_else(|_| path.to_owned())
 }
 
 /// Route `/api/fs/*` requests for box-project paths to the box (see the module doc). Registered once per app; host paths fall through

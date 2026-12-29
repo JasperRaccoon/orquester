@@ -20,7 +20,6 @@
  * (`paths.ts`), error messages included.
  */
 
-import { realpath } from "node:fs/promises";
 import { posix } from "node:path";
 
 import { cachedAsyncBuffer } from "hyparquet";
@@ -696,21 +695,10 @@ function isInsideOrSame(root: string, path: string): boolean {
   return path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
 }
 
-/** `path` with its deepest existing ancestor realpath'd ON THIS HOST (what the host handlers would touch). */
+/** The path on THIS host the host handlers would touch for `path`; `path` itself when they would refuse it. */
 // boxes: exported for the desktop routes, which refuse such a path the same way.
 export async function hostRealpath(path: string): Promise<string> {
-  let ancestor = path;
-  for (;;) {
-    try {
-      const real = await realpath(ancestor);
-      const tail = posix.relative(ancestor, path);
-      return tail ? posix.join(real, tail) : real;
-    } catch {
-      const parent = posix.dirname(ancestor);
-      if (parent === ancestor) return path;
-      ancestor = parent;
-    }
-  }
+  return assertInsideFsRoot("/", path).catch(() => path);
 }
 
 /**

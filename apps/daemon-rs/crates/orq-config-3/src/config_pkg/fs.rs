@@ -1,5 +1,5 @@
 //! Port of packages/config/src/fs.ts: the filesystem helpers (`@orquester/config/fs`; not in the barrel).
-use rt::fs::{lstat, readdir, realpath};
+use rt::fs::{lstat, readdir, readlink, realpath};
 use rt::{ErrorClass, path};
 use std::borrow::Cow;
 
@@ -27,26 +27,41 @@ impl ErrorClass for FsSandboxError {
     }
 }
 
+/// The most dangling symlinks followed in one path: Linux gives up (ELOOP) at the same count.
+const MAX_DANGLING_LINKS: usize = 40;
+
 /// Resolve `target` to a realpath and confirm it is inside `root` (also a realpath). Rejects `..` traversal and symlink escapes.
-/// For a target that does not exist yet the deepest existing ancestor is realpath'd, then the remaining segments are appended.
-/// A `FsSandboxError` when outside the root.
+/// For a target that does not exist yet the deepest existing ancestor is realpath'd, then the remaining segments are appended; a
+/// dangling symlink on the way stands for the path it names, which a write would create. A `FsSandboxError` when outside the root.
 pub async fn assert_inside_fs_root(root: &str, target: &str) -> rt::Result<String> {
     let real_root = match realpath(root).await {
         Ok(real) => real,
         Err(_) => path::resolve(&[root]),
     };
-    let resolved = path::resolve(&[target]);
-    let mut ancestor = resolved.clone();
-    while realpath(&ancestor).await.is_err() {
+    let mut ancestor = path::resolve(&[target]);
+    let mut tail = String::new();
+    let mut links = 0;
+    loop {
+        if let Ok(real) = realpath(&ancestor).await {
+            ancestor = real;
+            break;
+        }
         let parent = path::dirname(&ancestor);
+        if let Ok(link) = readlink(&ancestor).await {
+            links += 1;
+            if links > MAX_DANGLING_LINKS {
+                return Err(FsSandboxError::new(format!("Too many symbolic links: {target}")).into());
+            }
+            ancestor = path::resolve(&[&realpath(&parent).await.unwrap_or(parent), &link]);
+            continue;
+        }
         if parent == ancestor {
             break;
         }
+        tail = path::join(&[&path::basename(&ancestor), &tail]);
         ancestor = parent;
     }
-    let real_ancestor = realpath(&ancestor).await.unwrap_or_else(|_| ancestor.clone());
-    let tail = path::relative(&ancestor, &resolved);
-    let final_path = if tail.is_empty() { real_ancestor } else { path::join(&[&real_ancestor, &tail]) };
+    let final_path = path::join(&[&ancestor, &tail]);
     let rel = path::relative(&real_root, &final_path);
     if rel == ".." || rel.starts_with("../") || path::is_absolute(&rel) {
         return Err(FsSandboxError::new(format!("Path is outside the sandbox: {target}")).into());

@@ -653,6 +653,9 @@ test("uploads route on where the file lands, and a host link into a box project 
   // A host symlink to the box project's folder: every route refuses it.
   const alias = join(h.workspacesDir, "acme", "alias");
   await symlink(h.projectPath, alias);
+  // A link to a file the stub does not have.
+  const dangling = join(h.workspacesDir, "acme", "dangling");
+  await symlink(join(h.projectPath, "w.txt"), dangling);
   await h.put("kept.txt", "box");
   const viaAlias = [
     await h.inject({ method: "GET", url: `/api/fs?path=${q(alias)}` }),
@@ -660,7 +663,8 @@ test("uploads route on where the file lands, and a host link into a box project 
     await h.inject({ method: "PUT", url: "/api/fs/write", payload: { path: join(alias, "x.txt"), content: "x" } }),
     await h.inject({ method: "POST", url: "/api/fs/create", payload: { path: join(alias, "d"), kind: "dir" } }),
     await upload(alias, "y.txt"),
-    await upload(join(h.workspacesDir, "acme"), "alias/z.txt")
+    await upload(join(h.workspacesDir, "acme"), "alias/z.txt"),
+    await h.inject({ method: "PUT", url: "/api/fs/write", payload: { path: dangling, content: "x" } })
   ];
   for (const res of viaAlias) {
     assert.equal(res.statusCode, 403, res.body);

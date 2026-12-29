@@ -739,6 +739,9 @@ async fn uploads_route_on_where_the_file_lands_and_a_host_link_into_a_box_projec
     // A host symlink to the box project's folder: every route refuses it.
     let alias = join(&[&workspace, "alias"]);
     fs::symlink(&h.project_path, &alias).await.unwrap();
+    // A link to a file the stub does not have.
+    let dangling = join(&[&workspace, "dangling"]);
+    fs::symlink(&join(&[&h.project_path, "w.txt"]), &dangling).await.unwrap();
     h.put("kept.txt", "box").await;
     let under = |name: &str| join(&[&alias, name]);
     let via_alias = [
@@ -748,6 +751,7 @@ async fn uploads_route_on_where_the_file_lands_and_a_host_link_into_a_box_projec
         send(&h.app, "POST", "/api/fs/create", &json!({ "path": under("d"), "kind": "dir" })).await,
         upload(&alias, "y.txt").await,
         upload(&workspace, "alias/z.txt").await,
+        send(&h.app, "PUT", "/api/fs/write", &json!({ "path": dangling, "content": "x" })).await,
     ];
     for (index, res) in via_alias.iter().enumerate() {
         assert_eq!(res.status_code, 403, "{index}: {}", res.body());

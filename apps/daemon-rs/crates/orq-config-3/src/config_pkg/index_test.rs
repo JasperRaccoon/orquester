@@ -96,20 +96,22 @@ fn session_record_keeps_a_workflow_owner_and_drops_a_malformed_one() {
     assert_eq!(blank.sessions[0].owner, None);
 }
 
-/// assertInsideFsRoot allows in-root paths and rejects escapes
+/// assertInsideFsRoot takes a dangling symlink for the path it names
 #[rt::test]
-async fn assert_inside_fs_root_allows_in_root_paths_and_rejects_escapes() {
-    let dir = rt::testing::temp_dir("fsroot-");
-    let root = dir.path();
-    let ws = rt::path::join(&[root, "ws"]);
+async fn assert_inside_fs_root_takes_a_dangling_symlink_for_the_path_it_names() {
+    let temp = rt::testing::temp_dir("fsroot-");
+    let dir = rt::fs::realpath(temp.path()).await.unwrap();
+    let root = format!("{dir}/root");
+    let ws = format!("{root}/ws");
     rt::fs::mkdir(&ws, MkdirOptions { recursive: true, ..Default::default() }).await.unwrap();
-    assert_eq!(assert_inside_fs_root(root, &ws).await.unwrap(), ws);
-    // not-yet-existing child still passes (deepest existing ancestor is realpath'd)
-    let new = rt::path::join(&[root, "ws", "new"]);
-    assert_eq!(assert_inside_fs_root(root, &new).await.unwrap(), new);
-    for outside in [rt::path::join(&[root, "..", "escape"]), "/etc".to_string()] {
-        let error = assert_inside_fs_root(root, &outside).await.unwrap_err();
-        assert!(error.downcast_ref::<FsSandboxError>().is_some(), "{error}");
+    for (link, name) in [(format!("{dir}/outside.txt").as_str(), "out"), ("out", "chain"), ("../missing", "in"), ("loop", "loop")] {
+        rt::fs::symlink(link, &format!("{ws}/{name}")).await.unwrap();
+    }
+    assert_eq!(assert_inside_fs_root(&root, &format!("{ws}/in")).await.unwrap(), format!("{root}/missing"));
+    assert_eq!(assert_inside_fs_root(&root, &format!("{ws}/in/new")).await.unwrap(), format!("{root}/missing/new"));
+    for name in ["out", "chain", "out/new", "loop"] {
+        let error = assert_inside_fs_root(&root, &format!("{ws}/{name}")).await.unwrap_err();
+        assert!(error.downcast_ref::<FsSandboxError>().is_some(), "{name}: {error}");
     }
 }
 

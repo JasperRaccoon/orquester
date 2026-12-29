@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { dailyLogFile, isValidName, parseAgentThreadHead, parseDaemonConfig, parseDailyLogFileName, parseAppConfig, parseSessionsConfig } from "./index.ts";
 import { assertInsideFsRoot, FsSandboxError } from "./fs.ts";
@@ -96,6 +96,22 @@ test("assertInsideFsRoot allows in-root paths and rejects escapes", async (t) =>
   assert.equal(await assertInsideFsRoot(root, join(root, "ws", "new")), join(root, "ws", "new"));
   await assert.rejects(() => assertInsideFsRoot(root, join(root, "..", "escape")), FsSandboxError);
   await assert.rejects(() => assertInsideFsRoot(root, "/etc"), FsSandboxError);
+});
+
+test("assertInsideFsRoot takes a dangling symlink for the path it names", async (t) => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "fsroot-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = join(dir, "root");
+  await mkdir(join(root, "ws"), { recursive: true });
+  await symlink(join(dir, "outside.txt"), join(root, "ws", "out"));
+  await symlink("out", join(root, "ws", "chain"));
+  await symlink("../missing", join(root, "ws", "in"));
+  await symlink("loop", join(root, "ws", "loop"));
+  assert.equal(await assertInsideFsRoot(root, join(root, "ws", "in")), join(root, "missing"));
+  assert.equal(await assertInsideFsRoot(root, join(root, "ws", "in", "new")), join(root, "missing", "new"));
+  for (const name of ["out", "chain", "out/new", "loop"]) {
+    await assert.rejects(() => assertInsideFsRoot(root, join(root, "ws", name)), FsSandboxError, name);
+  }
 });
 
 // --- goals: the head's `resumeGoalAfterRestart` ------------------------
