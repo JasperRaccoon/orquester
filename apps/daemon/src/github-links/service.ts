@@ -45,9 +45,9 @@ const UPSTREAM_TTL_MS = 30_000;
 const RATE_LIMIT_MIN_MS = 30_000;
 const RATE_LIMIT_DEFAULT_MS = 60_000;
 const RATE_LIMIT_MAX_MS = 15 * 60_000;
-const DEFAULT_TIMEOUT_MS = 8_000;
+const TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_CONCURRENT = 4;
-const DEFAULT_MAX_ENTRIES = 500;
+const MAX_ENTRIES = 500;
 
 /** A stored token to read with. Lives only inside the daemon. */
 export interface GitHubReadCredential {
@@ -80,9 +80,7 @@ export class GitHubLinkPreviewError extends Error {
 export interface GitHubLinkPreviewServiceOptions {
   /** Picks the stored token for `owner`, preferring the account bound to `projectPath`'s workspace. */
   resolveCredential: (input: { owner: string; projectPath?: string }) => Promise<GitHubReadCredential | null>;
-  timeoutMs?: number;
   maxConcurrent?: number;
-  maxEntries?: number;
   logger?: Pick<Console, "warn">;
 }
 
@@ -291,14 +289,10 @@ export class GitHubLinkPreviewService {
   private readonly inflight = new Map<string, Promise<Outcome>>();
   /** Credential key → when its spent quota resets. */
   private readonly blockedUntil = new Map<string, number>();
-  private readonly timeoutMs: number;
-  private readonly maxEntries: number;
   private readonly limiter: Limiter;
   private readonly logger: Pick<Console, "warn">;
 
   constructor(private readonly options: GitHubLinkPreviewServiceOptions) {
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
     this.limiter = new Limiter(Math.max(1, options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT));
     this.logger = options.logger ?? console;
   }
@@ -349,7 +343,7 @@ export class GitHubLinkPreviewService {
     else ttl = UPSTREAM_TTL_MS;
     this.cache.delete(key);
     this.cache.set(key, { expiresAt: now + ttl, outcome });
-    while (this.cache.size > this.maxEntries) {
+    while (this.cache.size > MAX_ENTRIES) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
       this.cache.delete(oldest);
@@ -462,7 +456,7 @@ export class GitHubLinkPreviewService {
           "X-GitHub-Api-Version": "2022-11-28",
           "User-Agent": "orquester"
         },
-        signal: AbortSignal.timeout(this.timeoutMs)
+        signal: AbortSignal.timeout(TIMEOUT_MS)
       });
     } catch {
       throw new RefusalError({ kind: "upstream" });
