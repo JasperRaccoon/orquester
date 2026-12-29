@@ -1,34 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DESKTOP_UNAVAILABLE_CODE, type DesktopSummary } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.js";
 import { type CreateDesktopInput, DesktopError, type LaunchAppInput } from "./manager.ts";
 import { testAuthSessions } from "../auth/testing.ts";
+import { testServer } from "../server-testing.ts";
 
 // Route-level coverage for /api/desktops, the
 // devtools-routes.test.ts way: the real createServer with a stubbed
 // services.desktops, so the sandbox, validation and error mapping are the
 // daemon's own.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 
 interface Harness {
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   root: string;
   project: string;
+  /** A link to the project: a spelling whose realpath differs. */
+  link: string;
   calls: {
     create: CreateDesktopInput[];
     launch: Array<{ id: string; input: LaunchAppInput }>;
-    list: Array<string | undefined>;
+    list: unknown[][];
     update: Array<{ id: string; request: unknown }>;
   };
   createError: Error | null;
@@ -58,22 +54,15 @@ async function makeHarness(t: any, mode: "local" | "remote" = "local"): Promise<
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-desktop-routes-")));
   const project = join(root, "ws", "proj");
   await mkdir(join(project, "sub"), { recursive: true });
+  const link = join(root, "ws", "link");
+  await symlink(project, link);
   t.after(() => rm(root, { recursive: true, force: true }));
-
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = {
-    daemonDir: root,
-    workspacesDir: root,
-    workspacesMetaFile: join(root, "workspaces.json"),
-    fsRoot: root
-  } as unknown as CreateServerArgs[1];
 
   const harness: Harness = {
     inject: undefined as never,
     root,
     project,
+    link,
     calls: { create: [], launch: [], list: [], update: [] },
     createError: null
   };
@@ -83,8 +72,8 @@ async function makeHarness(t: any, mode: "local" | "remote" = "local"): Promise<
     installHost: async () => {
       throw new DesktopError(500, "DESKTOP_INSTALL_FAILED", "apt-get could not install the desktop packages:\nE: Unable to locate package openbox");
     },
-    list: (projectPath?: string) => {
-      harness.calls.list.push(projectPath);
+    list: (...args: unknown[]) => {
+      harness.calls.list.push(args);
       return [known()];
     },
     get: (id: string) => (id === "d1" ? known() : undefined),
@@ -116,19 +105,8 @@ async function makeHarness(t: any, mode: "local" | "remote" = "local"): Promise<
     vncSocketPath: () => null,
     audioSource: () => null
   };
-  const services = {
-    authSessions: AUTH_SESSIONS,
-    desktops,
-    desktopAudio: { subscribe: () => () => {}, stopDesktop: () => {}, shutdown: () => {} }
-  } as unknown as CreateServerArgs[4];
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(join(root, "daemon.sock")),
-    createWriteStream("/dev/null"),
-    services,
-    { authRequired: mode === "remote", mode }
-  );
+  const desktopAudio = { subscribe: () => () => {}, stopDesktop: () => {}, shutdown: () => {} };
+  const app = testServer(root, { authSessions: AUTH_SESSIONS, desktops, desktopAudio }, mode);
   t.after(() => app.close());
   harness.inject = app.inject.bind(app);
   return harness;
@@ -154,7 +132,7 @@ test("create: keeps the client's projectPath beside its realpath; a first app's 
     method: "POST",
     url: "/api/desktops",
     payload: {
-      projectPath: join(h.project, "sub", ".."),
+      projectPath: h.link,
       title: "Editor",
       size: { width: 1600, height: 900 },
       app: { command: "  xterm  ", cwd: "sub", env: { FOO: "bar" } }
@@ -163,7 +141,7 @@ test("create: keeps the client's projectPath beside its realpath; a first app's 
   assert.equal(res.statusCode, 200);
   assert.deepEqual(h.calls.create, [
     {
-      projectPath: join(h.project, "sub", ".."),
+      projectPath: h.link,
       projectRealPath: h.project,
       title: "Editor",
       size: { width: 1600, height: 900 },
@@ -273,9 +251,9 @@ test("window action must be activate, maximize or close", async (t) => {
 test("list: projectPath is sandboxed and realpath'd; omitted lists all", async (t) => {
   const h = await makeHarness(t);
   assert.equal((await h.inject({ method: "GET", url: "/api/desktops?projectPath=/etc" })).statusCode, 403);
-  await h.inject({ method: "GET", url: `/api/desktops?projectPath=${encodeURIComponent(join(h.project, "sub", ".."))}` });
+  await h.inject({ method: "GET", url: `/api/desktops?projectPath=${encodeURIComponent(h.link)}` });
   await h.inject({ method: "GET", url: "/api/desktops" });
-  assert.deepEqual(h.calls.list, [h.project, undefined]);
+  assert.deepEqual(h.calls.list, [[h.link, h.project], []]);
 });
 
 test("suggestions need a sandboxed projectPath", async (t) => {

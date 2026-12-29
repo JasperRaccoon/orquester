@@ -1,13 +1,12 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopRoutes, type DesktopActionResponse, type DesktopActor, type DesktopHostStatus, type DesktopSummary } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig, desktopsIndexPath } from "@orquester/config";
-import { createServer } from "../index.js";
+import { desktopsIndexPath } from "@orquester/config";
 import { testAuthSessions } from "../auth/testing.ts";
+import { testServer } from "../server-testing.ts";
 import { FakeDesktopAutomation, fakeScreenshotEncoder } from "./automation-testing.ts";
 import type { DesktopAutomationTarget } from "./automation/types.ts";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
@@ -16,10 +15,6 @@ import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./
 // DesktopManager: a scripted tmux brings the host up at once (as manager.test.ts does) and a fake
 // engine stands in for X. Handoff, the log, a kept screenshot's bytes and their auth.
 
-type CreateServerArgs = Parameters<typeof createServer>;
-
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 const CLAUDE: DesktopActor = { kind: "chat", threadId: "t1", label: "Claude" };
 
@@ -41,7 +36,7 @@ async function atomicWrite(path: string, value: string): Promise<void> {
 }
 
 interface Harness {
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   desktop: DesktopSummary;
   engines: FakeDesktopAutomation[];
   targets: DesktopAutomationTarget[];
@@ -61,6 +56,7 @@ async function harness(t: TestContext, mode: "local" | "remote" = "local"): Prom
     on: () => tracker,
     start: async () => {},
     stop: () => {},
+    windowManager: async () => {},
     snapshot: () => ({ windows: [], activeWindowId: null })
   };
   const engines: FakeDesktopAutomation[] = [];
@@ -93,19 +89,8 @@ async function harness(t: TestContext, mode: "local" | "remote" = "local"): Prom
   const updates: DesktopSummary[] = [];
   manager.on("updated", (summary) => updates.push(summary));
 
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: root } as unknown as CreateServerArgs[1];
-  const services = {
-    authSessions: AUTH_SESSIONS,
-    desktops: manager,
-    desktopAudio: { subscribe: () => () => {}, stopDesktop: () => {}, shutdown: () => {} }
-  } as unknown as CreateServerArgs[4];
-  const app = createServer(config, resolved, createDefaultClientConfig(join(root, "daemon.sock")), createWriteStream("/dev/null"), services, {
-    authRequired: mode === "remote",
-    mode
-  });
+  const desktopAudio = { subscribe: () => () => {}, stopDesktop: () => {}, shutdown: () => {} };
+  const app = testServer(root, { authSessions: AUTH_SESSIONS, desktops: manager, desktopAudio }, mode);
   t.after(() => app.close());
   return { inject: app.inject.bind(app), desktop, engines, targets, updates };
 }

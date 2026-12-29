@@ -19,7 +19,7 @@ import { FsSandboxError, assertInsideFsRoot } from "@orquester/config/fs";
 import type { BoxRegistry } from "../boxes/contracts.ts";
 import { BOX_DESKTOP_MAX_BUILD_DIRS, boxDesktopRefusal, boxSuggestionsFs } from "../boxes/remote/desktop/suggestions.ts";
 import { BoxFsUnavailableError } from "../boxes/remote/fs/errors.ts";
-import { type BoxProjectFs, locateProjectFs } from "../boxes/remote/fs/project-fs.ts";
+import { type ProjectFsLocation, locateProjectFs } from "../boxes/remote/fs/project-fs.ts";
 import { hostRealpath } from "../boxes/remote/fs/routes.ts";
 import { type DesktopManager, DesktopError, type LaunchAppInput } from "./manager.ts";
 import { desktopEntryDirs, findProjectExecutables, scanDesktopEntries } from "./suggestions.ts";
@@ -62,9 +62,7 @@ export interface DesktopRoutesDeps {
 }
 
 /** Where a request's project lives: this machine, or a Linux VM (its paths checked there). */
-type DesktopPlace =
-  | { kind: "host" }
-  | { kind: "box"; boxId: string; projectRoot: string; fs: BoxProjectFs };
+type DesktopPlace = ProjectFsLocation;
 
 const MAX_ENV_VARS = 256;
 const MAX_TITLE_LENGTH = 200;

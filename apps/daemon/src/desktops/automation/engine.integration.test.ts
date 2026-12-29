@@ -6,14 +6,15 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, constants } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { after, before, describe, test } from "node:test";
 
+import { onPath } from "../../archive.ts";
+import { killGroup } from "../integration-testing.ts";
 import { X11Connection, x11SocketPath } from "../x11/connection.ts";
 import {
   AnyPropertyType,
@@ -38,18 +39,6 @@ const WAIT_MS = 15_000;
 const WIDTH = 1024;
 const HEIGHT = 768;
 
-function onPath(name: string): boolean {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    try {
-      accessSync(join(dir, name), constants.X_OK);
-      return true;
-    } catch {
-      // keep looking
-    }
-  }
-  return false;
-}
-
 /** Resolve with the first event on `conn` that `pick` maps to a value. */
 function nextEvent<T>(conn: X11Connection, pick: (event: XEvent) => T | undefined, label: string): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -66,25 +55,6 @@ function nextEvent<T>(conn: X11Connection, pick: (event: XEvent) => T | undefine
     };
     conn.on("event", onEvent);
   });
-}
-
-async function killGroup(child: ChildProcess | undefined): Promise<void> {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  try {
-    process.kill(-child.pid, "SIGTERM");
-  } catch {
-    return;
-  }
-  const timer = setTimeout(() => {
-    try {
-      process.kill(-child.pid!, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }, 5_000);
-  await exited;
-  clearTimeout(timer);
 }
 
 const mapWindow = (window: number): Buffer => {

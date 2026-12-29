@@ -3509,6 +3509,7 @@
    "apps/daemon/src/agent-host/adapters/fixture-redaction.test.ts",
    "apps/daemon/src/agent-host/index/history.bench.ts",
    "apps/daemon/src/agent-host/index/queries.bench.ts",
+   "apps/daemon/src/desktops/integration-testing.ts",
    "apps/daemon/src/devices/android/integration.it.ts",
    "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
    "apps/daemon/src/devices/hosts/box/simslim.it.ts",
@@ -3525,6 +3526,7 @@
    "apps/daemon/src/evals/tool-use/stub.ts",
    "apps/daemon/src/git.bench.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
+   "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
    "packages/api/src/workflows/templates.ts"

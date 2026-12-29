@@ -1,0 +1,27 @@
+/**
+ * Route tests: the daemon's `createServer` over the services a test hands it, driven through
+ * `inject`. Its paths and file sandbox are `root`, a password is configured and its log is dropped;
+ * the remote mode asks for auth (`auth/testing.ts` has a session and its bearer).
+ */
+
+import { join } from "node:path";
+import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
+import { createServer } from "./index.js";
+
+type CreateServerArgs = Parameters<typeof createServer>;
+
+export function testServer(root: string, services: Record<string, unknown>, mode: "local" | "remote"): ReturnType<typeof createServer> {
+  const config = createDefaultDaemonConfig({ env: {} });
+  config.transports.http.username = "admin";
+  // Only a session token authenticates; the hash just turns remote auth on.
+  config.transports.http.passwordHash = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
+  const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: join(root, "workspaces.json"), fsRoot: root };
+  return createServer(
+    config,
+    resolved as unknown as CreateServerArgs[1],
+    createDefaultClientConfig(join(root, "daemon.sock")),
+    { write() {} },
+    services as unknown as CreateServerArgs[4],
+    { authRequired: mode === "remote", mode }
+  );
+}
