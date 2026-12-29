@@ -46,11 +46,11 @@ async function labels(t: TestContext, options: { file?: unknown; describe?: (ids
 }
 
 test("answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never an author or a brand alone; bad JSON refused", () => {
-  const forbidden = ["Candy Crush", "@jasonugc", "App Store Preflight", "Яндекс Директ"];
+  const forbidden = ["Candy Crush", "@jasonugc", "App Store Preflight", "Яндекс Директ", "小紅書"];
   assert.equal(validateClusterLabelAnswer({ label: "Paywall pricing" }, forbidden), null);
   assert.equal(validateClusterLabelAnswer({ label: "App Store review rules" }, forbidden), null);
   // An apostrophe is no quote.
-  for (const label of ["Apple's review rules", "Founders' pricing", "App Store’s review", "Don't-miss growth tactics", "Реклама у блогеров", "広告 戦略"]) {
+  for (const label of ["Apple's review rules", "Founders' pricing", "App Store’s review", "Don't-miss growth tactics", "Реклама у блогеров", "広告 戦略", "広告戦略", "การตลาดออนไลน์"]) {
     assert.equal(validateClusterLabelAnswer({ label }, forbidden), null, label);
   }
   for (const bad of [
@@ -69,6 +69,10 @@ test("answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never
     { label: "@JasonUGC" },
     { label: "App Store Preflight" },
     { label: "яндекс директ" },
+    { label: "Реклама" },
+    { label: "小紅書" },
+    { label: "広" },
+    { label: "広告の戦略".repeat(9) },
     { label: "❤️ 🔥" },
     { label: "Paywall pricing", extra: 1 }
   ]) {

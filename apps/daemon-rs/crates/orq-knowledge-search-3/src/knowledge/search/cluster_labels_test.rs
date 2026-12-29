@@ -97,7 +97,7 @@ fn name_task(ids: &[String]) -> String {
 /// answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never an author or a brand alone; bad JSON refused
 #[test]
 fn answers_are_validated() {
-    let forbidden = strings(["Candy Crush", "@jasonugc", "App Store Preflight", "Яндекс Директ"]);
+    let forbidden = strings(["Candy Crush", "@jasonugc", "App Store Preflight", "Яндекс Директ", "小紅書"]);
     // An apostrophe is no quote.
     for label in [
         "Paywall pricing",
@@ -108,6 +108,8 @@ fn answers_are_validated() {
         "Don't-miss growth tactics",
         "Реклама у блогеров",
         "広告 戦略",
+        "広告戦略",
+        "การตลาดออนไลน์",
     ] {
         assert_eq!(validate_cluster_label_answer(&json!({ "label": label }), &forbidden), None, "{label}");
     }
@@ -127,6 +129,10 @@ fn answers_are_validated() {
         json!({ "label": "@JasonUGC" }),
         json!({ "label": "App Store Preflight" }),
         json!({ "label": "яндекс директ" }),
+        json!({ "label": "Реклама" }),
+        json!({ "label": "小紅書" }),
+        json!({ "label": "広" }),
+        json!({ "label": "広告の戦略".repeat(9) }),
         json!({ "label": "❤️ 🔥" }),
         json!({ "label": "Paywall pricing", "extra": 1 }),
     ] {

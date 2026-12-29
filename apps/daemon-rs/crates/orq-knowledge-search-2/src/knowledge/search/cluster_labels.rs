@@ -10,7 +10,7 @@
 //!   least [`CLUSTER_LABEL_REUSE`] the same (both ways), so a label stays as entries are added, with the entries it was named from;
 //!   `request(clusters)` queues the clusters the unscoped default draw has without one (new work only for a cluster never queued before). A label is
 //!   never shown to a caller who cannot see every entry it was named from (similarity checks again whenever it serves a drawn graph).
-//! - Answers: exactly `{label}`, ≤ [`CLUSTER_LABEL_MAX_CHARS`] characters, 2–5 words, no quotes, not an author's name or handle, nor a product, tool
+//! - Answers: exactly `{label}`, ≤ [`CLUSTER_LABEL_MAX_CHARS`] characters, 2–5 words (one is enough in a script written without spaces), no quotes, not an author's name or handle, nor a product, tool
 //!   or other brand name alone (the cluster's entity concepts; [`validate_cluster_label_answer`]).
 //! - Persisted in `cluster-labels.json` (`knowledge_cluster_labels_path`, tolerant: `knowledge_cluster_labels.rs` of the config package), keyed by a
 //!   hash of the sorted member ids.
@@ -22,7 +22,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, one_line, script_words};
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_spaceless, one_line, script_words};
 use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::console::Console;
 use rt::date::Date;
@@ -128,7 +128,9 @@ pub fn validate_cluster_label_answer(value: &Value, forbidden: &[String]) -> Opt
         return Some(r#""label" must have no quotes and be one line."#.to_owned());
     }
     let words = re!(r"\s+").split(label).into_iter().filter(|word| !word.is_empty()).count();
-    if !(2..=5).contains(&words) {
+    // A topic of several words is one run of letters in a script written without spaces ("広告戦略").
+    let spaceless = label.chars().filter(|letter| is_spaceless(letter.encode_utf8(&mut [0; 4]))).count() >= 2;
+    if (words < 2 && !spaceless) || words > 5 {
         return Some(r#""label" must be a topic name of 2 to 5 words."#.to_owned());
     }
     let key = fold(label);
