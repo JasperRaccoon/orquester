@@ -171,6 +171,22 @@ async fn a_rejected_create_removes_the_key_pair() {
     assert_fails(hyperstack_adapter().create(&creds(), &request, &call_options(&unknown.fetch)).await, "not offered");
 }
 
+/// hyperstack: a VM create that fails on Hyperstack's side removes the key pair too
+#[rt::test]
+async fn a_create_failing_on_their_side_removes_the_key_pair() {
+    let stub = routed_fetch(vec![
+        route("GET", "/v1/core/flavors?region=CANADA-1", [ok(f("flavors.json"))]),
+        route("GET", "/v1/pricebook", [ok(f("pricebook.json"))]),
+        route("POST", "/v1/core/environments", [ok(f("environment-created.json"))]),
+        route("POST", "/v1/core/keypairs", [ok(f("keypair-imported.json"))]),
+        route("POST", "/v1/core/virtual-machines", [answer(503, r#"{"message":"Service unavailable"}"#)]),
+        route("DELETE", "/v1/core/keypair/5521", [ok(f("keypair-deleted.json"))]),
+    ]);
+    let request = ProviderCreateRequest { image: Some("Ubuntu Server 24.04 LTS (Noble Numbat)".into()), ..a6000_request() };
+    assert_fails(hyperstack_adapter().create(&creds(), &request, &call_options(&stub.fetch)).await, "Service unavailable");
+    assert_eq!(of_method(&stub.seen.borrow(), "DELETE").len(), 1);
+}
+
 /// hyperstack: status maps VM states and 404 → gone
 #[rt::test]
 async fn status_maps_vm_states() {
