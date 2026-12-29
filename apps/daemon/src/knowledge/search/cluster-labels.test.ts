@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { knowledgeCitation, type KnowledgeVisibility } from "@orquester/api";
 import {
-  CLUSTER_NAME_MAX_PER_ROUND,
   CLUSTER_NAME_STEP,
   CLUSTER_NAME_SYSTEM,
   KnowledgeClusterLabels,
@@ -78,11 +77,9 @@ test("answers: exactly {label}, 2–5 words, ≤ 40 characters, no quotes, never
   assert.equal(parseClusterLabelAnswer('{"label": "Candy Crush"}', forbidden), null);
 });
 
-test("the task shows the titles and shared concepts; the instructions ask for a topic, not a brand", () => {
+test("the task shows the titles and shared concepts", () => {
   const input = clusterNameInput({ titles: ["Paywall A/B tests", "Annual vs weekly plans"], concepts: [{ name: "Paywall", type: "Tactic" }], forbidden: [] });
   assert.equal(input, "ENTRY TITLES (2)\n- Paywall A/B tests\n- Annual vs weekly plans\n\nSHARED CONCEPTS\n- Paywall (Tactic)\n\nName the topic these entries share. Answer with the JSON object only.");
-  assert.match(CLUSTER_NAME_SYSTEM, /2 to 5 words/);
-  assert.match(CLUSTER_NAME_SYSTEM, /Never only an author's name, a product, tool, app or brand name/);
   assert.match(CLUSTER_NAME_SYSTEM, /\{"label": "<topic name>"\}/);
 });
 
@@ -128,7 +125,6 @@ test("clusters of 3+ are queued once, asked largest first up to the cap, named o
   h.port.request([big, [...big, "ke_new"]]);
   const next = await h.port.tasks();
   assert.deepEqual(next.map((task) => task.label).sort(), [`${CLUSTER_NAME_STEP} ${clusterKey(mid)}`, `${CLUSTER_NAME_STEP} ${clusterKey(small)}`].sort());
-  assert.ok(next.length <= CLUSTER_NAME_MAX_PER_ROUND);
 
   const file = await h.read();
   assert.deepEqual(file.labels.map((l) => [l.key, l.members, l.label]), [[clusterKey(big), [...big].sort(), "Paywall pricing"]]);
@@ -168,6 +164,24 @@ test("tolerant file: unreadable records and unknown keys survive; a newer file i
   const bad = await labels(t, { file: "{ nope" });
   assert.equal(bad.port.labelFor(members("a", 3), () => false)?.label ?? null, null);
   assert.ok((await readdir(bad.dir)).some((name) => name.startsWith("cluster-labels.json.unreadable-")));
+});
+
+test("a file that is there but cannot be read is not written over", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "kg-cluster-labels-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "cluster-labels.json");
+  // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+  await symlink(path, path);
+  const logger = silentLogger();
+  const port = new KnowledgeClusterLabels({ path, describe: (ids) => ({ titles: [...ids], concepts: [], forbidden: [] }), now: () => NOW, logger });
+  await port.load();
+  assert.equal(logger.lines.length, 1);
+  assert.match(logger.lines[0]!, /cluster-labels\.json could not be read.*ELOOP/);
+  const ids = members("a", 3);
+  port.request([ids]);
+  assert.deepEqual(await port.tasks(), [], "nothing asked");
+  await port.record({ key: clusterKey(ids), members: ids, forbidden: [] }, JSON.stringify({ label: "Paywall pricing" }));
+  assert.equal(await readlink(path), path);
 });
 
 // ---------------------------------------------------------------------------

@@ -22,12 +22,12 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
-use orq_knowledge_transfer_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_transfer_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::console::Console;
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::json::{self, Value};
-use rt::{LocalBoxFuture, Promise, Result, crypto, fs, num, re, sort, str16};
+use rt::{LocalBoxFuture, Promise, Result, crypto, re, sort, str16};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::{Rc, Weak};
@@ -281,19 +281,10 @@ impl KnowledgeClusterLabels {
             this: this.clone(),
         })
     }
-    /// Reads the file; one that does not parse is moved aside and the labels start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside and the labels start empty, one that cannot be read is left as it is. Never fails.
     pub async fn load(&self) {
-        let mut file = empty_knowledge_cluster_labels_file();
-        if let Ok(text) = fs::read_file_to_string(&self.options.path).await {
-            match json::parse(&text) {
-                Ok(value) => file = read_knowledge_cluster_labels_file(&value),
-                Err(_) => {
-                    let aside = format!("{}.unreadable-{}", self.options.path, num::to_string(self.now().get_time()));
-                    let _ = fs::rename(&self.options.path, &aside).await;
-                    self.logger.warn(&format!("knowledge: cluster-labels.json did not read; moved to {aside}"));
-                }
-            }
-        }
+        let now = self.now();
+        let file = load_store_file(&self.options.path, read_knowledge_cluster_labels_file, |file| file.read_only = true, now, &*self.logger).await;
         self.records.replace(named_clusters(&file.labels));
         self.file.replace(file);
         self.rev.set(self.rev.get() + 1);
@@ -302,7 +293,7 @@ impl KnowledgeClusterLabels {
     pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.change.on(move |()| listener())
     }
-    /// Clusters queued for a name (tests, the live evaluation).
+    /// Clusters queued for a name (tests).
     pub fn waiting(&self) -> Vec<Vec<String>> {
         self.pending.borrow().values().map(|item| item.members.clone()).collect()
     }

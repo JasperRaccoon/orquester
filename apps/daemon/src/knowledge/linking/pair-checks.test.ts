@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -159,6 +159,17 @@ describe("KnowledgePairChecks (the port)", () => {
     await fresh.load();
     assert.deepEqual(fresh.all(), []);
     assert.ok((await readdir(root)).some((name) => name.startsWith("pair-checks.json.unreadable-")));
+  });
+
+  it("does not write over a file that is there but cannot be read", async () => {
+    const path = join(await dir(), "pair-checks.json");
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    await symlink(path, path);
+    const checks = new KnowledgePairChecks({ path, hashOf: () => null, now: () => NOW });
+    await checks.load();
+    await checks.record({ a: "ke_a", b: "ke_b", hashA: "ha", hashB: "hb" }, "consistent", "x");
+    await checks.flush();
+    assert.equal(await readlink(path), path);
   });
 });
 

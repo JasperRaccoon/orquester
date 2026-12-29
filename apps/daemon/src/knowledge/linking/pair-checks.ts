@@ -69,6 +69,7 @@ import type { KnowledgePairCheck, KnowledgePairChecksPort, KnowledgeRoundTask, K
 import { isSurveyEntry, noteUsesSideLetters, sideNames, stripNonConflictSentences } from "../search/contradictions.ts";
 import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
+import { readTextOrNull } from "../store/fs.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import { INBOX_DIR, OUTBOX_DIR, readEnvelope } from "./inbox.ts";
 
@@ -209,15 +210,19 @@ export class KnowledgePairChecks implements KnowledgePairChecksPort {
 
   constructor(private readonly options: KnowledgePairChecksOptions) {}
 
-  /** Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks start empty. */
+  /**
+   * Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks
+   * start empty. One that is there but cannot be read stays as it is: nothing is written over it.
+   */
   async load(): Promise<void> {
+    let file = emptyKnowledgePairChecksFile();
     let text: string | null = null;
     try {
-      text = await readFile(this.options.path, "utf8");
-    } catch {
-      text = null;
+      text = await readTextOrNull(this.options.path);
+    } catch (error) {
+      file.readOnly = true;
+      this.options.logger?.warn("knowledge pair checks: pair-checks.json could not be read, so no check is saved", { error: String(error) });
     }
-    let file = emptyKnowledgePairChecksFile();
     if (text !== null) {
       try {
         file = readKnowledgePairChecksFile(JSON.parse(text));

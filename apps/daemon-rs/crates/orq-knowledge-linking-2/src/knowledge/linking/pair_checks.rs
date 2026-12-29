@@ -250,12 +250,13 @@ impl KnowledgePairChecks {
             chain: RefCell::new(Promise::resolved(())),
         })
     }
-    /// Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks start empty. Never fails.
+    /// Reads the file; one that does not parse is moved aside (`.unreadable-<time>`) and the checks start empty. One that is there but cannot be read stays
+    /// as it is: nothing is written over it. Never fails.
     pub async fn load(&self) {
         let path = &self.options.path;
         let mut file = empty_knowledge_pair_checks_file();
-        if let Ok(text) = fs::read_file_to_string(path).await {
-            match json::parse(&text) {
+        match fs::read_file_to_string(path).await {
+            Ok(text) => match json::parse(&text) {
                 Ok(value) => file = read_knowledge_pair_checks_file(&value),
                 Err(_) => {
                     let time = re!(r"[:.]", "g").replace(&self.now(), "-");
@@ -263,6 +264,12 @@ impl KnowledgePairChecks {
                     let _ = fs::rename(path, &aside).await;
                     self.warn("knowledge pair checks: pair-checks.json did not read; moved aside", json!({ "aside": aside }));
                 }
+            },
+            Err(error) if error.code() == Some("ENOENT") => {}
+            Err(error) => {
+                file.read_only = true;
+                let meta = json!({ "error": error.to_string() });
+                self.warn("knowledge pair checks: pair-checks.json could not be read, so no check is saved", meta);
             }
         }
         let by_key = file.checks.iter().map(|record| (pair_key(&record.a, &record.b), Rc::new(record.clone()))).collect();

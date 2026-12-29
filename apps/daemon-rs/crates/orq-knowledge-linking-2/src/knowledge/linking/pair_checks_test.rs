@@ -258,6 +258,20 @@ async fn unknown_fields_and_records_survive_and_a_newer_file_is_never_written() 
     assert!(fs::readdir(root.path()).await.unwrap().iter().any(|name| name.starts_with("pair-checks.json.unreadable-")));
 }
 
+/// does not write over a file that is there but cannot be read
+#[rt::test]
+async fn a_file_that_cannot_be_read_is_not_written_over() {
+    let root = dir();
+    let path = root.join("pair-checks.json");
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    fs::symlink(&path, &path).await.unwrap();
+    let checks = checks_at(&path, |_| None);
+    checks.load().await;
+    checks.record(&pair("ke_a", "ke_b", "ha", "hb"), CONSISTENT, Some("x"), PAIR_CHECK_INPUT_VERSION).await;
+    checks.flush().await;
+    assert_eq!(fs::readlink(&path).await.unwrap(), path);
+}
+
 // round task attempts
 
 /// an item without an acceptable answer in three rounds is given up on, persisted and read back; an answer forgets its failures

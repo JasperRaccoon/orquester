@@ -22,7 +22,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFile, rename } from "node:fs/promises";
 import {
   emptyKnowledgeClusterLabelsFile,
   readKnowledgeClusterLabelsFile,
@@ -32,7 +31,7 @@ import {
 } from "@orquester/config";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import type { KnowledgeLogger } from "../store/errors.ts";
-import { writeFileAtomic } from "../store/fs.ts";
+import { loadStoreFile, writeFileAtomic } from "../store/fs.ts";
 
 export const CLUSTER_NAME_STEP = "cluster-name";
 /** Clusters smaller than this keep their concept label. */
@@ -200,24 +199,9 @@ export class KnowledgeClusterLabels implements KnowledgeClusterLabelsPort, Knowl
     this.logger = options.logger ?? console;
   }
 
-  /** Reads the file; one that does not parse is moved aside and the labels start empty. Never rejects. */
+  /** Reads the file; one that does not parse is moved aside and the labels start empty, one that cannot be read is left as it is. Never rejects. */
   async load(): Promise<void> {
-    let text: string | null = null;
-    try {
-      text = await readFile(this.options.path, "utf8");
-    } catch {
-      text = null;
-    }
-    let file = emptyKnowledgeClusterLabelsFile();
-    if (text !== null) {
-      try {
-        file = readKnowledgeClusterLabelsFile(JSON.parse(text));
-      } catch {
-        const aside = `${this.options.path}.unreadable-${this.now().getTime()}`;
-        await rename(this.options.path, aside).catch(() => undefined);
-        this.logger.warn(`knowledge: cluster-labels.json did not read; moved to ${aside}`);
-      }
-    }
+    const file = await loadStoreFile(this.options.path, readKnowledgeClusterLabelsFile, this.now(), this.logger);
     this.file = file;
     this.records = file.labels.map((record) => ({ record, members: new Set(record.members) }));
     this.rev += 1;
@@ -332,7 +316,7 @@ export class KnowledgeClusterLabels implements KnowledgeClusterLabelsPort, Knowl
     }
   }
 
-  /** Clusters queued for a name (tests, the live evaluation). */
+  /** Clusters queued for a name (tests). */
   waiting(): string[][] {
     return [...this.pending.values()].map((item) => [...item.members]);
   }

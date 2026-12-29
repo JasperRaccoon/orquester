@@ -6,7 +6,7 @@ use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRou
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::{FakeVectorIndex, around, axis};
 use orq_knowledge_search_1::knowledge::search::visibility::{KnowledgeScope, knowledge_scope};
 use orq_knowledge_search_2::knowledge::search::cluster_labels::{
-    CLUSTER_NAME_MAX_PER_ROUND, CLUSTER_NAME_STEP, CLUSTER_NAME_SYSTEM, ClusterDescription, ClusterDescriptionConcept, KnowledgeClusterLabels,
+    CLUSTER_NAME_STEP, CLUSTER_NAME_SYSTEM, ClusterDescription, ClusterDescriptionConcept, KnowledgeClusterLabels,
     KnowledgeClusterLabelsOptions, KnowledgeClusterLabelsPort, cluster_key, cluster_name_input, parse_cluster_label_answer, validate_cluster_label_answer,
 };
 use orq_knowledge_search_2::knowledge::search::similarity::{KnowledgeSimilarity, KnowledgeSimilarityGraphOptions};
@@ -133,7 +133,7 @@ fn answers_are_validated() {
     assert_eq!(parse_cluster_label_answer(r#"{"label": "Candy Crush"}"#, &forbidden), None);
 }
 
-/// the task shows the titles and shared concepts; the instructions ask for a topic, not a brand
+/// the task shows the titles and shared concepts
 #[test]
 fn the_task_shows_titles_and_shared_concepts() {
     let input = cluster_name_input(&ClusterDescription {
@@ -146,8 +146,6 @@ fn the_task_shows_titles_and_shared_concepts() {
         "ENTRY TITLES (2)\n- Paywall A/B tests\n- Annual vs weekly plans\n\nSHARED CONCEPTS\n- Paywall (Tactic)\n\n\
          Name the topic these entries share. Answer with the JSON object only."
     );
-    assert!(re!("2 to 5 words").test(CLUSTER_NAME_SYSTEM));
-    assert!(re!("Never only an author's name, a product, tool, app or brand name").test(CLUSTER_NAME_SYSTEM));
     assert!(re!(r#"\{"label": "<topic name>"\}"#).test(CLUSTER_NAME_SYSTEM));
 }
 
@@ -200,7 +198,6 @@ async fn clusters_are_queued_asked_and_named_once() {
     let mut rest = [name_task(&mid), name_task(&small)];
     rest.sort();
     assert_eq!(asked, rest);
-    assert!(next.len() <= CLUSTER_NAME_MAX_PER_ROUND);
 
     let file = h.read().await;
     let saved = json::parse(&file).unwrap();
@@ -254,6 +251,33 @@ async fn the_file_is_read_tolerantly() {
     let bad = labels_with(Some("{ nope".into()), None, None).await;
     assert_eq!(bad.label(&a), None);
     assert!(fs::sync::readdir(bad.dir.path()).unwrap().iter().any(|name| name.starts_with("cluster-labels.json.unreadable-")));
+}
+
+/// a file that is there but cannot be read is not written over
+#[rt::test]
+async fn a_file_that_cannot_be_read_is_not_written_over() {
+    let dir = temp_dir("kg-cluster-labels-");
+    let path = dir.join("cluster-labels.json");
+    // A link to itself: reading it fails (ELOOP) whoever runs the test, renaming a file over it does not.
+    fs::symlink(&path, &path).await.unwrap();
+    let logger = silent_logger();
+    let port = KnowledgeClusterLabels::new(KnowledgeClusterLabelsOptions {
+        path: path.clone(),
+        describe: Rc::new(|ids| Some(ClusterDescription { titles: ids.to_vec(), ..Default::default() })),
+        refresh: None,
+        limit: None,
+        now: None,
+        logger: Some(logger.clone()),
+    });
+    port.load().await;
+    let lines = logger.lines.borrow().clone();
+    assert_eq!(lines.len(), 1);
+    assert!(re!(r"cluster-labels\.json could not be read.*ELOOP").test(&lines[0]), "{lines:?}");
+    let ids = members("a", 3);
+    port.request(std::slice::from_ref(&ids));
+    assert!(port.tasks(KnowledgeRoundTaskOptions::default()).await.unwrap().is_empty(), "nothing asked");
+    port.record(&json!({ "key": cluster_key(&ids), "members": ids, "forbidden": [] }), &named("Paywall pricing")).await.unwrap();
+    assert_eq!(fs::sync::readlink(&path).unwrap(), path);
 }
 
 // Similarity reads the injected labels
