@@ -9,7 +9,7 @@
 //! Any change to an existing field's TYPE or MEANING must bump the file `version`: an older build passes a new field
 //! through, but would serve and rewrite a changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 //! `validate_workflow` (`@orquester/api`), never on read.
-use super::records::read_record_store;
+use super::records::{iso_datetime, read_record_store};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::serde_ext::lenient;
@@ -21,7 +21,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::ops::Deref;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, z};
+use zod::{Schema, z};
 
 type Map = JsonMap<String, Value>;
 
@@ -35,10 +35,6 @@ fn hhmm() -> Schema {
 /// stripped a newer build's fields would erase them for good on a rollback.
 fn loose_object<const N: usize>(shape: [(&str, Schema); N]) -> Schema {
     z::object(shape).passthrough()
-}
-
-fn iso_datetime() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
 }
 
 /// Block and connection ids: keys of the run's per-block state and of pinned outputs, so never an `Object.prototype` name.

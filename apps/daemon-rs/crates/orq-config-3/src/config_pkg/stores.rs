@@ -1,20 +1,15 @@
 //! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
 //! `saved-prompts.json` and `push.json`.
-use orq_config_1::config_pkg::records::{read_record_store, read_records};
+use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, read_records};
 use indexmap::IndexMap;
 use rt::json::{self, Value};
 use rt::{Error, num, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
-use zod::{DatetimeOptions, Schema, Val, z};
+use zod::{Schema, Val, z};
 
 type Map = json::Map<String, Value>;
-
-/// `z.string().datetime({ offset: true })`.
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
 
 // browsers.json
 
@@ -420,7 +415,7 @@ zod::schema! {
         ("name", z::string().min(1)),
         ("workspace", z::string().min(1)),
         ("path", z::string().min(1)),
-        ("lastInteractedAt", timestamp()),
+        ("lastInteractedAt", iso_datetime()),
         ("interactionCount", z::number().int().nonnegative().default(1)),
     ]);
 }
@@ -502,9 +497,9 @@ zod::schema! {
         ("projectPath", z::string().min(1).nullable().default(Value::Null)),
         ("repoKey", z::string().min(1).nullable().optional()),
         ("pinned", z::boolean().default(false)),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
-        ("lastUsedAt", timestamp().nullable().default(Value::Null)),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
+        ("lastUsedAt", iso_datetime().nullable().default(Value::Null)),
         ("useCount", z::number().int().nonnegative().default(0)),
         // A `null` reads, and is rewritten, as absent.
         ("createdBy", z::preprocess(Val::non_null, SAVED_PROMPT_CREATED_BY_SCHEMA.optional())),

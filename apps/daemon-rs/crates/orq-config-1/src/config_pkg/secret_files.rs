@@ -7,7 +7,7 @@
 //! `@orquester/api` re-exports the repo-key and managed-path rules for the rest of the daemon. A vault this build cannot
 //! read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the daemon moves the file aside. Any change to an
 //! existing field's TYPE or MEANING must bump the file `version`.
-use super::records::{read_record_store, with_unread};
+use super::records::{iso_datetime, read_record_store, with_unread};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::{Error, Regex, re, str16};
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, IssueData, NEVER, Schema, Val, z};
+use zod::{IssueData, NEVER, Schema, Val, z};
 
 type Map = JsonMap<String, Value>;
 
@@ -140,9 +140,6 @@ fn managed_path() -> Schema {
 fn version_id() -> Schema {
     z::string().regex(&SECRET_VAULT_VERSION_ID_PATTERN).message("not a vault version id")
 }
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
 /// Whether no two items have the same string at `key`.
 fn distinct(items: &Val, key: &str) -> bool {
     let mut seen = HashSet::new();
@@ -163,7 +160,7 @@ zod::schema! {
     pub static SECRET_VAULT_FILE_VERSION_SCHEMA = z::object([
         ("id", version_id()),
         ("sha256", z::string().regex(&SECRET_BLOB_SHA256_PATTERN).message("not a sha256")),
-        ("updatedAt", timestamp()),
+        ("updatedAt", iso_datetime()),
         ("updatedBy", SECRET_VAULT_UPDATED_BY_SCHEMA.clone()),
     ])
     .passthrough();
@@ -181,7 +178,7 @@ zod::schema! {
 
     pub static SECRET_VAULT_CLONE_SCHEMA = z::object([
         ("baselines", string_map(version_id(), secret_file_path_problem)),
-        ("unlistedAt", timestamp().optional()),
+        ("unlistedAt", iso_datetime().optional()),
     ])
     .passthrough();
 
@@ -200,8 +197,8 @@ zod::schema! {
                 .optional()
                 .transform(|clones| Val(clones.0.or_else(|| Some(json!({}))))),
         ),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
     ])
     .passthrough();
 }

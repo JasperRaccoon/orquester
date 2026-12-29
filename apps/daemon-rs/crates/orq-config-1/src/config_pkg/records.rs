@@ -7,9 +7,14 @@ use rt::json::{self, Map as JsonMap, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use zod::{Schema, ZodError, z};
+use zod::{DatetimeOptions, Schema, ZodError, z};
 
 type Map = JsonMap<String, Value>;
+
+/// `z.string().datetime({ offset: true })`.
+pub fn iso_datetime() -> Schema {
+    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
+}
 
 /// A list read record by record: those that read and that `fresh` accepts (it is asked once per readable record, in order), and the
 /// others exactly as found. No list, no records.

@@ -7,14 +7,14 @@
 //! second secret of one name in one scope) is kept VERBATIM in `rejected`; an allowed command it cannot read stays in its secret's
 //! `allowed_rejected`. A bad outer shape is an error, so the daemon moves the file aside. Any change to an existing field's TYPE or MEANING
 //! must bump the file `version`.
-use orq_config_1::config_pkg::records::{other_version, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{iso_datetime, other_version, read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, z};
+use zod::{Schema, z};
 
 type Map = json::Map<String, Value>;
 
@@ -34,10 +34,6 @@ pub const SECRET_COMMAND_MAX_CHARS: usize = 8_000;
 pub static SECRET_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| re!(r"^sec_[A-Za-z0-9_-]{8,64}$").clone());
 pub static SECRET_ALLOWED_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| re!(r"^cmd_[A-Za-z0-9_-]{8,64}$").clone());
 
-fn iso_time() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
-
 zod::schema! {
     pub static STORED_SECRET_ALLOWED_COMMAND_SCHEMA = z::object([
         ("id", z::string().regex(&SECRET_ALLOWED_ID_PATTERN)),
@@ -47,9 +43,9 @@ zod::schema! {
         ("envNames", z::array(z::string().min(1).max(128)).max(100).optional()),
         ("exact", z::boolean().optional()),
         ("projectPath", z::string().min(1).optional()),
-        ("createdAt", iso_time()),
+        ("createdAt", iso_datetime()),
         ("source", z::string().max(32).optional()),
-        ("lastUsedAt", iso_time().optional()),
+        ("lastUsedAt", iso_datetime().optional()),
     ])
     .passthrough();
 
@@ -60,8 +56,8 @@ zod::schema! {
         ("projectPath", z::string().min(1).nullable()),
         ("repoKey", z::string().min(1).nullable().optional()),
         ("value", z::string()),
-        ("createdAt", iso_time()),
-        ("updatedAt", iso_time()),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
         ("allowed", z::array(z::unknown()).default(json!([]))),
     ])
     .passthrough();

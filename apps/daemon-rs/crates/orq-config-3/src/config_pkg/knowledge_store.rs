@@ -7,14 +7,14 @@
 //! A field a newer build added survives this build's rewrite; a collection this build cannot read is kept VERBATIM in `rejected`; a bad
 //! outer shape is an error, so the daemon moves the file aside. Any change to an existing field's
 //! TYPE or MEANING must bump the file `version`.
-use orq_config_1::config_pkg::records::{read_record_store, with_unread};
+use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, with_unread};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, z};
+use zod::{Schema, z};
 
 type Map = json::Map<String, Value>;
 
@@ -39,9 +39,6 @@ pub fn is_knowledge_entry_id(value: &str) -> bool {
     KNOWLEDGE_ENTRY_ID_PATTERN.test(value)
 }
 
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
 /// A non-empty text, or null for anything else allowed (absent, null, "").
 fn nullable_text() -> Schema {
     z::union([z::string(), z::null()]).optional().transform(|v| if v.str().is_empty() { Value::Null.into() } else { v })
@@ -63,8 +60,8 @@ zod::schema! {
         ("name", z::string().min(1)),
         ("description", z::string().default("")),
         ("color", z::string().min(1).catch("chart-1")),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
     ])
     .passthrough();
 
@@ -78,8 +75,8 @@ zod::schema! {
         ("handle", nullable_text()),
         ("url", nullable_text()),
         ("postedAt", nullable_text()),
-        ("savedAt", timestamp()),
-        ("updatedAt", timestamp().optional()),
+        ("savedAt", iso_datetime()),
+        ("updatedAt", iso_datetime().optional()),
         (
             "savedFrom",
             saved_from().optional().transform(|v| if v.is_nullish() { json!({ "by": "user" }).into() } else { v }),

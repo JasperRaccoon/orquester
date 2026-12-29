@@ -7,13 +7,13 @@
 //! A field a newer build added survives this build's rewrite. A record this build cannot read is an error: the daemon moves the file
 //! aside and brings the graph back private (it fails closed) rather than writing over it. Any change to an existing field's TYPE or
 //! MEANING must bump the record `version`.
-use orq_config_1::config_pkg::records::first_problem;
+use orq_config_1::config_pkg::records::{first_problem, iso_datetime};
 use super::sessions::or_absent;
 use rt::json::{self, Value};
 use rt::{Error, Regex, re};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, z};
+use zod::{Schema, z};
 
 type Map = json::Map<String, Value>;
 
@@ -37,10 +37,6 @@ pub fn is_knowledge_graph_id(value: &str) -> bool {
     KNOWLEDGE_GRAPH_ID_PATTERN.test(value)
 }
 
-fn timestamp() -> Schema {
-    z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })
-}
-
 zod::schema! {
     /// Checks SHAPE, not the service's limits. `globalChats` that is not a boolean reads as false: a graph is never opened to chats
     /// without a profile by a value this build cannot read.
@@ -55,9 +51,9 @@ zod::schema! {
         ("lineageId", or_absent(z::string().regex(&KNOWLEDGE_GRAPH_LINEAGE_ID_PATTERN))),
         ("sourceLineageId", or_absent(z::string().regex(&KNOWLEDGE_GRAPH_LINEAGE_ID_PATTERN))),
         ("imported", or_absent(z::boolean())),
-        ("createdAt", timestamp()),
-        ("updatedAt", timestamp()),
-        ("deletedAt", or_absent(timestamp())),
+        ("createdAt", iso_datetime()),
+        ("updatedAt", iso_datetime()),
+        ("deletedAt", or_absent(iso_datetime())),
     ])
     .passthrough();
 }

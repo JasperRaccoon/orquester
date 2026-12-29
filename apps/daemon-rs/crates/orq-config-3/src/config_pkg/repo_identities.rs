@@ -5,14 +5,14 @@
 //!
 //! A field a newer build added survives this build's rewrite; a record this build cannot read is kept VERBATIM in `rejected`; a bad outer
 //! shape is an error, so the daemon moves the file aside. Any change to an existing field's TYPE or MEANING must bump the file `version`.
-use orq_config_1::config_pkg::records::read_record_store;
+use orq_config_1::config_pkg::records::{iso_datetime, read_record_store};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, z};
+use zod::z;
 
 type Map = json::Map<String, Value>;
 
@@ -59,7 +59,7 @@ zod::schema! {
             ])
             .optional(),
         ),
-        ("updatedAt", z::string().datetime_with(DatetimeOptions { offset: true, ..Default::default() })),
+        ("updatedAt", iso_datetime()),
     ])
     .passthrough();
 }
