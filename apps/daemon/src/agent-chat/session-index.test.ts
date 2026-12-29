@@ -36,6 +36,7 @@ function fakeTmux(live: string[], killed: string[] = []): Tmux {
     killSession: async (id: string) => void killed.push(id),
     // The harmless attach client exits; the fixture pane remains live independently.
     hasSession: async (id: string) => live.includes(id),
+    sessionEnv: async () => null,
     attachArgs: () => ["-V"]
   } as unknown as Tmux;
 }

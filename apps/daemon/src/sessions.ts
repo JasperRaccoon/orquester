@@ -1,4 +1,11 @@
-import type { AgentEventRequest, CreateSessionRequest, RegistryEntry, SessionActivity, SessionSummary } from "@orquester/api";
+import {
+  SYSTEM_ACCOUNT_ID,
+  type AgentEventRequest,
+  type CreateSessionRequest,
+  type RegistryEntry,
+  type SessionActivity,
+  type SessionSummary
+} from "@orquester/api";
 import { type SessionRecord, type SessionsConfig, createDefaultSessionsConfig, parseSessionsConfig, sessionRecordSchema } from "@orquester/config";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -39,6 +46,8 @@ interface Session {
   emitter: EventEmitter;
   /** A size the attach PTY was resized to that tmux has not been seen to apply yet (tmux backend). */
   pendingSize?: { cols: number; rows: number };
+  /** The attach PTY could not be spawned on boot: the next resize or input tries again (tmux backend). */
+  attachPending?: boolean;
 }
 
 /**
@@ -75,6 +84,11 @@ function nextSessionEvent(emitter: EventEmitter, signal?: AbortSignal): { promis
 }
 
 export class SessionError extends Error {}
+
+/** In an agent's environment: its session. */
+const SESSION_ID_ENV = "ORQUESTER_SESSION_ID";
+/** In an agent's tmux environment: the account it runs under, read back when its record is lost. */
+const ACCOUNT_ID_ENV = "ORQUESTER_ACCOUNT_ID";
 
 /**
  * `CreateSessionRequest.initialCommand` as keystrokes, or undefined for nothing
@@ -133,13 +147,17 @@ export interface ISessionManager {
   shutdown(): void;
   /** Reattach to surviving sessions on boot (the local backend only hands the contributor its records back). */
   reattach(): Promise<void>;
-  /** Account ids currently in use by a running session (for the idle-account refresher). */
+  /** Account ids currently in use by a running session or an unclaimed pane (for the idle-account refresher). */
   liveAccountIds(): Set<string>;
   /**
-   * Panes that survived a boot whose index could not be read: alive, in no list, their account
-   * unknown. Known once `reattach()` has settled; none on a backend whose terminals end with it.
+   * Panes that survived a boot whose index could not be read: alive, in no list. Known once
+   * `reattach()` has settled; none on a backend whose terminals end with it.
    */
   unclaimedPanes(): string[];
+  /** The accounts the unclaimed panes run under: every account while one pane's is unknown. */
+  unclaimedAccountIds(): Set<string>;
+  /** Let go of the accounts of unclaimed panes that have ended. */
+  releaseEndedPanes(): Promise<void>;
   /**
    * Ask for an immediate write of the reattach index. Exists because a second
    * owner of the same file (the agent-chat tabs)
@@ -197,6 +215,8 @@ interface SessionManagerOptions {
    * interprets them.
    */
   indexContributor?: SessionIndexContributor;
+  /** Every managed account, for an unclaimed pane whose own account is unknown. */
+  allAccountIds?: () => string[];
 }
 
 /**
@@ -353,7 +373,8 @@ abstract class SessionStore {
    * What the launch's account adds to it. `accountId` is the EFFECTIVE account the session runs
    * under (explicit → per-agent default), NOT the raw request value: recording it keeps
    * liveAccountIds() honest, so the idle-account refresher never rotates a live account's
-   * single-use refresh token.
+   * single-use refresh token. An agent whose requested account did not resolve is refused, so it
+   * never runs under the System login unasked.
    */
   protected async extraEnv(
     entry: RegistryEntry,
@@ -361,6 +382,9 @@ abstract class SessionStore {
   ): Promise<{ env: Record<string, string>; unset: string[]; accountId?: string }> {
     try {
       const resolved = await this.options.resolveExtraEnv?.(entry, { accountId: req.accountId });
+      if (entry.kind === "agent" && req.accountId && req.accountId !== SYSTEM_ACCOUNT_ID && resolved?.accountId !== req.accountId) {
+        throw new SessionError(`That account cannot run "${entry.name}".`);
+      }
       return { env: resolved?.env ?? {}, unset: resolved?.unset ?? [], accountId: resolved?.accountId };
     } catch (error) {
       throw error instanceof SessionError ? error : new SessionError(errorText(error));
@@ -511,6 +535,8 @@ export class SessionManager extends SessionStore implements ISessionManager {
   private indexBlocked: string | null = null;
   /** Coalesces resize-driven index writes (≤ one per second) so the latest size persists. */
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The account of each unclaimed pane that may run under one; null while it is unknown. */
+  private readonly unclaimedAccounts = new Map<string, string | null>();
 
   constructor(
     registry: RegistryService,
@@ -571,7 +597,8 @@ export class SessionManager extends SessionStore implements ISessionManager {
     }
 
     if (entry.kind === "agent") {
-      env.ORQUESTER_SESSION_ID = id;
+      env[SESSION_ID_ENV] = id;
+      env[ACCOUNT_ID_ENV] = accountId ?? SYSTEM_ACCOUNT_ID;
       if (this.options.daemonSockPath) {
         env.ORQUESTER_DAEMON_SOCK = this.options.daemonSockPath;
       }
@@ -655,6 +682,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
       env: { ...cleanEnv, TERM: "xterm-256color", COLORTERM: "truecolor" } as Record<string, string>
     });
     session.pty = pty;
+    session.attachPending = false;
 
     pty.onData((data) => {
       if (this.sessions.get(id) !== session) {
@@ -700,8 +728,53 @@ export class SessionManager extends SessionStore implements ISessionManager {
     });
   }
 
+  /** Attach a session whose attach PTY could not be spawned on boot. */
+  private retryAttach(id: string): void {
+    const session = this.sessions.get(id);
+    if (!session?.attachPending) return;
+    try {
+      this.attach(session);
+    } catch {
+      // Still no PTY to be had: the next resize or input tries again.
+    }
+  }
+
+  override input(id: string, data: string): void {
+    this.retryAttach(id);
+    super.input(id, data);
+  }
+
   unclaimedPanes(): string[] {
     return unclaimedPanesOf(this.indexPreserved);
+  }
+
+  unclaimedAccountIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const accountId of this.unclaimedAccounts.values()) {
+      for (const id of accountId === null ? (this.options.allAccountIds?.() ?? []) : [accountId]) ids.add(id);
+    }
+    return ids;
+  }
+
+  override liveAccountIds(): Set<string> {
+    return new Set([...super.liveAccountIds(), ...this.unclaimedAccountIds()]);
+  }
+
+  async releaseEndedPanes(): Promise<void> {
+    for (const id of [...this.unclaimedAccounts.keys()]) {
+      if (!(await this.tmux.hasSession(id))) this.unclaimedAccounts.delete(id);
+    }
+  }
+
+  /** Learn from the panes' own tmux environments which accounts the unclaimed ones run under. */
+  private async holdUnclaimedAccounts(panes: readonly string[]): Promise<void> {
+    for (const id of panes) {
+      const env = await this.tmux.sessionEnv(id);
+      // Only an agent has the session id, and only an agent runs under an account.
+      if (env && !env.has(SESSION_ID_ENV)) continue;
+      const accountId = env?.get(ACCOUNT_ID_ENV) ?? null;
+      if (accountId !== SYSTEM_ACCOUNT_ID) this.unclaimedAccounts.set(id, accountId);
+    }
   }
 
   /**
@@ -724,6 +797,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
   }
 
   resize(id: string, cols: number, rows: number): void {
+    this.retryAttach(id);
     const session = this.sessions.get(id);
     if (session?.pty && cols > 0 && rows > 0) {
       // Resizing the attach PTY drives tmux (window-size latest); tmux then
@@ -855,6 +929,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
         /* already gone */
       }
       session.pty = null;
+      session.attachPending = false;
     }
   }
 
@@ -935,7 +1010,13 @@ export class SessionManager extends SessionStore implements ISessionManager {
         ...(record.kind === "agent" ? { legacyAgentTerminal: true } : {})
       };
       const session = this.add(summary, null);
-      this.attach(session);
+      try {
+        this.attach(session);
+      } catch (error) {
+        // Its command runs on: the tab and its record stay, and the other tabs are still attached.
+        session.attachPending = true;
+        console.error(`Could not attach to session ${record.id}; its tab is attached when it is next used`, error);
+      }
     }
 
     // Panes an earlier index that could not be read left unclaimed (below): still known while
@@ -959,6 +1040,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
     // attached, never reaped — for as long as they live.
     const unclaimed = indexLoaded ? carried : [...live].filter((id) => !known.has(id));
     this.indexPreserved = withUnclaimedPanes(this.indexPreserved, unclaimed);
+    await this.holdUnclaimedAccounts(unclaimed);
 
     await this.persistIndex();
     // What was reattachable is reattached; the caller still learns that the tab records did not
@@ -1104,7 +1186,7 @@ export class LocalSessionManager extends SessionStore implements ISessionManager
     if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;
 
     if (entry.kind === "agent") {
-      env.ORQUESTER_SESSION_ID = id;
+      env[SESSION_ID_ENV] = id;
       if (this.options.daemonSockPath) {
         env.ORQUESTER_DAEMON_SOCK = this.options.daemonSockPath;
       }
@@ -1169,6 +1251,12 @@ export class LocalSessionManager extends SessionStore implements ISessionManager
   unclaimedPanes(): string[] {
     return [];
   }
+
+  unclaimedAccountIds(): Set<string> {
+    return new Set();
+  }
+
+  async releaseEndedPanes(): Promise<void> {}
 
   /** No durable store here; the hot in-memory ring is the only scrollback. */
   async scrollback(id: string): Promise<string> {

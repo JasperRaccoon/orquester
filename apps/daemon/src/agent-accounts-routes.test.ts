@@ -17,7 +17,7 @@ import { createServer as createDaemonApp } from "./index.ts";
 
 type Args = Parameters<typeof createDaemonApp>;
 
-async function accountsRoute(live: Set<string>, removed: string[], extra: Record<string, unknown> = {}) {
+async function accountsRoute(live: Set<string>, removed: string[], extra: Record<string, unknown> = {}, unclaimed = new Set<string>()) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-accounts-route-"));
   const workspacesDir = join(appdir, "ws");
   const app = createDaemonApp(
@@ -33,6 +33,9 @@ async function accountsRoute(live: Set<string>, removed: string[], extra: Record
     {
       sessions: {
         liveAccountIds: () => live,
+        unclaimedAccountIds: () => unclaimed,
+        // The one terminal that ran under it has ended since the last look.
+        releaseEndedPanes: async () => void unclaimed.delete("acc-ended"),
         list: () => [
           { id: "s1", title: "Fix the build", accountId: "acc-busy" },
           { id: "s2", title: "Other", accountId: "acc-other" }
@@ -62,6 +65,24 @@ test("an account a live session runs under is not deleted, and the tab is named"
     const ok = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-idle" });
     assert.equal(ok.statusCode, 200);
     assert.deepEqual(removed, ["acc-idle"]);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});
+
+test("an account a terminal without its tab may run under is not deleted until that terminal ends", async () => {
+  const removed: string[] = [];
+  const { app, cleanup } = await accountsRoute(new Set(), removed, {}, new Set(["acc-held", "acc-ended"]));
+  try {
+    const refused = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-held" });
+    assert.equal(refused.statusCode, 409);
+    assert.match(refused.json().error, /lost its tab/);
+    assert.deepEqual(removed, []);
+
+    const ended = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-ended" });
+    assert.equal(ended.statusCode, 200);
+    assert.deepEqual(removed, ["acc-ended"]);
   } finally {
     await app.close();
     await cleanup();

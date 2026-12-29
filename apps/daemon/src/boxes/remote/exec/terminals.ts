@@ -927,6 +927,14 @@ export class BoxAwareSessionManager implements ISessionManager {
     return this.host.unclaimedPanes();
   }
 
+  unclaimedAccountIds(): Set<string> {
+    return this.host.unclaimedAccountIds();
+  }
+
+  releaseEndedPanes(): Promise<void> {
+    return this.host.releaseEndedPanes();
+  }
+
   persistIndexNow(): void {
     this.host.persistIndexNow();
   }

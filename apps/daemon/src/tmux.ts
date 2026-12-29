@@ -501,6 +501,20 @@ export class Tmux {
     return line.startsWith(`${key}=`) ? line.slice(key.length + 1) : undefined;
   }
 
+  /** The environment session orq-<id> was created with (its `-e` vars), or null when it cannot be read. */
+  async sessionEnv(id: string): Promise<Map<string, string> | null> {
+    const result = await this.run(["show-environment", "-t", tmuxName(id)]);
+    if (result.code !== 0) {
+      return null;
+    }
+    // `KEY=value`, or `-KEY` for a variable marked unset.
+    const pairs = result.stdout.split("\n").flatMap((line): Array<[string, string]> => {
+      const at = line.indexOf("=");
+      return at > 0 ? [[line.slice(0, at), line.slice(at + 1)]] : [];
+    });
+    return new Map(pairs);
+  }
+
   /** Kill a session (used to reap orphans / forget on close). */
   async killSession(id: string): Promise<void> {
     await this.run(["kill-session", "-t", tmuxName(id)]);

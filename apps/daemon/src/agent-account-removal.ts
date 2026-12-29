@@ -50,6 +50,10 @@ export function accountStillInUseError(using: readonly SessionSummary[]): string
   return `This account is still in use by ${titles.length > 0 ? titles.join(", ") : "an open tab"}. Close ${titles.length === 1 ? "that tab" : "those tabs"} first, then remove it.`;
 }
 
+/** The refusal while a terminal that lost its tab record runs under the account, or may. */
+export const ACCOUNT_IN_UNCLAIMED_PANE_ERROR =
+  "A terminal that lost its tab when the server's session list could not be read is still running and may use this account. End that terminal's command first, then remove the account.";
+
 /** Working means what the sidebar's status light shows as working: the daemon's activity state, nothing else. */
 function isBusy(session: SessionSummary): boolean {
   return session.activity?.state === "working";

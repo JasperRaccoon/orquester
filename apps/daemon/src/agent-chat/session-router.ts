@@ -217,6 +217,14 @@ export class ChatAwareSessionManager implements ISessionManager {
     return this.pty.unclaimedPanes();
   }
 
+  unclaimedAccountIds(): Set<string> {
+    return this.pty.unclaimedAccountIds();
+  }
+
+  releaseEndedPanes(): Promise<void> {
+    return this.pty.releaseEndedPanes();
+  }
+
   // boxes: refresh scheduling. A session whose project lives in a box
   // runs its CLI there with an access token only, so it never refreshes the account: it must not
   // stop the daemon from refreshing. `liveAccountIds()` keeps meaning "in use" (account removal,
@@ -230,11 +238,11 @@ export class ChatAwareSessionManager implements ISessionManager {
 
   /**
    * The accounts a HOST-LOCAL session pins right now: the ones whose CLI on this machine refreshes
-   * them. Same rules as {@link liveAccountIds} (a running PTY session, any chat tab), minus the
-   * sessions in box projects.
+   * them. Same rules as {@link liveAccountIds} (a running PTY session, an unclaimed pane, any chat
+   * tab), minus the sessions in box projects.
    */
   hostLocalAccountIds(): Set<string> {
-    const ids = new Set<string>();
+    const ids = this.pty.unclaimedAccountIds();
     for (const summary of this.pty.list()) {
       if (summary.status === "running" && summary.accountId && !this.isBoxProject(summary.projectPath)) ids.add(summary.accountId);
     }

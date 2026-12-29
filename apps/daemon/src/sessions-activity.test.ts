@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { RegistryEntry } from "@orquester/api";
+import { SYSTEM_ACCOUNT_ID, type RegistryEntry } from "@orquester/api";
 import type { ActivityCause } from "./ansi-activity.ts";
 import type { RegistryService } from "./registry.ts";
 import { drainSessionIndexWrites, LocalSessionManager, SessionError, SessionManager } from "./sessions.ts";
 import type { Tmux } from "./tmux.ts";
+import { makeTestTmux } from "./tmux.testing.ts";
 
-function shRegistry(args: string[]): RegistryService {
+function shRegistry(args: string[], kind: RegistryEntry["kind"] = "shell"): RegistryService {
   const sh: RegistryEntry = {
     id: "sh",
     name: "sh",
-    kind: "shell",
+    kind,
     bin: ["/bin/sh"],
     args,
     enabled: true,
@@ -102,6 +103,121 @@ test("a tab closed while its exit is being checked emits no exited after closed"
     answer(false);
     await setImmediate();
     assert.deepEqual(events, ["closed"]);
+  } finally {
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an agent whose requested account did not resolve is refused on both backends", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-account-"));
+  const launched: string[] = [];
+  const options = {
+    // What the accounts service answers for an account that is gone or of another agent: the System login.
+    resolveExtraEnv: () => null,
+    onAgentLaunch: () => void launched.push("launched"),
+  };
+  const tmuxBacked = new SessionManager(shRegistry([], "agent"), fakeTmux(Promise.resolve(true)), join(root, "sessions.json"), options);
+  const direct = new LocalSessionManager(shRegistry([], "agent"), options);
+  const request = { kind: "agent", refId: "sh", projectPath: root, cwd: root } as const;
+  try {
+    for (const mgr of [tmuxBacked, direct]) {
+      await assert.rejects(mgr.create({ ...request, accountId: "gone" }), new SessionError('That account cannot run "sh".'));
+      assert.deepEqual(mgr.list(), []);
+      assert.deepEqual(launched.splice(0), []);
+      const system = await mgr.create({ ...request, accountId: SYSTEM_ACCOUNT_ID });
+      assert.equal(system.accountId, undefined);
+      assert.deepEqual(launched.splice(0), ["launched"]);
+    }
+  } finally {
+    tmuxBacked.closeAll();
+    direct.closeAll();
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("tmux: a tab whose attach PTY cannot be spawned on boot keeps its record, and the next resize attaches it", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-attach-"));
+  const indexPath = join(root, "sessions.json");
+  const record = (id: string, order: number) => ({
+    id, title: id, order, projectPath: root, refId: "sh", kind: "shell", cwd: root, createdAt: "2026-09-21T00:00:00.000Z", cols: 80, rows: 24
+  });
+  await writeFile(indexPath, JSON.stringify({ version: 1, sessions: [record("one", 0), record("two", 1)] }), "utf8");
+  let outOfPtys = true;
+  const attached: string[] = [];
+  const tmux = {
+    ...fakeTmux(Promise.resolve(true)),
+    listSessions: async () => ["one", "two"],
+    windowSizes: async () => new Map(),
+    setWindowSizeLatest: async () => undefined,
+    scrubGlobalSecrets: async () => undefined,
+    attachArgs: (id: string) => {
+      if (id === "one" && outOfPtys) throw new Error("forkpty(3) failed.");
+      attached.push(id);
+      return ["-V"];
+    },
+  } as Partial<Tmux> as Tmux;
+  const mgr = new SessionManager(shRegistry([]), tmux, indexPath);
+  const logged = t.mock.method(console, "error", () => {});
+  try {
+    await mgr.reattach();
+    assert.equal(logged.mock.callCount(), 1);
+    assert.deepEqual(mgr.list().map((s) => [s.id, s.status]), [["one", "running"], ["two", "running"]]);
+    assert.deepEqual(attached, ["two"]);
+    const written = JSON.parse(await readFile(indexPath, "utf8")) as { sessions: Array<{ id: string }> };
+    assert.deepEqual(written.sessions.map((s) => s.id), ["one", "two"]);
+
+    outOfPtys = false;
+    mgr.resize("one", 80, 24);
+    assert.deepEqual(attached, ["two", "one"]);
+  } finally {
+    mgr.closeAll();
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("tmux: the account of a pane that lost its record is held until the pane ends, and every account while it is unknown", async (t) => {
+  const tmux = await makeTestTmux(t, "orquester-session-unclaimed-");
+  if (!tmux) return t.skip("no tmux");
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-unclaimed-"));
+  const indexPath = join(root, "sessions.json");
+  const options = {
+    resolveExtraEnv: (_entry: RegistryEntry, ctx: { accountId?: string }) => (ctx.accountId ? { env: {}, accountId: ctx.accountId } : null),
+    allAccountIds: () => ["acc-1", "acc-2"],
+  };
+  const registry = (kind: RegistryEntry["kind"]) => shRegistry(["-c", "sleep 600"], kind);
+  const request = { refId: "sh", projectPath: root, cwd: root };
+  t.mock.method(console, "error", () => {});
+  /** The daemon after a restart that finds a corrupt index. */
+  const restarted = async (): Promise<SessionManager> => {
+    await drainSessionIndexWrites();
+    await writeFile(indexPath, "{", "utf8");
+    const manager = new SessionManager(registry("shell"), tmux, indexPath, options);
+    await assert.rejects(manager.reattach());
+    return manager;
+  };
+  try {
+    const before = new SessionManager(registry("agent"), tmux, indexPath, options);
+    const pinned = await before.create({ ...request, kind: "agent", accountId: "acc-1" });
+    await before.create({ ...request, kind: "agent" });
+    await new SessionManager(registry("shell"), tmux, indexPath).create({ ...request, kind: "shell" });
+    before.shutdown();
+
+    const known = await restarted();
+    assert.equal(known.unclaimedPanes().length, 3);
+    assert.deepEqual([...known.liveAccountIds()], ["acc-1"], "neither a shell nor a System launch holds an account");
+    await known.releaseEndedPanes();
+    assert.deepEqual([...known.unclaimedAccountIds()], ["acc-1"]);
+    await tmux.killSession(pinned.id);
+    await known.releaseEndedPanes();
+    assert.deepEqual([...known.liveAccountIds()], []);
+
+    // An agent launched by a daemon that did not note the account.
+    await tmux.newSession({ id: "older", cols: 80, rows: 24, cwd: root, env: { ORQUESTER_SESSION_ID: "older" }, bin: "sleep", args: ["600"] });
+    const unknown = await restarted();
+    assert.deepEqual([...unknown.liveAccountIds()], ["acc-1", "acc-2"]);
   } finally {
     await drainSessionIndexWrites();
     await rm(root, { recursive: true, force: true });

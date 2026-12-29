@@ -280,6 +280,10 @@ class FakePty implements ISessionManager {
   unclaimedPanes(): string[] {
     return [];
   }
+  unclaimedAccountIds(): Set<string> {
+    return new Set();
+  }
+  async releaseEndedPanes(): Promise<void> {}
   persistIndexNow(): void {
     this.persisted++;
   }
