@@ -39,7 +39,7 @@ use rt::time::now_ms;
 use rt::{Env, Error, str16};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// A read (process list, sockets, memory): PowerShell starts in about a second on a small machine.
@@ -47,23 +47,12 @@ const READ_MS: i64 = 60_000;
 /// Process reads this close together share one query (a boot wait reads stat, then ownership).
 pub const PROCESS_CACHE_MS: i64 = 750;
 
-/// [`run_on_windows`]'s options: [`ExecOptions`], which it derefs to, and the session.
+/// [`run_on_windows`]'s options.
 #[derive(Clone, Default)]
 pub struct WindowsRunOptions {
     pub exec: ExecOptions,
     /// Run in the signed-in user's desktop session (the box must advertise `desktop-session`).
     pub session: Option<WindowsSession>,
-}
-impl Deref for WindowsRunOptions {
-    type Target = ExecOptions;
-    fn deref(&self) -> &ExecOptions {
-        &self.exec
-    }
-}
-impl DerefMut for WindowsRunOptions {
-    fn deref_mut(&mut self) -> &mut ExecOptions {
-        &mut self.exec
-    }
 }
 impl From<ExecOptions> for WindowsRunOptions {
     fn from(exec: ExecOptions) -> Self {
