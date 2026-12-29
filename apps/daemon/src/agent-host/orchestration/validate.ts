@@ -58,9 +58,9 @@ export function requireCommandId(body: Record<string, unknown>): string {
   return commandId;
 }
 
-export function parseRuntimeMode(value: unknown, field = "runtimeMode"): RuntimeMode {
+export function parseRuntimeMode(value: unknown): RuntimeMode {
   if (typeof value !== "string" || !(RUNTIME_MODES as readonly string[]).includes(value)) {
-    throw invalidCommand(`${field} must be one of ${RUNTIME_MODES.join(", ")}.`);
+    throw invalidCommand(`runtimeMode must be one of ${RUNTIME_MODES.join(", ")}.`);
   }
   return value as RuntimeMode;
 }
@@ -84,13 +84,13 @@ export function parseApprovalDecision(value: unknown): ApprovalDecision {
   return value as ApprovalDecision;
 }
 
-export function parseModelSelection(value: unknown, field = "modelSelection"): ModelSelection {
+export function parseModelSelection(value: unknown): ModelSelection {
   if (!isRecord(value)) {
-    throw invalidCommand(`${field} must be an object.`);
+    throw invalidCommand("modelSelection must be an object.");
   }
   const model = value.model;
   if (typeof model !== "string" || model.trim().length === 0) {
-    throw invalidCommand(`${field}.model is required.`);
+    throw invalidCommand("modelSelection.model is required.");
   }
   const selection: ModelSelection = { model };
   if (typeof value.instanceId === "string") {
@@ -98,15 +98,15 @@ export function parseModelSelection(value: unknown, field = "modelSelection"): M
   }
   if (value.options !== undefined) {
     if (!Array.isArray(value.options)) {
-      throw invalidCommand(`${field}.options must be an array.`);
+      throw invalidCommand("modelSelection.options must be an array.");
     }
     selection.options = value.options.map((option) => {
       if (!isRecord(option) || typeof option.id !== "string") {
-        throw invalidCommand(`${field}.options[].id is required.`);
+        throw invalidCommand("modelSelection.options[].id is required.");
       }
       const optionValue = option.value;
       if (typeof optionValue !== "string" && typeof optionValue !== "boolean") {
-        throw invalidCommand(`${field}.options[].value must be a string or a boolean.`);
+        throw invalidCommand("modelSelection.options[].value must be a string or a boolean.");
       }
       return { id: option.id, value: optionValue };
     });
@@ -121,10 +121,7 @@ export function parseModelSelection(value: unknown, field = "modelSelection"): M
  * user-side command invocation is a text block whose first character is `/`,
  * so no prefix, indent or wrapper may ever be added to a turn.
  */
-export function parseTurnInput(value: unknown, { allowEmpty = false } = {}): string {
-  if (value === undefined && allowEmpty) {
-    return "";
-  }
+export function parseTurnInput(value: unknown): string {
   if (typeof value !== "string") {
     throw invalidCommand("input must be a string.");
   }

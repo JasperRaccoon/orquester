@@ -74,10 +74,10 @@ impl Core {
         if runtime.state.borrow().head.is_some() {
             return self.require_head(&runtime);
         }
-        let model_selection = parse_model_selection(request.model_selection.as_ref(), None)?;
+        let model_selection = parse_model_selection(request.model_selection.as_ref())?;
         let runtime_mode = match &request.runtime_mode {
             None => default_runtime_mode_for(&request.ref_id),
-            chosen => parse_runtime_mode(chosen.as_ref(), None)?,
+            chosen => parse_runtime_mode(chosen.as_ref())?,
         };
         let Some(home) = request.home else { return Err(invalid_command("home must be system or account.").into()) };
 
@@ -399,12 +399,12 @@ impl Core {
         }
         let model_selection = match &request.model_selection {
             None => parent_head.model_selection.clone(),
-            chosen => parse_model_selection(chosen.as_ref(), None)?,
+            chosen => parse_model_selection(chosen.as_ref())?,
         };
         let runtime_mode = match &request.runtime_mode {
             None if cross_agent && adapter_id == AgentAdapterId::Antigravity => default_runtime_mode_for(&request.ref_id),
             None => parent_head.runtime_mode,
-            chosen => parse_runtime_mode(chosen.as_ref(), None)?,
+            chosen => parse_runtime_mode(chosen.as_ref())?,
         };
         // A continuation's home is its own (another agent's, or another account's), never the parent's.
         let child_home = if continuation.is_some() { request.home } else { Some(parent_head.home) };

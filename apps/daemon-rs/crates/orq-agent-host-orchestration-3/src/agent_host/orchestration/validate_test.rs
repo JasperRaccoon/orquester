@@ -19,7 +19,7 @@ fn attachments(value: Value) -> ValidationResult<Vec<AttachmentRef>> {
 }
 
 fn turn_input(value: Value) -> ValidationResult<String> {
-    parse_turn_input(Some(&value), false)
+    parse_turn_input(Some(&value))
 }
 
 /// "requires a commandId"

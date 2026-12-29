@@ -329,7 +329,7 @@ impl Core {
         command_id: &str,
     ) -> Result<Decision> {
         let is_true = |key: &str| body.get(key) == Some(&Value::Bool(true));
-        let input = parse_turn_input(body.get("input"), false)?;
+        let input = parse_turn_input(body.get("input"))?;
         let attachments = parse_attachments(body.get("attachments"), None)?;
         let context = parse_composer_context(body.get("context"))?;
         let interaction_mode = parse_interaction_mode(body.get("interactionMode"))?;
@@ -347,7 +347,7 @@ impl Core {
         }
         let model_selection = match body.get("modelSelection") {
             None => None,
-            selection => Some(parse_model_selection(selection, None)?),
+            selection => Some(parse_model_selection(selection)?),
         };
         if input.is_empty() && attachments.is_empty() {
             return Err(invalid_command("A turn needs input or at least one attachment.").into());
@@ -792,11 +792,11 @@ impl Core {
     ) -> Result<Decision> {
         let runtime_mode = match body.get("runtimeMode") {
             None => None,
-            mode => Some(parse_runtime_mode(mode, None)?),
+            mode => Some(parse_runtime_mode(mode)?),
         };
         let model_selection = match body.get("modelSelection") {
             None => None,
-            selection => Some(parse_model_selection(selection, None)?),
+            selection => Some(parse_model_selection(selection)?),
         };
         if runtime_mode.is_none() && model_selection.is_none() {
             return Err(invalid_command("mode requires runtimeMode or modelSelection.").into());

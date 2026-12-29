@@ -36,11 +36,11 @@ pub fn require_command_id(body: &Map<String, Value>) -> ValidationResult<String>
     Ok(command_id.to_owned())
 }
 
-/// `field` names the value in the refusal; default `runtimeMode`.
-pub fn parse_runtime_mode(value: Option<&Value>, field: Option<&str>) -> ValidationResult<RuntimeMode> {
+/// One of `RUNTIME_MODES`.
+pub fn parse_runtime_mode(value: Option<&Value>) -> ValidationResult<RuntimeMode> {
     value.and_then(Value::as_str).and_then(RuntimeMode::from_name).ok_or_else(|| {
         let modes: Vec<&str> = RUNTIME_MODES.iter().map(|mode| mode.as_str()).collect();
-        invalid_command(format!("{} must be one of {}.", field.unwrap_or("runtimeMode"), modes.join(", ")))
+        invalid_command(format!("runtimeMode must be one of {}.", modes.join(", ")))
     })
 }
 
@@ -58,43 +58,39 @@ pub fn parse_approval_decision(value: Option<&Value>) -> ValidationResult<Approv
         .ok_or_else(|| invalid_command("decision must be one of accept, acceptForSession, acceptAlways, decline, cancel."))
 }
 
-fn parse_option(option: &Value, field: &str) -> ValidationResult<ProviderOptionSelection> {
+fn parse_option(option: &Value) -> ValidationResult<ProviderOptionSelection> {
     let Some(id) = option.as_object().and_then(|option| option.get("id")).and_then(Value::as_str) else {
-        return Err(invalid_command(format!("{field}.options[].id is required.")));
+        return Err(invalid_command("modelSelection.options[].id is required."));
     };
     let value = match option.get("value") {
         Some(Value::String(value)) => ProviderOptionSelectionValue::String(value.clone()),
         Some(Value::Bool(value)) => ProviderOptionSelectionValue::Boolean(*value),
-        _ => return Err(invalid_command(format!("{field}.options[].value must be a string or a boolean."))),
+        _ => return Err(invalid_command("modelSelection.options[].value must be a string or a boolean.")),
     };
     Ok(ProviderOptionSelection { id: id.to_owned(), value, origin: rt::Origin::new() })
 }
 
-/// `field` names the value in the refusal; default `modelSelection`.
-pub fn parse_model_selection(value: Option<&Value>, field: Option<&str>) -> ValidationResult<ModelSelection> {
-    let field = field.unwrap_or("modelSelection");
+/// The chosen model with its options, each rebuilt from its known fields.
+pub fn parse_model_selection(value: Option<&Value>) -> ValidationResult<ModelSelection> {
     let Some(value) = value.and_then(Value::as_object) else {
-        return Err(invalid_command(format!("{field} must be an object.")));
+        return Err(invalid_command("modelSelection must be an object."));
     };
     let Some(model) = value.get("model").and_then(Value::as_str).filter(|model| !str16::trim(model).is_empty()) else {
-        return Err(invalid_command(format!("{field}.model is required.")));
+        return Err(invalid_command("modelSelection.model is required."));
     };
     let options = match value.get("options") {
         None => None,
-        Some(Value::Array(options)) => Some(options.iter().map(|option| parse_option(option, field)).collect::<ValidationResult<Vec<_>>>()?),
-        Some(_) => return Err(invalid_command(format!("{field}.options must be an array."))),
+        Some(Value::Array(options)) => Some(options.iter().map(parse_option).collect::<ValidationResult<Vec<_>>>()?),
+        Some(_) => return Err(invalid_command("modelSelection.options must be an array.")),
     };
     Ok(ModelSelection { instance_id: value.get("instanceId").and_then(Value::as_str).map(str::to_owned), model: model.to_owned(), options, origin: rt::Origin::new() })
 }
 
-/// One flat string, trimmed, ≤ `MAX_TURN_INPUT_CHARS`. With `allow_empty` (TS default false) an absent one is `""`.
+/// One flat string, trimmed, ≤ `MAX_TURN_INPUT_CHARS`.
 ///
 /// The text is **never rewritten** beyond trimming: Claude's only user-side command invocation is a text block whose first
 /// character is `/`, so no prefix, indent or wrapper may ever be added to a turn.
-pub fn parse_turn_input(value: Option<&Value>, allow_empty: bool) -> ValidationResult<String> {
-    if value.is_none() && allow_empty {
-        return Ok(String::new());
-    }
+pub fn parse_turn_input(value: Option<&Value>) -> ValidationResult<String> {
     let Some(value) = value.and_then(Value::as_str) else {
         return Err(invalid_command("input must be a string."));
     };
