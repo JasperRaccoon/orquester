@@ -44,6 +44,8 @@ import type {
 import { nonBlank, parseSessionToolName } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 
+import { asReceived } from "../../support/frame-shape.ts";
+
 import {
   KNOWN_IGNORED_EVENT_TYPES,
   asHandledEvent,
@@ -910,7 +912,7 @@ function demux(
             type: "runtime.warning",
             payload: {
               message: `OpenCode retry ${status.attempt ?? 1}: ${status.message ?? "retrying"}`,
-              detail: status
+              detail: asReceived(status)
             }
           });
         }
@@ -2363,6 +2365,7 @@ function emitToolItem(
         ? "completed"
         : "inProgress";
   const command = part.state.input?.command;
+  const sent = asReceived(part.state) as typeof part.state;
   const cut =
     part.state.status === "completed" &&
     itemType === "command_execution" &&
@@ -2386,12 +2389,12 @@ function emitToolItem(
       data: {
         tool: part.tool,
         toolUseId: part.callID,
-        state: part.state,
+        state: sent,
         ...(typeof command === "string" ? { command } : {}),
-        ...(itemType === "file_change" ? { input: part.state.input } : {}),
+        ...(itemType === "file_change" ? { input: sent.input } : {}),
         ...(part.state.status === "completed" &&
         (itemType === "command_execution" || itemType === "mcp_tool_call")
-          ? { result: part.state.output }
+          ? { result: sent.output }
           : {})
       },
       ...(cut ? { truncated: true } : {})

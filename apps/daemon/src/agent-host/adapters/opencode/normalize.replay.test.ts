@@ -2439,3 +2439,36 @@ test("a start no part named yet carries no prompt, and neither does a revive of 
   assert.notEqual(revived[0].payload.toolUseId, orphan.payload.toolUseId, "a revival reopens under a new identity");
   assert.equal("prompt" in (revived[0]?.payload ?? {}), false);
 });
+
+test("a field of another type is read as a missing one, and no frame fails the stream", () => {
+  const { state, ctx } = liveSession("ses_1");
+  state.turnTokenUsage = makeTurnTokenUsageAccumulator();
+  const fold = (type: string, properties: Record<string, unknown>): RuntimeEvent[] =>
+    normalizeOpenCodeEvent(state, { type, properties: { sessionID: "ses_1", ...properties } }, ctx).events;
+  const part = (fields: Record<string, unknown>): RuntimeEvent[] =>
+    fold("message.part.updated", { part: { id: "prt_1", messageID: "msg_1", sessionID: "ses_1", ...fields } });
+  fold("message.updated", { info: { id: "msg_1", role: "assistant", parentID: "msg_0" } });
+
+  assert.deepEqual(part({ type: "text", text: 5 }), []);
+  assert.deepEqual(part({ type: "step-finish", tokens: { input: "x", output: 5 } }).map((event) => event.type), ["thread.token-usage.updated"]);
+  const odd = { status: "completed", title: 5, output: { a: 1 }, input: 0 };
+  const [row] = eventsOfType(part({ type: "tool", tool: "bash", callID: "call_1", state: odd }), "item.completed");
+  assert.deepEqual([row?.payload.title, row?.payload.detail], ["bash", undefined]);
+  assert.deepEqual((row?.payload.data as { state: unknown }).state, odd, "the row's state is the one that came");
+
+  const [plan] = eventsOfType(fold("todo.updated", { todos: ["x", { content: 5, status: "completed" }] }), "turn.plan.updated");
+  assert.deepEqual(plan?.payload.plan, [{ step: "Task", status: "completed" }]);
+  const [ask] = eventsOfType(
+    fold("permission.asked", { id: "per_1", permission: "bash", patterns: [null, "ls"], always: 5, metadata: "x", tool: "bash" }),
+    "request.opened"
+  );
+  assert.equal(ask?.payload.detail, "ls");
+  const [question] = eventsOfType(
+    fold("question.asked", { id: "que_1", questions: [null, { question: "Which?", options: [{ label: "A" }, 3] }] }),
+    "user-input.requested"
+  );
+  assert.deepEqual(
+    question?.payload.questions.map(({ question, options }) => [question, options.map((option) => option.label)]),
+    [["Which?", ["A"]]]
+  );
+});

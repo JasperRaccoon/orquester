@@ -437,8 +437,20 @@ pub struct OpenCodePermissionRequest {
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub always: Option<Vec<String>>,
     /// Links the ask to the exact tool part, so the card needs no text match.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "object", skip_serializing_if = "Option::is_none")]
     pub tool: Option<OpenCodeToolRef>,
+}
+
+/// The objects of a list, each as `T`; [`lenient_vec`] would read a list in one's place as its fields in order.
+fn objects<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    let items: Vec<Value> = lenient_vec(d)?;
+    Ok(items.into_iter().filter(Value::is_object).filter_map(|item| serde_json::from_value(item).ok()).collect())
+}
+
+/// [`objects`] for one optional object.
+fn object<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    let value = Some(Value::deserialize(d)?).filter(Value::is_object);
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// One answer an [`OpenCodeQuestion`] offers.
@@ -457,7 +469,7 @@ pub struct OpenCodeQuestion {
     pub question: String,
     #[serde(default, deserialize_with = "lenient")]
     pub header: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
+    #[serde(default, deserialize_with = "objects")]
     pub options: Vec<OpenCodeQuestionOption>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub multiple: Option<bool>,
@@ -471,9 +483,9 @@ pub struct OpenCodeQuestionRequest {
     /// `""` when the frame had none.
     #[serde(rename = "sessionID", default, deserialize_with = "lenient")]
     pub session_id: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
+    #[serde(default, deserialize_with = "objects")]
     pub questions: Vec<OpenCodeQuestion>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "object", skip_serializing_if = "Option::is_none")]
     pub tool: Option<OpenCodeToolRef>,
 }
 
@@ -673,7 +685,7 @@ pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> 
             let todos = p.get("todos")?.as_array()?;
             OpenCodeHandledEvent::TodoUpdated {
                 session_id,
-                todos: todos.iter().filter_map(|todo| serde_json::from_value(todo.clone()).ok()).collect(),
+                todos: todos.iter().filter(|todo| todo.is_object()).filter_map(|todo| serde_json::from_value(todo.clone()).ok()).collect(),
             }
         }
         "command.executed" => OpenCodeHandledEvent::CommandExecuted {
