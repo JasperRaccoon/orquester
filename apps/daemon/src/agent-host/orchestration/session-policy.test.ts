@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterCapabilities, ProviderSession } from "@orquester/api/agent-chat";
+import type { ProviderSession } from "@orquester/api/agent-chat";
 
 import {
   autoCompactKeyOf,
