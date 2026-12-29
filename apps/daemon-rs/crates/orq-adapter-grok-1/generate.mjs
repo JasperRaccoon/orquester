@@ -92,7 +92,7 @@ function struct(name, members, doc, tag = null) { // `tag`: the key a tagged uni
     if ((isCamel ? camel(k) : snake(k)) !== k) attrs.push(`rename = "${k}"`);
     if (t === "Value") { if (optional) attrs.push(`deserialize_with = "rt::serde_ext::present"`); }
     else if (optional && nullable) attrs.push(`deserialize_with = "super::nullable"`);
-    else if (t.startsWith("Vec<")) attrs.push(`deserialize_with = "${optional ? "super::optional_vec" : "rt::serde_ext::lenient_vec"}"`);
+    else if (t.startsWith("Vec<")) attrs.push(`deserialize_with = "rt::serde_ext::${optional ? "lenient_list" : "lenient_vec"}"`);
     else attrs.push(`deserialize_with = "rt::serde_ext::lenient"`);
     if (optional) { attrs.push(`skip_serializing_if = "Option::is_none"`); t = nullable && t !== "Value" ? `Option<Option<${t}>>` : `Option<${t}>`; }
     else if (nullable && t !== "Value") throw new Error(`${name}.${k}: required and nullable`);

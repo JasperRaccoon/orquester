@@ -856,7 +856,7 @@ pub struct XaiSubagentProgressUpdate {
     pub context_window_tokens: Option<i64>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub context_usage_pct: Option<f64>,
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub tools_used: Option<Vec<String>>,
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub error_count: Option<i64>,

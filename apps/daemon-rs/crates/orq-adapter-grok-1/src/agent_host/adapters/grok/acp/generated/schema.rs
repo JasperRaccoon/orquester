@@ -161,7 +161,7 @@ pub struct AuthMethodTerminal {
     #[serde(rename = "_meta", deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
     /// Additional arguments to pass when running the agent binary for terminal auth.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// Optional description providing more details about this authentication method.
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
@@ -440,7 +440,7 @@ pub struct InitializeResponse {
     #[serde(deserialize_with = "super::nullable", skip_serializing_if = "Option::is_none")]
     pub agent_info: Option<Option<Implementation>>,
     /// Authentication methods supported by the agent.
-    #[serde(deserialize_with = "super::optional_vec", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient_list", skip_serializing_if = "Option::is_none")]
     pub auth_methods: Option<Vec<AuthMethod>>,
     /// The protocol version the client specified if supported by the agent, or the latest protocol version supported by the agent.
     #[serde(deserialize_with = "rt::serde_ext::lenient")]

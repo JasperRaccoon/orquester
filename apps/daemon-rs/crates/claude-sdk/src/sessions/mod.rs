@@ -43,10 +43,10 @@ pub struct SessionMessage {
     #[serde(rename = "type")]
     pub type_: String,
     pub uuid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::present")]
     pub session_id: Option<Value>,
     /// The API message, as it was recorded. System messages have none.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::present")]
     pub message: Option<Value>,
     /// Always null here.
     pub parent_tool_use_id: Option<String>,
@@ -58,14 +58,10 @@ pub struct SessionMessage {
     /// Goes with `is_compact_summary`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_meta: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::present")]
     pub timestamp: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Value>,
-}
-/// A null that is there is `Some(null)`.
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Value>, D::Error> {
-    Value::deserialize(d).map(Some)
 }
 
 /// Options of [`get_session_messages`].

@@ -1,5 +1,4 @@
 //! The generated ACP types and the readers they share. See the README beside the TypeScript.
-use rt::serde_ext::lenient_list as optional_vec;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
