@@ -21,7 +21,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext } from "../../adapter.ts";
-import { eventsOfType } from "../../ingestion/test-harness.ts";
+import { eventsOfType, resolutionsOf } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { OpenCodeThreadSession } from "./session.ts";
@@ -3535,7 +3535,7 @@ test("after a reconnect, a request list that cannot be read closes no card; one 
   await reconnect(harness, t);
 
   await waitFor(harness, "user-input.resolved", (event) => event.requestId === "que_1");
-  assert.deepEqual(closingsOf(harness, "per_1"), [], "the server never said it forgot the approval");
+  assert.deepEqual(resolutionsOf(harness.events, "per_1"), [], "the server never said it forgot the approval");
 });
 
 test("after a reconnect, a request asked during the gap is shown, a new child's included; an ask nobody waits on is not", async (t) => {
@@ -3564,7 +3564,7 @@ test("after a reconnect, a request asked during the gap is shown, a new child's 
     eventsOfType(harness.events, "request.opened").map((event) => event.requestId),
     ["per_during", "per_gap"]
   );
-  assert.deepEqual(closingsOf(harness, "per_during"), []);
+  assert.deepEqual(resolutionsOf(harness.events, "per_during"), []);
   await session.respondToApproval("per_gap", "accept");
   assert.deepEqual(harness.fake.find("POST", "/permission/per_gap/reply")?.body, { reply: "once" });
 });
@@ -4066,15 +4066,6 @@ test("closing the thread abandons an in-flight ancestry chain", async (t) => {
 // A card nobody answered is withdrawn
 // ---------------------------------------------------------------------------
 
-/** Every closing row the adapter wrote for one request. */
-function closingsOf(harness: Harness, requestId: string): RuntimeEvent[] {
-  return harness.events.filter(
-    (event) =>
-      (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-      event.requestId === requestId
-  );
-}
-
 /** A running turn holding one approval and one question, both unanswered. */
 async function sessionWithParkedCards(harness: Harness): Promise<OpenCodeThreadSession> {
   const session = await startSession(harness);
@@ -4103,14 +4094,14 @@ async function sessionWithParkedCards(harness: Harness): Promise<OpenCodeThreadS
 }
 
 function assertWithdrawnOnce(harness: Harness): void {
-  const approval = closingsOf(harness, "per_1");
+  const approval = resolutionsOf(harness.events, "per_1");
   assert.equal(approval.length, 1, "one closing row per card");
   assert.deepEqual(
     approval[0]?.payload,
     { requestType: "command_execution_approval", decision: "cancel", withdrawn: true },
     "nobody answered it: 'Request cancelled', never 'Approval resolved'"
   );
-  const question = closingsOf(harness, "que_1");
+  const question = resolutionsOf(harness.events, "que_1");
   assert.equal(question.length, 1, "one closing row per card");
   assert.deepEqual(
     question[0]?.payload,
@@ -4142,7 +4133,7 @@ test("an interrupt withdraws every parked card, once each", async () => {
   const abortIndex = harness.fake.indexOf("POST", "/abort");
   assert.ok(rejectIndex >= 0 && rejectIndex < abortIndex, "release the parked ask before aborting its run");
   await session.stop({ reason: "test", hostInitiated: true });
-  assert.equal(closingsOf(harness, "per_1").length, 1, "the stop finds nothing left to close");
+  assert.equal(resolutionsOf(harness.events, "per_1").length, 1, "the stop finds nothing left to close");
 });
 
 test("a dead server withdraws every parked card once, before session.exited", async () => {
@@ -4179,13 +4170,13 @@ test("the user's own answers are never withdrawn — and the server's echo adds 
   });
   await drainedWith(harness, session.sessionId, "after the echo");
   await session.stop({ reason: "test", hostInitiated: true });
-  const approval = closingsOf(harness, "per_1");
+  const approval = resolutionsOf(harness.events, "per_1");
   assert.equal(approval.length, 1);
   assert.deepEqual(approval[0]?.payload, {
     requestType: "command_execution_approval",
     decision: "cancel"
   });
-  const question = closingsOf(harness, "que_1");
+  const question = resolutionsOf(harness.events, "que_1");
   assert.equal(question.length, 1);
   assert.deepEqual(question[0]?.payload, { answers: {} });
 });

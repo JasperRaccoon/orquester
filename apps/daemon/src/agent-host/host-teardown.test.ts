@@ -19,7 +19,7 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmodSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -41,62 +41,11 @@ import { writeMockCodexServer } from "./adapters/codex/testing.ts";
 import { startAgentHost, type AgentHost } from "./main.ts";
 import { AgentHostClient } from "../agent-chat/host-client.ts";
 import { agentHostRoutes, daemonRoutesForHost, type SessionToolsManifest } from "./host-protocol.ts";
+import { grokMockLeftovers, killProcessesWith, processesWith } from "./support/leftover-processes.testing.ts";
 
 const GROK_MOCK = join(dirname(fileURLToPath(import.meta.url)), "adapters/grok/testing/mock-grok.mjs");
 
 const quiet: AdapterLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
-
-/** Whether `pid` still runs (a zombie is gone). */
-function running(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "latin1");
-    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-    return state !== "Z" && state !== "X";
-  } catch {
-    return false;
-  }
-}
-
-/** Every live process whose environment carries `entry` exactly, with its argv. */
-function processesWith(entry: string): Array<{ pid: number; argv: string[] }> {
-  const found: Array<{ pid: number; argv: string[] }> = [];
-  for (const name of readdirSync("/proc")) {
-    const pid = Number(name);
-    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
-    try {
-      if (!readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").includes(entry)) continue;
-      if (!running(pid)) continue;
-      found.push({ pid, argv: readFileSync(`/proc/${pid}/cmdline`, "latin1").split("\0").filter(Boolean) });
-    } catch {
-      // Gone, or not ours to read.
-    }
-  }
-  return found;
-}
-
-/** What the Grok mock's `leftover` scenario started under `mark`, by role. */
-function launched(mark: string): { helper: number[]; shell: number[]; member: number[]; daemon: number[] } {
-  const found = { helper: [] as number[], shell: [] as number[], member: [] as number[], daemon: [] as number[] };
-  for (const { pid, argv } of processesWith(`GROK_RIG_MARK=${mark}`)) {
-    const line = argv.join(" ");
-    if (line === "sleep 301") found.helper.push(pid);
-    else if (line === "sleep 302") found.member.push(pid);
-    else if (line === "sleep 303") found.daemon.push(pid);
-    else if (argv[0] === "sh" && line.includes("sleep 302 &")) found.shell.push(pid);
-  }
-  return found;
-}
-
-/** Kill whatever carries `entry`, so nothing a test started outlives the suite. */
-function reap(entry: string): void {
-  for (const { pid } of processesWith(entry)) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }
-}
 
 /** Resolve once the thread has persisted an event `matches` accepts. */
 async function persisted(host: AgentHost, threadId: string, matches: (event: DomainEvent) => boolean): Promise<void> {
@@ -287,7 +236,7 @@ test(
     try {
       rig = await bootHost({ grok: GROK_MOCK });
       await grokTurnWithLeftovers(rig, { GROK_RIG_MARK: mark });
-      const before = launched(mark);
+      const before = grokMockLeftovers(mark);
       assert.equal(before.helper.length, 1, "the helper runs");
       assert.equal(before.shell.length, 1, "and so does the shell the turn left");
 
@@ -295,7 +244,7 @@ test(
       // then `process.exit(0)` the moment it resolves.
       await rig.host.stop();
 
-      const after = launched(mark);
+      const after = grokMockLeftovers(mark);
       assert.deepEqual(after.helper, [], "the session's helper is swept before the teardown resolves");
       assert.deepEqual(after.shell, before.shell, "a deploy never kills running work");
       assert.deepEqual(after.member, before.member);
@@ -323,7 +272,7 @@ test(
       };
       assert.equal(remembered.launches.length, 1, "the work it left running is remembered for the user's end");
     } finally {
-      reap(`GROK_RIG_MARK=${mark}`);
+      killProcessesWith(`GROK_RIG_MARK=${mark}`);
       await rig?.host.stop();
       if (rig !== undefined) await rm(rig.root, { recursive: true, force: true, maxRetries: 3 });
     }
@@ -339,14 +288,14 @@ test(
     try {
       rig = await bootHost({ grok: GROK_MOCK });
       await grokTurnWithLeftovers(rig, { GROK_RIG_MARK: mark, GROK_MOCK_HELPER_IGNORES_TERM: "1" });
-      assert.equal(launched(mark).helper.length, 1, "the helper runs");
+      assert.equal(grokMockLeftovers(mark).helper.length, 1, "the helper runs");
 
       // Grok's lifecycle test owns the exact TERM-to-KILL grace. Here the
       // host's completion callback must wait for the real helper to be gone.
       await stopThroughHttp(rig, []);
-      assert.deepEqual(launched(mark).helper, [], "only the SIGKILL ends it, and it came");
+      assert.deepEqual(grokMockLeftovers(mark).helper, [], "only the SIGKILL ends it, and it came");
     } finally {
-      reap(`GROK_RIG_MARK=${mark}`);
+      killProcessesWith(`GROK_RIG_MARK=${mark}`);
       await rig?.host.stop();
       if (rig !== undefined) await rm(rig.root, { recursive: true, force: true, maxRetries: 3 });
     }
@@ -390,7 +339,7 @@ test(
       const marker = `ORQUESTER_SESSION_ID=${rig.threadId}`;
       const child = (): number[] =>
         processesWith(marker)
-          .filter(({ argv }) => argv.includes(server.bin))
+          .filter(({ cmdline }) => cmdline.split("\0").includes(server.bin))
           .map(({ pid }) => pid);
       assert.equal(child().length, 1, "the session's app-server runs");
 
@@ -413,7 +362,7 @@ test(
         "and the live agent's stop"
       );
     } finally {
-      if (rig !== undefined) reap(`ORQUESTER_SESSION_ID=${rig.threadId}`);
+      if (rig !== undefined) killProcessesWith(`ORQUESTER_SESSION_ID=${rig.threadId}`);
       await rig?.host.stop();
       if (rig !== undefined) await rm(rig.root, { recursive: true, force: true, maxRetries: 3 });
       rmSync(server.dir, { recursive: true, force: true });
@@ -574,7 +523,7 @@ test("an intentional stop's running Codex turn is continued by the next host, th
     assert.equal(resumed.length, 1, "the next host resumed the thread from its cursor");
   } finally {
     await stopHosts(rig);
-    if (rig !== undefined) reap(`ORQUESTER_SESSION_ID=${rig.threadId}`);
+    if (rig !== undefined) killProcessesWith(`ORQUESTER_SESSION_ID=${rig.threadId}`);
     if (rig !== undefined) await rm(rig.root, { recursive: true, force: true, maxRetries: 3 });
     rmSync(firstServer.dir, { recursive: true, force: true });
     rmSync(nextServer.dir, { recursive: true, force: true });

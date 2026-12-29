@@ -218,6 +218,13 @@ export function eventsOfType<T extends RuntimeEvent["type"]>(events: readonly Ru
   return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
 }
 
+/** Every row that settled the card of `requestId`, answered or not. */
+export function resolutionsOf(events: readonly RuntimeEvent[], requestId: string | undefined): RuntimeEvent[] {
+  return events.filter(
+    (event) => (event.type === "request.resolved" || event.type === "user-input.resolved") && event.requestId === requestId
+  );
+}
+
 export function resetRuntimeEventCounter(): void {
   eventCounter = 0;
 }

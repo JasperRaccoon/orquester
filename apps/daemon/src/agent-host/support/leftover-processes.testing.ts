@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import type { TestContext } from "node:test";
@@ -82,6 +83,58 @@ export function mockProc(t: TestContext, initial: Record<number, KernelProcess>)
   });
   syncBuiltinESMExports();
   return { table, signals, reads, hooks };
+}
+
+/** Whether `pid` still runs on the real `/proc` (a zombie is gone). */
+export function isRunning(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "latin1");
+    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+    return state !== "Z" && state !== "X";
+  } catch {
+    return false;
+  }
+}
+
+/** Every other live process whose environment carries `entry` (`NAME=value`) exactly, with its NUL-separated `cmdline`. */
+export function processesWith(entry: string): Array<{ pid: number; cmdline: string }> {
+  const found: Array<{ pid: number; cmdline: string }> = [];
+  for (const name of readdirSync("/proc")) {
+    const pid = Number(name);
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+    try {
+      if (!readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").includes(entry) || !isRunning(pid)) continue;
+      found.push({ pid, cmdline: readFileSync(`/proc/${pid}/cmdline`, "latin1") });
+    } catch {
+      // Gone, or not ours to read.
+    }
+  }
+  return found;
+}
+
+/** What the Grok mock's `leftover` scenarios left running under `GROK_RIG_MARK=<mark>`, by role. */
+export function grokMockLeftovers(mark: string): { helper: number[]; shell: number[]; member: number[]; daemon: number[] } {
+  const found = { helper: [] as number[], shell: [] as number[], member: [] as number[], daemon: [] as number[] };
+  for (const { pid, cmdline } of processesWith(`GROK_RIG_MARK=${mark}`)) {
+    const argv = cmdline.split("\0").filter(Boolean);
+    const line = argv.join(" ");
+    if (line === "sleep 301") found.helper.push(pid);
+    else if (line === "sleep 302") found.member.push(pid);
+    else if (line === "sleep 303") found.daemon.push(pid);
+    else if (argv[0] === "sh" && line.includes("sleep 302 &")) found.shell.push(pid);
+  }
+  return found;
+}
+
+/** Kill whatever carries `entry`, so nothing a test started outlives the suite. */
+export function killProcessesWith(entry: string): void {
+  for (const { pid } of processesWith(entry)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 /** Drain promise continuations after a native timer tick or a mocked OS reply. */

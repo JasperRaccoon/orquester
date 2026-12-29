@@ -14,7 +14,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,11 +36,13 @@ import {
   RecordingLiveness,
   RecordingSink,
   counterIdGen,
+  resolutionsOf,
   settle
 } from "../../ingestion/test-harness.ts";
 import { withForkHandoff } from "../../orchestration/fork.ts";
 import { resumeCursorFor } from "../../orchestration/resume.ts";
 import { isLifelineWatcher } from "../../support/lifeline.ts";
+import { grokMockLeftovers, isRunning, killProcessesWith, processesWith } from "../../support/leftover-processes.testing.ts";
 import { readLeftoverWork } from "../../support/leftover-work.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { createGrokAdapter } from "./index.ts";
@@ -183,7 +185,8 @@ async function rig(
       try {
         await built.teardown();
       } finally {
-        reap(built);
+        // Found through /proc.
+        if (process.platform === "linux") killProcessesWith(`GROK_RIG_MARK=${built.mark}`);
       }
       // Its HOME, TMPDIR and thread directory: nothing of a test outlives it.
       await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
@@ -302,10 +305,9 @@ test("a handshake that never answers times out and kills the child", async (t) =
     assert.deepEqual(lifecycleRows(r.events), [], "the timeout is the report, never a crash");
     assert.equal(r.adapter.hasSession("t1"), false);
     if (process.platform === "linux") {
-      const cli = processesWith("GROK_RIG_MARK", r.mark).filter((pid) => {
-        const command = cmdlineOf(pid);
-        return command.includes("mock-grok.mjs") && !isLifelineWatcher(command);
-      });
+      const cli = processesWith(`GROK_RIG_MARK=${r.mark}`).filter(
+        ({ cmdline }) => cmdline.includes("mock-grok.mjs") && !isLifelineWatcher(cmdline)
+      );
       assert.deepEqual(cli, [], "the timed-out real CLI is gone before start rejects");
     }
   } finally {
@@ -431,9 +433,9 @@ test("an autocompact limit is the process's threshold, in percent of the model's
   );
   const r = await rig({ bin });
   await start(r, { autoCompactLimits: { "grok-4.6": 300_000 } });
-  const own = new Set(processesWith("GROK_RIG_MARK", r.mark));
+  const own = new Set(processesWith(`GROK_RIG_MARK=${r.mark}`).map(({ pid }) => pid));
   assert.ok(
-    processesWith("GROK_AUTO_COMPACT_THRESHOLD_PERCENT", "60").some((pid) => own.has(pid)),
+    processesWith("GROK_AUTO_COMPACT_THRESHOLD_PERCENT=60").some(({ pid }) => own.has(pid)),
     "300k of the catalogue's 500k, before any probe ran"
   );
   await turn(r, "hi");
@@ -1389,17 +1391,6 @@ test("sendTurn refuses /always-approve with INVALID_COMMAND / 400", async () => 
 // one of its own. They are found by the launch marker they inherited and the
 // sessions recorded while the CLI lived — never by the parent chain they lost.
 
-/** Whether `pid` is a live (non-zombie) process. */
-function isRunning(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "latin1");
-    const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-    return state !== "Z" && state !== "X";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Resolves once `pid` no longer runs. It is no child of ours (reparented when its CLI went),
  * so there is no exit event to wait on: re-checked once per macrotask —
@@ -1411,62 +1402,8 @@ async function gone(pid: number): Promise<void> {
   }
 }
 
-/** `/proc/<pid>/cmdline`, NUL-separated; `""` for a process gone or unreadable. */
-function cmdlineOf(pid: number): string {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "latin1");
-  } catch {
-    return "";
-  }
-}
-
-/** Every live process whose environment carries `name=value`. */
-function processesWith(name: string, value: string): number[] {
-  const found: number[] = [];
-  for (const entry of readdirSync("/proc")) {
-    const pid = Number(entry);
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    try {
-      if (readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").includes(`${name}=${value}`) && isRunning(pid)) {
-        found.push(pid);
-      }
-    } catch {
-      // Gone, or not ours to read.
-    }
-  }
-  return found;
-}
-
 /** What the rig's launch left running, by role: the helper, the shell, its member, the daemon. */
-function leftovers(r: Rig): { helper: number[]; shell: number[]; member: number[]; daemon: number[] } {
-  const found = { helper: [] as number[], shell: [] as number[], member: [] as number[], daemon: [] as number[] };
-  for (const pid of processesWith("GROK_RIG_MARK", r.mark)) {
-    let argv: string[];
-    try {
-      argv = readFileSync(`/proc/${pid}/cmdline`, "latin1").split("\0").filter(Boolean);
-    } catch {
-      continue;
-    }
-    const line = argv.join(" ");
-    if (line === "sleep 301") found.helper.push(pid);
-    else if (line === "sleep 302") found.member.push(pid);
-    else if (line === "sleep 303") found.daemon.push(pid);
-    else if (argv[0] === "sh" && line.includes("sleep 302 &")) found.shell.push(pid);
-  }
-  return found;
-}
-
-/** Kill what a test left alive, so nothing outlives the suite. */
-function reap(r: Rig): void {
-  if (process.platform !== "linux") return; // Found through /proc.
-  for (const pid of processesWith("GROK_RIG_MARK", r.mark)) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }
-}
+const leftovers = (r: Rig) => grokMockLeftovers(r.mark);
 
 /** The launch marker the mock saw, off its `launch:<id>;` chunk. */
 function launchOf(events: readonly RuntimeEvent[], turnId: string): string {
@@ -1749,7 +1686,7 @@ test("a session that fails to open stops everything its CLI started", { skip: pr
     async () => await start(r, { resumeCursor: { schemaVersion: 1, sessionId: "01a0c19e-0000-7000-8000-000000000000" } }),
     /Path not found/
   );
-  assert.deepEqual(processesWith("GROK_RIG_MARK", r.mark), [], "nothing of the launch is left running");
+  assert.deepEqual(processesWith(`GROK_RIG_MARK=${r.mark}`), [], "nothing of the launch is left running");
 });
 
 test("a host teardown while the session opens sweeps the CLI's helpers — never remembered as the user's work", { skip: process.platform !== "linux" }, async () => {
@@ -1787,17 +1724,17 @@ test("a CLI that dies while its session opens takes the helpers it booted with i
   assert.equal(leftovers(r).helper.length, 1, "the helper runs");
   // The marked processes running the mock: the CLI itself, and the host-death lifeline's
   // watcher (`support/lifeline.ts`), a child of the CLI that keeps the wrapper's argv.
-  const mock = processesWith("GROK_RIG_MARK", r.mark).filter((pid) => cmdlineOf(pid).includes("mock-grok.mjs"));
-  const watchers = mock.filter((pid) => isLifelineWatcher(cmdlineOf(pid)));
-  const cli = mock.filter((pid) => !watchers.includes(pid));
+  const mock = processesWith(`GROK_RIG_MARK=${r.mark}`).filter(({ cmdline }) => cmdline.includes("mock-grok.mjs"));
+  const watchers = mock.filter(({ cmdline }) => isLifelineWatcher(cmdline));
+  const cli = mock.filter((entry) => !watchers.includes(entry));
   assert.equal(cli.length, 1, "the CLI runs");
   assert.equal(watchers.length, 1, "with its lifeline watcher");
-  process.kill(cli[0]!, "SIGKILL");
+  process.kill(cli[0]!.pid, "SIGKILL");
   await assert.rejects(opening);
   assert.deepEqual(leftovers(r).helper, [], "its exit swept the helper it booted");
   // The host lives: the CLI's exit released the watcher, which goes by itself.
-  await gone(watchers[0]!);
-  assert.equal(isRunning(watchers[0]!), false, "its lifeline watcher went with it");
+  await gone(watchers[0]!.pid);
+  assert.equal(isRunning(watchers[0]!.pid), false, "its lifeline watcher went with it");
   assert.deepEqual(lifecycleRows(r.events), [], "the open's rejection is its whole report");
 });
 
@@ -1905,15 +1842,6 @@ test("goals: a fresh session (session/new) clears the unfinished goal the thread
 // One emitter per card, at the moment it is settled, before `session.exited`.
 // A card nobody answered is marked `withdrawn`, which ingestion writes as the
 // host's own "Request cancelled" / "Question cancelled".
-
-/** Every resolution the adapter emitted for one card. */
-function resolutionsOf(events: readonly RuntimeEvent[], requestId: string | undefined): RuntimeEvent[] {
-  return events.filter(
-    (event) =>
-      (event.type === "request.resolved" || event.type === "user-input.resolved") &&
-      event.requestId === requestId
-  );
-}
 
 test("stopSession with a parked approval settles it once, as nobody's answer", async () => {
   const r = await rig({ scenario: "permission" });
