@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,11 +14,13 @@ test("a TZ that is a zone file's path becomes the zone's name; any other stays",
   for (const file of ["zoneinfo/Europe/Berlin", "zoneinfo/posix/Europe/Paris", "copy"]) await writeFile(join(dir, file), "TZif");
   const localtime = join(dir, "localtime");
   await symlink(join(dir, "zoneinfo", "Europe", "Berlin"), localtime);
+  await copyFile("/usr/share/zoneinfo/Asia/Tokyo", join(dir, "tokyo"));
   for (const [tz, named] of [
     [`:${localtime}`, "Europe/Berlin"],
     [localtime, "Europe/Berlin"],
     [join(dir, "zoneinfo", "posix", "Europe", "Paris"), "Europe/Paris"],
     [join(dir, "copy"), join(dir, "copy")],
+    [`:${join(dir, "tokyo")}`, "Asia/Tokyo"],
     [`:${join(dir, "gone")}`, `:${join(dir, "gone")}`],
     [":Asia/Tokyo", ":Asia/Tokyo"],
     ["", ""],

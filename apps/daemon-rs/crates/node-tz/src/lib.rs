@@ -305,7 +305,7 @@ fn is_zone_id(tz: &str) -> bool {
     digits.len() <= 2 && !digits.contains(|c: char| !c.is_ascii_digit()) || ["PST8PDT", "MST7MDT", "CST6CDT", "EST5EDT"].contains(&tz)
 }
 
-/// The zone whose file `tz` is the path of (`:/etc/localtime`, links followed). The last answer is kept: every local time asks.
+/// The zone whose file `tz` is the path of (`:/etc/localtime`, links followed), or a copy of. The last answer is kept: every local time asks.
 pub fn zone_of_file(tz: &str) -> Option<String> {
     static LAST: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
     let path = tz.strip_prefix(':').unwrap_or(tz);
@@ -316,7 +316,10 @@ pub fn zone_of_file(tz: &str) -> Option<String> {
     if let Some((_, name)) = last.as_ref().filter(|(asked, _)| asked == tz) {
         return name.clone();
     }
-    let name = std::fs::canonicalize(path).ok().and_then(|file| zone_name(file.to_str()?).map(str::to_owned));
+    let name = std::fs::canonicalize(path).ok().and_then(|file| match zone_name(file.to_str()?) {
+        Some(name) => Some(name.to_owned()),
+        None => zone_of_copy(&file),
+    });
     *last = Some((tz.to_owned(), name.clone()));
     name
 }
@@ -347,13 +350,20 @@ fn host_zone() -> Option<Zone> {
     if let Some(name) = zone_name(text) {
         return Some(Zone::find_exact(name).unwrap_or_else(Zone::utc));
     }
-    // A copy instead of a link: the zone file with the same bytes.
-    let bytes = std::fs::read(&localtime).ok()?;
+    // A copy instead of a link.
+    Zone::find_exact(&zone_of_copy(&localtime)?)
+}
+
+/// The first zone, by name, whose file in the system's zoneinfo directory has the bytes of `file`.
+fn zone_of_copy(file: &Path) -> Option<String> {
+    let bytes = file.is_file().then(|| std::fs::read(file).ok())??;
     same_file(Path::new("/usr/share/zoneinfo"), "", &bytes)
 }
 
-fn same_file(dir: &Path, prefix: &str, bytes: &[u8]) -> Option<Zone> {
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+fn same_file(dir: &Path, prefix: &str, bytes: &[u8]) -> Option<String> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         if ["posixrules", "localtime", "posix", "right"].contains(&name.as_str()) {
             continue;
@@ -362,7 +372,7 @@ fn same_file(dir: &Path, prefix: &str, bytes: &[u8]) -> Option<Zone> {
         let found = if path.is_dir() {
             same_file(&path, &format!("{prefix}{name}/"), bytes)
         } else if path.metadata().is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(&path).is_ok_and(|b| b == bytes) {
-            Zone::find_exact(&format!("{prefix}{name}"))
+            Some(format!("{prefix}{name}")).filter(|name| Zone::find_exact(name).is_some())
         } else {
             None
         };

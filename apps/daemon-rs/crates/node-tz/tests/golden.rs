@@ -48,12 +48,14 @@ fn a_tz_that_is_a_zone_files_path_becomes_the_zones_name() {
         std::fs::write(dir.join(file), "TZif").unwrap();
     }
     std::os::unix::fs::symlink(dir.join("zoneinfo/Europe/Berlin"), dir.join("localtime")).unwrap();
+    std::fs::copy("/usr/share/zoneinfo/Asia/Tokyo", dir.join("tokyo")).unwrap();
     let at = |file: &str| dir.join(file).to_str().unwrap().to_owned();
     let named = [
         (format!(":{}", at("localtime")), Some("Europe/Berlin")),
         (at("localtime"), Some("Europe/Berlin")),
         (at("zoneinfo/posix/Europe/Paris"), Some("Europe/Paris")),
         (at("copy"), None),
+        (format!(":{}", at("tokyo")), Some("Asia/Tokyo")),
         (format!(":{}", at("gone")), None),
         (":Asia/Tokyo".to_owned(), None),
         (String::new(), None),

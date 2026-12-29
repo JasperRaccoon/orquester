@@ -1,9 +1,10 @@
-import { realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 /**
  * A `TZ` that is a zone file's path (`:/etc/localtime`) becomes the name of its zone: Node reads only
- * the standard time from such a path, all year. A path that leads to no named zone stays.
+ * the standard time from such a path, all year. A copy of a zone file is known by its bytes. A path
+ * that leads to no named zone stays.
  */
 export function nameTimeZoneFile(env: NodeJS.ProcessEnv): void {
   const path = env.TZ?.replace(/^:/, "");
@@ -14,8 +15,40 @@ export function nameTimeZoneFile(env: NodeJS.ProcessEnv): void {
   } catch {
     return;
   }
-  const name = /\/zoneinfo\/(?:posix\/|right\/)?(.+)$/.exec(file)?.[1];
+  const name = /\/zoneinfo\/(?:posix\/|right\/)?(.+)$/.exec(file)?.[1] ?? zoneOfCopy(file);
   if (name) env.TZ = name;
+}
+
+/** The first zone, by name, whose file in the system's zoneinfo directory has the bytes of `file`. */
+function zoneOfCopy(file: string): string | undefined {
+  try {
+    return statSync(file).isFile() ? sameFile("/usr/share/zoneinfo", "", readFileSync(file)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sameFile(dir: string, prefix: string, bytes: Buffer): string | undefined {
+  for (const entry of readdirSync(dir).sort()) {
+    if (["posixrules", "localtime", "posix", "right"].includes(entry)) continue;
+    const [path, name] = [`${dir}/${entry}`, `${prefix}${entry}`];
+    const info = statSync(path, { throwIfNoEntry: false });
+    if (info?.isDirectory()) {
+      const found = sameFile(path, `${name}/`, bytes);
+      if (found !== undefined) return found;
+    } else if (info?.size === bytes.length && readFileSync(path).equals(bytes) && isZone(name)) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+function isZone(name: string): boolean {
+  try {
+    return Intl.DateTimeFormat(undefined, { timeZone: name }) !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /**
