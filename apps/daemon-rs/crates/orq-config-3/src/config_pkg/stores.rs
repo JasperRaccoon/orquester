@@ -452,21 +452,17 @@ pub struct RecentProjectsConfig {
 /// Newest first, capped: the list only ever grows by re-marking a project.
 pub const MAX_RECENT_PROJECTS: usize = 30;
 
-/// No recent projects.
-pub fn create_default_recent_projects_config() -> RecentProjectsConfig {
-    RecentProjectsConfig { version: 1, projects: vec![] }
-}
-
 zod::schema! {
     static RECENT_PROJECTS_OUTER_SCHEMA =
         z::object([("version", z::literal(1).default(1)), ("projects", z::array(z::unknown()).default(json!([])))]);
 }
 
-/// Tolerant read: a whole-file failure gives an empty list, and an entry that does not read is dropped alone.
-pub fn parse_recent_projects_config(raw: &Value) -> RecentProjectsConfig {
-    let Ok(outer) = RECENT_PROJECTS_OUTER_SCHEMA.safe_parse(raw) else { return create_default_recent_projects_config() };
+/// Entry-wise tolerant: an entry that does not read is dropped alone. The OUTER shape is an error, so the daemon moves the file aside
+/// instead of writing over it.
+pub fn parse_recent_projects_config(raw: &Value) -> rt::Result<RecentProjectsConfig> {
+    let outer = RECENT_PROJECTS_OUTER_SCHEMA.parse(raw)?;
     let entries = outer["projects"].as_array().into_iter().flatten();
-    RecentProjectsConfig { version: 1, projects: entries.filter_map(|entry| RECENT_PROJECT_SCHEMA.safe_parse_as(entry).ok()).collect() }
+    Ok(RecentProjectsConfig { version: 1, projects: entries.filter_map(|entry| RECENT_PROJECT_SCHEMA.safe_parse_as(entry).ok()).collect() })
 }
 
 // saved-prompts.json: the right rail's prompt library (`SavedPrompt` in @orquester/api), global and per project. The file's

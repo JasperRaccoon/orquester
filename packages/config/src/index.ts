@@ -2086,7 +2086,12 @@ export const chatUsageLimitRecordSchema = z
         commandId: z.string().min(1).max(200),
         accountId: z.string().max(200).optional().catch(undefined),
         startedAt: z.string().max(64),
-        automatic: z.boolean().optional().catch(undefined)
+        automatic: z.boolean().optional().catch(undefined),
+        replaced: z
+          .object({ autoResume: z.enum(["armed", "resuming", "off", "unscheduled"]), resumeAt: isoTimeOrNull })
+          .passthrough()
+          .optional()
+          .catch(undefined)
       })
       .passthrough()
       .optional()
@@ -3277,23 +3282,16 @@ export interface RecentProjectsConfig {
 /** Newest first, capped — the list only ever grows by re-marking a project. */
 export const MAX_RECENT_PROJECTS = 30;
 
-export function createDefaultRecentProjectsConfig(): RecentProjectsConfig {
-  return { version: 1, projects: [] };
-}
-
 /**
- * Tolerant read: a whole-file failure falls back to an empty list, and any
- * individual entry a pre-migration (or hand-edited) file got wrong is dropped
- * rather than taking the list — and the daemon boot — down with it.
+ * Entry-wise tolerant: an individual entry a pre-migration (or hand-edited) file
+ * got wrong is dropped rather than taking the list down with it. The OUTER shape
+ * throws, so the daemon moves the file aside instead of writing over it.
  */
 export function parseRecentProjectsConfig(raw: unknown): RecentProjectsConfig {
   const outer = z
     .object({ version: z.literal(1).default(1), projects: z.array(z.unknown()).default([]) })
-    .safeParse(raw);
-  if (!outer.success) {
-    return createDefaultRecentProjectsConfig();
-  }
-  return { version: 1, projects: readRecords(outer.data.projects, recentProjectSchema).good };
+    .parse(raw);
+  return { version: 1, projects: readRecords(outer.projects, recentProjectSchema).good };
 }
 
 // saved-prompts.json — the right rail's prompt library (`SavedPrompt` in

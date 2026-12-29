@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -274,19 +274,57 @@ test("an unreadable side-table keeps the previous curtain rather than un-hiding"
 });
 
 
-test("load survives a corrupt file and drops only the bad entries", async () => {
+test("a file that does not parse is kept aside, not written over", async () => {
+  const root = await scratch();
+  const indexPath = join(root, "recent-projects.json");
+  const project = join(root, "acme", "site");
+  await mkdir(project, { recursive: true });
+
+  for (const content of ["{ not json", '{"version":2,"projects":[]}']) {
+    await writeFile(indexPath, content, "utf8");
+    const service = new RecentProjectsService(indexPath, () => root, { warn: () => {} });
+    await service.load();
+    assert.deepEqual(await service.list(), []);
+    await service.markInteracted(project);
+    assert.equal(JSON.parse(await readFile(indexPath, "utf8")).projects[0].path, project);
+    const [aside, ...others] = (await readdir(root)).filter((name) => name.startsWith("recent-projects.json.corrupt-"));
+    assert.deepEqual(others, []);
+    assert.equal(await readFile(join(root, aside!), "utf8"), content);
+    await rm(join(root, aside!));
+  }
+
+  await rm(root, { recursive: true, force: true });
+});
+
+test("a file that cannot be read is not written over, and its entries join the list once it can", async () => {
+  const root = await scratch();
+  const indexPath = join(root, "recent-projects.json");
+  const [stored, marked] = [join(root, "acme", "stored"), join(root, "acme", "marked")];
+  for (const path of [stored, marked, indexPath]) await mkdir(path, { recursive: true }); // reading a directory fails
+  const service = new RecentProjectsService(indexPath, () => root, { warn: () => {} });
+  await service.load();
+  await service.markInteracted(marked);
+  assert.deepEqual((await service.list()).map((e) => e.path), [marked]);
+
+  await rm(indexPath, { recursive: true });
+  const entry = (path: string) => ({ name: "x", workspace: "acme", path, lastInteractedAt: "2026-01-01T00:00:00.000Z", interactionCount: 3 });
+  await writeFile(indexPath, JSON.stringify({ version: 1, projects: [entry(stored), entry(marked)] }), "utf8");
+  await service.markInteracted(marked);
+  const onDisk = JSON.parse(await readFile(indexPath, "utf8")).projects;
+  assert.deepEqual(
+    onDisk.map((e: { path: string; interactionCount: number }) => [e.path, e.interactionCount]),
+    [[marked, 5], [stored, 3]]
+  );
+  assert.deepEqual((await service.list()).map((e) => e.path), [marked, stored]);
+
+  await rm(root, { recursive: true, force: true });
+});
+
+test("load drops only the bad entries", async () => {
   const root = await scratch();
   const indexPath = join(root, "recent-projects.json");
   const good = join(root, "acme", "good");
   await mkdir(good, { recursive: true });
-
-  await writeFile(indexPath, "{ not json", "utf8");
-  const broken = new RecentProjectsService(indexPath, () => root, { warn: () => {} });
-  await broken.load();
-  assert.deepEqual(await broken.list(), []);
-  // A corrupt file must not be clobbered on read.
-  assert.equal(await readFile(indexPath, "utf8"), "{ not json");
-
   await writeFile(
     indexPath,
     JSON.stringify({

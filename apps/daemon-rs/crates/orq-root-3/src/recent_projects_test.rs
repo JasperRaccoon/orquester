@@ -181,8 +181,8 @@ async fn list_prunes_gone_directories() {
     service.list().await;
     assert_eq!(changes.borrow().len(), 1);
 
-    let on_disk = json::parse(&rt::fs::read_file_to_string(&root.join("recent-projects.json")).await.unwrap()).unwrap();
-    assert_eq!(on_disk["projects"].as_array().unwrap().iter().map(|entry| &entry["path"]).collect::<Vec<_>>(), [&json!(kept)]);
+    let written = on_disk(&root).await;
+    assert_eq!(written["projects"].as_array().unwrap().iter().map(|entry| &entry["path"]).collect::<Vec<_>>(), [&json!(kept)]);
 }
 
 /// two lists at once prune the gone project only, with one event
@@ -268,18 +268,57 @@ async fn an_unreadable_side_table_keeps_the_curtain() {
     assert_eq!(service.list().await[0].is_archived, Some(true));
 }
 
-/// load survives a corrupt file and drops only the bad entries
+async fn on_disk(root: &TempDir) -> Value {
+    json::parse(&rt::fs::read_file_to_string(&root.join("recent-projects.json")).await.unwrap()).unwrap()
+}
+
+/// a file that does not parse is kept aside, not written over
 #[rt::test]
-async fn load_survives_a_corrupt_file() {
+async fn an_unparsable_file_is_kept_aside() {
+    let root = scratch();
+    let project = dir(root.join("acme/site")).await;
+    for content in ["{ not json", r#"{"version":2,"projects":[]}"#] {
+        root.write("recent-projects.json", content);
+        let service = service(&root, quiet());
+        service.load().await;
+        assert_eq!(service.list().await, []);
+        service.mark_interacted(&project).await;
+        assert_eq!(on_disk(&root).await["projects"][0]["path"], project);
+        let names = rt::fs::readdir(root.path()).await.unwrap();
+        let asides: Vec<&String> = names.iter().filter(|name| name.starts_with("recent-projects.json.corrupt-")).collect();
+        assert_eq!(asides.len(), 1, "{names:?}");
+        let aside = root.join(asides[0]);
+        assert_eq!(rt::fs::read_file_to_string(&aside).await.unwrap(), content);
+        rt::fs::rm(&aside, RmOptions::default()).await.unwrap();
+    }
+}
+
+/// a file that cannot be read is not written over, and its entries join the list once it can
+#[rt::test]
+async fn an_unreadable_file_joins_the_list_later() {
+    let root = scratch();
+    let index_path = dir(root.join("recent-projects.json")).await; // reading a directory fails
+    let (stored, marked) = (dir(root.join("acme/stored")).await, dir(root.join("acme/marked")).await);
+    let service = service(&root, quiet());
+    service.load().await;
+    service.mark_interacted(&marked).await;
+    assert_eq!(paths(&service.list().await), [&marked]);
+
+    rt::fs::rm(&index_path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    let entry = |path: &str| json!({ "name": "x", "workspace": "acme", "path": path, "lastInteractedAt": "2026-01-01T00:00:00.000Z", "interactionCount": 3 });
+    root.write("recent-projects.json", json!({ "version": 1, "projects": [entry(&stored), entry(&marked)] }).to_string());
+    service.mark_interacted(&marked).await;
+    let written = on_disk(&root).await;
+    let counts: Vec<_> = written["projects"].as_array().unwrap().iter().map(|entry| (&entry["path"], &entry["interactionCount"])).collect();
+    assert_eq!(counts, [(&json!(marked), &json!(5)), (&json!(stored), &json!(3))]);
+    assert_eq!(paths(&service.list().await), [&marked, &stored]);
+}
+
+/// load drops only the bad entries
+#[rt::test]
+async fn load_drops_only_the_bad_entries() {
     let root = scratch();
     let good = dir(root.join("acme/good")).await;
-    let index_path = root.write("recent-projects.json", "{ not json");
-    let broken = service(&root, quiet());
-    broken.load().await;
-    assert_eq!(broken.list().await, []);
-    // A corrupt file must not be clobbered on read.
-    assert_eq!(rt::fs::read_file_to_string(&index_path).await.unwrap(), "{ not json");
-
     let content = json!({ "version": 1, "projects": [
         { "name": "good", "workspace": "acme", "path": good, "lastInteractedAt": "2026-01-01T00:00:00.000Z" },
         { "name": "", "workspace": "acme", "path": "/nope", "lastInteractedAt": "2026-01-02T00:00:00.000Z" },
