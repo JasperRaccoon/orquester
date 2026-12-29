@@ -776,23 +776,24 @@ export class BrowserManager {
   }
 
   private async syncRecord(tab: Tab): Promise<void> {
-    if (!tab.page || tab.page.isClosed()) return;
-    const url = tab.page.url();
-    const title = await tab.page.title().catch(() => tab.record.title);
+    const page = tab.page;
+    if (!page || page.isClosed()) return;
+    const title = await page.title().catch(() => tab.record.title);
+    const history = await tab.cdp?.send("Page.getNavigationHistory").catch(() => null);
+    // No history: the page is between documents, and the one that commits is recorded.
+    let url = history ? page.url() : tab.record.url;
+    // A page that could not load keeps its address in the history, not in its URL.
+    if (url.startsWith("chrome-error:")) url = history?.entries[history.currentIndex]?.url ?? url;
     if (url !== tab.record.url || title !== tab.record.title) {
       tab.record.url = url;
       tab.record.title = title;
       await this.persist();
       this.emitUpdated(tab);
     }
-    // canGoBack/Forward need real history state; fetch per push.
     const state = this.state(tab);
-    if (tab.cdp) {
-      try {
-        const h = await tab.cdp.send("Page.getNavigationHistory");
-        state.canGoBack = h.currentIndex > 0;
-        state.canGoForward = h.currentIndex < h.entries.length - 1;
-      } catch { /* page gone */ }
+    if (history) {
+      state.canGoBack = history.currentIndex > 0;
+      state.canGoForward = history.currentIndex < history.entries.length - 1;
     }
     for (const sink of tab.sinks) sink.onState(state);
   }

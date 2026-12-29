@@ -1145,10 +1145,24 @@ impl BrowserManager {
     async fn sync_record(self: &Rc<Self>, tab: &Tab) -> rt::Result<()> {
         let page = tab.0.borrow().page.clone();
         let Some(page) = page.filter(|page| !page.is_closed()) else { return Ok(()) };
-        let url = page.url();
         let title = page.title().await;
+        let cdp = tab.0.borrow().cdp.clone();
+        let history = match cdp {
+            Some(cdp) => cdp.send("Page.getNavigationHistory", Value::Null).await.ok(),
+            None => None,
+        };
+        let current = history.as_ref().and_then(|history| json::get_num(history, &["currentIndex"])).unwrap_or(f64::NAN);
+        let entries = history.as_ref().and_then(|history| json::get_array(history, &["entries"]));
         let changed = {
             let record = &mut tab.0.borrow_mut().record;
+            // No history: the page is between documents, and the one that commits is recorded.
+            let mut url = if history.is_some() { page.url() } else { record.url.clone() };
+            // A page that could not load keeps its address in the history, not in its URL.
+            if url.starts_with("chrome-error:")
+                && let Some(address) = entries.and_then(|entries| entries.get(current as usize)?.get("url")?.as_str())
+            {
+                address.clone_into(&mut url);
+            }
             let title = title.unwrap_or_else(|_| record.title.clone());
             let changed = url != record.url || title != record.title;
             record.url = url;
@@ -1160,13 +1174,8 @@ impl BrowserManager {
             self.emit_updated(tab);
         }
         let mut state = tab.state();
-        let cdp = tab.0.borrow().cdp.clone();
-        if let Some(cdp) = cdp
-            && let Ok(history) = cdp.send("Page.getNavigationHistory", Value::Null).await
-        {
-            let current = json::get_num(&history, &["currentIndex"]).unwrap_or(f64::NAN);
+        if history.is_some() {
             state.can_go_back = current > 0.0;
-            let entries = json::get_array(&history, &["entries"]);
             state.can_go_forward = entries.is_some_and(|entries| current < entries.len() as f64 - 1.0);
         }
         tab.each_sink(|sink| sink.on_state(&state));

@@ -245,6 +245,26 @@ async fn a_page_loads_once_what_it_needs_is_ready() {
     assert_eq!(*page.visited.borrow(), ["http://localhost:3000/", "http://localhost:5173"]);
 }
 
+/// a tab whose page could not load keeps the address asked for
+#[rt::test]
+async fn a_tab_whose_page_could_not_load_keeps_the_address_asked_for() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let history: Rc<RefCell<Option<Value>>> = Rc::default();
+    let answer = history.clone();
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(move |method, _| {
+        let between = || rt::Error::new("Protocol error (Page.getNavigationHistory): Not attached to an active page");
+        Promise::resolved(if method == "Page.getNavigationHistory" { answer.borrow().clone().ok_or_else(between) } else { Ok(json!({})) })
+    }));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    let tab = manager.create("/ws/acme/app", Some("http://localhost:3000/")).await.unwrap();
+    manager.navigate(&tab.id, BrowserNavAction::Goto, Some("localhost:5173")).await.unwrap();
+    assert_eq!(manager.get(&tab.id).unwrap().url, "http://localhost:3000/", "between documents");
+    opened.borrow().as_ref().unwrap().set_url("chrome-error://chromewebdata/");
+    history.replace(Some(json!({ "currentIndex": 1, "entries": [{ "url": "http://localhost:3000/" }, { "url": "http://localhost:5173/" }] })));
+    manager.navigate(&tab.id, BrowserNavAction::Goto, Some("localhost:5173")).await.unwrap();
+    assert_eq!(manager.get(&tab.id).unwrap().url, "http://localhost:5173/");
+}
+
 /// a cancelled touch reaches the page as a cancel, not as a tap
 #[rt::test]
 async fn a_cancelled_touch_reaches_the_page_as_a_cancel() {

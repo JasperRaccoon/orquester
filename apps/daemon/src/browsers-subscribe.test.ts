@@ -15,14 +15,15 @@ import { BrowserManager, type BrowserChrome } from "./browsers.ts";
 
 /**
  * A Chromium whose pages answer every CDP call but `Page.captureScreenshot`, which `screenshot` decides;
- * `answers` decides others. `session` gets their CDP events, `visited` the URLs they go to.
+ * `answers` decides others. `session` gets their CDP events, `visited` the URLs they go to, `at` says where they are.
  */
 function fakeChrome(
   screenshot: () => Promise<{ data: string }>,
   answers: Record<string, (params?: unknown) => Promise<unknown>> = {}
-): BrowserChrome & { session: EventEmitter; visited: string[]; openPages: Set<unknown> } {
+): BrowserChrome & { session: EventEmitter; visited: string[]; at: { url: string }; openPages: Set<unknown> } {
   const session = new EventEmitter();
   const visited: string[] = [];
+  const at = { url: "about:blank" };
   const openPages = new Set<unknown>();
   const browserEvents = new EventEmitter();
   const browser = {
@@ -43,7 +44,7 @@ function fakeChrome(
         isClosed: () => false,
         mainFrame: () => null,
         title: async () => "",
-        url: () => "about:blank",
+        url: () => at.url,
         close: async () => void openPages.delete(page)
       });
       openPages.add(page);
@@ -59,6 +60,7 @@ function fakeChrome(
     close: async () => undefined,
     session,
     visited,
+    at,
     openPages
   };
 }
@@ -168,6 +170,19 @@ test("a page loads once what it needs to be reachable is ready, a typed address 
     "ready /ws/acme/app http://localhost:5173",
     "http://localhost:5173"
   ]);
+});
+
+test("a tab whose page could not load keeps the address asked for", async (t) => {
+  let history = (): Promise<unknown> => Promise.reject(new Error("Protocol error (Page.getNavigationHistory): Not attached to an active page"));
+  const chrome = fakeChrome(jpegShot, { "Page.getNavigationHistory": () => history() });
+  const manager = await managerWith(t, async () => chrome);
+  const tab = await manager.create("/ws/acme/app", "http://localhost:3000/");
+  await manager.navigate(tab.id, "goto", "localhost:5173");
+  assert.equal(manager.get(tab.id)!.url, "http://localhost:3000/", "between documents");
+  chrome.at.url = "chrome-error://chromewebdata/";
+  history = async () => ({ currentIndex: 1, entries: [{ url: "http://localhost:3000/" }, { url: "http://localhost:5173/" }] });
+  await manager.navigate(tab.id, "goto", "localhost:5173");
+  assert.equal(manager.get(tab.id)!.url, "http://localhost:5173/");
 });
 
 test("a cancelled touch reaches the page as a cancel, not as a tap", async (t) => {
