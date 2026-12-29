@@ -17,15 +17,16 @@
  * The deny is sent whenever the host has session tools, the allow only with a
  * grant of the thread's own.)
  *
- * Why that isolates threads, from OpenCode 1.18.34's own bundle: an MCP tool's id is `<server>_<tool>`, each sanitised
- * to `[a-zA-Z0-9_-]`; before every step the session drops every tool whose
- * LAST matching rule of `merge(agent.permission, session.permission)` is a
- * `"*"`-pattern deny (`Permission.disabled`), so thread A's model is never
- * offered thread B's tools at all; and a subagent's child session inherits
- * only its parent's DENY rules, so it is offered none (subagents get no
- * session tools on OpenCode). The 16-hex key is fixed-width, so one thread's
- * allow pattern can never match another's server. The allow rule is also the
- * pre-approval: OpenCode never asks for these tools.
+ * Why that isolates threads, from OpenCode 1.18.34's own bundle: an MCP tool's
+ * id is `<server>_<tool>`, each sanitised to `[a-zA-Z0-9_-]`; before every step
+ * the session drops every tool whose LAST matching rule of
+ * `merge(agent.permission, session.permission)` is a `"*"`-pattern deny
+ * (`Permission.disabled`), so thread A's model is never offered thread B's
+ * tools at all; and a subagent's child session inherits only its parent's DENY
+ * rules, so it is offered none (subagents get no session tools on OpenCode).
+ * The 16-hex key is fixed-width, so one thread's allow pattern can never match
+ * another's server. The allow rule is also the pre-approval: OpenCode never
+ * asks for these tools.
  *
  * The registration lives in the server's memory only (`MCP.add` writes no
  * config; verified: no header on disk, `GET /config` does not show it). It is

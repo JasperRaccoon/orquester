@@ -819,7 +819,7 @@ impl OpenCodeAdapter {
             // The isolation rules whenever the host has session tools: this thread's own grant may have failed, its co-tenants' did not.
             isolate_session_tools: self.ctx.session_tools.is_some(),
             // Denied with or without the thread's own grant.
-            denied_mcp_servers: Some(tools.prepared.map(|prepared| prepared.deny.clone()).unwrap_or_default()),
+            denied_mcp_servers: tools.prepared.map(|prepared| prepared.deny.clone()).unwrap_or_default(),
             session_tools,
             ..StartOpenCodeSessionInput::new(thread_id, cwd, input.model_selection.clone(), input.runtime_mode, server.clone())
         };

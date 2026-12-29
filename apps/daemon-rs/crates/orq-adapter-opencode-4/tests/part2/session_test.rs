@@ -2853,7 +2853,7 @@ fn instance(harness: &Harness, disconnects: bool) {
 }
 
 async fn denying_remote(harness: &Harness) -> Session {
-    let denied_mcp_servers = Some(vec!["remote".to_owned()]);
+    let denied_mcp_servers = vec!["remote".to_owned()];
     harness.start_with(StartOpenCodeSessionInput { isolate_session_tools: true, denied_mcp_servers, ..harness.input() }).await.unwrap()
 }
 

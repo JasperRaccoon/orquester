@@ -200,8 +200,8 @@ pub struct StartOpenCodeSessionInput {
     pub session_tools: Option<OpenCodeSessionToolsLaunch>,
     /// The host has session tools at all: the ruleset hides every thread's session-tool servers even when this thread got none of its own.
     pub isolate_session_tools: bool,
-    /// MCP servers this thread's session denies, with or without its own grant. `None`: `session_tools`' own list.
-    pub denied_mcp_servers: Option<Vec<String>>,
+    /// MCP servers this thread's session denies, with or without its own grant.
+    pub denied_mcp_servers: Vec<String>,
 }
 impl StartOpenCodeSessionInput {
     /// The required fields; everything else absent.
@@ -224,7 +224,7 @@ impl StartOpenCodeSessionInput {
             server,
             session_tools: None,
             isolate_session_tools: false,
-            denied_mcp_servers: None,
+            denied_mcp_servers: vec![],
         }
     }
 }
@@ -346,8 +346,7 @@ impl OpenCodeThreadSession {
         // The session-tool isolation rules ride every ruleset this session sends (`session_tools.rs`); none without session tools.
         let isolate_session_tools = isolate_session_tools || session_tools.is_some();
         // The thread's denied MCP servers, disconnected on this instance and ruled out.
-        let denied_servers = denied_mcp_servers.unwrap_or_default();
-        let denied_rules = resolve_denials(&client, &denied_servers, &deps.ctx).await;
+        let denied_rules = resolve_denials(&client, &denied_mcp_servers, &deps.ctx).await;
         let ruleset = permission_ruleset(runtime_mode, isolate_session_tools, session_tools.as_ref(), &denied_rules);
         let resume = parse_open_code_resume(resume_cursor.as_ref());
         if let Some(session_tools) = &session_tools {
@@ -456,7 +455,7 @@ impl OpenCodeThreadSession {
             session_tools,
             isolate_session_tools,
             denied_rules: RefCell::new(denied_rules),
-            denied_servers,
+            denied_servers: denied_mcp_servers,
         });
 
         session.emit(
