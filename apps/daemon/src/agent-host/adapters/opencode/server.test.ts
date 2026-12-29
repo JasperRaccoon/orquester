@@ -238,17 +238,7 @@ test("threads of one project share one server, ref-counted, closed after the las
 test("a re-acquire inside the idle window cancels the close", async (t) => {
   const peer = makePeer();
   const controller = new AbortController();
-  const pool = new OpenCodeServerPool({
-    logger: silentLogger,
-    resolveBin: async () => peer.bin,
-    buildEnv: () => ({
-      PATH: process.env.PATH ?? "",
-      HOME: peer.dir,
-      TMPDIR: peer.dir,
-      MOCK_MODE: "ok"
-    }),
-    signal: controller.signal
-  });
+  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
   try {
     const first = await pool.acquire(peer.dir);
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -263,6 +253,32 @@ test("a re-acquire inside the idle window cancels the close", async (t) => {
     second.release();
     t.mock.timers.tick(30_000);
     await second.exited;
+  } finally {
+    await pool.stopAll();
+    controller.abort();
+    peer.cleanup();
+  }
+});
+
+test("an idle close in flight is waited for, by the key's next start and by stopAll", async (t) => {
+  const peer = makePeer();
+  const controller = new AbortController();
+  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
+  const closeIdle = (handle: OpenCodeServerHandle): void => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    handle.release();
+    t.mock.timers.tick(30_000);
+    t.mock.timers.reset();
+    assert.equal(handle.hasExited(), false, "its stop has only begun");
+  };
+  try {
+    const first = await pool.acquire(peer.dir);
+    closeIdle(first);
+    const second = await pool.acquire(peer.dir);
+    assert.equal(first.hasExited(), true, "the fresh server started only once the old one was gone");
+    closeIdle(second);
+    await pool.stopAll();
+    assert.equal(second.hasExited(), true, "the host may exit only once the server is gone");
   } finally {
     await pool.stopAll();
     controller.abort();
@@ -304,17 +320,7 @@ test("two projects get two servers", async () => {
 test("concurrent acquires for one project collapse onto a single start", async () => {
   const peer = makePeer();
   const controller = new AbortController();
-  const pool = new OpenCodeServerPool({
-    logger: silentLogger,
-    resolveBin: async () => peer.bin,
-    buildEnv: () => ({
-      PATH: process.env.PATH ?? "",
-      HOME: peer.dir,
-      TMPDIR: peer.dir,
-      MOCK_MODE: "ok"
-    }),
-    signal: controller.signal
-  });
+  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
   try {
     const handles = await Promise.all([
       pool.acquire(peer.dir),
@@ -333,21 +339,9 @@ test("concurrent acquires for one project collapse onto a single start", async (
 });
 
 test("a dead server is not reported as live by pool.list()", async () => {
-  // `list()` read `entry.started` unconditionally, so between the
-  // child's exit and the next `acquire` host diagnostics showed a dead pid.
   const peer = makePeer();
   const controller = new AbortController();
-  const pool = new OpenCodeServerPool({
-    logger: silentLogger,
-    resolveBin: async () => peer.bin,
-    buildEnv: () => ({
-      PATH: process.env.PATH ?? "",
-      HOME: peer.dir,
-      TMPDIR: peer.dir,
-      MOCK_MODE: "ok"
-    }),
-    signal: controller.signal
-  });
+  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
   try {
     const handle = await pool.acquire(peer.dir);
     assert.equal(pool.list().length, 1);
@@ -366,9 +360,6 @@ test("a dead server is not reported as live by pool.list()", async () => {
 
 
 test("a second stopAll waits for the first's kills: the host's two teardown calls both return only once the servers are gone", async () => {
-  // The host calls the adapter's `stopAll()` twice (its abort listener, then
-  // its own `stop()`); the pool's second call used to find the entries
-  // cleared and return while the first call's kill was still in its grace.
   const peer = makePeer();
   const controller = new AbortController();
   const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
