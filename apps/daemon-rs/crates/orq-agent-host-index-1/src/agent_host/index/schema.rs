@@ -41,18 +41,6 @@ pub const INDEX_SCHEMA_VERSION: i64 = 6;
 /// The `meta` key that carries [`INDEX_SCHEMA_VERSION`].
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
-/// Every table the module reads or writes; a file missing one is rebuilt.
-pub const INDEX_TABLES: [&str; 8] = [
-    "meta",
-    "threads",
-    "turns",
-    "items",
-    "message_docs",
-    "markers",
-    "messages_fts",
-    "activities_fts",
-];
-
 /// Run in order, inside one transaction, on an empty file. SQLite keeps the text in the file, so it is TS's to the byte.
 #[rustfmt::skip]
 pub const SCHEMA_STATEMENTS: &[&str] = &[

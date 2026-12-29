@@ -64,18 +64,6 @@ export const INDEX_SCHEMA_VERSION = 6;
 /** The `meta` key that carries {@link INDEX_SCHEMA_VERSION}. */
 export const SCHEMA_VERSION_KEY = "schema_version";
 
-/** Every table the module reads or writes; a file missing one is rebuilt. */
-export const INDEX_TABLES = [
-  "meta",
-  "threads",
-  "turns",
-  "items",
-  "message_docs",
-  "markers",
-  "messages_fts",
-  "activities_fts"
-] as const;
-
 const FTS_TOKENIZER = "tokenize = 'unicode61 remove_diacritics 2'";
 
 /** Run in order, inside one transaction, on an empty file. */

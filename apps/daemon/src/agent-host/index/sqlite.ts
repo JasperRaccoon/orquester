@@ -27,7 +27,6 @@ import type BetterSqlite3 from "better-sqlite3";
 import type { AdapterLogger } from "../adapter.ts";
 import {
   INDEX_SCHEMA_VERSION,
-  INDEX_TABLES,
   SCHEMA_STATEMENTS,
   SCHEMA_VERSION_KEY
 } from "./schema.ts";
@@ -181,8 +180,6 @@ function openVerified(filePath: string, driver: SqliteDriver): SqliteDatabase {
       createSchema(db);
     } else if (version !== INDEX_SCHEMA_VERSION) {
       throw new Error(`schema version ${version}, expected ${INDEX_SCHEMA_VERSION}`);
-    } else {
-      assertTablesPresent(db);
     }
     for (const suffix of ["-wal", "-shm"]) {
       if (existsSync(`${filePath}${suffix}`)) {
@@ -217,14 +214,6 @@ function readSchemaVersion(db: SqliteDatabase): number | null {
     throw new Error("thread index has no schema version");
   }
   return version;
-}
-
-function assertTablesPresent(db: SqliteDatabase): void {
-  const tables = tableNames(db);
-  const missing = INDEX_TABLES.filter((name) => !tables.has(name));
-  if (missing.length > 0) {
-    throw new Error(`thread index is missing ${missing.join(", ")}`);
-  }
 }
 
 function tableNames(db: SqliteDatabase): Set<string> {

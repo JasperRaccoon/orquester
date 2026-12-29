@@ -10,7 +10,7 @@
 //! fixed by deleting it (plus `-wal`/`-shm`) and starting empty; the boot catch-up then re-derives every thread from its log. It holds the
 //! full text of every conversation, so it is created 0600 and chmodded 0600 on every open. SQLite gives the `-wal`/`-shm`
 //! siblings the main file's mode.
-use super::schema::{INDEX_SCHEMA_VERSION, INDEX_TABLES, SCHEMA_STATEMENTS, SCHEMA_VERSION_KEY};
+use super::schema::{INDEX_SCHEMA_VERSION, SCHEMA_STATEMENTS, SCHEMA_VERSION_KEY};
 use ::sqlite::Value as SqlValue;
 use indexmap::IndexSet;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
@@ -116,7 +116,7 @@ fn verify(db: &SqliteDatabase, file_path: &str) -> Result<()> {
         Some(version) if version != INDEX_SCHEMA_VERSION as f64 => {
             return Err(Error::new(format!("schema version {}, expected {INDEX_SCHEMA_VERSION}", num::to_string(version))));
         }
-        Some(_) => assert_tables_present(db)?,
+        Some(_) => {}
     }
     for suffix in ["-wal", "-shm"] {
         let sibling = format!("{file_path}{suffix}");
@@ -149,15 +149,6 @@ fn read_schema_version(db: &SqliteDatabase) -> Result<Option<f64>> {
         return Err(Error::new("thread index has no schema version"));
     }
     Ok(Some(version))
-}
-
-fn assert_tables_present(db: &SqliteDatabase) -> Result<()> {
-    let tables = table_names(db)?;
-    let missing: Vec<&str> = INDEX_TABLES.into_iter().filter(|name| !tables.contains(*name)).collect();
-    if !missing.is_empty() {
-        return Err(Error::new(format!("thread index is missing {}", missing.join(", "))));
-    }
-    Ok(())
 }
 
 fn table_names(db: &SqliteDatabase) -> Result<IndexSet<String>> {
