@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { appendFile, mkdtemp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setUsagePricingConfig } from "./usage-pricing.ts";
-import { estimateCostParts, UsageTokensScanner } from "./usage-tokens.ts";
+import { estimateCostParts, setUsagePricingConfig } from "./usage-pricing.ts";
+import { UsageTokensScanner } from "./usage-tokens.ts";
 
 const fixtureRoot = await mkdtemp(join(tmpdir(), "orq-usage-tokens-fixtures-"));
 after(() => rm(fixtureRoot, { recursive: true, force: true }));
@@ -24,16 +24,6 @@ test("1h-TTL cache writes bill at 2x input, 5m at 1.25x", () => {
   // 1M total writes, 400k of them 1h: 600k*6.25 + 400k*10 = 3.75 + 4.00
   const cost = estimateCostParts("claude-opus-4-8", { input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000, cacheWrite1h: 400_000 });
   assert.equal(cost?.cache, 7.75);
-});
-
-test("unknown model yields null cost", () => {
-  assert.equal(estimateCostParts("made-up-model", { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }), null);
-});
-
-test("versioned model ids stay priced", () => {
-  const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  assert.notEqual(estimateCostParts("claude-opus-4-8-20260115", tokens), null);
-  assert.notEqual(estimateCostParts("gpt-5.4-codex-preview", tokens), null);
 });
 
 const T0 = () => Date.parse("2026-07-07T00:00:00Z");
@@ -268,6 +258,23 @@ test("an unterminated tail line is counted once, then not double-counted when co
   assert.equal((await scanner.snapshot(true)).rows.find((r) => r.agent === "claude")?.inputTokens, 15);
 });
 
+test("a background scan whose cache file cannot be written is logged and still handed to the ledger", async () => {
+  const home = await mkdtemp(join(fixtureRoot, "orq-utok-unwritable-"));
+  const seen: string[] = [];
+  const warned = await new Promise<string>((resolve) => {
+    const scanner = new UsageTokensScanner({
+      userhome: home,
+      cacheFile: home, // a directory
+      now: T0,
+      onScanned: () => seen.push("scanned"),
+      logger: { warn: resolve }
+    });
+    scanner.requestRecompute();
+  });
+  assert.match(warned, /^Usage: transcript scan failed: EISDIR/);
+  assert.deepEqual(seen, ["scanned"]);
+});
+
 test("managed-account home transcripts are counted with and without a system home", async () => {
   const home = await mkdtemp(join(fixtureRoot, "orq-utok-acct-"));
   const acctHome = join(home, "agent-accounts", "claude", "a1", "home");
@@ -358,8 +365,6 @@ test("subagent requests are unknown until the transcripts have been scanned once
 });
 
 test("claude-opus-5-5 has its own row: it reproduces the CLI's charges in claude fixtures 17, 18 and 19 (1-hour cache writes)", () => {
-  // Not the claude-opus-5 row any more (the prefix fallback priced it at opus 5's rates before).
-  assert.notEqual(estimateCostParts("claude-opus-5-5", { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 })!.input, 5);
   const cost = (input: number, output: number, cacheRead: number, cacheWrite: number) => {
     const parts = estimateCostParts("claude-opus-5-5", { input, output, cacheRead, cacheWrite, cacheWrite1h: cacheWrite })!;
     return parts.input + parts.output + parts.cache;

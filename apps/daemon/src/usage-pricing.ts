@@ -163,12 +163,12 @@ export function usagePricingRevision(): number {
  * The model a raw id is counted as after the user's "map to" aliases (chains followed). A chain
  * that runs into a cycle is ignored as a whole: the id stays itself.
  */
-export function canonicalModel(model: string, aliases: Record<string, string> = config.aliases): string {
+export function canonicalModel(model: string): string {
   const start = model.trim();
   let current = start;
   const seen = new Set<string>([current]);
   for (;;) {
-    const next = aliases[current];
+    const next = config.aliases[current];
     if (next === undefined) return current;
     if (seen.has(next)) return start;
     seen.add(next);

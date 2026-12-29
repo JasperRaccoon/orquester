@@ -53,8 +53,8 @@ fn an_override_matches_without_tag_or_date() {
 #[test]
 fn a_mapped_model_is_priced_as_its_target() {
     install(&[], &[("my-proxy-opus", "claude-opus-5-5"), ("a", "b"), ("b", "a")]);
-    assert_eq!(canonical_model("my-proxy-opus", None), "claude-opus-5-5");
-    assert_eq!(canonical_model("a", None), "a");
+    assert_eq!(canonical_model("my-proxy-opus"), "claude-opus-5-5");
+    assert_eq!(canonical_model("a"), "a");
     assert_eq!(estimate_cost_parts("my-proxy-opus", &input_only()).unwrap().input, 4.0);
     assert!(!aliases_have_cycle(&map(&[("a", "b"), ("b", "c")])));
     assert!(aliases_have_cycle(&map(&[("a", "b"), ("b", "c"), ("c", "a")])));

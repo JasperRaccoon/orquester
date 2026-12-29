@@ -16,9 +16,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Prices live in `usage_pricing`; re-exported here for the callers that predate it.
-pub use orq_root_1::usage_pricing::estimate_cost_parts;
-
 const DAY_MS: i64 = 86_400_000;
 /// Claude Code's local placeholder model: it never reached the API.
 const SYNTHETIC_MODEL: &str = "<synthetic>";
@@ -102,7 +99,7 @@ struct DaySlice {
 fn price_slices(slices: &[DaySlice]) -> Vec<UsageTokenRow> {
     let mut by_key: IndexMap<(TranscriptAgent, &str, i64), UsageTokenRow> = IndexMap::new();
     for s in slices {
-        let priced = price_slice(&canonical_model(&s.model, None), s.speed, &s.tokens);
+        let priced = price_slice(&canonical_model(&s.model), s.speed, &s.tokens);
         let row = by_key.entry((s.agent, &s.model, s.day)).or_insert_with(|| UsageTokenRow {
             agent: s.agent.as_str().to_owned(),
             model: s.model.to_string(),
@@ -682,7 +679,7 @@ impl UsageTokensScanner {
         let due = self.last_run_ms.get() + RECOMPUTE_INTERVAL_MS - (self.opts.now)();
         if due <= 0 {
             self.last_run_ms.set((self.opts.now)());
-            self.recompute().detach();
+            self.recompute_in_background();
             return;
         }
         if self.cooldown_timer.borrow().is_some() {
@@ -692,9 +689,27 @@ impl UsageTokensScanner {
         let timer = set_timeout(due, move || {
             this.cooldown_timer.take();
             this.last_run_ms.set((this.opts.now)());
-            this.recompute().detach();
+            this.recompute_in_background();
         });
         self.cooldown_timer.replace(Some(timer.unref()));
+    }
+
+    /// Nobody awaits this scan: what fails in it is logged, and the next one tries again.
+    fn recompute_in_background(self: &Rc<Self>) {
+        let (this, scan) = (self.clone(), self.recompute());
+        rt::spawn(async move {
+            if let Err(error) = scan.await {
+                this.warn(&format!("Usage: transcript scan failed: {}", error.message()));
+            }
+        })
+        .detach();
+    }
+
+    fn warn(&self, line: &str) {
+        match &self.opts.logger {
+            Some(logger) => logger.warn(line),
+            None => console().warn(line),
+        }
     }
 
     /// Scan. Starts now; asked for while a scan runs, it coalesces into one follow-up pass and settles with it.
@@ -759,11 +774,7 @@ impl UsageTokensScanner {
             self.aggregate_dirty.set(true);
             if let Err(error) = self.update_file(path, *agent, &stat).await {
                 // One transcript that cannot be read must not stop the scan; it is retried on the next one.
-                let line = format!("Usage: skipped transcript {path}: {}", error.message());
-                match &self.opts.logger {
-                    Some(logger) => logger.warn(&line),
-                    None => console().warn(&line),
-                }
+                self.warn(&format!("Usage: skipped transcript {path}: {}", error.message()));
             }
         }
 
@@ -782,11 +793,11 @@ impl UsageTokensScanner {
             self.reprice();
         }
         self.cache.borrow_mut().as_of = rt::date::iso((self.opts.now)());
-        self.persist().await?;
+        // Before the write: a cache file that cannot be written does not keep the scan from the ledger.
         if let Some(on_scanned) = &self.opts.on_scanned {
             on_scanned();
         }
-        Ok(())
+        self.persist().await
     }
 
     /// Price the scanned sums at the prices in force now.

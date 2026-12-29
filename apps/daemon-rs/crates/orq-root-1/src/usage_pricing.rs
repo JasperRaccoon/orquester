@@ -177,25 +177,21 @@ pub fn usage_pricing_revision() -> i64 {
     REVISION.get()
 }
 
-/// The model a raw id is counted as after the user's "map to" aliases (chains followed); `None` for the installed ones. A
-/// chain that runs into a cycle is ignored as a whole: the id stays itself.
-pub fn canonical_model(model: &str, aliases: Option<&IndexMap<String, String>>) -> String {
-    let follow = |aliases: &IndexMap<String, String>| {
+/// The model a raw id is counted as after the user's "map to" aliases (chains followed). A chain that runs into a cycle is
+/// ignored as a whole: the id stays itself.
+pub fn canonical_model(model: &str) -> String {
+    CONFIG.with_borrow(|config| {
         let start = str16::trim(model);
         let mut current = start;
         let mut seen = HashSet::from([current]);
-        while let Some(next) = aliases.get(current) {
+        while let Some(next) = config.aliases.get(current) {
             if !seen.insert(next) {
                 return start.to_owned();
             }
             current = next;
         }
         current.to_owned()
-    };
-    match aliases {
-        Some(aliases) => follow(aliases),
-        None => CONFIG.with_borrow(|config| follow(&config.aliases)),
-    }
+    })
 }
 
 /// True when the aliases (as a graph) contain a cycle.
@@ -334,7 +330,7 @@ pub struct EstimatedCostParts {
 /// The popover's and MCP's cost split for a raw model id (aliases and overrides applied), standard tier. `None` for a model
 /// with no price.
 pub fn estimate_cost_parts(model: &str, tok: &SliceTokens) -> Option<EstimatedCostParts> {
-    let UsageCostParts { input, output, cache_read, cache_write } = price_slice(&canonical_model(model, None), UsageSpeed::Standard, tok)?.parts;
+    let UsageCostParts { input, output, cache_read, cache_write } = price_slice(&canonical_model(model), UsageSpeed::Standard, tok)?.parts;
     Some(EstimatedCostParts { input, output, cache: cache_read + cache_write })
 }
 
