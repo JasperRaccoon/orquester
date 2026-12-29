@@ -116,9 +116,6 @@ pub async fn head_of(store: &Rc<dyn AgentThreadStore>, thread_id: &str) -> Threa
 pub fn read(path: &str) -> String {
     sync::read_file_to_string(path).unwrap()
 }
-pub fn read_json(path: &str) -> Value {
-    json::parse(&read(path)).unwrap()
-}
 pub fn size_of(path: &str) -> i64 {
     sync::stat(path).unwrap().size
 }

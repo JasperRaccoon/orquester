@@ -7,9 +7,9 @@ use super::*;
 use orq_api_5::api_pkg::{KnowledgeConceptMergesResponse, KnowledgeSaveRequest, knowledge_routes};
 use orq_config_3::config_pkg::knowledge_graph_plugin_dir;
 use orq_knowledge_search_3::knowledge::search::test_fakes::{load_graph, node};
-use rt::fs::{read_file_to_string, write_file};
+use rt::fs::write_file;
 use rt::json::Value;
-use rt::testing::temp_dir;
+use rt::testing::{read_json, temp_dir};
 
 /// Linking whose start saves two entries and loads a graph over them, as a run's graph load would.
 fn graph_linking() -> Rc<Module> {
@@ -94,13 +94,12 @@ async fn linking_is_handed_the_llm_quality_sources() {
     assert_eq!(sources.iter().map(|source| source.step()).collect::<Vec<_>>(), ["concept-check", "cluster-name", "concept-summary", "family-summary"]);
     let source = |step: &str| sources.iter().find(|source| source.step() == step).unwrap().clone();
     let record = async |step: &str, payload: Value, answer: Value| source(step).record(&payload, &json::stringify(&answer)).await.unwrap();
-    let written = async |path: String| json::parse(&read_file_to_string(&path).await.unwrap()).unwrap();
 
     let before = h.graph_changes();
     let payload = json!({ "key": "k", "members": ["ke_a", "ke_b", "ke_c"], "forbidden": [] });
     record("cluster-name", payload, json!({ "label": "Account warm-up" })).await;
     assert_eq!(h.graph_changes() - before, 1);
-    let labels = written(knowledge_cluster_labels_path(&h.appdir, None)).await["labels"].clone();
+    let labels = read_json(&knowledge_cluster_labels_path(&h.appdir, None))["labels"].clone();
     assert_eq!(labels.as_array().unwrap().iter().map(|label| &label["label"]).collect::<Vec<_>>(), ["Account warm-up"]);
     // A concept summary recorded through its source is persisted and announced (concept details change).
     let before = h.graph_changes();
@@ -108,7 +107,7 @@ async fn linking_is_handed_the_llm_quality_sources() {
     let answer = json!({ "text": "A thing.", "positions": [{ "entryId": "ke_a", "claim": "It works." }] });
     record("concept-summary", payload, answer).await;
     assert_eq!(h.graph_changes() - before, 1);
-    let summaries = written(knowledge_concept_summaries_path(&h.appdir, None)).await["summaries"].clone();
+    let summaries = read_json(&knowledge_concept_summaries_path(&h.appdir, None))["summaries"].clone();
     let summaries: Vec<_> = summaries.as_array().unwrap().iter().map(|summary| (summary["conceptId"].clone(), summary["text"].clone())).collect();
     assert_eq!(summaries, [(json!("tactic-x"), json!("A thing."))]);
     h.close().await;

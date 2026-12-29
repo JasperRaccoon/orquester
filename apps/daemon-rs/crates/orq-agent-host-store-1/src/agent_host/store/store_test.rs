@@ -4,7 +4,7 @@
 //! the atomic head checkpoint, the receipt ring and the attachment rules.
 use super::store_testing::{
     activity, append, appending, assert_fails, created, created_payload, event, events_path_of, head_of, hours_from_now, open, options, read,
-    read_json, say, seqs, size_of, thread_dir, with_files,
+    say, seqs, size_of, thread_dir, with_files,
 };
 use super::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
 use orq_agent_host_1::agent_host::services::{
@@ -15,7 +15,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::fs::{FileTime, MkdirOptions, RmOptions, sync};
 use rt::json::{self, Value};
-use rt::testing::{TempDir, fail_file_calls, temp_dir};
+use rt::testing::{TempDir, fail_file_calls, read_json, temp_dir};
 use rt::{Error, path, time};
 use serde_json::json;
 use std::cell::RefCell;

@@ -4,7 +4,7 @@ use rt::console::silent;
 use rt::fs::sync;
 use rt::json::deep_equal;
 use rt::process::{ExecFileOptions, exec_file};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 
 const RECORD_ARGUMENTS: &str = "#!/bin/sh\nprintf \"%s\\n\" \"$@\"\n";
 
@@ -24,10 +24,6 @@ fn launch_env(env: &[(&str, &str)]) -> Env {
 #[track_caller]
 fn text(path: &str) -> String {
     sync::read_file_to_string(path).unwrap()
-}
-#[track_caller]
-fn read_json(path: &str) -> Value {
-    json::parse(&text(path)).unwrap()
 }
 #[track_caller]
 fn mode(path: &str) -> i64 {

@@ -8,7 +8,7 @@ use orq_session_profiles_1::session_profiles::store::{CreateStoredProfileInput, 
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value, with};
 use rt::path::join;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 
@@ -94,10 +94,6 @@ async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
 }
 
-async fn read_json(path: &str) -> Value {
-    json::parse(&read(path).await).unwrap()
-}
-
 async fn mode(path: &str) -> i64 {
     fs::stat(path).await.unwrap().mode & 0o777
 }
@@ -151,13 +147,13 @@ async fn keeps_a_deleted_profiles_last_name_on_disk() {
     // Unknown fields and entries of the file survive the next delete's rewrite.
     let file = session_profile_deleted_file(&h.appdir);
     assert_eq!(mode(&file).await, 0o600);
-    let mut value = read_json(&file).await;
+    let mut value = read_json(&file);
     value["future"] = 1.into();
     value["profiles"]["odd"] = json!({ "name": 5 });
     fs::write_file(&file, json::stringify(&value)).await.unwrap();
     later.create(CreateStoredProfileInput { name: "Third".into(), ..Default::default() }).await.unwrap();
     later.delete("id-3", "1", Default::default()).await.unwrap();
-    let after = read_json(&file).await;
+    let after = read_json(&file);
     assert_eq!(after["future"], 1);
     assert_eq!(after["profiles"]["odd"], json!({ "name": 5 }));
     assert_eq!(after["profiles"]["id-3"]["name"], "Third");
@@ -340,11 +336,11 @@ async fn stores_mcp_secret_values_only_in_the_secrets_file() {
     // keep one, replace none, drop OTHER (absent = removed).
     let keep = draft(mcp_with_env(json!({ "key": "GITHUB_TOKEN", "keep": true })));
     h.store.update_item("id-1", &item_id, "2", keep).await.unwrap();
-    assert_eq!(read_json(&layout.secrets).await["items"][&item_id], json!({ "env": { "GITHUB_TOKEN": "ghp_SECRET_VALUE" } }));
+    assert_eq!(read_json(&layout.secrets)["items"][&item_id], json!({ "env": { "GITHUB_TOKEN": "ghp_SECRET_VALUE" } }));
     let unknown = draft(mcp_with_env(json!({ "key": "NEW", "keep": true })));
     refused(h.store.update_item("id-1", &item_id, "3", unknown).await, "INVALID_ITEM");
     h.store.delete_item("id-1", &item_id, "3").await.unwrap();
-    assert_eq!(read_json(&layout.secrets).await["items"], json!({}));
+    assert_eq!(read_json(&layout.secrets)["items"], json!({}));
 }
 
 /// rolls a failed mutation back whole: secrets, rewritten documents and instructions keep their previous text
@@ -477,7 +473,7 @@ async fn keeps_unknown_fields_and_unreadable_items_through_rewrites() {
     let item_id = h.add("1", skill()).await;
     let manifest = h.layout("id-1").manifest;
     let future_item = json!({ "id": "future-1", "kind": "workflow", "name": "newer build" });
-    let mut raw = read_json(&manifest).await;
+    let mut raw = read_json(&manifest);
     raw["futureTop"] = json!({ "keep": true });
     raw["items"][0]["futureField"] = "kept".into();
     raw["items"].as_array_mut().unwrap().push(future_item.clone());
@@ -488,7 +484,7 @@ async fn keeps_unknown_fields_and_unreadable_items_through_rewrites() {
     assert_eq!(detail.item_errors.iter().map(|error| error.item_id.as_deref()).collect::<Vec<_>>(), [Some("future-1")]);
 
     h.store.set_item_enabled("id-1", &item_id, "2", false).await.unwrap();
-    let rewritten = read_json(&manifest).await;
+    let rewritten = read_json(&manifest);
     assert_eq!(rewritten["futureTop"], json!({ "keep": true }));
     assert_eq!(rewritten["items"][0]["futureField"], "kept");
     assert_eq!(rewritten["items"][0]["enabled"], false);
@@ -496,7 +492,7 @@ async fn keeps_unknown_fields_and_unreadable_items_through_rewrites() {
 
     refused(h.store.update_item("id-1", "future-1", "3", draft(skill())).await, "INVALID_ITEM");
     h.store.delete_item("id-1", "future-1", "3").await.unwrap();
-    assert_eq!(read_json(&manifest).await["items"].as_array().unwrap().len(), 1);
+    assert_eq!(read_json(&manifest)["items"].as_array().unwrap().len(), 1);
 }
 
 /// keeps settings and a plugin source this build cannot read through a rewrite
@@ -507,21 +503,21 @@ async fn keeps_settings_and_a_plugin_source_this_build_cannot_read() {
     let manifest = h.layout("id-1").manifest;
     let settings = json!({ "hideBuiltinSkills": { "claude": "auto", "codex": false }, "claudeWorkflowTool": "ask" });
     let source = json!({ "type": "npm", "copiedAt": "t" });
-    let mut raw = read_json(&manifest).await;
+    let mut raw = read_json(&manifest);
     raw["settings"] = settings.clone();
     let plugin = json!({ "id": "pl-1", "kind": "plugin", "name": "fut", "agents": ["claude"], "plugin": { "source": source } });
     raw["items"].as_array_mut().unwrap().push(plugin);
     fs::write_file(&manifest, json::stringify(&raw)).await.unwrap();
 
     h.store.set_item_enabled("id-1", "pl-1", "1", false).await.unwrap();
-    let rewritten = read_json(&manifest).await;
+    let rewritten = read_json(&manifest);
     assert_eq!(rewritten["settings"], settings);
     assert_eq!(rewritten["items"][0]["plugin"]["source"], source);
 
     // Changing one setting keeps the others as they were.
     h.store.update("id-1", "2", patch(json!({ "settings": { "hideBuiltinSkills": { "grok": false } } }))).await.unwrap();
     let merged = json!({ "hideBuiltinSkills": { "claude": "auto", "codex": false, "grok": false }, "claudeWorkflowTool": "ask" });
-    assert_eq!(read_json(&manifest).await["settings"], merged);
+    assert_eq!(read_json(&manifest)["settings"], merged);
 }
 
 /// writes and removes instructions under the profile's revision

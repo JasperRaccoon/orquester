@@ -20,7 +20,7 @@ use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
 use rt::process::exec_file;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use serde_json::json;
 use std::collections::HashSet;
 use std::fmt::Debug;
@@ -52,9 +52,6 @@ struct Fixture {
 
 async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
-}
-async fn read_json(path: &str) -> Value {
-    json::parse(&read(path).await).unwrap()
 }
 async fn write_text(path: &str, text: &str) {
     fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
@@ -302,10 +299,10 @@ impl Fixture {
         self.snapshot().await.items.iter().any(|item| item.id == id)
     }
     async fn settings(&self) -> Value {
-        read_json(&self.settings_path).await
+        read_json(&self.settings_path)
     }
     async fn live(&self) -> Value {
-        read_json(&self.claude_json).await
+        read_json(&self.claude_json)
     }
     async fn try_create(&self, value: Value, on_conflict: ProfileConflictPolicy) -> rt::Result<AdapterMutationResult> {
         self.adapter.create(draft(value), on_conflict).await

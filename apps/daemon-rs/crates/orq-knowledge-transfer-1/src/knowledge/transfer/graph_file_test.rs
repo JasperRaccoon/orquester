@@ -14,10 +14,10 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, RmOptions, mkdir, read_file_to_string, readdir, rm, stat, write_file};
+use rt::fs::{self, MkdirOptions, RmOptions, mkdir, read_file_to_string, readdir, rm, stat, write_file};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use rt::{Regex, Result, re};
 use serde_json::json;
 use std::cell::RefCell;
@@ -48,12 +48,6 @@ async fn put(path: &str, content: impl AsRef<[u8]>) {
 }
 async fn read(path: impl AsRef<str>) -> String {
     read_file_to_string(path.as_ref()).await.unwrap()
-}
-async fn read_json(path: impl AsRef<str>) -> Value {
-    json::parse(&read(path).await).unwrap()
-}
-async fn exists(path: &str) -> bool {
-    stat(path).await.is_ok()
 }
 
 struct Source {
@@ -212,7 +206,7 @@ async fn unpack(file: &str, dir: &str) -> UnpackedGraphFile {
     unpack_graph_file(unpacking(file, dir)).await.unwrap()
 }
 async fn unpacked_state(dir: &str) -> KnowledgeLinkingStateRecord {
-    parse_knowledge_linking_state(&read_json(join(&[dir, "state.json"])).await).unwrap()
+    parse_knowledge_linking_state(&read_json(&join(&[dir, "state.json"]))).unwrap()
 }
 
 #[track_caller]
@@ -299,7 +293,7 @@ async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_
     let error = error.downcast_ref::<KnowledgeError>().unwrap();
     assert_eq!(error.code, KnowledgeErrorCode::Busy);
     assert!(error.message.contains("once linking has finished"));
-    assert!(!exists(&busy.root.join("legal.zip")).await, "no half-written file is left");
+    assert!(!fs::exists(&busy.root.join("legal.zip")).await, "no half-written file is left");
 
     let unlinked = source_graph(|state| {
         state.session = None;
@@ -335,7 +329,7 @@ async fn a_graph_whose_entries_cannot_be_listed_is_not_exported() {
     rm(&entries, RmOptions::RECURSIVE_FORCE).await.unwrap();
     write_file(&entries, "not a directory").await.unwrap();
     assert_eq!(export(&source, "legal.zip", None).await.unwrap_err().code(), Some("ENOTDIR"));
-    assert!(!exists(&source.root.join("legal.zip")).await, "no file without its documents is left");
+    assert!(!fs::exists(&source.root.join("legal.zip")).await, "no file without its documents is left");
 }
 
 #[rt::test]
@@ -365,7 +359,7 @@ async fn a_graph_that_passes_what_an_import_accepts_is_not_exported() {
     let error = error.downcast_ref::<KnowledgeError>().unwrap();
     assert_eq!(error.code, KnowledgeErrorCode::TooLarge);
     assert_eq!(error.message, "This graph's file would be larger than 0 MB, the most an import accepts.");
-    assert!(!exists(&path).await);
+    assert!(!fs::exists(&path).await);
 }
 
 /// "a graph file unpacks into a graph directory ready for its record: the same documents and concept graph, private files, nothing that
@@ -408,7 +402,7 @@ async fn a_graph_file_unpacks_into_a_graph_directory_ready_for_its_record() {
     assert_eq!(state.current_run, None);
     // The collection is the same collection under a new id, and its entries name it by that id: no Agent Profile of this server that ticked
     // the old id selects anything of the new graph.
-    let kept = parse_knowledge_collections_config(&read_json(at("collections.json")).await).unwrap().collections;
+    let kept = parse_knowledge_collections_config(&read_json(&at("collections.json"))).unwrap().collections;
     let [collection] = &kept[..] else { panic!("{kept:?}") };
     assert_eq!((collection.name.as_str(), collection.color.as_str()), ("Contracts", "chart-1"));
     assert_eq!(collection.id, renamed.id);
@@ -429,7 +423,7 @@ async fn a_graph_file_unpacks_into_a_graph_directory_ready_for_its_record() {
         takes
     };
     unpack_graph_file(UnpackGraphFileOptions { id_taken: Some(Rc::new(id_taken)), ..unpacking(&file, &second) }).await.unwrap();
-    let minted = parse_knowledge_collections_config(&read_json(join(&[&second, "collections.json"])).await).unwrap().collections[0].id.clone();
+    let minted = parse_knowledge_collections_config(&read_json(&join(&[&second, "collections.json"]))).unwrap().collections[0].id.clone();
     assert_eq!(taken.borrow().len(), 3);
     assert!(!taken.borrow().contains(&minted));
 }
@@ -560,7 +554,7 @@ async fn anything_that_is_not_a_graph_file_this_build_reads_refuses_the_whole_fi
         let dir = source.root.join(&format!("refused-{index}"));
         let file = zip_of(source.root.join(&format!("refused-{index}.zip")), &files).await;
         refusal(unpack_graph_file(unpacking(&file, &dir)).await, says, name);
-        assert!(!exists(&dir).await, "{name}: nothing is left unpacked");
+        assert!(!fs::exists(&dir).await, "{name}: nothing is left unpacked");
     }
     let not_zip = source.root.write("notes.zip", "these are my notes");
     let unpacked = unpack_graph_file(unpacking(&not_zip, &source.root.join("refused-notzip"))).await;

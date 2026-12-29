@@ -19,7 +19,7 @@ use rt::date::{self, Date};
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -146,9 +146,6 @@ impl Drop for Fixture {
 async fn read(path: &str) -> String {
     fs::read_file_to_string(path).await.unwrap()
 }
-async fn read_json(path: &str) -> Value {
-    json::parse(&read(path).await).unwrap()
-}
 async fn write(path: &str, text: &str) {
     fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE).await.unwrap();
     fs::write_file(path, text).await.unwrap();
@@ -208,7 +205,7 @@ fn arranged_inspect(state_path: &str, config_path: &str, off_during_inspect: Rc<
                 let edited = read(&config_path).await.replace("\"shared-skill\"", &format!("\"shared-skill\", \"{name}\""));
                 write(&config_path, &edited).await;
             }
-            Ok(printed(json::stringify(&read_json(&state_path).await["inspect"])))
+            Ok(printed(json::stringify(&read_json(&state_path)["inspect"])))
         })
     })
 }
@@ -673,13 +670,13 @@ async fn hooks_create_stash_edit_delete_and_refuse_foreign_ones() {
     let id = &fx.create(guard("echo guard", json!(7)), Fail).await[0];
     let profile = fx.profile_hooks();
     let expected = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "echo guard", "timeout": 7 }] });
-    assert_eq!(read_json(&profile).await, json!({ "hooks": { "PreToolUse": [expected] } }));
+    assert_eq!(read_json(&profile), json!({ "hooks": { "PreToolUse": [expected] } }));
     assert_eq!(fx.create(guard("echo guard", json!(7)), Replace).await, [id.as_str()]);
     refused(fx.try_create(json!({ "kind": "hook", "hook": { "event": "Nope", "command": "x" } }), Fail).await, "INVALID_ITEM");
 
     // Off: the handler moves to the stash; the file keeps an empty hooks object.
     fx.turn(id, false).await;
-    assert_eq!(read_json(&profile).await, json!({ "hooks": {} }));
+    assert_eq!(read_json(&profile), json!({ "hooks": {} }));
     let off = fx.item(id).await;
     assert_eq!((off.enabled, off.stashed), (false, Some(true)));
     // Edit while off stays in the stash under its new identity.
@@ -687,16 +684,16 @@ async fn hooks_create_stash_edit_delete_and_refuse_foreign_ones() {
     assert_ne!(id2, id);
     fx.turn(id2, true).await;
     let expected = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "echo guard2" }] });
-    assert_eq!(read_json(&profile).await, json!({ "hooks": { "PreToolUse": [expected] } }));
+    assert_eq!(read_json(&profile), json!({ "hooks": { "PreToolUse": [expected] } }));
     assert_eq!(fx.stash.list("grok").await.unwrap(), []);
 
     // Edit in place; a matcher change moves it to a new group; then delete.
     let moved = json!({ "kind": "hook", "hook": { "event": "Stop", "command": "echo done", "matcher": "ignored" } });
     let id3 = &fx.update(id2, moved).await[0];
     let expected = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "echo done" }] }] } });
-    assert_eq!(read_json(&profile).await, expected);
+    assert_eq!(read_json(&profile), expected);
     fx.remove(id3).await;
-    assert_eq!(read_json(&profile).await, json!({ "hooks": {} }));
+    assert_eq!(read_json(&profile), json!({ "hooks": {} }));
 
     let snap = fx.snapshot().await;
     let locked = snap.items.iter().find(|item| item.kind == ProfileItemKind::Hook && item.locked).unwrap();
@@ -724,7 +721,7 @@ async fn a_hook_turned_back_on_whose_file_is_gone_recreates_it() {
     fx.turn(id, false).await;
     fs::rm(&fx.profile_hooks(), RmOptions::default()).await.unwrap();
     fx.turn(id, true).await;
-    assert_eq!(read_json(&fx.profile_hooks()).await, session_hook_file());
+    assert_eq!(read_json(&fx.profile_hooks()), session_hook_file());
 }
 
 /// plugins: toggle through [plugins] lists, install and uninstall through grok, remove a linked plugin
@@ -911,7 +908,7 @@ async fn a_plugin_installed_with_others_is_not_deletable_alone() {
         }
     });
     write(&fx.grok("installed-plugins/registry.json"), &json::stringify(&registry)).await;
-    let mut state = read_json(&fx.state_path).await;
+    let mut state = read_json(&fx.state_path);
     for name in ["alpha", "beta"] {
         let plugin = json!({ "name": name, "scope": "user", "path": join(&[&repo, name]), "enabled": true });
         state["inspect"]["plugins"].as_array_mut().unwrap().push(plugin);
@@ -979,10 +976,10 @@ async fn turning_off_a_hook_already_stashed_replaces_the_copy() {
     write(&fx.profile_hooks(), &format!("{}\n", json::stringify_pretty(&session_hook_file(), 2))).await;
     assert!(fx.item(id).await.enabled);
     fx.turn(id, false).await;
-    assert_eq!(read_json(&fx.profile_hooks()).await, json!({ "hooks": {} }));
+    assert_eq!(read_json(&fx.profile_hooks()), json!({ "hooks": {} }));
     assert_eq!(fx.stash.list("grok").await.unwrap().len(), 1);
     fx.turn(id, true).await;
-    assert_eq!(read_json(&fx.profile_hooks()).await, session_hook_file());
+    assert_eq!(read_json(&fx.profile_hooks()), session_hook_file());
 }
 
 /// A `run_cli` whose answers the test releases one by one, until `auto` answers for it.
@@ -1033,7 +1030,7 @@ async fn an_inspect_still_running_when_a_write_lands_is_not_cached() {
         context(&fx.homes, &fx.appdir, "grok", clock.clone()),
         GrokProfileAdapterDeps { run_cli: Some(cli.run_cli()), ..GrokProfileAdapterDeps::new(backups_of(&fx.appdir), fx.stash.clone()) },
     );
-    let before = read_json(&fx.state_path).await["inspect"].clone();
+    let before = read_json(&fx.state_path)["inspect"].clone();
     let mut after = before.clone();
     let gdrive = json!({ "name": "gdrive", "scope": "user", "path": fx.grok("installed-plugins/gdrive-1"), "enabled": true });
     after["plugins"].as_array_mut().unwrap().push(gdrive);
@@ -1082,7 +1079,7 @@ async fn a_server_name_every_js_object_has_a_member_for_is_free() {
 #[rt::test]
 async fn an_inherited_server_without_a_definition_keeps_the_reported_transport() {
     let fx = setup().await;
-    let mut state = read_json(&fx.state_path).await;
+    let mut state = read_json(&fx.state_path);
     let cursor = json!({ "name": "cursor-srv", "transport": "http", "source": { "type": "cursor", "path": "/x/.cursor/mcp.json" } });
     state["inspect"]["mcpServers"].as_array_mut().unwrap().push(cursor);
     write(&fx.state_path, &json::stringify(&state)).await;

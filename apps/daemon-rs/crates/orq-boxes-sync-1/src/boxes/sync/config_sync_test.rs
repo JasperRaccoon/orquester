@@ -9,7 +9,7 @@ use orq_config_3::config_pkg::secret_files_dir;
 use rt::fs::sync as fs;
 use rt::path::join;
 use rt::promise::Deferred;
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, read_json, temp_dir};
 use serde_json::json;
 
 const SECRETS: [&str; 4] = ["ghp_mcpsecret", "ghp_settingssecret", "CREDENTIALS-CONTENT", "PRIVATE-KEY-CONTENT"];
@@ -25,9 +25,6 @@ fn put_mode(path: &str, content: &str, mode: i64) {
 }
 fn read(path: &str) -> String {
     fs::read_file_to_string(path).unwrap()
-}
-fn read_json(path: &str) -> Value {
-    rt::json::parse(&read(path)).unwrap()
 }
 fn exists(path: &str) -> bool {
     fs::lstat(path).is_ok()
