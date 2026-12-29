@@ -97,10 +97,9 @@ export function deviceHostSpend(records: readonly StoredBox[], now: number): Dev
  * plus what running hosts are committed to, plus the new host's whole lifetime stays within
  * `pool.monthlyCapUsd`. Otherwise the requesting chat needs a `spend` card.
  */
-export function rentalNeedsApproval(settings: DevicesSettings, spec: Pick<DeviceHostRentalSpec, "hourlyUsd" | "lifetimeMinutes">, spend: number | Pick<DeviceHostSpend, "monthUsd" | "committedUsd">): boolean {
+export function rentalNeedsApproval(settings: DevicesSettings, spec: Pick<DeviceHostRentalSpec, "hourlyUsd" | "lifetimeMinutes">, spend: Pick<DeviceHostSpend, "monthUsd" | "committedUsd">): boolean {
   if (!settings.pool.rentWithoutAsking) return true;
   if (spec.hourlyUsd === null) return true;
-  const spent = typeof spend === "number" ? spend : spend.monthUsd + spend.committedUsd;
   const worstCase = (spec.hourlyUsd * spec.lifetimeMinutes) / 60;
-  return spent + worstCase > settings.pool.monthlyCapUsd + 1e-9;
+  return spend.monthUsd + spend.committedUsd + worstCase > settings.pool.monthlyCapUsd + 1e-9;
 }
