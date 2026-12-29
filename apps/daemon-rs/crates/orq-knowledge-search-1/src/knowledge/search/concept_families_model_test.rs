@@ -69,12 +69,10 @@ const LIVE_NAMES: i64 = 2_979;
 
 /// "concept family calibration on the pinned model: the audit's groups are families, look-alikes are not"
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn calibration_on_the_pinned_model() {
     assert_eq!(family_params_for(&EMBEDDING_MODEL.id), Some(E5_SMALL_FAMILY_PARAMS));
-    let Ok(model_dir) = std::env::var("ORQUESTER_KG_MODEL_DIR") else {
-        eprintln!("skipped: set ORQUESTER_KG_MODEL_DIR to a dir holding {} to run", EMBEDDING_MODEL.id);
-        return;
-    };
+    let model_dir = std::env::var("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set");
     let embedder = OnnxSentenceEmbedder::new(OnnxEmbedderOptions {
         model_dir,
         model_id: EMBEDDING_MODEL.id.clone(),

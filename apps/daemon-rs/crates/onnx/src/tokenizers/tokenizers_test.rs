@@ -98,14 +98,18 @@ fn shipped_models_match_the_package() {
 
 /// With `ORQUESTER_KG_MODEL_DIR` (as the TS suite's model tests): the models' own files.
 #[test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 fn real_model_files_match_the_package() {
-    let Some(dir) = std::env::var_os("ORQUESTER_KG_MODEL_DIR") else { return };
+    let dir = std::env::var_os("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set");
     let corpus = golden("tokenizers.json.gz");
     for model in ["multilingual-e5-small", "all-MiniLM-L6-v2"] {
         let at = std::path::Path::new(&dir).join("Xenova").join(model);
-        let read = |f: &str| Some(serde_json::from_str::<Value>(&std::fs::read_to_string(at.join(f)).ok()?).unwrap());
-        let (Some(tokenizer), Some(config)) = (read("tokenizer.json"), read("tokenizer_config.json")) else { continue };
-        let t = Tokenizer::new(&tokenizer, &config).unwrap();
+        let read = |f: &str| {
+            let file = at.join(f);
+            let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let t = Tokenizer::new(&read("tokenizer.json"), &read("tokenizer_config.json")).unwrap();
         let want = golden(&format!("{model}.ids.json"));
         for (i, text) in texts(&corpus["corpus"]).into_iter().enumerate() {
             assert_eq!(Some(t.encode(text).unwrap()), ids(&want[i]), "{model}: {text:?}");

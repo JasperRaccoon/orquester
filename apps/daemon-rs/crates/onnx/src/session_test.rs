@@ -207,13 +207,11 @@ fn create_can_be_replaced_on_this_thread() {
 
 /// With `ORQUESTER_KG_MODEL_DIR` (as the TS suite's model tests): the embedding model, text to numbers.
 #[test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 fn the_real_model_gives_nodes_numbers() {
-    let Some(dir) = std::env::var_os("ORQUESTER_KG_MODEL_DIR") else { return };
+    let dir = std::env::var_os("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set");
     let dir = std::path::Path::new(&dir).join("Xenova/multilingual-e5-small");
     let path = dir.join("onnx/model_quantized.onnx");
-    if !path.is_file() {
-        return;
-    }
     run_test(false, async move {
         let g = golden("multilingual-e5-small.hidden.json");
         let read = |f: &str| serde_json::from_slice::<Value>(&std::fs::read(dir.join(f)).unwrap()).unwrap();

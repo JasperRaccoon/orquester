@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 
 /// the pinned model on onnxruntime-node: 384-d normalized vectors, semantically ordered across languages, fast when warm
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn the_pinned_model_on_onnxruntime() {
-    let Some(dir) = model_dir() else { return };
+    let dir = model_dir();
     let embedder = pinned(dir);
     let load_started = cpu();
     embedder.warm().await.unwrap();
@@ -50,8 +51,9 @@ async fn the_pinned_model_on_onnxruntime() {
 
 /// contextual passages fit the pinned tokenizer's 512-token limit, including prefix and special tokens
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn contextual_passages_fit_the_token_limit() {
-    let Some(dir) = model_dir() else { return };
+    let dir = model_dir();
     let read = |name: &str| path::join(&[&dir, &EMBEDDING_MODEL.id, name]);
     let definition = fs::read_file_to_string(&read("tokenizer.json")).await.unwrap();
     let config = fs::read_file_to_string(&read("tokenizer_config.json")).await.unwrap();

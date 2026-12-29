@@ -44,12 +44,10 @@ const DIFFERENT: &[(&str, &str, &str, ConceptMergeRefusal)] = &[
 
 /// "concept merge calibration on the pinned model: duplicates merge, look-alikes do not"
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn calibration_on_the_pinned_model() {
     assert_eq!(concept_thresholds_for(&EMBEDDING_MODEL.id), Some(E5_SMALL_CONCEPT_THRESHOLDS));
-    let Ok(model_dir) = std::env::var("ORQUESTER_KG_MODEL_DIR") else {
-        eprintln!("skipped: set ORQUESTER_KG_MODEL_DIR to a dir holding {} to run", EMBEDDING_MODEL.id);
-        return;
-    };
+    let model_dir = std::env::var("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set");
     let embedder = OnnxSentenceEmbedder::new(OnnxEmbedderOptions {
         model_dir,
         model_id: EMBEDDING_MODEL.id.clone(),

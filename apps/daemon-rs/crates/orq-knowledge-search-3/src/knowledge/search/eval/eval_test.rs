@@ -48,8 +48,9 @@ async fn the_harness_retrieves_known_answers() {
 
 /// the pinned model: recall@5 ≥ 0.8 on the evaluation set, and thresholds that fit its calibration
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn the_pinned_models_recall_and_thresholds() {
-    let Some(dir) = model_dir() else { return };
+    let dir = model_dir();
     let embedder = pinned(dir);
     let eval_search = open_eval_search(EVAL_ENTRIES, Some(embedder.clone())).await.unwrap();
     let report = evaluate(&|query| Box::pin(eval_search.rank(query, None)), EVAL_QUERIES, Some(5)).await.unwrap();
@@ -103,8 +104,9 @@ async fn the_pinned_models_recall_and_thresholds() {
 
 /// the pinned model: the similarity graph over the evaluation set has several topic clusters, none holding half of it
 #[rt::test]
+#[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn the_pinned_models_topic_clusters() {
-    let Some(dir) = model_dir() else { return };
+    let dir = model_dir();
     let embedder = pinned(dir);
     let eval_search = open_eval_search(EVAL_ENTRIES, Some(embedder.clone())).await.unwrap();
     let graph = eval_search.similarity_graph(KnowledgeSimilarityGraphOptions::default()).await;

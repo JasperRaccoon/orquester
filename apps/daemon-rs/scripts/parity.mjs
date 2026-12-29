@@ -48,7 +48,7 @@ for (const u of units.filter(u => u.name !== "typescript-only").filter(u => want
   if (rsTests < tsTests && !notPorted) rep.push(`tests: ${rsTests} Rust test fns for ${tsTests} TS test() calls, and no NOT_PORTED.md explains it`);
   const noTest = tests.filter(t => { const b = path.basename(t).replace(/\.(test|check)\.ts$/, "").replace(/[-.]/g, "_"); return !files.some(f => path.basename(f).startsWith(b) && /test|check/.test(f)); });
   if (noTest.length) rep.push(`test files with no Rust counterpart by name: ${noTest.join(", ")}`);
-  const stubs = files.flatMap(f => fs.readFileSync(f, "utf8").split("\n").flatMap((l, i) => /\b(todo!|unimplemented!)\s*\(|#\[ignore/.test(l) ? [`${path.relative(RS, f)}:${i + 1}`] : []));
+  const stubs = files.flatMap(f => fs.readFileSync(f, "utf8").split("\n").flatMap((l, i) => /\b(todo!|unimplemented!)\s*\(|#\[ignore(?! = "needs ORQUESTER_)/.test(l) ? [`${path.relative(RS, f)}:${i + 1}`] : []));
   if (stubs.length) rep.push(`stubs/ignored: ${stubs.length}: ${stubs.slice(0, 12).join(", ")}`);
   const loc = files.reduce((s, f) => s + fs.readFileSync(f, "utf8").split("\n").length, 0);
   if (rep.length) bad++;

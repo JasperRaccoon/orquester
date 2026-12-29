@@ -82,13 +82,9 @@ pub(crate) fn entry_id(hit: &KnowledgeSearchHit) -> Option<&str> {
     }
 }
 
-/// The directory of the pinned model's files (ORQUESTER_KG_MODEL_DIR, a transformers.js `localModelPath`); the test is skipped without one.
-pub(crate) fn model_dir() -> Option<String> {
-    let dir = std::env::var("ORQUESTER_KG_MODEL_DIR").ok().filter(|dir| !dir.is_empty());
-    if dir.is_none() {
-        eprintln!("skipped: set ORQUESTER_KG_MODEL_DIR to a dir holding {} to run", EMBEDDING_MODEL.id);
-    }
-    dir
+/// The directory of the pinned model's files (ORQUESTER_KG_MODEL_DIR, a transformers.js `localModelPath`), which the ignored real-model tests need.
+pub(crate) fn model_dir() -> String {
+    std::env::var("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set")
 }
 
 /// The pinned model over the files in `model_dir`.
