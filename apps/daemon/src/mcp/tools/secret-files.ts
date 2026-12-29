@@ -14,7 +14,6 @@
 // principal (the daemon records the agent's thread) and `expect` = the pinned tokens, so the daemon itself refuses
 // (409 CONTENT_CHANGED, nothing pushed) a copy edited between that re-read and the push.
 
-import { basename } from "node:path";
 import { z } from "zod";
 import {
   pluginRoutes,
@@ -34,7 +33,7 @@ import {
   type SecretVaultResponse
 } from "@orquester/api";
 
-import { resolveProject } from "../addressing.ts";
+import { namedOrOwnProject, ownProjectName, resolveProject } from "../addressing.ts";
 import { defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { daemonError, expectOk, ToolError } from "../errors.ts";
@@ -56,24 +55,11 @@ interface Target {
 }
 
 /** The project a status call reads: the named one, else the chat caller's own; an external caller must name one. */
-async function statusTarget(project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">): Promise<Target & { path: string }> {
-  if (project !== undefined) return named(await resolveProject(ctx.api, project, ctx.caller));
-  const own = ownProjectName(ctx.caller);
-  if (own) return named(await resolveProject(ctx.api, own));
-  throw new ToolError(
-    ctx.caller.kind === "thread" ? "PROJECT_NOT_FOUND" : "INVALID_ARGUMENT",
-    ctx.caller.kind === "thread" ? "This chat has no project: pass project (list_projects)." : "project is required: an absolute path or \"<workspace>/<project>\"."
-  );
-}
+const statusTarget = async (project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">) => named(await namedOrOwnProject(project, ctx));
 
 function named(ref: { workspace: string | null; name: string | null; path: string }): Target & { path: string } {
   // resolveProject only answers a project with both names.
   return { workspace: ref.workspace!, name: ref.name!, label: `${ref.workspace}/${ref.name}`, path: ref.path };
-}
-
-/** The chat caller's own project as `<workspace>/<project>`, or null (external, or a chat with no project). */
-function ownProjectName(caller: ScopeContext["caller"]): string | null {
-  return caller.kind === "thread" && caller.projectPath ? `${caller.workspace}/${basename(caller.projectPath)}` : null;
 }
 
 /** The project's row in its workspace's listing (its `repoKey`). */

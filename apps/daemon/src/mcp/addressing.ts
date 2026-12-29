@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
-import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { boxToHostPath, hostToBoxPath } from "@orquester/api";
 import { isValidName } from "@orquester/config";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
-import type { ToolCaller } from "./catalog/contract.ts";
+import type { ScopeContext, ToolCaller } from "./catalog/contract.ts";
 import { ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS } from "./result.ts";
 
@@ -66,6 +66,22 @@ export async function resolveProject(api: { fsRoot: string; workspacesDir: strin
     throw new ToolError("PROJECT_NOT_FOUND", `"${raw}" is inside project ${names.workspace}/${names.name}; pass the project itself.`);
   }
   return names;
+}
+
+/** The chat caller's own project as `<workspace>/<project>`, or null (external, or a chat with no project). */
+export function ownProjectName(caller: ToolCaller): string | null {
+  return caller.kind === "thread" && caller.projectPath && caller.workspace ? `${caller.workspace}/${basename(caller.projectPath)}` : null;
+}
+
+/**
+ * The project a call reads: the named one, else the chat caller's own (by the plain `<workspacesDir>/<ws>/<name>` the
+ * GUI records under: the caller's own path is canonical); an external caller must name one.
+ */
+export async function namedOrOwnProject(project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">): Promise<ProjectRef> {
+  const ref = project ?? ownProjectName(ctx.caller);
+  if (ref !== null) return resolveProject(ctx.api, ref, ctx.caller);
+  if (ctx.caller.kind === "thread") throw new ToolError("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects).");
+  throw new ToolError("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\".");
 }
 
 // ---------------------------------------------------------------------------

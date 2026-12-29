@@ -31,7 +31,7 @@
 // Every read before an approval (scope, the card) is read-only: `?readOnly=1` lists upgrade no
 // stored record.
 
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import {
   SAVED_PROMPT_BODY_MAX,
@@ -48,7 +48,7 @@ import {
   type SavedPromptListResponse,
   type UpdateSavedPromptRequest
 } from "@orquester/api";
-import { canonicalProject, classifyTarget, projectNamesFor, resolveProject, type CanonicalProject } from "../addressing.ts";
+import { canonicalProject, classifyTarget, ownProjectName, projectNamesFor, resolveProject, type CanonicalProject } from "../addressing.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 import { listSessions } from "../reads.ts";
@@ -86,11 +86,8 @@ const GLOBAL: Place = { projectPath: null, label: "" };
 
 /** `project` resolved; a chat caller naming none means its own project (none: the global prompts). */
 async function placeOf(project: string | undefined, ctx: ScopeContext): Promise<Place> {
-  let ref: string | undefined = project;
-  if (ref === undefined && ctx.caller.kind === "thread" && ctx.caller.projectPath && ctx.caller.workspace) {
-    ref = `${ctx.caller.workspace}/${basename(ctx.caller.projectPath)}`;
-  }
-  if (ref === undefined) return GLOBAL;
+  const ref = project ?? ownProjectName(ctx.caller);
+  if (ref === null) return GLOBAL;
   const names = await resolveProject(ctx.api, ref, ctx.caller);
   if (!names.workspace || !names.name) throw new ToolError("PROJECT_NOT_FOUND", "Saved prompts belong to a project inside a workspace.");
   return { projectPath: join(ctx.api.workspacesDir, names.workspace, names.name), label: `${names.workspace}/${names.name}` };

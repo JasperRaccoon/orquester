@@ -21,7 +21,6 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
 
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -44,7 +43,7 @@ import {
 } from "@orquester/api";
 import { agentAdapterLabel, type CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { canonicalProject, projectNamesFor, type CanonicalProject } from "./addressing.ts";
+import { canonicalProject, ownProjectName, projectNamesFor, type CanonicalProject } from "./addressing.ts";
 import { audienceShape } from "./catalog/contract.ts";
 import type {
   AnyOrquesterTool,
@@ -633,7 +632,7 @@ async function turnFor(deps: ExecutorDeps, tool: AnyOrquesterTool, caller: ToolC
     // External turns carry no `causedBy` (a fresh exchange) and no provenance header.
     return { interactionMode: "default", provenance: (_origin, text) => text };
   }
-  const fromProject = caller.workspace && caller.projectPath ? `${caller.workspace}/${basename(caller.projectPath)}` : "";
+  const fromProject = ownProjectName(caller);
   const turn: CallContext["turn"] = {
     interactionMode: caller.planning ? "plan" : "default",
     provenance: (origin, text, replyMode, opts) =>

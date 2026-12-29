@@ -134,19 +134,24 @@ pub async fn resolve_project(api: &(impl AddressingRoots + ?Sized), input: &str,
     Ok(names)
 }
 
+/// The chat caller's own project as `<workspace>/<project>`, or `None` (external, or a chat with no project).
+pub fn own_project_name(caller: Option<&ThreadCaller>) -> Option<String> {
+    let caller = caller.filter(|caller| !caller.project_path.is_empty() && !caller.workspace.is_empty())?;
+    Some(format!("{}/{}", caller.workspace, basename(&caller.project_path)))
+}
+
 /// The project a call reads: the named one, else the chat caller's own (by the plain `<workspaces_dir>/<ws>/<name>` the GUI records
 /// under: the caller's own path is canonical); an external caller must name one.
 pub async fn named_or_own_project(project: Option<&str>, ctx: &ScopeContext) -> rt::Result<ProjectRef> {
-    if let Some(project) = project {
-        return resolve_project(&*ctx.api, project, ctx.caller.thread()).await;
+    let caller = ctx.caller.thread();
+    if let Some(project) = project.map(str::to_owned).or_else(|| own_project_name(caller)) {
+        return resolve_project(&*ctx.api, &project, caller).await;
     }
-    let Some(caller) = ctx.caller.thread() else {
-        return Err(ToolError::new("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\".").into());
-    };
-    if caller.project_path.is_empty() {
-        return Err(ToolError::new("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects).").into());
+    Err(match caller {
+        Some(_) => ToolError::new("PROJECT_NOT_FOUND", "This chat has no project: pass project (list_projects)."),
+        None => ToolError::new("INVALID_ARGUMENT", "project is required: an absolute path or \"<workspace>/<project>\"."),
     }
-    resolve_project(&*ctx.api, &format!("{}/{}", caller.workspace, basename(&caller.project_path)), None).await
+    .into())
 }
 
 // Canonical projects, workspaces and path classification

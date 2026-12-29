@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import type { AccountSummary, AgentConversationsResponse, ProjectSummary, RecentProjectSummary, RegistryResponse, WorkspaceGitAccount, WorkspaceSummary } from "@orquester/api";
 import { RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS, RUNTIME_MODES } from "@orquester/api/agent-chat";
-import { resolveProject } from "../addressing.ts";
+import { namedOrOwnProject } from "../addressing.ts";
 import { findAgent, findModel, fitAgentViews, loadAgents, nameList, type AgentView } from "../agents.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
@@ -276,14 +276,6 @@ function fitConversations<T>(rows: readonly T[]): { conversations: T[]; truncate
   return { conversations: rows.slice(0, kept), truncated: true, omitted: rows.length - kept };
 }
 
-/** list_conversations' project: the named one, else the chat caller's own; an external caller must name one. */
-async function conversationsProject(project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">): Promise<{ path: string }> {
-  if (project !== undefined) return resolveProject(ctx.api, project, ctx.caller);
-  // The plain `<workspacesDir>/<ws>/<name>` the GUI records conversations under (the caller's own path is canonical).
-  if (ctx.caller.kind === "thread" && ctx.caller.projectPath) return resolveProject(ctx.api, `${ctx.caller.workspace}/${basename(ctx.caller.projectPath)}`);
-  throw new ToolError(ctx.caller.kind === "thread" ? "PROJECT_NOT_FOUND" : "INVALID_ARGUMENT", ctx.caller.kind === "thread" ? "This chat has no project: pass project (list_projects)." : "project is required: an absolute path or \"<workspace>/<project>\".");
-}
-
 const listConversations = defineTool({
   name: "list_conversations",
   title: "List past conversations",
@@ -296,11 +288,11 @@ const listConversations = defineTool({
   audiences: ["external", "chat"],
   toolset: "chat-extras",
   tier: "read",
-  scope: async (args, ctx) => ({ projects: [(await conversationsProject(args.project, ctx)).path], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] }),
+  scope: async (args, ctx) => ({ projects: [(await namedOrOwnProject(args.project, ctx)).path], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] }),
   annotations: READ_ONLY,
   async run(args, ctx) {
     const { api } = ctx;
-    const project = await conversationsProject(args.project, ctx);
+    const project = await namedOrOwnProject(args.project, ctx);
     const [registry, conversations] = await Promise.all([api.request("GET", "/api/registry"), api.request("GET", "/api/agents/conversations", { query: { path: project.path } })]);
     // As list_agents: without the registry no row's resumability is known, and `false` on every row would be a lie.
     if (registry.status >= 400) throw new ToolError("INTERNAL", "Could not read the agent registry.");

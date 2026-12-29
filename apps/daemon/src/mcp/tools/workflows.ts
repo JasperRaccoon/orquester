@@ -59,9 +59,8 @@ import {
   type WorkflowSummary,
   type WorkflowWriteResponse
 } from "@orquester/api";
-import { basename, join } from "node:path";
 
-import { resolveProject } from "../addressing.ts";
+import { ownProjectName, resolveProject } from "../addressing.ts";
 import {
   defineTool,
   DESTRUCTIVE,
@@ -147,13 +146,6 @@ const isChat = (ctx: Pick<ScopeContext, "caller">): boolean => ctx.caller.kind =
 /** A read of `metadata` (workflow definitions and runs) in the workflow's home. */
 async function homeRead(ctx: ScopeContext, project: WorkflowProject | undefined): Promise<ScopeClaim> {
   return claim({ ...(await homeScope(ctx.api, project)), reads: "metadata" });
-}
-
-/** The caller's own project as a `project` argument, for chat callers that named none. */
-function ownProjectArg(ctx: ScopeContext): string | null {
-  const caller = ctx.caller;
-  if (caller.kind !== "thread" || !caller.projectPath || !caller.workspace) return null;
-  return join(ctx.api.workspacesDir, caller.workspace, basename(caller.projectPath));
 }
 
 function runSummaryView(r: WorkflowRunSummary): Record<string, unknown> {
@@ -955,7 +947,7 @@ const listBlockTypes = defineTool({
 async function listProject(ctx: ScopeContext, project: string | undefined): Promise<string | null> {
   if (project !== undefined) return (await resolveProject(ctx.api, project, ctx.caller)).path;
   if (!isChat(ctx)) return null;
-  const own = ownProjectArg(ctx);
+  const own = ownProjectName(ctx.caller);
   if (own === null) throw new ToolError("INVALID_ARGUMENT", "This chat has no project of its own: pass project (\"<workspace>/<project>\", list_projects).");
   return (await resolveProject(ctx.api, own)).path;
 }
@@ -1789,7 +1781,7 @@ const decideGate = defineTool({
 /** list_workflow_gates' project: the argument, else (chat) the caller's own; null: every project. */
 async function gatesProject(ctx: ScopeContext, project: string | undefined): Promise<string | null> {
   if (project !== undefined) return (await resolveProject(ctx.api, project, ctx.caller)).path;
-  const own = isChat(ctx) ? ownProjectArg(ctx) : null;
+  const own = ownProjectName(ctx.caller);
   return own !== null ? (await resolveProject(ctx.api, own)).path : null;
 }
 

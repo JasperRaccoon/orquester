@@ -13,7 +13,7 @@
 // a chat caller's `cwd` must lie inside a project. `desktop_action` (screen,
 // pointer, keys, clipboard) raises no card: Read for screenshot / wait / clipboard_get, Act otherwise.
 
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH } from "@orquester/config";
@@ -46,7 +46,7 @@ import {
   type DesktopToolReference,
   type LaunchAppRequest
 } from "@orquester/api";
-import { callerHostPath, projectNamesFor, resolveProject } from "../addressing.ts";
+import { callerHostPath, ownProjectName, projectNamesFor, resolveProject } from "../addressing.ts";
 import type { DaemonApi, DaemonResponse } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 import { clipText, jsonBytes, MAX_ECHO_CHARS } from "../result.ts";
@@ -155,11 +155,8 @@ async function findDesktop(api: DaemonApi, desktopId: string): Promise<DesktopSu
 
 /** `project` resolved to the path desktops are keyed by; a chat caller naming none means its own (null: none). */
 async function projectOf(project: string | undefined, ctx: ScopeContext): Promise<string | null> {
-  let ref = project;
-  if (ref === undefined && ctx.caller.kind === "thread" && ctx.caller.projectPath && ctx.caller.workspace) {
-    ref = `${ctx.caller.workspace}/${basename(ctx.caller.projectPath)}`;
-  }
-  return ref === undefined ? null : (await resolveProject(ctx.api, ref, ctx.caller)).path;
+  const ref = project ?? ownProjectName(ctx.caller);
+  return ref === null ? null : (await resolveProject(ctx.api, ref, ctx.caller)).path;
 }
 
 /** `ws/p` of a project path, for cards (the path itself when it names no project). */

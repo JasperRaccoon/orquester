@@ -1,9 +1,9 @@
 // Catalog family module `git` (get_git_state): read-only views over the daemon's git routes, capped like
 // get_turn_diff. No git write tools.
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { GitBranchesResponse, GitDiffResponse, GitLogEntry, GitStatusResponse, GitWorkingDiffResponse } from "@orquester/api";
-import { callerHostPath, resolveProject, type ProjectRef } from "../addressing.ts";
+import { callerHostPath, namedOrOwnProject } from "../addressing.ts";
 import { defineTool, READ_ONLY, type AnyOrquesterTool, type ScopeContext, type ToolCaller } from "../catalog/contract.ts";
 import { expectOk, ToolError } from "../errors.ts";
 import { clipText, fitJsonBytes, fittingRows, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
@@ -18,13 +18,6 @@ const DEFAULT_GIT_LOG = 20;
 const MAX_GIT_LOG = 100;
 
 const VIEWS = ["status", "branches", "log", "diff"] as const;
-
-/** The project a call reads: the named one, else the chat caller's own; an external caller must name one. */
-async function gitProject(project: string | undefined, ctx: Pick<ScopeContext, "api" | "caller">): Promise<ProjectRef> {
-  if (project !== undefined) return resolveProject(ctx.api, project, ctx.caller);
-  if (ctx.caller.kind === "thread" && ctx.caller.projectPath) return resolveProject(ctx.api, `${ctx.caller.workspace}/${basename(ctx.caller.projectPath)}`);
-  throw new ToolError(ctx.caller.kind === "thread" ? "PROJECT_NOT_FOUND" : "INVALID_ARGUMENT", ctx.caller.kind === "thread" ? "This chat has no project: pass project (list_projects)." : "project is required: an absolute path or \"<workspace>/<project>\".");
-}
 
 /** `path` (as the caller spells it, `callerHostPath`) inside the project, as its host path and its project-relative one; refused outside it. */
 function fileInProject(projectPath: string, path: string, caller: ToolCaller): { absolute: string; relative: string } {
@@ -72,14 +65,14 @@ const getGitState = defineTool({
   tier: "read",
   async scope(args, ctx) {
     assertArgs(args);
-    const project = await gitProject(args.project, ctx);
+    const project = await namedOrOwnProject(args.project, ctx);
     const file = args.path !== undefined ? fileInProject(project.path, args.path, ctx.caller) : null;
     return { projects: [project.path], sessions: [], reads: "content", writes: false, causesTurnIn: [], ...(file ? { paths: [file.absolute] } : {}) };
   },
   annotations: READ_ONLY,
   async run(args, ctx) {
     const { api } = ctx;
-    const project = await gitProject(args.project, ctx);
+    const project = await namedOrOwnProject(args.project, ctx);
     const where = { path: project.path };
     assertArgs(args);
     const label = `${project.workspace}/${project.name}`;
