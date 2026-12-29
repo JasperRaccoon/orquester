@@ -129,6 +129,12 @@ export class DeltaBufferSet {
     return { key, text: entry.text, openedAt: entry.openedAt };
   }
 
+  /** {@link take}, but blank text stays buffered and answers `null`. */
+  takeText(key: string): BufferFlush | null {
+    const blank = (this.#entries.get(key)?.text ?? "").trim().length === 0;
+    return blank ? null : this.take(key);
+  }
+
   /** Drop a key's buffer without delivering it. */
   discard(key: string): void {
     const entry = this.#entries.get(key);

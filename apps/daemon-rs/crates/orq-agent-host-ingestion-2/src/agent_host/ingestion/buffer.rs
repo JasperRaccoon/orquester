@@ -140,6 +140,11 @@ impl DeltaBufferSet {
         buffers.last_delivered_at_ms.remove(key);
         Some(entry.into_flush(key))
     }
+    /// [`Self::take`], but blank text stays buffered and answers `None`.
+    pub fn take_text(&self, key: &str) -> Option<BufferFlush> {
+        let blank = self.shared.buffers.borrow().entries.get(key).is_none_or(|entry| str16::trim(&entry.text).is_empty());
+        if blank { None } else { self.take(key) }
+    }
     /// Drop a key's buffer without delivering it.
     pub fn discard(&self, key: &str) {
         let mut buffers = self.shared.buffers.borrow_mut();

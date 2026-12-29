@@ -314,6 +314,34 @@ describe("batching (250 ms / 8 KB)", () => {
     );
   });
 
+  it("a flush that finds only blank text buffered keeps it for the text that follows", async () => {
+    const { ingestion, sink, advanceTime } = harness();
+    const turn = { turnId: "turn-1", itemId: "item-1" };
+    const say = async (delta: string) => {
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind: "assistant_text", delta }, turn));
+      advanceTime(250);
+      await settle();
+    };
+    await say("First paragraph.");
+    await say("\n\n");
+    await ingestion.drain();
+    await say("Second");
+    await say(" ");
+    // A subagent's approval delivers what the turn has buffered; the parent's message stays open.
+    await ingestion.ingest(
+      runtimeEvent(
+        "request.opened",
+        { requestType: "command_execution_approval", dismissible: false },
+        { turnId: "turn-1", requestId: "req-1", agentId: "agent-1" }
+      )
+    );
+    await say("paragraph.");
+    assert.equal(
+      sink.messages().map((event) => event.payload.text).join(""),
+      "First paragraph.\n\nSecond paragraph."
+    );
+  });
+
   it("a new reasoning part index inserts the blank line that separates traces", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
@@ -770,6 +798,27 @@ describe("the badge fields (reasoningKind / messageKind)", () => {
     for (const row of rows) {
       assert.equal(row.payload.messageKind, "commentary");
     }
+  });
+
+  it("a settled turn, or a completed item of no turn, forgets the remembered phases", async () => {
+    const { ingestion, sink } = harness();
+    const item = { itemType: "assistant_message", ...codexPhase("commentary") } as const;
+    const inTurn = { turnId: "turn-1", itemId: "item-1" };
+    const turnless = { itemId: "item-2" };
+    await ingestion.ingest(runtimeEvent("item.started", item, inTurn));
+    await ingestion.ingest(runtimeEvent("turn.completed", { state: "completed" }, { turnId: "turn-1" }));
+    await ingestion.ingest(runtimeEvent("item.started", item, turnless));
+    await ingestion.ingest(runtimeEvent("item.completed", item, turnless));
+    for (const origin of [{ ...inTurn, turnId: "turn-2" }, turnless]) {
+      await ingestion.ingest(
+        runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "fresh" }, origin)
+      );
+    }
+    await ingestion.drain();
+    assert.deepEqual(
+      sink.messages().map((row) => [row.payload.messageId, row.payload.messageKind]),
+      [["assistant:item-1", "answer"], ["assistant:item-2", "answer"]]
+    );
   });
 
   it("a dead session forgets the remembered phases", async () => {

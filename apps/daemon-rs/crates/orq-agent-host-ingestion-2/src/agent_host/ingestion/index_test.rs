@@ -260,6 +260,26 @@ async fn text_delivered_before_any_timer_flush_keeps_the_stamp_of_its_first_delt
     assert_eq!(stamps, ["2026-09-21T10:00:00.000Z", "2026-09-21T10:00:10.000Z"]);
 }
 
+/// "a flush that finds only blank text buffered keeps it for the text that follows"
+#[rt::test(paused)]
+async fn a_flush_that_finds_only_blank_text_buffered_keeps_it_for_the_text_that_follows() {
+    let h = harness();
+    let say = async |delta: &str| {
+        h.delta("assistant_text", delta, item("turn-1", "item-1")).await;
+        h.advance_time(250).await;
+        settle().await;
+    };
+    say("First paragraph.").await;
+    say("\n\n").await;
+    h.drain().await;
+    say("Second").await;
+    say(" ").await;
+    // A subagent's approval delivers what the turn has buffered; the parent's message stays open.
+    h.ingest("request.opened", approval(), request("req-1", agent("agent-1", turn("turn-1")))).await;
+    say("paragraph.").await;
+    assert_eq!(h.joined(), "First paragraph.\n\nSecond paragraph.");
+}
+
 /// "a new reasoning part index inserts the blank line that separates traces"
 #[rt::test(paused)]
 async fn a_new_reasoning_part_index_inserts_the_blank_line_that_separates_traces() {
@@ -537,6 +557,22 @@ async fn the_phase_stamps_a_message_that_already_started_streaming() {
     for row in rows {
         assert_eq!(row.payload.message_kind, Some(ThreadMessageKind::Commentary));
     }
+}
+
+/// "a settled turn, or a completed item of no turn, forgets the remembered phases"
+#[rt::test(paused)]
+async fn a_settled_turn_or_a_completed_item_of_no_turn_forgets_the_remembered_phases() {
+    let h = harness();
+    h.ingest("item.started", codex_phase("commentary"), item("turn-1", "item-1")).await;
+    h.ingest("turn.completed", completed(), turn("turn-1")).await;
+    h.ingest("item.started", codex_phase("commentary"), turnless("item-2")).await;
+    h.ingest("item.completed", codex_phase("commentary"), turnless("item-2")).await;
+    h.delta("assistant_text", "fresh", item("turn-2", "item-1")).await;
+    h.delta("assistant_text", "fresh", turnless("item-2")).await;
+    h.drain().await;
+    let kinds: Vec<_> = h.sink.messages().into_iter().map(|row| (row.payload.message_id, row.payload.message_kind)).collect();
+    let answer = Some(ThreadMessageKind::Answer);
+    assert_eq!(kinds, [("assistant:item-1".to_owned(), answer), ("assistant:item-2".to_owned(), answer)]);
 }
 
 /// "a dead session forgets the remembered phases"

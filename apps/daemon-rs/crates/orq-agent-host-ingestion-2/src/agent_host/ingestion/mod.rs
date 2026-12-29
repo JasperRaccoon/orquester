@@ -221,6 +221,13 @@ struct OutputMeta {
     agent_id: Option<String>,
 }
 
+struct AssistantItemPhase {
+    phase: ThreadMessageKind,
+    turn_id: Option<String>,
+    /// The id of the item's first message, whose kind is set before it opens.
+    message_id: String,
+}
+
 struct ThreadData {
     session: ThreadSessionState,
     /// By turn id.
@@ -246,8 +253,9 @@ struct ThreadData {
     reasoning_part_index: HashMap<String, i64>,
     /// `messageKind`. Codex's `agentMessage` carries a `phase` (`final_answer` vs `commentary`), which the adapter surfaces as the
     /// assistant item's `data.phase` (see [`assistant_phase`]), but the message itself is built from `content.delta`, which has none. So the
-    /// phase is remembered per provider item id and stamped onto whichever message that item opened.
-    assistant_phase_by_item_id: HashMap<String, ThreadMessageKind>,
+    /// phase is remembered per provider item id and stamped onto whichever message that item opened. Dropped with its turn, or with the
+    /// item of no turn.
+    assistant_phase_by_item_id: HashMap<String, AssistantItemPhase>,
     /// messageId → its resolved `ThreadMessageItem::message_kind`.
     message_kind: HashMap<String, ThreadMessageKind>,
     /// By plan id.
@@ -381,9 +389,11 @@ fn message_kind_fields(state: &ThreadState, message_id: &str, role: MessageStrea
 /// (`item.started`) or after the last one (`item.completed`), so both the remembered-by-item map and the already-open message are updated.
 fn note_assistant_phase(state: &ThreadState, item_id: &str, phase: ThreadMessageKind, turn_id: Option<&str>, agent_id: Option<&str>) {
     let base_key = owned_base_key(item_id, agent_id);
+    let message_id = segment_message_id(&base_key, 0, MessageStreamRole::Assistant);
     let mut data = state.data();
-    data.assistant_phase_by_item_id.insert(item_id.to_owned(), phase);
-    data.message_kind.insert(segment_message_id(&base_key, 0, MessageStreamRole::Assistant), phase);
+    let noted = AssistantItemPhase { phase, turn_id: turn_id.map(str::to_owned), message_id: message_id.clone() };
+    data.assistant_phase_by_item_id.insert(item_id.to_owned(), noted);
+    data.message_kind.insert(message_id, phase);
     let Some(turn_id) = turn_id else {
         return;
     };
@@ -394,6 +404,14 @@ fn note_assistant_phase(state: &ThreadState, item_id: &str, phase: ThreadMessage
         .and_then(|segment| segment.active_message_id.clone());
     if let Some(active) = active {
         data.message_kind.insert(active, phase);
+    }
+}
+
+/// Forget the phase of an assistant item no more text can arrive for.
+fn forget_assistant_phase(state: &ThreadState, item_id: &str) {
+    let mut data = state.data();
+    if let Some(noted) = data.assistant_phase_by_item_id.remove(item_id) {
+        data.message_kind.remove(&noted.message_id);
     }
 }
 
@@ -826,9 +844,10 @@ impl HostIngestion {
         }
     }
 
-    /// Deliver what one message has buffered, leaving it open.
+    /// Deliver what one message has buffered, leaving it open. Blank text stays buffered: it separates what was delivered from what is
+    /// still to come.
     fn flush_message(&self, thread_id: &str, state: &ThreadState, message_id: &str) {
-        if let Some(flush) = state.messages.take(message_id) {
+        if let Some(flush) = state.messages.take_text(message_id) {
             self.emit_message_delta(thread_id, state, &flush);
         }
     }
@@ -1047,6 +1066,12 @@ impl HostIngestion {
         // Text lands BEFORE the status change that settles the turn, so a completion never arrives after the turn has been folded shut.
         if let (RuntimeEventBody::TurnCompleted(_) | RuntimeEventBody::TurnAborted(_), Some(turn_id)) = (&event.body, event_turn_id) {
             self.finalize_turn(thread_id, state, turn_id, close);
+            let of_turn = |noted: &AssistantItemPhase| noted.turn_id.as_deref() == Some(turn_id);
+            let item_ids: Vec<String> =
+                state.data().assistant_phase_by_item_id.iter().filter(|(_, noted)| of_turn(noted)).map(|(item_id, _)| item_id.clone()).collect();
+            for item_id in item_ids {
+                forget_assistant_phase(state, &item_id);
+            }
         }
         let session_exited = matches!(event.body, RuntimeEventBody::SessionExited(_));
         if session_exited {
@@ -1340,7 +1365,7 @@ impl HostIngestion {
                 if let Some(item_id) = &event.item_id {
                     let mut data = state.data();
                     if !data.message_kind.contains_key(&message_id)
-                        && let Some(phase) = data.assistant_phase_by_item_id.get(item_id).copied()
+                        && let Some(phase) = data.assistant_phase_by_item_id.get(item_id).map(|noted| noted.phase)
                     {
                         data.message_kind.insert(message_id.clone(), phase);
                     }
@@ -1481,6 +1506,9 @@ impl HostIngestion {
             let streamed = state.data().projected.contains(&message_id) || state.messages.has(&message_id);
             let close = Close { fallback_text: text.filter(|_| !streamed), ..Close::new(Some(event), now) };
             self.finalize_message(thread_id, state, &message_id, None, close);
+        }
+        if let Some(item_id) = event.item_id.as_deref().filter(|_| payload.item_type == CanonicalItemType::AssistantMessage) {
+            forget_assistant_phase(state, item_id);
         }
     }
 

@@ -161,6 +161,13 @@ interface SegmentState {
   activeMessageId: string | null;
 }
 
+interface AssistantItemPhase {
+  phase: "answer" | "commentary";
+  turnId: string | null;
+  /** The id of the item's first message, whose kind is set before it opens. */
+  messageId: string;
+}
+
 interface ThreadState {
   session: ThreadSessionState;
   /** Stamped into every event's `metadata.adapterKey`. */
@@ -224,9 +231,9 @@ interface ThreadState {
    * assistant item's `data.phase` (see `assistantPhase`) — but the message
    * itself is built from `content.delta`, which has no phase. So the phase is
    * remembered per provider item id and stamped onto whichever message that
-   * item opened.
+   * item opened. Dropped with its turn, or with the item of no turn.
    */
-  assistantPhaseByItemId: Map<string, "answer" | "commentary">;
+  assistantPhaseByItemId: Map<string, AssistantItemPhase>;
   /** messageId → the resolved {@link ThreadMessageItem.messageKind}. */
   messageKind: Map<string, "answer" | "commentary">;
   /**
@@ -522,14 +529,24 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     agentId?: string
   ): void {
     const baseKey = ownedBaseKey(itemId, agentId);
-    state.assistantPhaseByItemId.set(itemId, phase);
-    state.messageKind.set(segmentMessageId(baseKey, 0, "assistant"), phase);
+    const messageId = segmentMessageId(baseKey, 0, "assistant");
+    state.assistantPhaseByItemId.set(itemId, { phase, turnId, messageId });
+    state.messageKind.set(messageId, phase);
     if (turnId === null) {
       return;
     }
     const segment = state.segments.get(segmentKey(turnId, "assistant", agentId));
     if (segment?.activeMessageId != null && segment.baseKey === baseKey) {
       state.messageKind.set(segment.activeMessageId, phase);
+    }
+  }
+
+  /** Forget the phase of an assistant item no more text can arrive for. */
+  function forgetAssistantPhase(state: ThreadState, itemId: string): void {
+    const noted = state.assistantPhaseByItemId.get(itemId);
+    if (noted !== undefined) {
+      state.assistantPhaseByItemId.delete(itemId);
+      state.messageKind.delete(noted.messageId);
     }
   }
 
@@ -889,10 +906,26 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       return;
     }
     for (const messageId of [...messageIds]) {
-      const flush = state.messages.take(messageId);
-      if (flush !== null) {
-        emitMessageDelta(threadId, state, flush);
-      }
+      flushMessage(threadId, state, messageId);
+    }
+  }
+
+  /**
+   * Deliver what one message has buffered, leaving it open. Blank text stays
+   * buffered: it separates what was delivered from what is still to come.
+   */
+  function flushMessage(threadId: string, state: ThreadState, messageId: string): void {
+    const flush = state.messages.takeText(messageId);
+    if (flush !== null) {
+      emitMessageDelta(threadId, state, flush);
+    }
+  }
+
+  /** Deliver what one item's output has buffered. */
+  function flushToolOutput(threadId: string, state: ThreadState, key: string): void {
+    const flush = state.toolOutput.take(key);
+    if (flush !== null) {
+      emitToolOutput(threadId, state, flush);
     }
   }
 
@@ -1229,10 +1262,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       // so dropping it before the final spill would silently discard the last
       // chunk of a command's output.
       const key = toolOutputBufferKey(threadId, event.itemId);
-      const trailing = state.toolOutput.take(key);
-      if (trailing !== null) {
-        emitToolOutput(threadId, state, trailing);
-      }
+      flushToolOutput(threadId, state, key);
       state.outputMeta.delete(key);
     }
 
@@ -1279,6 +1309,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // completion never arrives after the turn has been folded shut.
     if (isTerminalTurn && eventTurnId !== null) {
       finalizeTurn(threadId, state, eventTurnId, { cause: event, occurredAt: now });
+      for (const [itemId, noted] of [...state.assistantPhaseByItemId]) {
+        if (noted.turnId === eventTurnId) {
+          forgetAssistantPhase(state, itemId);
+        }
+      }
     }
     if (event.type === "session.exited") {
       flushThreadState(threadId, state, { cause: event, occurredAt: now });
@@ -1664,9 +1699,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       rememberMessage(state, eventTurnId, messageId, owner);
       // The phase may have arrived on the item BEFORE the first delta.
       if (event.itemId !== undefined && !state.messageKind.has(messageId)) {
-        const phase = state.assistantPhaseByItemId.get(event.itemId);
-        if (phase !== undefined) {
-          state.messageKind.set(messageId, phase);
+        const noted = state.assistantPhaseByItemId.get(event.itemId);
+        if (noted !== undefined) {
+          state.messageKind.set(messageId, noted.phase);
         }
       }
       const spill = state.messages.append(messageId, delta, now);
@@ -1874,6 +1909,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
         ...(!streamed && hasRenderableText(text) ? { fallbackText: text } : {})
       });
     }
+    if (!reasoning && event.itemId !== undefined) {
+      forgetAssistantPhase(state, event.itemId);
+    }
   }
 
   function handleProviderDiff(
@@ -1931,10 +1969,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       finalizeMessage(threadId, state, messageId, state.messageTurn.get(messageId) ?? null, input);
     }
     for (const key of state.toolOutput.keys()) {
-      const flush = state.toolOutput.take(key);
-      if (flush !== null) {
-        emitToolOutput(threadId, state, flush);
-      }
+      flushToolOutput(threadId, state, key);
     }
     for (const planId of [...state.plans.keys()]) {
       finalizePlan(threadId, state, planId, null, input.cause);
@@ -1998,16 +2033,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // synchronisation point, not a turn end.
     for (const [threadId, state] of [...threads]) {
       for (const messageId of [...state.messageTurn.keys()]) {
-        const flush = state.messages.take(messageId);
-        if (flush !== null) {
-          emitMessageDelta(threadId, state, flush);
-        }
+        flushMessage(threadId, state, messageId);
       }
       for (const key of state.toolOutput.keys()) {
-        const flush = state.toolOutput.take(key);
-        if (flush !== null) {
-          emitToolOutput(threadId, state, flush);
-        }
+        flushToolOutput(threadId, state, key);
       }
       for (const planId of state.planPacer.keys()) {
         state.planPacer.take(planId);
