@@ -34,7 +34,8 @@ import {
   USAGE_HISTORY_SPEEDS,
   USAGE_HISTORY_SUM_FIELDS,
   type UsageHistoryFile,
-  type UsageHistoryRow
+  type UsageHistoryRow,
+  type UsageHistorySums as Sums
 } from "@orquester/config";
 
 import { writeFileAtomic } from "./agent-hooks.ts";
@@ -62,18 +63,6 @@ const KNOWN_SOURCES: readonly { agent: string; scope: Source }[] = [
   { agent: "grok", scope: "orquester-chats" },
   { agent: "opencode", scope: "orquester-chats" }
 ];
-
-interface Sums {
-  input: number;
-  cacheRead: number;
-  cacheWrite: number;
-  cacheWrite1h: number;
-  output: number;
-  reasoning: number;
-  requests: number;
-  reportedCostUsd: number;
-  reportedRequests: number;
-}
 
 /** A file row, with its sessions as a set. */
 interface Bucket extends Omit<UsageHistoryRow, "sessions"> {
@@ -160,7 +149,8 @@ function startOfDay(zone: Zone, day: string): number {
   let at = target;
   // Two passes: the offset at the first guess, then at the corrected instant (a DST change between).
   for (let i = 0; i < 2; i++) at = target - (wall(zone, at).asUtc - at);
-  return at;
+  // Still short of midnight: a DST change skips it, and the day starts at the change.
+  return at + Math.max(0, target - wall(zone, at).asUtc);
 }
 
 // --- projects -----------------------------------------------------------------

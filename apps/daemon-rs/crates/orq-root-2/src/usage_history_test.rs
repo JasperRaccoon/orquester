@@ -330,6 +330,22 @@ async fn days_are_the_zones_calendar_days() {
     assert_eq!(fallback.periods, ["2026-11-02"]);
 }
 
+/// a day whose midnight a DST change skips starts at the change
+#[rt::test]
+async fn a_day_without_a_midnight_starts_at_the_change() {
+    let w = World::new();
+    let bounds = |zone: &str, at: &str| {
+        w.now.set(date::parse_ms(at).unwrap());
+        let answer = query(&w.make(), "1d", zone);
+        [answer.since, answer.until]
+    };
+    // 00:00 jumps to 01:00 on 2026-09-06.
+    assert_eq!(bounds("America/Santiago", "2026-09-06T15:00:00Z"), ["2026-09-06T04:00:00.000Z", "2026-09-07T03:00:00.000Z"]);
+    assert_eq!(bounds("America/Santiago", "2026-09-05T15:00:00Z"), ["2026-09-05T04:00:00.000Z", "2026-09-06T04:00:00.000Z"]);
+    // The same change east of UTC, on 2026-04-24.
+    assert_eq!(bounds("Africa/Cairo", "2026-04-24T12:00:00Z"), ["2026-04-23T22:00:00.000Z", "2026-04-24T21:00:00.000Z"]);
+}
+
 /// ranges are 24h or 1 to 90 days
 #[test]
 fn ranges_are_24h_or_1_to_90_days() {

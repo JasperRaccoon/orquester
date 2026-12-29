@@ -190,7 +190,8 @@ impl Day {
         for _ in 0..2 {
             at = target - (wall(zone, at).1 - at);
         }
-        at
+        // Still short of midnight: a DST change skips it, and the day starts at the change.
+        at + (target - wall(zone, at).1).max(0)
     }
 }
 
@@ -469,7 +470,7 @@ impl UsageHistory {
 
         let stored = self.buckets.borrow();
         let canonical: HashMap<&str, String> =
-            stored.keys().map(|key| key.model.as_str()).collect::<HashSet<_>>().into_iter().map(|model| (model, canonical_model(model, None))).collect();
+            stored.keys().map(|key| key.model.as_str()).collect::<HashSet<_>>().into_iter().map(|model| (model, canonical_model(model))).collect();
         let mut cells: IndexMap<(usize, &str, &str, UsageSpeed), Sums> = IndexMap::new();
         let mut project_cells: IndexMap<(&str, &str, &str, UsageSpeed), Sums> = IndexMap::new();
         // Ids are per agent: the same id under two agents is two sessions.
@@ -599,7 +600,7 @@ impl UsageHistory {
         let mut models: Vec<_> = seen
             .into_iter()
             .map(|((agent, model), (tokens, reported))| {
-                let target = canonical_model(model, None);
+                let target = canonical_model(model);
                 let pricing_key = resolve_pricing_key(&target).map(str::to_owned);
                 let alias_of = (target != str16::trim(model)).then_some(target);
                 let status = if alias_of.as_ref().is_some_and(|target| !target.is_empty()) {
