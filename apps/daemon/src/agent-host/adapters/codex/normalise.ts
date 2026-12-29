@@ -748,7 +748,7 @@ export class CodexNormaliser {
         // Cumulative and repeated — five notifications for two distinct diffs
         // in `11-…`. De-duplicate on CONTENT, not on arrival, and within one
         // turn only: two turns that make the same edit each have a diff.
-        if (p.turnId === this.lastDiff?.turnId && p.diff === this.lastDiff.diff) {
+        if (this.lastDiff !== null && p.turnId === this.lastDiff.turnId && p.diff === this.lastDiff.diff) {
           return [];
         }
         this.lastDiff = { turnId: p.turnId, diff: p.diff };
