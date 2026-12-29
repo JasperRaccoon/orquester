@@ -16,6 +16,7 @@
  */
 
 import {
+  AGENT_PROFILE_AGENT_LABELS,
   MCP_TRANSPORTS,
   PROFILE_HOOK_EVENTS,
   SESSION_PROFILE_AGENTS,
@@ -199,16 +200,12 @@ export function itemUnsupportedReason(record: SessionProfileItemRecord, agent: S
   const scopeProblem = sessionProfileScopeProblem(record.kind, wireScope(record.agents));
   if (scopeProblem !== null) return scopeProblem;
   if (record.kind === "mcp" && !MCP_TRANSPORTS[agent].includes(record.mcp.transport)) {
-    return `${agentLabel(agent)} has no ${record.mcp.transport} MCP transport.`;
+    return `${AGENT_PROFILE_AGENT_LABELS[agent]} has no ${record.mcp.transport} MCP transport.`;
   }
   if (record.kind === "hook" && !(PROFILE_HOOK_EVENTS[agent] ?? []).includes(record.hook.event)) {
-    return `${agentLabel(agent)} has no "${record.hook.event}" hook event.`;
+    return `${AGENT_PROFILE_AGENT_LABELS[agent]} has no "${record.hook.event}" hook event.`;
   }
   return null;
-}
-
-function agentLabel(agent: SessionProfileAgentId): string {
-  return agent === "opencode" ? "OpenCode" : agent.charAt(0).toUpperCase() + agent.slice(1);
 }
 
 function inScope(record: SessionProfileItemRecord, agent: SessionProfileAgentId): boolean {

@@ -15,8 +15,9 @@
 use indexmap::{IndexMap, IndexSet};
 use super::layout::profile_layout;
 use orq_api_5::api_pkg::{
-    MCP_TRANSPORTS, McpTransport, PROFILE_HOOK_EVENTS, SESSION_PROFILE_AGENTS, SESSION_PROFILE_DEFAULT_SETTINGS, SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN,
-    SessionProfileAgentId, SessionProfileAgentScope, SessionProfileItemKind, SessionProfileSettings, session_profile_scope_problem,
+    AGENT_PROFILE_AGENT_LABELS, MCP_TRANSPORTS, McpTransport, PROFILE_HOOK_EVENTS, SESSION_PROFILE_AGENTS, SESSION_PROFILE_DEFAULT_SETTINGS,
+    SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN, SessionProfileAgentId, SessionProfileAgentScope, SessionProfileItemKind, SessionProfileSettings,
+    session_profile_scope_problem,
 };
 use orq_config_3::config_pkg::{
     SessionProfileItemEntry, SessionProfileItemRecord, SessionProfileItemRecordBody, SessionProfileItemRecordKind, SessionProfileItemSecrets, SessionProfileMcpTransport, SessionProfileScopeRecord, SessionProfileSettingsRecord,
@@ -216,21 +217,13 @@ pub fn item_unsupported_reason(record: &SessionProfileItemRecord, agent: Session
     }
     match &record.body {
         SessionProfileItemRecordBody::Mcp { mcp } if !MCP_TRANSPORTS[agent].contains(&mcp_transport(mcp.transport)) => {
-            Some(format!("{} has no {} MCP transport.", agent_label(agent), mcp.transport))
+            Some(format!("{} has no {} MCP transport.", AGENT_PROFILE_AGENT_LABELS[agent], mcp.transport))
         }
         SessionProfileItemRecordBody::Hook { hook } if !PROFILE_HOOK_EVENTS[agent].contains(&hook.event.as_str()) => {
-            Some(format!("{} has no \"{}\" hook event.", agent_label(agent), hook.event))
+            Some(format!("{} has no \"{}\" hook event.", AGENT_PROFILE_AGENT_LABELS[agent], hook.event))
         }
         _ => None,
     }
-}
-
-fn agent_label(agent: SessionProfileAgentId) -> String {
-    if agent == SessionProfileAgentId::Opencode {
-        return "OpenCode".to_owned();
-    }
-    let (first, rest) = agent.as_str().split_at(1);
-    first.to_uppercase() + rest
 }
 
 fn in_scope(record: &SessionProfileItemRecord, agent: SessionProfileAgentId) -> bool {
@@ -240,7 +233,8 @@ fn in_scope(record: &SessionProfileItemRecord, agent: SessionProfileAgentId) -> 
     }
 }
 
-fn mcp_transport(transport: SessionProfileMcpTransport) -> McpTransport {
+/// The wire's name of a stored server's transport.
+pub fn mcp_transport(transport: SessionProfileMcpTransport) -> McpTransport {
     match transport {
         SessionProfileMcpTransport::Stdio => McpTransport::Stdio,
         SessionProfileMcpTransport::Http => McpTransport::Http,
@@ -248,7 +242,8 @@ fn mcp_transport(transport: SessionProfileMcpTransport) -> McpTransport {
     }
 }
 
-fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
+/// The wire's name of a stored record's kind.
+pub fn item_kind(kind: SessionProfileItemRecordKind) -> SessionProfileItemKind {
     match kind {
         SessionProfileItemRecordKind::Skill => SessionProfileItemKind::Skill,
         SessionProfileItemRecordKind::Command => SessionProfileItemKind::Command,
