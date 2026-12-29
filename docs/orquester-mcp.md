@@ -2568,7 +2568,7 @@ and one the user opens is listed here.
   (llvmpipe) thread count per app, `LP_NUM_THREADS` (default 4).
 - **`close_window`** asks the app to close (`_NET_CLOSE_WINDOW`), so it may prompt to save instead.
   `stop_app` sends SIGTERM to the app's process group, then SIGKILL after 5 s (at once with
-  `force`). `close` stops every app and removes the tab everywhere — unsaved work is lost.
+  `force`); it fails while the desktop's VM is not connected. `close` stops every app and removes the tab everywhere — unsaved work is lost.
   Raising or maximizing a window is the user's, in the tab (or `desktop_action`'s clicks).
 - **`get_desktops {desktopId, appId}`** returns the app's recent stdout and stderr (the daemon keeps the last
   64 KiB); a log too long for one result keeps its tail, `truncated: true`.

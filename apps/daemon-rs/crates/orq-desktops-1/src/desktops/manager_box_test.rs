@@ -71,6 +71,8 @@ struct FakeBox {
     on_signal: RefCell<Option<Rc<dyn Fn(i64) -> LocalBoxFuture<'static, ()>>>>,
     /// Runs once, before the box tmux is listed (a slow listing).
     before_list: RefCell<Option<LocalBoxFuture<'static, ()>>>,
+    /// Resolved once a reconcile has read a desktop's files (their directory listing comes last).
+    after_read: RefCell<Option<Deferred<()>>>,
 }
 impl FakeBox {
     fn new(appdir: &str) -> Rc<Self> {
@@ -97,6 +99,7 @@ impl FakeBox {
             on_host_started: RefCell::default(),
             on_signal: RefCell::default(),
             before_list: RefCell::default(),
+            after_read: RefCell::default(),
         })
     }
     fn rc(&self) -> Rc<Self> {
@@ -114,6 +117,16 @@ impl FakeBox {
             }
         }
         self.listeners.emit(&"b1".to_owned());
+    }
+    /// The next listing of the box's tmux waits: that it has begun, and what lets it go on.
+    fn holds_list(&self) -> (Promise<()>, Deferred<()>) {
+        let (listing, release) = (Deferred::new(), Deferred::new());
+        let (listed, released) = (listing.promise(), release.promise());
+        self.before_list.replace(Some(Box::pin(async move {
+            listing.resolve(());
+            released.await;
+        })));
+        (listed, release)
     }
     fn ensures(&self, ensure: impl Fn(Rc<dyn Fn(&str)>) -> LocalBoxFuture<'static, Result<DesktopHostStatus>> + 'static) {
         self.ensure.replace(Rc::new(ensure));
@@ -235,7 +248,11 @@ impl DesktopHost for FakeBox {
         self.local.exists(path).await
     }
     async fn readdir(&self, path: &str) -> Result<Vec<String>> {
-        self.local.readdir(path).await
+        let names = self.local.readdir(path).await;
+        if let Some(read) = self.after_read.take() {
+            read.resolve(());
+        }
+        names
     }
     fn watch(&self, dir: &str, on_change: DesktopWatchChange, on_error: DesktopWatchError) -> Result<Rc<dyn DesktopWatch>> {
         let local = self.local.watch(dir, on_change.clone(), on_error)?;
@@ -412,6 +429,7 @@ async fn an_install_that_cannot_happen_drops_the_tab() {
 async fn a_disconnected_vm_refuses_all_but_a_close() {
     let s = Setup::new().await;
     let desktop = s.create().await;
+    let app_id = s.running_app(&desktop.id, 601).await;
     s.r#box.set_connected(false);
     assert!(!s.manager.get(&desktop.id).unwrap().r#box.unwrap().connected);
     assert!(s.manager.vnc_stream(&desktop.id).is_none());
@@ -420,6 +438,8 @@ async fn a_disconnected_vm_refuses_all_but_a_close() {
     assert_eq!(refusal(s.manager.stop(&desktop.id).await).code, "DESKTOP_BOX_UNREACHABLE");
     let launch = LaunchAppInput { command: "true".into(), cwd: "/ws/p".into(), env: Env::new() };
     assert_eq!(refusal(s.manager.launch_app(&desktop.id, launch).await).code, "DESKTOP_BOX_UNREACHABLE");
+    let stop = refusal(s.manager.stop_app(&desktop.id, &app_id, false));
+    assert_eq!((stop.status, stop.code.as_str()), (409, "DESKTOP_BOX_UNREACHABLE"));
     s.manager.close(&desktop.id).await.unwrap();
     assert!(s.manager.get(&desktop.id).is_none());
     s.manager.shutdown().await;
@@ -518,12 +538,7 @@ async fn an_app_launched_during_the_reconcile_is_not_exited() {
     let s = Setup::new().await;
     let id = s.create().await.id;
     s.r#box.set_connected(false);
-    let (listing, release) = (Deferred::new(), Deferred::new());
-    let (listed, released) = (listing.promise(), release.promise());
-    s.r#box.before_list.replace(Some(Box::pin(async move {
-        listing.resolve(());
-        released.await;
-    })));
+    let (listed, release) = s.r#box.holds_list();
     s.r#box.set_connected(true);
     listed.await;
     // The reconcile is reading the box: a launch goes through meanwhile.
@@ -533,6 +548,52 @@ async fn an_app_launched_during_the_reconcile_is_not_exited() {
     let after = reconciled.await;
     assert_eq!(after.status, DesktopStatus::Running);
     assert!(app_is(&after, &app_id, DesktopAppStatus::Running));
+    s.manager.shutdown().await;
+}
+
+/// a link blip while the desktop's host starts leaves the host that came up running
+#[rt::test]
+async fn a_link_blip_while_the_host_starts_leaves_it_running() {
+    let s = Setup::new().await;
+    s.r#box.slow_host.set(true);
+    let (starting, reading) = (Deferred::new(), Deferred::new());
+    let (started, read) = (starting.promise(), reading.promise());
+    s.r#box.on_host_started.replace(Some(Box::new(move || _ = starting.resolve(()))));
+    let created = next(&s.manager.events.created);
+    let manager = s.manager.clone();
+    let creating = rt::spawn(async move { manager.create(in_box()).await });
+    let id = created.await.id;
+    started.await;
+    // The reconnect reconcile reads the VM while the host's `ready` is not there yet.
+    s.r#box.after_read.replace(Some(reading));
+    s.r#box.set_connected(false);
+    s.r#box.set_connected(true);
+    read.await;
+    atomic_write(&format!("{}/ready", s.r#box.dir_of(&id)), "42\n").await.unwrap();
+    assert_eq!(creating.await.unwrap().status, DesktopStatus::Running);
+    let reconciled = next(&s.manager.events.updated).await;
+    assert_eq!(reconciled.status, DesktopStatus::Running, "{:?}", reconciled.error);
+    assert!(s.r#box.sessions.borrow().contains(&format!("orqsvc-desktop-{id}")));
+    s.manager.shutdown().await;
+}
+
+/// a restart while the reconnect reconcile reads the VM: a later host crash is still seen
+#[rt::test]
+async fn a_host_crash_after_a_restart_during_the_reconcile_is_seen() {
+    let s = Setup::new().await;
+    let id = s.create().await.id;
+    s.manager.stop(&id).await.unwrap();
+    s.r#box.set_connected(false);
+    let (listed, release) = s.r#box.holds_list();
+    s.r#box.set_connected(true);
+    listed.await;
+    assert_eq!(s.manager.restart(&id).await.unwrap().status, DesktopStatus::Running);
+    let reconciled = next(&s.manager.events.updated);
+    release.resolve(());
+    reconciled.await;
+    atomic_write(&format!("{}/host.exit", s.r#box.dir_of(&id)), "1\n").await.unwrap();
+    let crashed = until(&s.manager, &id, is_stopped).await;
+    assert!(error_of(&crashed).contains("The desktop host exited"), "{crashed:?}");
     s.manager.shutdown().await;
 }
 

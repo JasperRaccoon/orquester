@@ -161,7 +161,8 @@ async fn an_apps_exit_is_never_seen_without_its_code() {
     manager.shutdown().await;
 }
 
-/// Not in TS: the first app waits for the window manager, but no longer than its bound.
+/// the first app waits for the window manager
+/// the first app waits for the window manager, but no longer than its bound
 #[rt::test(paused)]
 async fn the_first_app_waits_for_the_window_manager() {
     /// A display whose window manager comes when told.
@@ -217,6 +218,43 @@ async fn the_first_app_waits_for_the_window_manager() {
 
 fn in_project(project: &str) -> CreateDesktopInput {
     CreateDesktopInput { project_path: project.into(), project_real_path: project.into(), ..Default::default() }
+}
+
+/// a desktop whose directory cannot be removed still stops, restarts and closes
+#[rt::test]
+async fn a_directory_that_cannot_be_removed_holds_nothing_up() {
+    #[derive(Default)]
+    struct Warnings(RefCell<Vec<String>>);
+    impl Logger for Warnings {
+        fn warn(&self, line: &str) {
+            self.0.borrow_mut().push(line.into());
+        }
+    }
+    if rt::process::getuid() == 0 {
+        eprintln!("skipped: root removes anything");
+        return;
+    }
+    let temp = temp_dir("orq-desktop-manager-");
+    let logger = Rc::new(Warnings::default());
+    let manager = DesktopManager::new(DesktopManagerOptions { logger: Some(logger.clone()), ..options(temp.path(), Rc::new(ScriptedTmux)) });
+    manager.load().await;
+    let id = manager.create(in_project("/ws/p")).await.unwrap().id;
+    // As what a program run with sudo leaves: a directory this user cannot empty.
+    let foreign = format!("{}/run/foreign", desktop_runtime_dir(temp.path(), &id));
+    rt::fs::mkdir(&foreign, rt::fs::MkdirOptions::default()).await.unwrap();
+    rt::fs::write_file(&format!("{foreign}/file"), "").await.unwrap();
+    rt::fs::chmod(&foreign, 0o500).await.unwrap();
+
+    let stopped = manager.stop(&id).await;
+    let restarted = manager.restart(&id).await;
+    let closed = manager.close(&id).await;
+    rt::fs::chmod(&foreign, 0o700).await.unwrap();
+    assert_eq!(stopped.unwrap().status, DesktopStatus::Stopped);
+    assert!(logger.0.borrow().iter().any(|line| line.contains("its directory could not be removed")));
+    assert_eq!(restarted.unwrap().status, DesktopStatus::Running);
+    closed.unwrap();
+    assert!(manager.list(None, None).is_empty());
+    manager.shutdown().await;
 }
 
 /// Not in the TS suite: there the queued write itself keeps the manager alive.

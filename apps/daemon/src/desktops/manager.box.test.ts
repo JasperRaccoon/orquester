@@ -69,6 +69,8 @@ interface FakeBox {
   onSignal: ((signal: { pgid: number; signal: string; owner?: DesktopGroupOwner }) => void | Promise<void>) | null;
   /** Runs before the box tmux is listed (a slow listing). */
   beforeList: (() => Promise<void>) | null;
+  /** Runs once a reconcile has read a desktop's files (their directory listing comes last). */
+  afterRead: (() => void) | null;
 }
 
 function fakeBox(appdir: string): FakeBox {
@@ -111,7 +113,11 @@ function fakeBox(appdir: string): FakeBox {
     writeFile: (path, data, mode) => local.writeFile(path, data, mode),
     rm: (path, options) => local.rm(path, options),
     exists: (path) => local.exists(path),
-    readdir: (path) => local.readdir(path),
+    readdir: async (path) => {
+      const names = await local.readdir(path);
+      fake.afterRead?.();
+      return names;
+    },
     // As a box's watch does: back in place after a reconnect, it reports `null` (check again).
     watch: (dir, onChange, onError) => {
       const watch = local.watch(dir, onChange, onError);
@@ -148,6 +154,7 @@ function fakeBox(appdir: string): FakeBox {
     onHostStarted: null,
     onSignal: null,
     beforeList: null,
+    afterRead: null,
     setConnected(next) {
       up = next;
       // (The watches are back first: their re-check races the reconnect's reconcile.)
@@ -170,30 +177,28 @@ function fakeBox(appdir: string): FakeBox {
   return fake;
 }
 
-async function setup(t: TestContext, options: { boxes?: boolean; readyTimeoutMs?: number } = {}) {
+async function setup(t: TestContext, options: { readyTimeoutMs?: number } = {}) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-box-"));
   await mkdir(join(appdir, "box-home"), { recursive: true });
   const box = fakeBox(appdir);
-  const make = () =>
-    new DesktopManager({
-      baseDir: appdir,
-      indexFile: desktopsIndexPath(appdir),
-      tmux,
-      hostStatus: async () => READY,
-      createTracker: (() => tracker) as unknown as DesktopManagerOptions["createTracker"],
-      ...(options.boxes === false ? {} : { boxes: box.boxes }),
-      ...(options.readyTimeoutMs ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
-      tmpDir: appdir,
-      logger: { warn: () => {}, error: () => {} }
-    });
-  const manager = make();
+  const manager = new DesktopManager({
+    baseDir: appdir,
+    indexFile: desktopsIndexPath(appdir),
+    tmux,
+    hostStatus: async () => READY,
+    createTracker: (() => tracker) as unknown as DesktopManagerOptions["createTracker"],
+    boxes: box.boxes,
+    ...(options.readyTimeoutMs ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
+    tmpDir: appdir,
+    logger: { warn: () => {}, error: () => {} }
+  });
   t.after(async () => {
     await manager.shutdown();
     await rm(appdir, { recursive: true, force: true, maxRetries: 3 });
   });
   await manager.load();
   await manager.reattach();
-  return { appdir, box, manager, make };
+  return { appdir, box, manager };
 }
 
 test("a VM desktop whose stack is missing installs it first, its progress in statusDetail, then runs in the box", async (t) => {
@@ -252,8 +257,9 @@ test("an install that cannot happen drops the tab again and answers 409 with its
 });
 
 test("a VM that is not connected refuses new desktops and stops, but not closes", async (t) => {
-  const { box, manager } = await setup(t);
+  const { appdir, box, manager } = await setup(t);
   const desktop = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  const appId = await runningApp(appdir, manager, desktop.id, 601);
   box.setConnected(false);
   assert.equal(manager.get(desktop.id)?.box?.connected, false);
   assert.equal(manager.vncStream(desktop.id), null);
@@ -261,6 +267,7 @@ test("a VM that is not connected refuses new desktops and stops, but not closes"
   await assert.rejects(manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" }), { code: "DESKTOP_BOX_UNREACHABLE" });
   await assert.rejects(manager.stop(desktop.id), { code: "DESKTOP_BOX_UNREACHABLE" });
   await assert.rejects(manager.launchApp(desktop.id, { command: "true", cwd: "/ws/p", env: {} }), { code: "DESKTOP_BOX_UNREACHABLE" });
+  assert.throws(() => manager.stopApp(desktop.id, appId), { status: 409, code: "DESKTOP_BOX_UNREACHABLE" });
   await manager.close(desktop.id);
   assert.equal(manager.get(desktop.id), undefined);
 });
@@ -393,6 +400,50 @@ test("an app launched while the reconnect reconcile reads the VM is not taken fo
   const after = await reconciled;
   assert.equal(after.status, "running");
   assert.equal(after.apps.find((a) => a.id === appId)?.status, "running");
+});
+
+test("a link blip while the desktop's host starts leaves the host that came up running", async (t) => {
+  const { appdir, box, manager } = await setup(t);
+  box.slowHost = true;
+  const started = new Promise<void>((resolve) => (box.onHostStarted = resolve));
+  const created = new Promise<DesktopSummary>((resolve) => manager.once("created", resolve));
+  const creating = manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  const { id } = await created;
+  await started;
+  // The reconnect reconcile reads the VM while the host's `ready` is not there yet.
+  const read = new Promise<void>((resolve) => (box.afterRead = resolve));
+  box.setConnected(false);
+  box.setConnected(true);
+  await read;
+  await atomicWrite(join(appdir, "box-home", ".orquester", "desktops", id, "ready"), "42\n");
+  assert.equal((await creating).status, "running");
+  const reconciled = await new Promise<DesktopSummary>((resolve) => manager.once("updated", resolve));
+  assert.equal(reconciled.status, "running", reconciled.error);
+  assert.ok(box.sessions.has(`orqsvc-desktop-${id}`));
+});
+
+test("a restart while the reconnect reconcile reads the VM: a later host crash is still seen", async (t) => {
+  const { appdir, box, manager } = await setup(t);
+  const { id } = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  await manager.stop(id);
+  box.setConnected(false);
+  let release!: () => void;
+  const listed = new Promise<void>((listing) => {
+    box.beforeList = () => {
+      box.beforeList = null;
+      listing();
+      return new Promise<void>((resolve) => (release = resolve));
+    };
+  });
+  box.setConnected(true);
+  await listed;
+  assert.equal((await manager.restart(id)).status, "running");
+  const reconciled = new Promise<DesktopSummary>((resolve) => manager.once("updated", resolve));
+  release();
+  await reconciled;
+  await atomicWrite(join(appdir, "box-home", ".orquester", "desktops", id, "host.exit"), "1\n");
+  const crashed = await until(manager, id, (d) => d.status === "stopped");
+  assert.match(crashed.error ?? "", /The desktop host exited/);
 });
 
 test("a VM that restarted while out of reach: its running desktop ends stopped, saying so, and no reused pid is signalled", async (t) => {

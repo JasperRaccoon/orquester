@@ -236,7 +236,7 @@ async fn a_created_desktop_becomes_running() {
     host.manager.shutdown().await;
 }
 
-/// Not in TS: the first app of a new desktop, which the manager launches as soon as the host is up, has its window managed.
+/// Not in the TS suite: the first app of a new desktop, which the manager launches as soon as the host is up, has its window managed.
 #[rt::test]
 async fn the_first_apps_window_is_managed() {
     let Some(host) = Host::new().await else { return };
