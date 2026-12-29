@@ -32,7 +32,7 @@ import {
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
-import { oneLine } from "./text.ts";
+import { foldAccents, oneLine, scriptWords } from "./text.ts";
 
 export const CLUSTER_NAME_STEP = "cluster-name";
 /** Clusters smaller than this keep their concept label. */
@@ -84,15 +84,12 @@ export const CLUSTER_NAME_SYSTEM = [
 
 /** A name as compared: no case, accents, "@", possessive ("Candy Crush's" is "Candy Crush") or apostrophes. */
 const fold = (text: string): string =>
-  text
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/^@+/, "")
-    .replace(/['‘’]s\b/g, "")
-    .replace(/['‘’]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+  scriptWords(
+    foldAccents(text)
+      .replace(/^@+/, "")
+      .replace(/['‘’]s\b/g, "")
+      .replace(/['‘’]/g, "")
+  ).join(" ");
 
 /** `null` when `value` is a valid answer for a cluster whose label must not be any of `forbidden`, else why not. */
 export function validateClusterLabelAnswer(value: unknown, forbidden: readonly string[] = []): string | null {
