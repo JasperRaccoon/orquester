@@ -3,7 +3,7 @@
  *
  * A separate long-lived Node process, run with tsx like the daemon, in a tmux
  * service session (`orqsvc-agent-host`) so `KillMode=process` cannot take it
- * down with a deploy. It hosts the four adapters, owns every provider child,
+ * down with a deploy. It hosts the adapters, owns every provider child,
  * owns the per-thread event logs, and serves the unix-socket HTTP API the
  * daemon proxies.
  *
@@ -413,20 +413,6 @@ export async function startAgentHost(
   );
 
   /**
-   * OpenCode's shared per-project server is built with a synthetic
-   * `project:<dir>` session id, because it belongs to no single thread.
-   * Resolve the project's launcher env for it; anything else, or an unknown
-   * project, degrades to no launcher env.
-   */
-  const PROJECT_PSEUDO_THREAD_PREFIX = "project:";
-  const projectLaunchConfig = (threadId: string) =>
-    threadId.startsWith(PROJECT_PSEUDO_THREAD_PREFIX)
-      ? (orchestrator?.launchConfigForCwd(
-          threadId.slice(PROJECT_PSEUDO_THREAD_PREFIX.length)
-        ) ?? null)
-      : null;
-
-  /**
    * Exact secrets this host injects into children, masked wherever they could
    * surface (a CLI echoing its resolved config on stderr, an error message).
    * A launcher-env token can be a bare hex string that matches no credential
@@ -512,8 +498,7 @@ export async function startAgentHost(
         orchestrator?.launchConfig(threadId) ??
         (projectPath !== undefined
           ? (orchestrator?.launchConfigForCwd(projectPath) ?? null)
-          : null) ??
-        projectLaunchConfig(threadId);
+          : null);
       const accountHomeDir = launch?.homePath ?? (home.kind !== "system" ? home.path : undefined);
       const env = buildProviderEnv({
         adapter,
@@ -821,17 +806,7 @@ export async function startAgentHost(
    */
   const openThreadIndex = (): void => {
     if (stopping || ownership.retiring) return;
-    try {
-      threadIndex.open(
-        createThreadIndex({ filePath: agentChatIndexPath(appdir), logger, clock })
-      );
-    } catch (error) {
-      logger.warn("agent-host: the thread index is unavailable", error);
-      // Settled as unavailable: left unopened, it would answer "catching up"
-      // for the life of the host.
-      threadIndex.open(createUnavailableThreadIndex());
-      return;
-    }
+    threadIndex.open(createThreadIndex({ filePath: agentChatIndexPath(appdir), logger, clock }));
     void catchUpThreadIndex(threadIndex).catch((error: unknown) => {
       logger.warn("agent-host: the thread index catch-up failed", error);
     });
@@ -887,8 +862,11 @@ export async function startAgentHost(
     }
   };
 
-  const stop = async (): Promise<void> => {
-    if (stopping) return;
+  let stopped: Promise<void> | undefined;
+  /** A repeat waits for the teardown under way: a signal during a `/stop` must not end the process early. */
+  const stop = (): Promise<void> => (stopped ??= tearDown());
+
+  const tearDown = async (): Promise<void> => {
     stopping = true;
     // Before any adapter stops: background work the teardown ends from here
     // on is named in the chat (`orchestrator.beginTeardown`).
@@ -943,11 +921,6 @@ export async function startAgentHost(
     // The provider cache's last write, queued before `snapshots.stop()`, lands
     // before the stop resolves; the stopped registry queues none after it.
     await snapshots.flush();
-    // The consumers are not awaited again: each ended within the bounded read
-    // above — every adapter ends its stream after its teardown — or its stream
-    // never ends, and then the orchestrator's stop drops whatever it would
-    // still deliver. Waiting on it
-    // here held `stop()` for good.
   };
 
   const ready = (async (): Promise<void> => {
@@ -961,18 +934,15 @@ export async function startAgentHost(
         consumers.push(host.consume(adapter));
       } catch (error) {
         // An adapter that cannot be acquired must not keep the host from
-        // serving the other three.
+        // serving the others.
         logger.warn(`agent-host: adapter '${id}' is unavailable`, error);
       }
     }
     // The reconcile runs before the gate opens, and never blocks or fails startup.
     await host.reconcile();
-    // Boot cleanup must never fold conversation histories. Production threads
-    // can hold 40-100 MB event logs; the former deep sweep reread every one
-    // after opening the gate, blocked the event loop, and made health + /stop
-    // time out until the supervisor killed the new host. The cheap pass still
-    // collects partial uploads and rotated raw logs. The store's six-hour
-    // schedule owns the full attachment-reference sweep.
+    // Only the cheap pass at boot (partial uploads, rotated raw logs): folding
+    // 40-100 MB event logs here blocks the event loop and times out health and
+    // `/stop`. The store's six-hour sweep does the attachment references.
     void store.sweepStartup().catch((error: unknown) => {
       // Housekeeping that cannot run costs disk, not correctness.
       logger.warn("agent-host: the boot sweep failed", error);
@@ -1183,12 +1153,6 @@ async function continuationEnabledFor(
 }
 
 /**
- * The idle-compaction mode of a chat on `home` (`resolveIdleCompaction`: its account's override,
- * else the default), read from `app.json` per call like {@link continuationEnabledFor}: the Claude
- * resume question is rare, and a change in Settings applies to the next one. An unreadable file
- * reads as the defaults.
- */
-/**
  * The account a provider snapshot should describe: the agent's default managed account, which is
  * what a new chat launches with. Without one the probe keeps the host's own login. A host whose only
  * login is a managed account otherwise probed an empty system home and served "Not signed in" with
@@ -1209,6 +1173,12 @@ async function defaultProbeHome(appdir: string, adapter: AgentAdapterId): Promis
   return { kind: "account", accountId, path: join(daemonConfigDir(appdir), "agent-accounts", family, accountId, "home") };
 }
 
+/**
+ * The idle-compaction mode of a chat on `home` (`resolveIdleCompaction`: its account's override,
+ * else the default), read from `app.json` per call like {@link continuationEnabledFor}: the Claude
+ * resume question is rare, and a change in Settings applies to the next one. An unreadable file
+ * reads as the defaults.
+ */
 async function idleCompactionModeFor(appdir: string, home: AccountHome): Promise<IdleCompactionMode> {
   const accountKey = home.kind === "account" && home.accountId ? home.accountId : SYSTEM_ACCOUNT_ID;
   try {

@@ -20,6 +20,7 @@ import { agentChatDir } from "@orquester/config";
 import type { AdapterLogger } from "./adapter.ts";
 import { AGENT_HOST_ENV } from "./host-protocol.ts";
 import { startAgentHost } from "./main.ts";
+import { createScriptedAdapter } from "./orchestration/testing/index.ts";
 
 const quietLogger = (): AdapterLogger => ({
   debug: () => {},
@@ -105,5 +106,43 @@ describe("agent host boot — host updates' inputs", () => {
     } finally {
       await rm(appdir, { recursive: true, force: true, maxRetries: 3 });
     }
+  });
+});
+
+describe("agent host stop", () => {
+  it("a repeated stop waits for the teardown under way", async (t) => {
+    const appdir = await mkdtemp(join(tmpdir(), "agent-host-stop-"));
+    t.after(() => rm(appdir, { recursive: true, force: true, maxRetries: 3 }));
+    const adapter = createScriptedAdapter({ id: "claude" });
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      adapter.stopAll = async () => {
+        resolve();
+        await released;
+        adapter.close();
+      };
+    });
+    const host = await startAgentHost({
+      appdir,
+      env: { HOME: appdir, PATH: "/usr/bin:/bin", ORQUESTER_APPDIR: appdir, TMPDIR: join(appdir, "tmp") },
+      logger: quietLogger(),
+      adapterFactories: { claude: async () => adapter }
+    });
+    await host.ready;
+
+    // The `/stop` teardown, then the signal's.
+    const first = host.stop();
+    let repeatEnded = false;
+    const repeat = host.stop().then(() => {
+      repeatEnded = true;
+    });
+    await entered;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(repeatEnded, false, "the process would exit with a provider child still stopping");
+    release();
+    await Promise.all([first, repeat]);
   });
 });

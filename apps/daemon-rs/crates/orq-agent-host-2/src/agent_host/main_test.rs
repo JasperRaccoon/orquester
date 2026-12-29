@@ -5,7 +5,7 @@
 //! Only what the wiring itself owns is asserted here: everything reachable through a seam belongs in that seam's own test. The store's sweep is exactly
 //! such a case: the store owns the sweep and its 6 h interval, and the only thing that can prove the HOST asks for one at boot is a real boot.
 use super::*;
-use crate::agent_host::orchestration::testing::create_recording_logger;
+use crate::agent_host::orchestration::testing::{ScriptedAdapterOptions, create_recording_logger, create_scripted_adapter};
 use rt::fs::{FileTime, WatchOptions, sync};
 use rt::http::RequestOptions;
 use rt::testing::{TempDir, temp_dir};
@@ -159,4 +159,57 @@ async fn answers_the_health_request_the_gate_released_before_it_opens_the_thread
     let answered = logger.answered.borrow().clone().unwrap();
     assert!(answered.starts_with("HTTP/1.1 200 "), "{answered:?}");
     host.stop().await.unwrap();
+}
+
+/// agent host stop — a repeated stop waits for the teardown under way
+#[rt::test]
+async fn a_repeated_stop_waits_for_the_teardown_under_way() {
+    let appdir = temp_dir("agent-host-stop-");
+    let adapter = create_scripted_adapter(ScriptedAdapterOptions::default());
+    let (entered, release) = (Deferred::<()>::new(), Deferred::<()>::new());
+    adapter.overrides.stop_all.set({
+        let (adapter, entered, release) = (Rc::downgrade(&adapter), entered.clone(), release.promise());
+        Rc::new(move || {
+            let (adapter, release) = (adapter.clone(), release.clone());
+            entered.resolve(());
+            rt::spawn(async move {
+                release.await;
+                if let Some(adapter) = adapter.upgrade() {
+                    adapter.close();
+                }
+                Ok(())
+            })
+        })
+    });
+    let factory: AdapterFactory = Rc::new(move |_| {
+        let adapter = adapter.clone();
+        Box::pin(async move { Ok(adapter as Rc<dyn AgentAdapter>) })
+    });
+    let host = start_agent_host(StartAgentHostOptions {
+        appdir: Some(appdir.to_string()),
+        env: Some(host_env(&appdir, &[])),
+        logger: Some(create_recording_logger()),
+        adapter_factories: [(AgentAdapterId::Claude, factory)].into_iter().collect(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    host.ready.clone().await.unwrap();
+
+    // The `/stop` teardown, then the signal's.
+    let first = host.stop();
+    let repeat_ended = Rc::new(Cell::new(false));
+    let repeat = {
+        let (stopped, ended) = (host.stop(), repeat_ended.clone());
+        rt::spawn(async move {
+            stopped.await.unwrap();
+            ended.set(true);
+        })
+    };
+    entered.promise().await;
+    promise::tick().await;
+    assert!(!repeat_ended.get(), "the process would exit with a provider child still stopping");
+    release.resolve(());
+    first.await.unwrap();
+    repeat.await;
 }

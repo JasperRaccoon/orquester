@@ -299,7 +299,7 @@ impl OpenCodeAdapter {
                     })
                 }),
                 // The server is shared by a project's threads, so it is stamped with the project rather than any one thread's session id. The host
-                // resolves the project's launcher env from `project_path`; the `project:<dir>` thread id is the older convention it still honours.
+                // resolves the project's launcher env from `project_path`.
                 Rc::new(move |OpenCodeServerRef { project_dir, .. }| {
                     build_env(system_env_input(format!("project:{project_dir}"), Some(project_dir)))
                 }),

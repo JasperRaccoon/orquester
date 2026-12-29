@@ -258,7 +258,7 @@ pub struct AgentHost {
 }
 impl AgentHost {
     /// Tear the host down: every provider child stopped, every `session.exited` written, the socket and the stores closed. It has started when this
-    /// returns; a repeat resolves at once.
+    /// returns; a repeat waits for the teardown under way.
     pub fn stop(&self) -> Promise<Result<()>> {
         self.running.stop()
     }
@@ -313,10 +313,6 @@ struct ContextParts {
     ref_ids: Rc<IndexMap<&'static str, RefEntry>>,
 }
 
-/// OpenCode's shared per-project server is built with a synthetic `project:<dir>` session id, because it belongs to no single thread. Resolve
-/// the project's launcher env for it; anything else, or an unknown project, degrades to no launcher env.
-const PROJECT_PSEUDO_THREAD_PREFIX: &str = "project:";
-
 impl ContextParts {
     fn note_injected_secret(&self, value: &str) {
         let mut secrets = self.host_injected_secrets.borrow_mut();
@@ -357,7 +353,6 @@ impl ContextParts {
             orchestrator
                 .launch_config(&thread_id)
                 .or_else(|| orchestrator.launch_config_for_cwd(project_path.as_deref()?))
-                .or_else(|| orchestrator.launch_config_for_cwd(thread_id.strip_prefix(PROJECT_PSEUDO_THREAD_PREFIX)?))
         });
         let account_home_dir =
             launch.as_ref().and_then(|launch| launch.home_path.clone()).or_else(|| (home.kind != AccountHomeKind::System).then_some(home.path));
@@ -415,6 +410,7 @@ struct Running {
     shutdown: AbortController,
     consumers: RefCell<Vec<Promise<()>>>,
     stopping: Cell<bool>,
+    stopped: OnceCell<Promise<Result<()>>>,
     intentional_stop_markers: RefCell<Vec<String>>,
 }
 
@@ -491,12 +487,11 @@ impl Running {
         Ok(())
     }
 
+    /// A repeat waits for the teardown under way: a signal during a `/stop` must not end the process early.
     fn stop(self: &Rc<Self>) -> Promise<Result<()>> {
-        if self.stopping.replace(true) {
-            return Promise::resolved(Ok(()));
-        }
+        self.stopping.set(true);
         let running = self.clone();
-        rt::spawn(async move { running.tear_down().await })
+        self.stopped.get_or_init(|| rt::spawn(async move { running.tear_down().await })).clone()
     }
 
     /// The steps TS wraps in a `catch` are the ones that can still fail here.
@@ -537,9 +532,6 @@ impl Running {
         self.store.close();
         // The provider cache's last write, queued before `snapshots.stop()`, lands before the stop resolves; the stopped registry queues none after it.
         self.snapshots.flush().await;
-        // The consumers are not awaited again: each ended within the bounded read above (every adapter ends its stream after its teardown) or its stream
-        // never ends, and then the orchestrator's stop drops whatever it
-        // would still deliver. Waiting on it here held the stop for good.
         Ok(())
     }
 }
@@ -1005,6 +997,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         shutdown,
         consumers: RefCell::default(),
         stopping: Cell::new(false),
+        stopped: OnceCell::new(),
         intentional_stop_markers: RefCell::default(),
     });
 
@@ -1127,9 +1120,8 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
             }
             // The reconcile runs before the gate opens, and never blocks or fails startup.
             running.orchestrator.reconcile().await;
-            // Boot cleanup must never fold conversation histories. Production threads can hold 40-100 MB event logs; the former deep sweep reread every
-            // one after opening the gate, blocked the event loop, and made health + /stop time out until the supervisor killed the new host. The cheap
-            // pass still collects partial uploads and rotated raw logs. The store's six-hour schedule owns the full attachment-reference sweep.
+            // Only the cheap pass at boot (partial uploads, rotated raw logs): folding 40-100 MB event logs here blocks the event loop and times out
+            // health and `/stop`. The store's six-hour sweep does the attachment references.
             let (swept, logger) = (running.store.sweep_startup(), running.logger.clone());
             rt::spawn(async move {
                 if let Err(error) = swept.await {

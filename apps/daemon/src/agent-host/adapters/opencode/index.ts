@@ -222,8 +222,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       buildEnv: ({ projectDir }) =>
         // The server is shared by a project's threads, so it is stamped with
         // the project rather than any one thread's session id. The host
-        // resolves the project's launcher env from `projectPath`; the
-        // `project:<dir>` thread id is the older convention it still honours.
+        // resolves the project's launcher env from `projectPath`.
         ctx.buildEnv(systemEnvInput(`project:${projectDir}`, projectDir)),
       ...(ctx.autoCompactLimits !== undefined ? { autoCompactLimits: ctx.autoCompactLimits } : {}),
       signal: ctx.signal,
