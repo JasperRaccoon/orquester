@@ -154,6 +154,16 @@ describe("two-step sign-in settings", () => {
     await type(field("Password"), "hunter22");
     await click(button("Continue"));
     assert.match(text(), new RegExp(SETUP.secret), "the key is offered for manual entry");
+    // No `navigator.clipboard` here, as on a server reached over plain http.
+    let copied: string | undefined;
+    Object.assign(doc(), {
+      execCommand: () => {
+        copied = (doc().activeElement as HTMLTextAreaElement).value;
+        return true;
+      }
+    });
+    await click(doc().querySelector('[aria-label="Copy key"]') ?? undefined);
+    assert.equal(copied, SETUP.secret);
     await type(field("Authentication code"), "123456");
     await click(button("Turn on"));
 
@@ -163,14 +173,6 @@ describe("two-step sign-in settings", () => {
     ]);
     const shown = [...doc().querySelectorAll('[aria-label="Recovery codes"] li')].map((li) => li.textContent);
     assert.deepEqual(shown, CODES);
-    // No `navigator.clipboard` here, as on a server reached over plain http.
-    let copied: string | undefined;
-    Object.assign(doc(), {
-      execCommand: () => {
-        copied = (doc().activeElement as HTMLTextAreaElement).value;
-        return true;
-      }
-    });
     await click(button("Copy all"));
     assert.equal(copied, CODES.join("\n"));
     assert.ok(button("Copied"));
