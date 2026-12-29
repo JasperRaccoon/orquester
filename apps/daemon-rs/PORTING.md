@@ -15,7 +15,8 @@ both daemons, with its tests, in the same change.
   packages live under `api_pkg/`, `config_pkg/`, `registry_pkg/`). First line of each module: `//! Port of <ts path>`.
 - `plan/units.json`: per crate, its TS files and TS tests; `typescript-only` lists what has no Rust side (benchmarks; `evals/tool-use` with
   its `grade.test.ts` and `runtime.test.ts`, a tool developers run by hand that no daemon loads; hand-run integration checks; client code: message
-  liveness, the starter templates and the step outline; `fixture-redaction.test.ts`, which checks the shared fixtures). A new, moved or deleted TS file changes this
+  liveness, the starter templates and the step outline; `fixture-redaction.test.ts`, which checks the shared fixtures), and what has it outside the `orq-*`
+  modules: small helpers, test helpers, and `local-time-zone` with its test (`crates/node-tz`). A new, moved or deleted TS file changes this
   file and `PORTMAP.tsv`. The crate graph is acyclic; never add an edge that closes a cycle. A type an *upstream* TS file
   only `import type`s from downstream (the `DaemonApi` family) is declared in the contracts crate
   (`mcp/daemon_api_contract.rs`) and re-exported by the module that owned it in TS.
