@@ -5,7 +5,7 @@ use orq_root_5::push::{PushService, PushServiceOptions};
 use orq_root_5::todos::TodoListManager;
 use orq_root_7::daemon_index::Services;
 use rt::fs::sync;
-use rt::json::parse;
+use rt::json::{Value, parse};
 use rt::testing::temp_dir;
 use serde_json::json;
 
@@ -53,6 +53,7 @@ async fn the_to_do_routes_answer_the_services_status_under_one_code() {
     app.close().await.unwrap();
 }
 
+/// a push subscription needs keys that are text and a public endpoint
 #[rt::test]
 async fn a_push_subscription_needs_its_keys_and_a_public_endpoint_and_goes_by_that_endpoint() {
     let root = temp_dir("orquester-push-routes-");
@@ -62,7 +63,9 @@ async fn a_push_subscription_needs_its_keys_and_a_public_endpoint_and_goes_by_th
 
     let endpoint = "https://push.example.com/one";
     let with_endpoint = |endpoint: &str| json!({ "endpoint": endpoint, "keys": { "p256dh": "p", "auth": "a" }, "userAgent": "UA" });
-    for incomplete in [json!({}), json!({ "endpoint": endpoint }), json!({ "endpoint": endpoint, "keys": { "p256dh": "p", "auth": "" } })] {
+    let with_keys = |keys: Value| json!({ "endpoint": endpoint, "keys": keys });
+    let no_text = with_keys(json!({ "p256dh": 7, "auth": "a" }));
+    for incomplete in [json!({}), json!({ "endpoint": endpoint }), with_keys(json!({ "p256dh": "p", "auth": "" })), no_text] {
         let refused = send(&app, "POST", SUBSCRIPTIONS, incomplete).await;
         assert_refused(&refused, 400, "INVALID_REQUEST", "endpoint and keys required.");
     }

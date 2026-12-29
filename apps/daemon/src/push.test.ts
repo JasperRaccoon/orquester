@@ -4,6 +4,7 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +12,9 @@ import Fastify from "fastify";
 import webpush from "web-push";
 import type { PushNotificationEvent, SessionSummary } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
+import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { Broadcaster } from "./broadcaster.ts";
+import { createServer } from "./index.ts";
 import { InjectDaemonApi, withPrincipal } from "./mcp/daemon-api.ts";
 import { chatSummary } from "./mcp/fixtures.ts";
 import { registerPrincipalHook } from "./mcp/principal.ts";
@@ -238,4 +241,31 @@ test("a push endpoint is a public https URL, whatever the spelling of a local na
     assert.equal(isValidPushEndpoint(`https://${host}/x`), false, host);
   }
   assert.equal(isValidPushEndpoint("http://push.example.com/x"), false);
+});
+
+test("a push subscription needs keys that are text and a public endpoint", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const push = new PushService(join(dir, "push.json"));
+  type Args = Parameters<typeof createServer>;
+  const app = createServer(
+    createDefaultDaemonConfig({ env: {} }),
+    { daemonDir: dir, workspacesDir: dir, workspacesMetaFile: join(dir, "workspaces.json"), fsRoot: dir } as unknown as Args[1],
+    createDefaultClientConfig(join(dir, "daemon.sock")),
+    createWriteStream("/dev/null"),
+    { push } as unknown as Args[4],
+    { authRequired: false, mode: "local" }
+  );
+  t.after(() => app.close());
+  const subscribe = (payload: object) => app.inject({ method: "POST", url: "/api/push/subscriptions", payload });
+  const { endpoint, keys } = device("one");
+
+  for (const payload of [{ endpoint }, { endpoint, keys: { p256dh: "p", auth: "" } }, { endpoint, keys: { p256dh: 7, auth: "a" } }]) {
+    const refused = await subscribe(payload);
+    assert.deepEqual([refused.statusCode, refused.json()], [400, { code: "INVALID_REQUEST", message: "endpoint and keys required." }]);
+  }
+  const inside = await subscribe({ endpoint: "https://127.0.0.1/one", keys });
+  assert.deepEqual([inside.statusCode, inside.json()], [400, { code: "INVALID_REQUEST", message: "endpoint must be a public https URL." }]);
+  assert.equal((await subscribe({ endpoint, keys })).statusCode, 204);
+  assert.equal((await push.info()).subscriptionCount, 1);
 });
