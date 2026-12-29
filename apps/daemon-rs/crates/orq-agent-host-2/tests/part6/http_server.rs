@@ -5,10 +5,8 @@ use crate::common::*;
 use crate::recording_orchestrator::RecordingOrchestrator;
 use orq_agent_host_1::agent_host::services::ThreadStore;
 use orq_agent_host_boxes_1::agent_host::adapter::RecycleIdleServersResult;
-use orq_agent_host_index_1::agent_host::index::testing::{OverriddenThreadIndex, test_logger};
-use orq_agent_host_index_1::agent_host::index::{
-    CatchUpInput, IndexedThreadMeta, ThreadIndex, ThreadIndexOptions, create_thread_index, create_unavailable_thread_index,
-};
+use orq_agent_host_index_1::agent_host::index::testing::{OverriddenThreadIndex, open_index};
+use orq_agent_host_index_1::agent_host::index::{CatchUpInput, IndexedThreadMeta, ThreadIndex, create_unavailable_thread_index};
 use orq_agent_host_index_1::agent_host::server::extra_routes::agent_host_extra_routes;
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadReadOptions;
@@ -736,7 +734,7 @@ struct RealIndex {
 }
 fn real_index() -> RealIndex {
     let dir = temp_dir("agent-host-prompts-");
-    let index = create_thread_index(ThreadIndexOptions { file_path: dir.join("index.sqlite"), logger: test_logger(), clock: None });
+    let index = open_index(&dir.join("index.sqlite"));
     RealIndex { index, dir }
 }
 async fn indexed(real: &RealIndex) -> Harness {
