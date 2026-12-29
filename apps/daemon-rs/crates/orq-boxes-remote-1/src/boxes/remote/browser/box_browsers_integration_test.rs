@@ -466,8 +466,12 @@ async fn a_dropped_link_evicts_the_box_chromium() {
     assert!(is_alive(leftover.pid()), "the box process outlives the link, as a detached one does");
     first.off();
 
+    let stopped = Deferred::new();
+    let exits = stopped.clone();
+    let _exit = leftover.on_exit(move |_, _| _ = exits.resolve(()));
     r.connection.set_connected(true);
-    r.vm.sweep_connected().await.unwrap();
+    stopped.promise().await;
+    r.vm.sweep_connected().await.unwrap(); // queued behind the reconnect's sweep
     assert!(!is_alive(leftover.pid()), "the reconnect's sweep stopped the leftover");
     assert!(r.state.entry(&chrome.proc_id).is_none(), "and released it");
 
@@ -531,9 +535,15 @@ async fn a_chromium_channel_that_fails_after_the_launch_closes_that_chromium() {
     let (_, again) = subscribe_for_frame(&r.manager, &created.id).await;
     assert!(!is_alive(proc.pid()));
     assert!(r.state.entry(&chrome.proc_id).is_none());
-    assert_ne!(r.vm.list().first().map(|relaunched| relaunched.proc_id.clone()), Some(chrome.proc_id.clone()));
+    let relaunched = r.vm.list().remove(0);
+    assert_ne!(relaunched.proc_id, chrome.proc_id);
     again.off();
-    r.manager.close(&created.id).await.unwrap();
+
+    // A shutdown waits for a close already under way.
+    let closing = r.proc(&relaunched.proc_id);
+    closing.events().emit_error(&Error::new("the output buffer moved past offset 0").with_code("OUTPUT_OVERRUN"));
+    r.vm.stop().await;
+    assert!(!is_alive(closing.pid()));
     assert_eq!(r.state.detached.borrow().len(), 0);
     r.done().await;
 }

@@ -84,8 +84,6 @@ export interface BoxBrowsersDeps {
   reconnectDeadlineMs?: number;
   /** Deadline for a stopping Chromium to exit before it is SIGKILLed (and again after). Default 5 s. */
   exitDeadlineMs?: number;
-  /** Largest CDP message accepted from a box Chromium. Default {@link BOX_CDP_MAX_PAYLOAD}. */
-  cdpMaxPayload?: number;
 }
 
 /** Every detached Chromium process this module starts has an id with this prefix. */
@@ -159,9 +157,15 @@ function boxChromiumArgs(profileDir: string, noSandbox: boolean): string[] {
  * A CDP transport over `ws` with a message size cap and a handshake deadline (puppeteer's own
  * allows 256 MiB messages and waits on the handshake without one).
  */
-export function connectBoundedTransport(url: string, maxPayload: number, handshakeTimeout = CDP_HANDSHAKE_DEADLINE_MS): Promise<ConnectionTransport> {
+export function connectBoundedTransport(url: string, maxPayload: number): Promise<ConnectionTransport> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, [], { perMessageDeflate: false, allowSynchronousEvents: false, maxPayload, handshakeTimeout, followRedirects: false });
+    const ws = new WebSocket(url, [], {
+      perMessageDeflate: false,
+      allowSynchronousEvents: false,
+      maxPayload,
+      handshakeTimeout: CDP_HANDSHAKE_DEADLINE_MS,
+      followRedirects: false
+    });
     const transport: ConnectionTransport = {
       send: (message) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(message);
@@ -298,6 +302,8 @@ export class BoxBrowsers {
    * crashed) while `BrowserManager` already relaunches: the new one waits for the old one's end.
    */
   private readonly closingByProject = new Map<string, Set<Promise<void>>>();
+  /** Starts under way, until their Chromium is tracked or torn down. */
+  private readonly starting = new Set<Promise<BoxChrome>>();
   /** In-flight leftover sweeps per box, so a launch waits for one already running. */
   private readonly sweeping = new Map<string, Promise<void>>();
   private readonly unsubscribe: (() => void)[] = [];
@@ -305,13 +311,11 @@ export class BoxBrowsers {
   private readonly launchDeadlineMs: number;
   private readonly reconnectDeadlineMs: number;
   private readonly exitDeadlineMs: number;
-  private readonly cdpMaxPayload: number;
 
   constructor(private readonly deps: BoxBrowsersDeps) {
     this.launchDeadlineMs = deps.launchDeadlineMs ?? DEFAULT_LAUNCH_DEADLINE_MS;
     this.reconnectDeadlineMs = deps.reconnectDeadlineMs ?? DEFAULT_RECONNECT_DEADLINE_MS;
     this.exitDeadlineMs = deps.exitDeadlineMs ?? DEFAULT_EXIT_DEADLINE_MS;
-    this.cdpMaxPayload = deps.cdpMaxPayload ?? BOX_CDP_MAX_PAYLOAD;
     this.unsubscribe.push(
       // A box back on its link: what a dropped link or a crashed daemon left running there goes.
       deps.hub.onConnectionChange((boxId, connected) => {
@@ -349,7 +353,12 @@ export class BoxBrowsers {
   async stop(): Promise<void> {
     this.stopping.abort();
     for (const off of this.unsubscribe.splice(0)) off();
-    await Promise.all([...this.live.keys()].map((boxId) => this.closeBox(boxId)));
+    // A start the abort just cancelled and a close already under way still need the links for their kill.
+    await Promise.all([
+      Promise.allSettled(this.starting),
+      ...[...this.closingByProject.values()].flatMap((closing) => [...closing]),
+      ...[...this.live.keys()].map((boxId) => this.closeBox(boxId))
+    ]);
   }
 
   /**
@@ -421,8 +430,15 @@ export class BoxBrowsers {
     if (signal.aborted) throw cancelled();
 
     progress("Starting Chromium in the VM…");
-    const start = (sandboxed: boolean): Promise<BoxChrome> =>
-      this.start(connection, boxId, hash, runtime.chromiumPath, profileDir, sandboxed, signal);
+    const start = async (sandboxed: boolean): Promise<BoxChrome> => {
+      const run = this.start(connection, boxId, hash, runtime.chromiumPath, profileDir, sandboxed, signal);
+      this.starting.add(run);
+      try {
+        return await run;
+      } finally {
+        this.starting.delete(run);
+      }
+    };
     try {
       if (runtime.noSandbox) return await start(false);
       try {
@@ -515,7 +531,7 @@ export class BoxBrowsers {
       forward = await unlessAborted(connection.forwardToHost(endpoint.port), signal, (late) => void late.close().catch(() => undefined));
       const hostPort = forward.hostPort;
       transport = await unlessAborted(
-        connectBoundedTransport(`ws://127.0.0.1:${hostPort}${endpoint.path}`, this.cdpMaxPayload),
+        connectBoundedTransport(`ws://127.0.0.1:${hostPort}${endpoint.path}`, BOX_CDP_MAX_PAYLOAD),
         signal,
         (late) => late.close()
       );
@@ -678,7 +694,8 @@ export class BoxBrowsers {
     try {
       if (browser?.connected) await withDeadline(browser.close(), this.exitDeadlineMs).catch(() => undefined);
       if (proc && connection.connected) {
-        ended = await waitExit(proc, this.exitDeadlineMs);
+        // Without a browser nothing has asked the process to exit: there is no exit to wait for.
+        ended = browser ? await waitExit(proc, this.exitDeadlineMs) : hasExited(proc);
         if (!ended && !unobservable.has(proc) && connection.connected) {
           proc.kill("SIGKILL");
           await connection.request("proc.signal", { procId, signal: "SIGKILL" }).catch(() => undefined);

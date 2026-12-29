@@ -339,8 +339,10 @@ test("a dropped link evicts the box Chromium; the leftover is stopped on reconne
   assert.ok(isAlive(leftover.pid), "the box process outlives the link, as a detached one does");
   first.unsubscribe();
 
+  const stopped = once(leftover as unknown as EventEmitter, "exit");
   r.connection.setConnected(true);
-  await r.vm.sweepConnected();
+  await stopped;
+  await r.vm.sweepConnected(); // queued behind the reconnect's sweep
   assert.equal(isAlive(leftover.pid), false, "the reconnect's sweep stopped the leftover");
   assert.equal(r.connection.detached.has(chrome!.procId), false, "and released it");
 
@@ -394,8 +396,15 @@ test("a Chromium channel that fails after the launch (an output overrun) closes 
   const again = await subscribeForFrame(r.manager, created.id);
   assert.equal(isAlive(proc.pid), false);
   assert.equal(r.connection.detached.has(chrome!.procId), false);
-  assert.notEqual(r.vm.list()[0]?.procId, chrome!.procId);
+  const [relaunched] = r.vm.list();
+  assert.notEqual(relaunched!.procId, chrome!.procId);
   again.unsubscribe();
-  await r.manager.close(created.id);
+
+  // A shutdown waits for a close already under way.
+  const closing = r.connection.detached.get(relaunched!.procId)!.proc;
+  (closing as unknown as EventEmitter).emit("error", Object.assign(new Error("the output buffer moved past offset 0"), { code: "OUTPUT_OVERRUN" }));
+  assert.deepEqual(r.vm.list(), []);
+  await r.vm.stop();
+  assert.equal(isAlive(closing.pid), false);
   assert.equal(r.connection.detached.size, 0);
 });
