@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import { isAppleLike, shortcutKeys } from "../agent-chat/primitives/shortcut";
+import { isComposingKey } from "../../lib/ime";
 import { IconButton, Input } from "../ui";
 import { findInTerminal, MAX_MATCHES, stepMatch } from "./terminal-search";
 
@@ -99,7 +100,7 @@ export const TerminalFind: React.FC<{
           go(event.target.value, -1, false);
         }}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          if (event.key !== "Enter" || isComposingKey(event)) return;
           event.preventDefault();
           go(query, event.shiftKey ? 1 : -1, true);
         }}

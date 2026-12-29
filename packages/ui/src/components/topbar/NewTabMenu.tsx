@@ -24,6 +24,7 @@ import { cn } from "../../lib/cn";
 import { launchWithNotice, noticeOnFailure } from "../../lib/launch-notice";
 import { canOpenChat } from "../../lib/session-kind";
 import { copyText } from "../../lib/clipboard";
+import { isComposingKey } from "../../lib/ime";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { isWhiteboardFile, whiteboardTitle, whiteboardsDirOf } from "../../lib/whiteboard";
 // boxes:
@@ -278,7 +279,7 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
     // An input method's own keys (picking a candidate) are not the menu's.
-    if (event.nativeEvent.isComposing) return;
+    if (isComposingKey(event)) return;
     const typing = event.target instanceof HTMLInputElement;
     // The search field of an agent's models keeps its own keys.
     if (typing && event.target !== inputRef.current) return;
