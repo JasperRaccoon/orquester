@@ -18,6 +18,7 @@ use super::gpu_common::{
     text_or_null, validate_with,
 };
 use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request};
+use super::vm_common;
 use async_trait::async_trait;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -319,16 +320,14 @@ impl BoxProviderAdapter for RunpodAdapter {
                 ..Default::default()
             };
             let data = provider_request(PROVIDER, request, options).await?.data;
-            if data.is_null() {
-                return Err(Error::type_error("Cannot read properties of null (reading 'status')"));
-            }
-            let state = pod_state(json::get_str(&data, &["status"]));
+            let status = vm_common::read(&data, &["status"])?;
+            let state = pod_state(str(status));
             Ok(ProviderInstanceStatus {
                 state,
                 detail: match state {
                     ProviderInstanceState::Gone => Some("Terminated in RunPod".into()),
                     ProviderInstanceState::Error => Some("RunPod reports the pod failed".into()),
-                    _ => text_or_null(data.get("status")),
+                    _ => text_or_null(status),
                 },
                 public_ip: pod_ip(&data)?,
                 hourly_usd: hourly(num(data.get("cost"))),
