@@ -72,6 +72,17 @@ fn removing_a_member_takes_only_its_own_line_whatever_its_position() {
     assert_eq!(remove(BASE, &["nope".into()]), BASE);
 }
 
+/// removing the last member keeps the comments of the one before it
+#[test]
+fn removing_the_last_member_keeps_the_comments_of_the_one_before_it() {
+    let without = |text: &str| remove(text, &["b".into()]);
+    assert_eq!(without("{\n  \"a\": 1 // keep me\n  , \"b\": 2\n}"), "{\n  \"a\": 1 // keep me\n}");
+    assert_eq!(without("{\n  \"a\": 1, // keep me\n  \"b\": 2 }"), "{\n  \"a\": 1 // keep me\n }");
+    assert_eq!(without("{\n  \"a\": 1 // keep me\n  , \"b\": 2 }"), "{\n  \"a\": 1 // keep me\n }");
+    assert_eq!(without("{\n  \"a\": 1\n  , \"b\": 2\n}"), "{\n  \"a\": 1\n}");
+    assert_eq!(without(r#"{ "a": 1, "b": 2 }"#), r#"{ "a": 1 }"#);
+}
+
 /// removing the only member before a trailing comma leaves a valid empty object
 #[test]
 fn removing_the_only_member_before_a_trailing_comma_leaves_a_valid_empty_object() {

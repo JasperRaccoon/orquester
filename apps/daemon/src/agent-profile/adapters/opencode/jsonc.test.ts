@@ -50,6 +50,15 @@ test("removing a member takes only its own line, whatever its position", () => {
   assert.equal(setJsonc(BASE, ["nope"], undefined), BASE);
 });
 
+test("removing the last member keeps the comments of the one before it", () => {
+  const without = (text: string): string => setJsonc(text, ["b"], undefined);
+  assert.equal(without('{\n  "a": 1 // keep me\n  , "b": 2\n}'), '{\n  "a": 1 // keep me\n}');
+  assert.equal(without('{\n  "a": 1, // keep me\n  "b": 2 }'), '{\n  "a": 1 // keep me\n }');
+  assert.equal(without('{\n  "a": 1 // keep me\n  , "b": 2 }'), '{\n  "a": 1 // keep me\n }');
+  assert.equal(without('{\n  "a": 1\n  , "b": 2\n}'), '{\n  "a": 1\n}');
+  assert.equal(without('{ "a": 1, "b": 2 }'), '{ "a": 1 }');
+});
+
 test("removing the only member before a trailing comma leaves a valid empty object", () => {
   const text = '{\n  "mcp": {\n    // an override\n    "shared": { "enabled": false },\n  },\n}\n';
   const out = setJsonc(text, ["mcp", "shared"], undefined);

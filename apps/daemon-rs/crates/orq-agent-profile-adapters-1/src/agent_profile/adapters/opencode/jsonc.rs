@@ -41,11 +41,6 @@ const FORMATTING: FormattingOptions = FormattingOptions {
 /// TS `Record<string, unknown>` of a config file. Remove keys with `shift_remove`: `remove` does not keep their order.
 pub type JsonObject = Map<String, Value>;
 
-/// Whether the value is an object (not an array, not `null`); `value.as_object()` is the narrowing form.
-pub fn is_json_object(value: &Value) -> bool {
-    value.is_object()
-}
-
 /// `key in object`: what every JS object inherits counts too.
 pub(super) fn has_key(object: &JsonObject, key: &str) -> bool {
     object.contains_key(key) || is_inherited_key(key)
@@ -262,6 +257,11 @@ fn next_significant(text: &str, offset: usize) -> usize {
     }
 }
 
+/// Where `from..to` ends without its trailing whitespace.
+fn content_end(text: &str, from: usize, to: usize) -> usize {
+    from + str16::trim_end(&text[from..to]).len()
+}
+
 /// Past the line break at `offset` (`\n` or `\r\n`); `offset` itself at the end of the text.
 fn past_line_break(text: &str, offset: usize) -> usize {
     let rest = &text[offset..];
@@ -292,7 +292,23 @@ fn remove_node(text: &str, target: &Node) -> String {
         let previous_end = end_of(text, previous);
         match scan_after(text, previous_end).comma {
             Some(comma) if own_line => vec![whole_lines(), TextEdit::new(comma, comma + 1, "")],
-            comma => vec![TextEdit::new(comma.unwrap_or(previous_end), end, "")],
+            comma => {
+                let comma = comma.unwrap_or_else(|| next_significant(text, previous_end));
+                // Comments between the two stay; with none after the comma, one edit takes it along.
+                let mut from = content_end(text, comma + 1, offset);
+                let mut edits = Vec::new();
+                if from == comma + 1 {
+                    from = content_end(text, previous_end, comma);
+                } else {
+                    edits.push(TextEdit::new(comma, comma + 1, ""));
+                }
+                if from > previous_end && !after.at_line_end {
+                    // What follows on the target's line must not end up in a line comment.
+                    from = text[from..offset].find('\n').map_or(from, |at| from + at + 1);
+                }
+                edits.push(TextEdit::new(from, end, ""));
+                edits
+            }
         }
     } else if own_line {
         vec![whole_lines()]
