@@ -319,7 +319,7 @@ impl BrowserClient {
             "sub" => self.clone().subscribe(id.to_owned()).await,
             "unsub" => self.unsubscribe(id),
             "pointer" => {
-                let kind = BrowserPointerKind::from_name(text("kind").unwrap_or("")).unwrap_or(BrowserPointerKind::Up);
+                let Some(kind) = BrowserPointerKind::from_name(text("kind").unwrap_or("")) else { return };
                 let button = BrowserPointerButton::from_name(text("button").unwrap_or("none"));
                 let (Some(x), Some(y), Some(button)) = (number("x"), number("y"), button) else { return };
                 browsers.dispatch_pointer(id, kind, x, y, button, whole("modifiers"), whole("clickCount"));
@@ -329,7 +329,7 @@ impl BrowserClient {
                 browsers.dispatch_wheel(id, x, y, number("dx").unwrap_or(0.0), number("dy").unwrap_or(0.0));
             }
             "key" => {
-                let kind = BrowserKeyKind::from_name(text("kind").unwrap_or("")).unwrap_or(BrowserKeyKind::Char);
+                let Some(kind) = BrowserKeyKind::from_name(text("kind").unwrap_or("")) else { return };
                 let (key, code, key_code) = (text("key").unwrap_or(""), text("code").unwrap_or(""), number("keyCode").map(|code| code as i64));
                 browsers.dispatch_key(id, kind, key, code, text("text"), whole("modifiers"), key_code);
             }

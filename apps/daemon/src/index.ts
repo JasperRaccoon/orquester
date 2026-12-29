@@ -5394,6 +5394,10 @@ export function createServer(
         }
         const id = "id" in msg ? msg.id : undefined;
         if (!id) return;
+        // A frame of a kind this daemon does not know does nothing: the tab's record keeps its viewport, and an unknown pointer or key would release or type.
+        const names = BROWSER_FRAME_NAMES.get(msg.t);
+        const named = msg.t === "nav" ? msg.action : msg.t === "viewport" ? msg.mode : "kind" in msg ? msg.kind : "";
+        if (names && !names.includes(named)) return;
 
         if (msg.t === "sub") {
           subs.get(id)?.();
@@ -5428,9 +5432,8 @@ export function createServer(
         } else if (msg.t === "key") {
           services.browsers.dispatchKey(id, msg.kind, msg.key, msg.code, msg.text, msg.modifiers, msg.keyCode);
         } else if (msg.t === "touch") {
-          // The points of an end or a cancel are not sent; a start or a move without readable ones, or any other kind, does nothing.
+          // The points of an end or a cancel are not sent; a start or a move without readable ones does nothing.
           const lifted = msg.kind === "end" || msg.kind === "cancel";
-          if (!lifted && msg.kind !== "start" && msg.kind !== "move") return;
           const points: unknown = lifted ? [] : msg.points;
           if (!Array.isArray(points) || !points.every((point) => typeof point?.x === "number" && typeof point.y === "number")) return;
           services.browsers.dispatchTouch(id, msg.kind, points);
@@ -5948,6 +5951,15 @@ function accountError(reply: FastifyReply, error: unknown, fallback: string): vo
   const status = error instanceof AccountError ? error.status : 500;
   void reply.code(status).send({ code: "ACCOUNT_ERROR", message: error instanceof Error ? error.message : fallback });
 }
+
+/** What each frame of the browser socket may name as its `kind`, `action` or `mode`. */
+const BROWSER_FRAME_NAMES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["pointer", ["move", "down", "up"]],
+  ["key", ["down", "up", "char"]],
+  ["touch", ["start", "move", "end", "cancel"]],
+  ["nav", ["goto", "back", "forward", "reload"]],
+  ["viewport", ["desktop", "mobile"]]
+]);
 
 /** A terminal dimension as a client sent it: whole cells; 0 (no size) for anything but a number. */
 function terminalCells(value: unknown): number {
