@@ -3,7 +3,7 @@ import test from "node:test";
 import { EMBEDDING_MODEL } from "../install/pins.ts";
 import { E5_SMALL_FAMILY_PARAMS, familyParamsFor, familyVocabularyOf, familyWords, planConceptFamilies, type FamilyConcept } from "./concept-families.ts";
 import { conceptEmbeddingText } from "./concept-vectors.ts";
-import { OnnxSentenceEmbedder } from "./embedder.ts";
+import { pinned } from "./test-fakes.ts";
 
 // The concept-family calibration on the pinned model (see `E5_SMALL_FAMILY_PARAMS`), on concept
 // names from the live graph of 2026-10-28 and the live graph's word counts (2,979 names). Runs only
@@ -56,15 +56,7 @@ const dot = (a: Float32Array, b: Float32Array) => a.reduce((sum, x, i) => sum + 
 
 test("concept family calibration on the pinned model: the audit's groups are families, look-alikes are not", { skip: SKIP }, async () => {
   assert.deepEqual(familyParamsFor(EMBEDDING_MODEL.id), E5_SMALL_FAMILY_PARAMS);
-  const embedder = new OnnxSentenceEmbedder({
-    modelDir: MODEL_DIR!,
-    modelId: EMBEDDING_MODEL.id,
-    dimensions: EMBEDDING_MODEL.dimensions,
-    maxTokens: EMBEDDING_MODEL.maxTokens,
-    queryPrefix: EMBEDDING_MODEL.queryPrefix,
-    passagePrefix: EMBEDDING_MODEL.passagePrefix,
-    thresholds: EMBEDDING_MODEL.thresholds
-  });
+  const embedder = pinned(MODEL_DIR!);
   try {
     const names = [...Object.values(GROUPS).flat(), ...OUTSIDERS];
     for (const name of names) for (const word of familyWords(name)) assert.ok(word in LIVE_COUNTS, `${word} (of "${name}") has its live count`);

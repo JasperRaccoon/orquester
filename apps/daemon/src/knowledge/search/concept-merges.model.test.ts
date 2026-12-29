@@ -3,7 +3,7 @@ import test from "node:test";
 import { EMBEDDING_MODEL } from "../install/pins.ts";
 import { E5_SMALL_CONCEPT_THRESHOLDS, conceptMergeRefusal, conceptThresholdsFor, planConceptMerges } from "./concept-merges.ts";
 import { conceptEmbeddingText } from "./concept-vectors.ts";
-import { OnnxSentenceEmbedder } from "./embedder.ts";
+import { pinned } from "./test-fakes.ts";
 
 // The concept-merge calibration on the pinned model (see `E5_SMALL_CONCEPT_THRESHOLDS`), on concept
 // names from the live graph of 2026-10-27. Runs only with ORQUESTER_KG_MODEL_DIR (as in
@@ -41,15 +41,7 @@ const dot = (a: Float32Array, b: Float32Array) => a.reduce((sum, x, i) => sum + 
 
 test("concept merge calibration on the pinned model: duplicates merge, look-alikes do not", { skip: SKIP }, async () => {
   assert.deepEqual(conceptThresholdsFor(EMBEDDING_MODEL.id), E5_SMALL_CONCEPT_THRESHOLDS);
-  const embedder = new OnnxSentenceEmbedder({
-    modelDir: MODEL_DIR!,
-    modelId: EMBEDDING_MODEL.id,
-    dimensions: EMBEDDING_MODEL.dimensions,
-    maxTokens: EMBEDDING_MODEL.maxTokens,
-    queryPrefix: EMBEDDING_MODEL.queryPrefix,
-    passagePrefix: EMBEDDING_MODEL.passagePrefix,
-    thresholds: EMBEDDING_MODEL.thresholds
-  });
+  const embedder = pinned(MODEL_DIR!);
   try {
     const concepts: { id: string; type: string; name: string; entryCount: number }[] = [];
     const add = (type: string, name: string): string => {

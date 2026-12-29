@@ -4,9 +4,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KnowledgeCollection, KnowledgeEntry, KnowledgeEntryMeta } from "@orquester/api";
+import { EMBEDDING_MODEL } from "../install/pins.ts";
 import type { KnowledgeEntryChange, KnowledgeVectorThresholds } from "../ports.ts";
 import { knowledgeContentHash } from "../store/normalize.ts";
-import type { KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource } from "./embedder.ts";
+import { OnnxSentenceEmbedder, type KnowledgeEmbedKind, type KnowledgeEmbedder, type KnowledgeEmbedderSource } from "./embedder.ts";
 import type { KnowledgeGraph } from "./graph.ts";
 import type { KnowledgeSearchStore } from "./search.ts";
 
@@ -247,4 +248,17 @@ export function workClock(t: TestContext, checksPerSlice: number): void {
   const now = performance.now;
   performance.now = () => Math.floor(++checks / checksPerSlice) * 40;
   t.after(() => { performance.now = now; });
+}
+
+/** The pinned model over the files in `modelDir`. */
+export function pinned(modelDir: string): OnnxSentenceEmbedder {
+  return new OnnxSentenceEmbedder({
+    modelDir,
+    modelId: EMBEDDING_MODEL.id,
+    dimensions: EMBEDDING_MODEL.dimensions,
+    maxTokens: EMBEDDING_MODEL.maxTokens,
+    queryPrefix: EMBEDDING_MODEL.queryPrefix,
+    passagePrefix: EMBEDDING_MODEL.passagePrefix,
+    thresholds: EMBEDDING_MODEL.thresholds
+  });
 }

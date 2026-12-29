@@ -4,8 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Tokenizer } from "@huggingface/tokenizers";
 import { EMBEDDING_MODEL } from "../install/pins.ts";
-import { OnnxSentenceEmbedder } from "./embedder.ts";
-import { cpu } from "./test-fakes.ts";
+import { cpu, pinned } from "./test-fakes.ts";
 import { chunkBody, embeddingHeader, embeddingPassage } from "./text.ts";
 
 // Runs only with real model files: ORQUESTER_KG_MODEL_DIR is a transformers.js `localModelPath`
@@ -18,21 +17,8 @@ const SKIP = MODEL_DIR ? false : `set ORQUESTER_KG_MODEL_DIR to a dir holding ${
 
 const dot = (a: Float32Array, b: Float32Array) => a.reduce((sum, x, i) => sum + x * b[i]!, 0);
 
-function pinned(logger: Pick<Console, "warn"> = console): OnnxSentenceEmbedder {
-  return new OnnxSentenceEmbedder({
-    modelDir: MODEL_DIR!,
-    modelId: MODEL_ID,
-    dimensions: EMBEDDING_MODEL.dimensions,
-    maxTokens: EMBEDDING_MODEL.maxTokens,
-    queryPrefix: EMBEDDING_MODEL.queryPrefix,
-    passagePrefix: EMBEDDING_MODEL.passagePrefix,
-    thresholds: EMBEDDING_MODEL.thresholds,
-    logger
-  });
-}
-
 test("the pinned model on onnxruntime-node: 384-d normalized vectors, semantically ordered across languages, fast when warm", { skip: SKIP }, async (t) => {
-  const embedder = pinned();
+  const embedder = pinned(MODEL_DIR!);
   t.after(() => embedder.dispose());
   const loadStarted = cpu();
   await embedder.warm();
