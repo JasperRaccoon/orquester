@@ -14,7 +14,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, mkdir, read_file_to_string, readdir, stat, write_file};
+use rt::fs::{MkdirOptions, RmOptions, mkdir, read_file_to_string, readdir, rm, stat, write_file};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
 use rt::testing::{TempDir, temp_dir};
@@ -301,7 +301,13 @@ async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_
     assert!(error.message.contains("once linking has finished"));
     assert!(!exists(&busy.root.join("legal.zip")).await, "no half-written file is left");
 
-    let unlinked = source_graph(|state| state.session = None).await;
+    let unlinked = source_graph(|state| {
+        state.session = None;
+        state.pending_entry_ids = vec![ENTRY_B.into()];
+    })
+    .await;
+    // As a rebuild that failed before any concept graph was finished left it.
+    put(&join(&[&unlinked.graph_dir, &format!("entries/{ENTRY_A}.md")]), entry_text(ENTRY_A, BY_USER, "failed")).await;
     let file = exported(&unlinked).await;
     let files = unzip(&file).await;
     assert!(!files.keys().any(|name| name.starts_with("mykg/")), "an unfinished session is not a concept graph");
@@ -316,6 +322,20 @@ async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_
     assert_eq!(state.session, None);
     assert_eq!(state.pending_entry_ids, [ENTRY_A, ENTRY_B]);
     assert_eq!(state.pending_since.as_deref(), Some("2026-12-01T00:00:00.000Z"));
+    for id in [ENTRY_A, ENTRY_B] {
+        let entry = parse_entry_file(&read(join(&[&dir, &format!("entries/{id}.md")])).await, id).unwrap();
+        assert_eq!(entry.meta.link_state, KnowledgeLinkState::Pending, "{id}");
+    }
+}
+
+#[rt::test]
+async fn a_graph_whose_entries_cannot_be_listed_is_not_exported() {
+    let source = source_graph(|_| ()).await;
+    let entries = join(&[&source.graph_dir, "entries"]);
+    rm(&entries, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    write_file(&entries, "not a directory").await.unwrap();
+    assert_eq!(export(&source, "legal.zip", None).await.unwrap_err().code(), Some("ENOTDIR"));
+    assert!(!exists(&source.root.join("legal.zip")).await, "no file without its documents is left");
 }
 
 #[rt::test]

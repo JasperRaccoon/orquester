@@ -57,6 +57,7 @@
 //! later format version, an entry file that does not read, a collections, state or derived file that
 //! does not parse, a state from a newer Orquester, a concept graph other than the session the state
 //! names, or one without its nodes and edges.
+use super::baseline::entry_file_names;
 use super::unpack_worker::{UnpackJob, UnpackReply, unpack_worker};
 use super::zip_writer::{ZipFileWriter, ZipFileWriterOptions, ZipItem, ZipTooLargeError, ask_worker};
 use crate::knowledge::store::entry_file::{parse_entry_file, serialize_entry_file};
@@ -120,7 +121,7 @@ fn is_top_level(name: &str) -> bool {
 const SESSION_PATH_FILES: [&str; 2] = ["raw_input_folder.json", "working_directory.json"];
 const SESSION_LOG_FILE: &str = "run.log";
 
-/// Entry files read at once while exporting.
+/// Entry files read (exporting) or rewritten (importing) at once.
 const ENTRY_READ_BATCH: usize = 64;
 
 fn refused(message: impl AsRef<str>) -> Error {
@@ -225,8 +226,6 @@ pub struct WriteGraphFileOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WrittenGraphFile {
     pub bytes: i64,
-    pub entries: i64,
-    pub collections: i64,
 }
 
 /// Writes the graph's file. The caller holds linking runs off the graph for as long as this takes; a run that is recorded all the same (a
@@ -312,15 +311,12 @@ async fn fill_graph_file(
         ..KnowledgeGraphExportMarker::default()
     };
     zip.add(KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, format!("{}\n", json::stringify_pretty(&marker, 2)).as_bytes()).await?;
-    let bytes = zip.finish().await?;
-    Ok(WrittenGraphFile { bytes, entries: contents.entries, collections: contents.collections })
+    Ok(WrittenGraphFile { bytes: zip.finish().await? })
 }
 
 /// The graph's entries and collections, into the zip.
 async fn write_contents(zip: Rc<ZipFileWriter>, entries_dir: String, collections_path: String) -> Result<GraphFileContents> {
-    let mut names = readdir(&entries_dir).await.unwrap_or_default();
-    rt::sort::sort(&mut names);
-    names.retain(|name| entry_id_of(name).is_some());
+    let names = entry_file_names(&entries_dir).await?;
     // Read several at a time (one turn of the event loop each would take long on a busy daemon), packed at once.
     let mut items = Vec::new();
     for batch in names.chunks(ENTRY_READ_BATCH) {
@@ -614,9 +610,12 @@ async fn unpack(options: &UnpackGraphFileOptions) -> Result<UnpackedGraphFile> {
     for batch in entries.chunks(ENTRY_READ_BATCH) {
         // Several at a time: one by one, each takes turns of a busy daemon's event loop.
         let writes = batch.iter().map(|entry| {
-            let link_state = imported_link_state(entry, listed.contains(entry.id.as_str()), held.as_ref());
             // Without a concept graph every entry is still to be linked.
-            if session.is_none() || link_state == KnowledgeLinkState::Pending {
+            let link_state = match session {
+                Some(_) => imported_link_state(entry, listed.contains(entry.id.as_str()), held.as_ref()),
+                None => KnowledgeLinkState::Pending,
+            };
+            if link_state == KnowledgeLinkState::Pending {
                 pending.push(entry.id.clone());
             }
             let (id, path) = (entry.id.clone(), join(&[dir, ENTRIES_DIR, &format!("{}.md", entry.id)]));
@@ -687,8 +686,8 @@ struct HeldEntries {
     failed: HashSet<String>,
 }
 
-/// The link state an imported entry starts with (see the header). `listed`: the file's state says it waits. `held`: `None` when there is no
-/// concept graph, or its record of its entries does not read (the entry then keeps its state).
+/// The link state an imported entry of a file with a concept graph starts with (see the header). `listed`: the file's state says it waits.
+/// `held`: `None` when the concept graph's record of its entries does not read (the entry then keeps its state).
 fn imported_link_state(entry: &FileEntry, listed: bool, held: Option<&HeldEntries>) -> KnowledgeLinkState {
     if listed || entry.link_state == KnowledgeLinkState::Pending {
         return KnowledgeLinkState::Pending;

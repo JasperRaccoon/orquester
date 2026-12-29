@@ -213,7 +213,9 @@ test("a graph with a linking run recorded is not exported; one whose concept gra
   await assert.rejects(exported(busy), (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY" && /once linking has finished/.test(error.message));
   assert.equal(await stat(join(busy.root, "legal.zip")).then(() => true, () => false), false, "no half-written file is left");
 
-  const unlinked = await sourceGraph(t, { session: null });
+  const unlinked = await sourceGraph(t, { session: null, pendingEntryIds: [ENTRY_B] });
+  // As a rebuild that failed before any concept graph was finished left it.
+  await put(join(unlinked.graphDir, "entries", `${ENTRY_A}.md`), entryText(ENTRY_A, "savedFrom:\n  by: user", "failed"));
   const files = await unzip(await exported(unlinked));
   assert.ok(![...files.keys()].some((name) => name.startsWith("mykg/")), "an unfinished session is not a concept graph");
   assert.equal(parseKnowledgeLinkingState(JSON.parse(files.get("state.json")!)).session, null);
@@ -225,6 +227,15 @@ test("a graph with a linking run recorded is not exported; one whose concept gra
   assert.equal(unpacked.counts.concepts, 0);
   const state = parseKnowledgeLinkingState(JSON.parse(await readFile(join(dir, "state.json"), "utf8")));
   assert.deepEqual({ session: state.session, pending: state.pendingEntryIds, since: state.pendingSince }, { session: null, pending: [ENTRY_A, ENTRY_B], since: "2026-12-01T00:00:00.000Z" });
+  for (const id of [ENTRY_A, ENTRY_B]) assert.equal(parseEntryFile(await readFile(join(dir, "entries", `${id}.md`), "utf8"), id).meta.linkState, "pending", id);
+});
+
+test("a graph whose entries cannot be listed is not exported", async (t) => {
+  const source = await sourceGraph(t);
+  await rm(join(source.graphDir, "entries"), { recursive: true });
+  await writeFile(join(source.graphDir, "entries"), "not a directory");
+  await assert.rejects(exported(source), { code: "ENOTDIR" });
+  assert.equal(await stat(join(source.root, "legal.zip")).then(() => true, () => false), false, "no file without its documents is left");
 });
 
 test("a graph file unpacks into a graph directory ready for its record: the same documents and concept graph, private files, nothing that ties it to another server", async (t) => {
