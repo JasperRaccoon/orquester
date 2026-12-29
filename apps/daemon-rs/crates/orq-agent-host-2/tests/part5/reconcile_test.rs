@@ -1,12 +1,7 @@
 //! Port of apps/daemon/src/agent-host/orchestration/reconcile.test.ts
 //!
-//! reconcile, asserted headlessly ("tested headlessly, not only by restarting a real daemon"). Every restart flavour is driven through a
-//! scripted adapter and a temporary in-memory store; the assertions are on the resulting head and on which continuation call the adapter received, and on
-//! what a thread's first load closes of the work a dead process left open (one of those on the real store, for what reaches the disk), when a turn that
-//! process was running ends (its last write, never the restart), and the launch ids a first load gives the agents an older host launched with none. The late
-//! rows those closings write stretch an old turn's range in the thread index, and so does a background agent's late completion: the "Load older" walks over a
-//! real index are in `history` below, a rewind that keeps such a turn among them, whose late rows past the rewind's cut stay on a page once the window evicts
-//! them.
+//! reconcile, tested headlessly: every restart flavour runs on a scripted adapter and an in-memory store (one test on the real store). The "Load older"
+//! tests in `history` walk a real thread index, because late rows stretch an old turn's range there.
 mod history;
 
 use crate::kit::{activity_of, always, calls, command, continuation_sends, head_of, host_event, log_of, only, runtime, sink, start_session, turn};
@@ -572,6 +567,7 @@ async fn settles_a_thread_with_no_resume_cursor() {
     let next = host_on(&first.store, Some(true));
     boot(&next).await;
     assert_eq!(sends(&next), 0);
+    assert_eq!(status_of(&first.store, &thread_id), ThreadSessionStatus::Error);
     next.stop().await.unwrap();
 }
 
