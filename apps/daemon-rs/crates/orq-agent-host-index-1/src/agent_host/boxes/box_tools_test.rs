@@ -183,6 +183,17 @@ async fn a_login_path_probe_that_failed_is_asked_again_by_the_next_chat_and_one_
     assert_eq!(probes.get(), 2);
 }
 
+/// a login PATH probe that fails after one that answered keeps what the box reported
+#[rt::test]
+async fn a_login_path_probe_that_fails_after_one_that_answered_keeps_what_the_box_reported() {
+    let npmless = box_without_npm(None);
+    let reported = box_login_path(&npmless.connection, false).await.unwrap();
+    let probes = npmless.replace_first("-lc", "exit 1");
+    assert_eq!(box_login_path(&npmless.connection, true).await.unwrap(), reported);
+    box_login_path(&npmless.connection, false).await.unwrap();
+    assert_eq!(probes.get(), 2, "the failed probe is asked again");
+}
+
 /// a box's git takes the login PATH a later probe reports, after one that failed
 #[rt::test]
 async fn a_boxs_git_takes_the_login_path_a_later_probe_reports_after_one_that_failed() {

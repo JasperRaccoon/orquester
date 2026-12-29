@@ -133,6 +133,15 @@ test("a login PATH probe that failed is asked again by the next chat, and one th
   assert.equal(probes(), 2);
 });
 
+test("a login PATH probe that fails after one that answered keeps what the box reported", async (t) => {
+  const box = await boxWithoutNpm(t);
+  const reported = await boxLoginPath(box.connection);
+  const probes = replaceFirst(box, "-lc", "exit 1");
+  assert.equal(await boxLoginPath(box.connection, { refresh: true }), reported);
+  await boxLoginPath(box.connection);
+  assert.equal(probes(), 2, "the failed probe is asked again");
+});
+
 test("a box's git takes the login PATH a later probe reports, after one that failed", async (t) => {
   const box = await boxWithoutNpm(t);
   const { home } = box.connection.sys;

@@ -127,10 +127,22 @@ fn well_known_bin_dirs(connection: &dyn BoxConnection) -> Vec<String> {
     dirs
 }
 
-type LoginPaths = Vec<(Weak<dyn BoxConnection>, Promise<Result<String>>)>;
+type ByConnection<T> = Vec<(Weak<dyn BoxConnection>, T)>;
 thread_local! {
     /// TS's `WeakMap`, by connection object.
-    static LOGIN_PATHS: RefCell<LoginPaths> = const { RefCell::new(Vec::new()) };
+    static LOGIN_PATHS: RefCell<ByConnection<Promise<Result<String>>>> = const { RefCell::new(Vec::new()) };
+    /// The PATH the box last reported, for a later probe that fails.
+    static REPORTED_PATHS: RefCell<ByConnection<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn known<T: Clone>(entries: &ByConnection<T>, connection: &Rc<dyn BoxConnection>) -> Option<T> {
+    entries.iter().find(|(owner, _)| same_connection(owner, connection)).map(|(_, value)| value.clone())
+}
+
+/// Keeps `value` for `connection`; entries of connections that are gone go.
+fn keep<T>(entries: &mut ByConnection<T>, connection: &Rc<dyn BoxConnection>, value: T) {
+    entries.retain(|(owner, _)| owner.strong_count() > 0 && !same_connection(owner, connection));
+    entries.push((Rc::downgrade(connection), value));
 }
 
 fn same_connection(known: &Weak<dyn BoxConnection>, connection: &Rc<dyn BoxConnection>) -> bool {
@@ -158,14 +170,18 @@ async fn probe_login_path(connection: Rc<dyn BoxConnection>) -> Result<String> {
         // The probe may end before `box_login_path` keeps it.
         rt::promise::tick().await;
         LOGIN_PATHS.with_borrow_mut(|paths| paths.retain(|(owner, _)| !same_connection(owner, &connection)));
+    } else {
+        REPORTED_PATHS.with_borrow_mut(|paths| keep(paths, &connection, reported.to_owned()));
     }
     if let Some(dropped) = ran.as_ref().err().filter(|error| is_link_drop(Some(*error))) {
         let message = format!("The box could not report its login PATH: {}", describe_box_failure(dropped));
         return Err(BoxLaunchError::new(BoxLaunchErrorCode::BoxUnavailable, message).with_cause(dropped.clone()).into());
     }
     // No login shell: the well-known dirs and the system defaults still resolve most installs.
-    let fallback =
+    let defaults =
         if windows { r"C:\Windows\System32;C:\Windows" } else { "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
+    let earlier = REPORTED_PATHS.with_borrow(|paths| known(paths, &connection));
+    let fallback = earlier.as_deref().unwrap_or(defaults);
     let delimiter = box_path_syntax(sys.os).delimiter;
     let entries = if reported.is_empty() { fallback } else { reported }.split(delimiter).map(str::to_owned);
     let mut path: IndexSet<String> = entries.chain(well_known_bin_dirs(&*connection)).collect();
@@ -175,17 +191,14 @@ async fn probe_login_path(connection: Rc<dyn BoxConnection>) -> Result<String> {
 
 /// The PATH a login shell in the box has, plus the installers' usual bin dirs: what a user's own terminal in the box resolves
 /// commands against. Probed once per connection object, and again with `refresh` (after an install) or after a failed probe. A probe that
-/// lost the box's link fails; any other failed one gives the well-known dirs and the system defaults. The probe starts now.
+/// lost the box's link fails; any other failed one gives what an earlier probe reported, else the system defaults, with the well-known
+/// dirs. The probe starts now.
 pub fn box_login_path(connection: &Rc<dyn BoxConnection>, refresh: bool) -> Promise<Result<String>> {
-    let known = LOGIN_PATHS.with_borrow(|paths| paths.iter().find(|(owner, _)| same_connection(owner, connection)).map(|(_, path)| path.clone()));
-    if let Some(cached) = known.filter(|_| !refresh) {
+    if let Some(cached) = LOGIN_PATHS.with_borrow(|paths| known(paths, connection)).filter(|_| !refresh) {
         return cached;
     }
     let probe = rt::spawn(probe_login_path(connection.clone()));
-    LOGIN_PATHS.with_borrow_mut(|paths| {
-        paths.retain(|(owner, _)| owner.strong_count() > 0 && !same_connection(owner, connection));
-        paths.push((Rc::downgrade(connection), probe.clone()));
-    });
+    LOGIN_PATHS.with_borrow_mut(|paths| keep(paths, connection, probe.clone()));
     probe
 }
 

@@ -103,13 +103,15 @@ function wellKnownBinDirs(connection: BoxConnection): string[] {
 }
 
 const loginPaths = new WeakMap<BoxConnection, Promise<string>>();
+/** The PATH the box last reported, for a later probe that fails. */
+const reportedPaths = new WeakMap<BoxConnection, string>();
 
 /**
  * The PATH a login shell in the box has, plus the installers' usual bin
  * dirs — what a user's own terminal in the box resolves commands against.
  * Probed once per connection, and again after an install or a failed probe. A
- * probe that lost the box's link rejects; any other failed one gives the
- * well-known dirs and the system defaults.
+ * probe that lost the box's link rejects; any other failed one gives what an
+ * earlier probe reported, else the system defaults, with the well-known dirs.
  */
 export function boxLoginPath(connection: BoxConnection, options: { refresh?: boolean } = {}): Promise<string> {
   const cached = loginPaths.get(connection);
@@ -132,6 +134,7 @@ export function boxLoginPath(connection: BoxConnection, options: { refresh?: boo
               label: "box login PATH"
             });
       if (result.code === 0) reported = result.stdout.trim();
+      if (reported.length > 0) reportedPaths.set(connection, reported);
     } catch (error) {
       if (isLinkDrop(error)) {
         throw new BoxLaunchError("BOX_UNAVAILABLE", `The box could not report its login PATH: ${describeBoxFailure(error)}`, { cause: error });
@@ -140,7 +143,7 @@ export function boxLoginPath(connection: BoxConnection, options: { refresh?: boo
     } finally {
       if (reported.length === 0) loginPaths.delete(connection);
     }
-    const fallback = os === "win32" ? "C:\\Windows\\System32;C:\\Windows" : "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    const fallback = reportedPaths.get(connection) ?? (os === "win32" ? "C:\\Windows\\System32;C:\\Windows" : "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
     const entries = [...(reported.length > 0 ? reported : fallback).split(delimiter), ...wellKnownBinDirs(connection)];
     const seen = new Set<string>();
     return entries.filter((entry) => entry.length > 0 && !seen.has(entry) && (seen.add(entry), true)).join(delimiter);
