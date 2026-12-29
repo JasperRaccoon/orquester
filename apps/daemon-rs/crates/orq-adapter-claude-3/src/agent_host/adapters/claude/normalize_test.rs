@@ -769,8 +769,8 @@ mod a_turn_the_cli_starts_itself {
     #[test]
     fn a_user_turn_that_auto_closes_a_synthetic_turn_keeps_the_join() {
         // `send_turn` settles a stale synthetic turn and opens the user's while the CLI's own message is still streaming: the rest of that message
-        // streams into the user's turn. A fresh turn used to start with no stream join at all, so the block's per-block frame minted a twin that
-        // `result` flushed below the user's answer.
+        // streams into the user's turn. Without its stream join there, the block's per-block frame would mint a twin that `result`
+        // flushes below the user's answer.
         let normalizer = new_normalizer();
         let frames = api_message("msg_open", &[Block::Text("Opening."), Block::Text("Second paragraph.")]);
         let cut = mid_block(&frames, 1);

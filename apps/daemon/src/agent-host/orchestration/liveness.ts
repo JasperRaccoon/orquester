@@ -234,7 +234,7 @@ export function createLivenessRegistry(
     // reads "working", and once the agent finishes the shell may run on —
     // Claude keeps it in its live set, the finished agent its
     // `parent_task_id` — so it must keep the thread "monitoring" until its own
-    // end, never vanish with its owner (2026-10-25). Nested agents keep their
+    // end, never vanish with its owner. Nested agents keep their
     // own type: they can outlive their parent and must keep the thread working.
     //
     // An `agentId` equal to the task's OWN id names no owner: Grok stamps every

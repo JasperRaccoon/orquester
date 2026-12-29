@@ -384,7 +384,7 @@ describe("a child's call through ingestion and the fold", () => {
     // Every tick used to put what the child was doing in `description`, which
     // ingestion makes the row's title: the roster read "agent <thread id>",
     // "unknown" or the command line instead of the agent's name, and the
-    // child's own token usage was dropped (the Codex fleet of 2026-09-28).
+    // child's own token usage was dropped.
     const n = parentNormaliser();
     const usage: CodexProtocol.v2.ThreadTokenUsageUpdatedNotification = {
       threadId: CHILD,

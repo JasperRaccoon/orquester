@@ -2815,7 +2815,7 @@ export class ClaudeNormalizer {
       typeof message.is_backgrounded === "boolean" ? message.is_backgrounded : undefined;
     // A `run_in_background: false` Bash is the blocking tool call's own row —
     // surfacing it flashed a roster row for EVERY foreground command, reading
-    // like a subagent (owner report, 2026-09-22). Housekeeping tasks are not
+    // like a subagent. Housekeeping tasks are not
     // activity at all and the SDK says so outright.
     const housekeeping = message.ambient === true || message.skip_transcript === true;
     const foregroundShell =

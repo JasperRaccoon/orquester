@@ -46,7 +46,7 @@ describe("background liveness registry", () => {
   /**
    * Claude keeps a subagent's background shell running after the subagent
    * finishes: the CLI's live set still lists it, its `parent_task_id` the
-   * finished agent (2026-10-25). Dropping it as "covered by its owner" left the
+   * finished agent. Dropping it as "covered by its owner" left the
    * thread reading idle-and-finished while the shell ran on.
    */
   it("a subagent's shell outlives the subagent and keeps the thread monitoring", () => {

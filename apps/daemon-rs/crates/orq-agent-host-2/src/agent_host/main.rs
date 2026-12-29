@@ -1085,8 +1085,8 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
                     // session with a usable cursor, no opt-in needed, so the next host resumes its session after the gate; all before acknowledging the
                     // request. Marking also tells the host it is going away: a goal resume still owed from the previous boot keeps its mark rather than
                     // start a provider child now.
-                    // Teardown starts from `after_stop_response` below; scheduling it here as a microtask raced the route's own answer and produced the
-                    // socket hang-up that forced the 2026-09-23 deploy handover.
+                    // Teardown starts from `after_stop_response` below: scheduled here as a microtask it would race the route's own answer, and
+                    // the caller would see a socket hang-up instead of it.
                     let marked_thread_ids = running.orchestrator.mark_threads_for_continuation().await?;
                     *running.intentional_stop_markers.borrow_mut() = marked_thread_ids.clone();
                     Ok(AgentHostStopResponse { ok: true, marked_thread_ids, host_instance_id: None })

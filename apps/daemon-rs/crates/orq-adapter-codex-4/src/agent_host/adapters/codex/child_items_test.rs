@@ -274,8 +274,7 @@ fn agent(roster: &[Rc<RuntimeSubagent>], id: &str) -> Value {
 #[rt::test(paused)]
 async fn a_childs_roster_row_keeps_its_name() {
     // Every tick used to put what the child was doing in `description`, which ingestion makes the row's title: the roster read "agent <thread
-    // id>", "unknown" or the command line instead of the agent's name, and the child's own token usage was dropped (the Codex fleet of
-    // 2026-09-28).
+    // id>", "unknown" or the command line instead of the agent's name, and the child's own token usage was dropped.
     let n = parent_normaliser();
     let usage = json!({
         "threadId": CHILD, "turnId": CHILD_TURN,

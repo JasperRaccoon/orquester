@@ -162,7 +162,7 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     // Showing a picture explains a plan as well as a page does.
     planSafe: true,
     // The caller's own chat only: the images it reads are not claimed as paths, so an image anywhere the chat-images
-    // module allows is shown without an approval card (owner's call, 2026-11-10).
+    // module allows is shown without an approval card.
     scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
     // Read-only in the MCP sense: it copies images into the caller's own chat and touches no workspace.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },

@@ -267,7 +267,7 @@ interface ThreadState {
  * arrive on the parent's stream, inside the parent's turn: keyed by turn and
  * role alone, an agent's text opened, closed and finalised the PARENT's
  * segments — its prose landed in the parent's bubble and its first visible
- * word ended the parent's thinking block (owner report, 2026-09-22).
+ * word ended the parent's thinking block.
  * `undefined` is the thread's own agent, the parent.
  */
 function segmentKey(turnId: string, role: MessageStreamRole, agentId?: string): string {

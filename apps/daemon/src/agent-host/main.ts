@@ -780,9 +780,9 @@ export async function startAgentHost(
       // all before acknowledging the request. Marking also tells the host it is
       // going away: a goal resume still owed from the previous boot keeps its
       // mark rather than start a provider child now.
-      // Teardown starts from `afterStopResponse` below; scheduling it here as
-      // a microtask raced the route's own `sendJson()` and produced the socket
-      // hang-up that forced the 2026-09-23 deploy handover.
+      // Teardown starts from `afterStopResponse` below: scheduled here as a
+      // microtask it would race the route's own `sendJson()`, and the caller
+      // would see a socket hang-up instead of the answer.
       const markedThreadIds = await host.markThreadsForContinuation();
       intentionalStopMarkers = markedThreadIds;
       return { ok: true, markedThreadIds };

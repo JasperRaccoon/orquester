@@ -262,7 +262,7 @@ fn show_image() -> AnyOrquesterTool {
         annotations: hints(true, false, false),
     };
     // The caller's own chat only: the images it reads are not claimed as paths, so an image anywhere the chat-images module allows is
-    // shown without an approval card (owner's call, 2026-11-10).
+    // shown without an approval card.
     let scope = async |_args: ShowArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Showing a picture explains a plan as well as a page does.
     define_tool(OrquesterTool::new(spec, scope, run_show).with_plan_safe())

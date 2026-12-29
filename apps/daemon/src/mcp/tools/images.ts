@@ -72,8 +72,8 @@ const generateImage = defineTool({
   toolset: "images",
   tier: "act",
   // It shows an image in the caller's own chat and may add a file to its own project. The reference images it reads
-  // are not claimed as paths: an image anywhere the chat-images module allows is used without an approval card
-  // (owner's call, 2026-11-10). `save_as` is written only inside the caller's own project (`gpt-image/storage.ts`
+  // are not claimed as paths: an image anywhere the chat-images module allows is used without an approval card.
+  // `save_as` is written only inside the caller's own project (`gpt-image/storage.ts`
   // refuses anything else before generating).
   scope: async (_args, ctx) => ownChatClaim(ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },

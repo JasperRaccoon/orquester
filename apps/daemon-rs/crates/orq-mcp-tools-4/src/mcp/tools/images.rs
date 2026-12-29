@@ -159,7 +159,7 @@ fn generate_image() -> AnyOrquesterTool {
         },
     };
     // It shows an image in the caller's own chat and may add a file to its own project. The reference images it reads are not claimed as
-    // paths: an image anywhere the chat-images module allows is used without an approval card (owner's call, 2026-11-10). `save_as` is
+    // paths: an image anywhere the chat-images module allows is used without an approval card. `save_as` is
     // written only inside the caller's own project (`gpt_image/storage.rs` refuses anything else before generating).
     let scope = async |_args: GenerateArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::Content, true));
     let note = "It takes seconds to a couple of minutes. The result's markdown shows the image again in a reply.";
