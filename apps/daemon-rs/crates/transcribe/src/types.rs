@@ -1,5 +1,4 @@
 //! The binding's value types (`types.d.ts`).
-use rt_core::abort::AbortSignal;
 
 /// Declares a string union as an enum, with each value's number in the C API.
 macro_rules! unions {
@@ -23,7 +22,7 @@ unions! {
     /// The compute backend asked for.
     Backend { Auto = "auto", 0; Cpu = "cpu", 1; Metal = "metal", 2; Vulkan = "vulkan", 3; CpuAccel = "cpu_accel", 4; Cuda = "cuda", 5; Rocm = "rocm", 6; }
     KvType { Auto = "auto", 0; F32 = "f32", 1; F16 = "f16", 2; }
-    /// `Instruct`: `prompt` replaces the task instruction and the output is free text.
+    /// `Instruct`: the output is free text.
     Task { Transcribe = "transcribe", 0; Translate = "translate", 1; Instruct = "instruct", 2; }
     TimestampKind { None = "none", 0; Auto = "auto", 1; Segment = "segment", 2; Word = "word", 3; Token = "token", 4; }
     /// A control left to the model's default, or forced (`Pnc`, `Itn`, `Diarize`).
@@ -35,8 +34,6 @@ unions! {
         Pnc = "pnc", 4; Itn = "itn", 5; Diarization = "diarization", 6; Vocabulary = "vocabulary", 7; ContextPrompt = "context_prompt", 8;
         Instruct = "instruct", 9; TranscriptPrefix = "transcript_prefix", 10; TranscriptStyle = "transcript_style", 11;
     }
-    /// What a model serves (the numbers are bits).
-    Role { Asr = "asr", 1; Diarize = "diarize", 2; Langid = "langid", 4; Vad = "vad", 8; Turn = "turn", 16; }
     /// `Unknown` is a kind of device newer than this binding.
     DeviceType { Cpu = "cpu", 0; Gpu = "gpu", 1; Igpu = "igpu", 2; Accel = "accel", 3; Unknown = "unknown", -1; }
     CommitPolicy { Auto = "auto", 0; OnFinalize = "on_finalize", 1; StablePrefix = "stable_prefix", 2; }
@@ -79,15 +76,9 @@ pub struct TranscribeOptions {
     pub diarize: Option<Mode>,
     pub transcript_style: Option<TranscriptStyle>,
     pub keep_special_tags: Option<bool>,
-    pub vocabulary: Vec<String>,
-    pub prompt: Option<String>,
-    /// `run` only.
-    pub prefix: Option<String>,
     /// `run` only: speculative draft count, -1 for the family's default.
     pub spec_k_drafts: Option<i32>,
-    /// `run` only: cancels it cooperatively, as an `Aborted` error.
-    pub signal: Option<AbortSignal>,
-    /// A run-slot extension for `run`, a stream-slot one for `stream`.
+    /// `stream` only.
     pub family: Option<FamilyExtension>,
     /// `stream` only.
     pub commit_policy: Option<CommitPolicy>,
@@ -98,24 +89,7 @@ pub struct TranscribeOptions {
 /// Options of one model family; `None` keeps the family's default.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FamilyExtension {
-    Whisper(WhisperRunOptions),
-    Moonshine { min_decode_interval_ms: Option<i32> },
-    Parakeet { att_context_right: Option<i32> },
     ParakeetBuffered { left_ms: Option<i32>, chunk_ms: Option<i32>, right_ms: Option<i32> },
-    Voxtral { num_delay_tokens: Option<i32>, min_decode_interval_ms: Option<i32> },
-}
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WhisperRunOptions {
-    pub initial_prompt: Option<String>,
-    pub condition_on_prev_tokens: Option<bool>,
-    pub temperature: Option<f32>,
-    pub temperature_inc: Option<f32>,
-    pub compression_ratio_thold: Option<f32>,
-    pub logprob_thold: Option<f32>,
-    pub no_speech_thold: Option<f32>,
-    pub max_prev_context_tokens: Option<i32>,
-    pub seed: Option<u32>,
-    pub max_initial_timestamp: Option<f32>,
 }
 
 /// `model.capabilities`.
@@ -218,7 +192,6 @@ pub struct Transcript {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranscriptionResult {
     pub transcript: Transcript,
-    pub aborted: bool,
     pub truncated: bool,
 }
 impl std::ops::Deref for TranscriptionResult {
@@ -250,36 +223,11 @@ pub struct StreamText {
     pub tentative: String,
 }
 
-/// `model.vadInfo`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VadInfo {
-    pub sample_rate: i32,
-    /// Samples per probability.
-    pub frame_samples: i32,
-}
-/// `vad.run`'s options; `None` keeps Silero's default.
-#[derive(Clone, Debug, Default)]
-pub struct VadOptions {
-    pub signal: Option<AbortSignal>,
-    pub threshold: Option<f64>,
-    pub neg_threshold: Option<f64>,
-    pub min_speech_ms: Option<i32>,
-    pub min_silence_ms: Option<i32>,
-    pub speech_pad_ms: Option<i32>,
-    pub max_speech_ms: Option<i32>,
-}
-/// In samples of the run's input, the end excluded.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VadSegment {
-    pub start_sample: i64,
-    pub end_sample: i64,
-}
+/// What `stream_feed` and `stream_flush` resolve to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VadResult {
     /// The speech probability of each frame this call completed.
     pub probs: Vec<f64>,
     /// The stream's frame index of `probs[0]`.
     pub first_frame: i64,
-    /// After `run` only.
-    pub segments: Vec<VadSegment>,
 }

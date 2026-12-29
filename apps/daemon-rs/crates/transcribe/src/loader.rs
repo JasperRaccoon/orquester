@@ -16,12 +16,6 @@ pub(crate) struct Resolved {
     pub backends: Vec<String>,
 }
 
-/// The directory holding the native library and its backend modules, found without loading it:
-/// that of `TRANSCRIBE_LIBRARY`, else the installed `@transcribe-cpp/<platform>` package.
-pub fn artifact_dir() -> Result<String> {
-    Ok(resolve_library()?.artifact_dir.to_string_lossy().into_owned())
-}
-
 pub(crate) fn resolve_library() -> Result<Resolved> {
     if let Some(path) = env::truthy("TRANSCRIBE_LIBRARY") {
         let library_path = PathBuf::from(&path);

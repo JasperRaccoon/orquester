@@ -1,17 +1,14 @@
 //! The compute rules every session of a model shares: one native call at a time, in the order asked.
 use crate::errors::error;
-use crate::ffi::{Ptr, SetAbort};
+use crate::ffi::Ptr;
 use crate::native::NativeSession;
 use rt_core::promise::tick;
-use rt_core::abort::AbortSignal;
 use rt_core::{Deferred, Error, Promise, Result, blocking, spawn};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::ffi::c_void;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 enum Job {
     Grant(Deferred<()>),
@@ -61,13 +58,12 @@ impl Lock {
 pub(crate) struct Core {
     native: RefCell<Option<Arc<NativeSession>>>,
     pub lock: Rc<Lock>,
-    set_abort: SetAbort,
     /// The call a worker thread is running on this session.
     in_flight: Cell<Option<&'static str>>,
 }
 impl Core {
-    pub fn new(native: NativeSession, lock: Rc<Lock>, set_abort: SetAbort) -> Rc<Self> {
-        Rc::new(Self { native: RefCell::new(Some(Arc::new(native))), lock, set_abort, in_flight: Cell::new(None) })
+    pub fn new(native: NativeSession, lock: Rc<Lock>) -> Rc<Self> {
+        Rc::new(Self { native: RefCell::new(Some(Arc::new(native))), lock, in_flight: Cell::new(None) })
     }
     pub fn handle(&self) -> Result<Arc<NativeSession>> {
         self.native.borrow().clone().ok_or_else(disposed)
@@ -104,36 +100,17 @@ impl Core {
         };
         spawn(work).await
     }
-    /// One native call on a worker thread, cancelled by `signal`; only inside `exclusive`.
+    /// One native call on a worker thread; only inside `exclusive`.
     pub async fn call<T: Send + 'static>(
         &self,
         kind: &'static str,
-        signal: Option<&AbortSignal>,
         native: &Arc<NativeSession>,
         f: impl FnOnce(Ptr) -> T + Send + 'static,
     ) -> Result<T> {
-        let abort = signal.map(|signal| {
-            let flag = Arc::new(AtomicBool::new(signal.aborted()));
-            let on_abort = flag.clone();
-            let id = signal.on_abort(move |_| on_abort.store(true, Ordering::Relaxed));
-            // SAFETY: `flag` lives in the closure below until the call has returned, and the callback
-            // is only used during it. The model's lock keeps any other call away.
-            unsafe { (self.set_abort)(native.ptr, Some(abort_requested), Arc::as_ptr(&flag).cast_mut().cast()) };
-            (signal, id, flag)
-        });
         self.in_flight.set(Some(kind));
-        let (session, flag) = (native.clone(), abort.as_ref().map(|a| a.2.clone()));
-        let out = blocking(move || {
-            let _alive = flag;
-            Ok(f(session.ptr))
-        })
-        .await;
+        let session = native.clone();
+        let out = blocking(move || Ok(f(session.ptr))).await;
         self.in_flight.set(None);
-        if let Some((signal, id, _)) = abort {
-            // SAFETY: the call has returned; this drops the pointer to `flag`.
-            unsafe { (self.set_abort)(native.ptr, None, std::ptr::null_mut()) };
-            signal.off(id);
-        }
         out
     }
     /// Refuses new calls at once and frees the session after those already asked for, then runs `after`.
@@ -148,10 +125,6 @@ impl Core {
     }
 }
 
-unsafe extern "C" fn abort_requested(flag: *mut c_void) -> bool {
-    // SAFETY: `call` passes a flag that outlives the call.
-    unsafe { &*flag.cast::<AtomicBool>() }.load(Ordering::Relaxed)
-}
 fn disposed() -> Error {
     error("TranscribeError", "session has been disposed")
 }

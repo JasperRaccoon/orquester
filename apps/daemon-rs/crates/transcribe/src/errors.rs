@@ -13,7 +13,7 @@ pub struct TranscribeError {
     pub message: String,
     /// The `transcribe_status` (0 for errors the binding itself raises).
     pub status: i32,
-    /// What was recovered before an `Aborted`, `OutputTruncated` or `OutputRepetition`.
+    /// What was recovered before an `OutputTruncated` or `OutputRepetition`.
     pub partial_result: Option<Arc<TranscriptionResult>>,
 }
 impl ErrorClass for TranscribeError {
@@ -30,7 +30,6 @@ impl ErrorClass for TranscribeError {
 
 pub(crate) const OK: i32 = 0;
 pub(crate) const ERR_BACKEND: i32 = 8;
-pub(crate) const ERR_ABORTED: i32 = 13;
 pub(crate) const ERR_BAD_STRUCT_SIZE: i32 = 14;
 pub(crate) const ERR_OUTPUT_TRUNCATED: i32 = 18;
 pub(crate) const ERR_OUTPUT_REPETITION: i32 = 19;

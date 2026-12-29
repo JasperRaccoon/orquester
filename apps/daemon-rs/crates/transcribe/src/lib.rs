@@ -13,7 +13,9 @@
 //! included, returns `Result`; the error's `name()` is the package's class name.
 //!
 //! Not covered, because the daemon does not use it: the diarize, langid and turn roles, `runBatch`,
-//! `tokenize`, backend listing and choosing a device, and the log handler (the log is always silent).
+//! `tokenize`, whole-clip voice detection (`vad.run`), abort signals, vocabulary, prompts and prefixes, the family
+//! extensions other than `parakeet_buffered`, a model's roles, arch, variant and `vadInfo`, backend listing and choosing
+//! a device, and the log handler (the log is always silent).
 mod compute;
 mod errors;
 mod family;
@@ -26,7 +28,6 @@ mod types;
 mod vad;
 
 pub use errors::TranscribeError;
-pub use loader::artifact_dir;
 pub use model::TranscribeModel;
 pub use session::{Session, Stream};
 pub use types::*;

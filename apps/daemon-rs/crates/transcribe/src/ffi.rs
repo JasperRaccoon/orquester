@@ -15,7 +15,7 @@ type Str = *const c_char;
 /// A struct's layout here, compared with the header's in a test and with the library's when loading.
 pub(crate) struct Layout {
     pub name: &'static str,
-    /// Its `transcribe_abi_struct` id; the family extensions have none.
+    /// Its `transcribe_abi_struct` id; the family extension has none.
     pub id: Option<c_int>,
     pub size: usize,
     pub align: usize,
@@ -64,27 +64,12 @@ structs! {
     Word "transcribe_word" Some(7), { struct_size: u64, t0_ms: i64, t1_ms: i64, seg_index: c_int, first_token: c_int, n_tokens: c_int, text: Str, }
     Token "transcribe_token" Some(8), { struct_size: u64, id: c_int, p: f32, t0_ms: i64, t1_ms: i64, seg_index: c_int, word_index: c_int, text: Str, }
     SpeakerSegment "transcribe_speaker_segment" Some(14), { struct_size: u64, t0_ms: i64, t1_ms: i64, speaker_id: i32, p: f32, }
-    MoonshineStreamExt "transcribe_moonshine_streaming_stream_ext" None, { ext: Ext, min_decode_interval_ms: i32, }
-    ParakeetStreamExt "transcribe_parakeet_stream_ext" None, { ext: Ext, att_context_right: i32, }
     ParakeetBufferedStreamExt "transcribe_parakeet_buffered_stream_ext" None, { ext: Ext, left_ms: i32, chunk_ms: i32, right_ms: i32, }
-    VoxtralStreamExt "transcribe_voxtral_realtime_stream_ext" None, { ext: Ext, num_delay_tokens: i32, min_decode_interval_ms: i32, }
-    WhisperRunExt "transcribe_whisper_run_ext" None, {
-        ext: Ext, initial_prompt: Str, prompt_tokens: *const i32, n_prompt_tokens: usize, prompt_condition: c_int, condition_on_prev_tokens: bool,
-        max_prev_context_tokens: i32, temperature: f32, temperature_inc: f32, compression_ratio_thold: f32, logprob_thold: f32, no_speech_thold: f32,
-        seed: u32, max_initial_timestamp: f32,
-    }
-    VadInfo "transcribe_vad_info" Some(24), { struct_size: u64, sample_rate: i32, frame_samples: i32, }
     VadSessionParams "transcribe_vad_session_params" Some(25), { struct_size: u64, n_threads: i32, }
-    VadParams "transcribe_vad_params" Some(26), {
-        struct_size: u64, threshold: f64, neg_threshold: f64, min_speech_ms: i32, min_silence_ms: i32, speech_pad_ms: i32, max_speech_ms: i32,
-    }
     VadResult "transcribe_vad_result" Some(27), { struct_size: u64, n_probs: i32, first_frame: i64, n_segments: i32, }
-    VadSegment "transcribe_vad_segment" Some(28), { struct_size: u64, start_sample: i64, end_sample: i64, }
 }
 
-pub(crate) type AbortCallback = Option<unsafe extern "C" fn(Ptr) -> bool>;
 type LogCallback = Option<unsafe extern "C" fn(c_int, Str, Ptr)>;
-pub(crate) type SetAbort = unsafe extern "C" fn(Ptr, AbortCallback, Ptr);
 
 macro_rules! functions {
     ($($field:ident = $symbol:literal ($($arg:ty),*) $(-> $ret:ty)?;)*) => {
@@ -111,12 +96,9 @@ functions! {
     model_load_params_init = "model_load_params_init" (*mut ModelLoadParams);
     model_load_file = "model_load_file" (Str, *const ModelLoadParams, *mut Ptr) -> c_int;
     model_free = "model_free" (Ptr);
-    model_arch = "model_arch_string" (Ptr) -> Str;
-    model_variant = "model_variant_string" (Ptr) -> Str;
     model_backend = "model_backend" (Ptr) -> Str;
     model_device = "model_device" (Ptr) -> Ptr;
     model_supports = "model_supports" (Ptr, c_int) -> bool;
-    model_roles = "model_roles" (Ptr) -> u32;
     model_accepts_ext_kind = "model_accepts_ext_kind" (Ptr, c_int, u32) -> bool;
     capabilities_init = "capabilities_init" (*mut Capabilities);
     model_get_capabilities = "model_get_capabilities" (Ptr, *mut Capabilities) -> c_int;
@@ -125,8 +107,6 @@ functions! {
     session_free = "session_free" (Ptr);
     session_limits_init = "session_limits_init" (*mut SessionLimits);
     session_get_limits = "session_get_limits" (Ptr, *mut SessionLimits) -> c_int;
-    set_abort_callback = "set_abort_callback" (Ptr, AbortCallback, Ptr);
-    was_aborted = "was_aborted" (Ptr) -> bool;
     was_truncated = "was_truncated" (Ptr) -> bool;
     run_params_init = "run_params_init" (*mut RunParams);
     run = "run" (Ptr, *const f32, c_int, *const RunParams) -> c_int;
@@ -148,11 +128,7 @@ functions! {
     get_speaker_segment = "get_speaker_segment" (Ptr, c_int, *mut SpeakerSegment) -> c_int;
     timings_init = "timings_init" (*mut Timings);
     get_timings = "get_timings" (Ptr, *mut Timings) -> c_int;
-    whisper_run_ext_init = "whisper_run_ext_init" (*mut WhisperRunExt);
-    moonshine_stream_ext_init = "moonshine_streaming_stream_ext_init" (*mut MoonshineStreamExt);
-    parakeet_stream_ext_init = "parakeet_stream_ext_init" (*mut ParakeetStreamExt);
     parakeet_buffered_stream_ext_init = "parakeet_buffered_stream_ext_init" (*mut ParakeetBufferedStreamExt);
-    voxtral_stream_ext_init = "voxtral_realtime_stream_ext_init" (*mut VoxtralStreamExt);
     stream_params_init = "stream_params_init" (*mut StreamParams);
     stream_update_init = "stream_update_init" (*mut StreamUpdate);
     stream_text_init = "stream_text_init" (*mut StreamText);
@@ -164,22 +140,15 @@ functions! {
     stream_get_state = "stream_get_state" (Ptr) -> c_int;
     stream_revision = "stream_revision" (Ptr) -> c_int;
     stream_last_status = "stream_last_status" (Ptr) -> c_int;
-    vad_info_init = "vad_info_init" (*mut VadInfo);
-    vad_get_info = "vad_get_info" (Ptr, *mut VadInfo) -> c_int;
     vad_session_params_init = "vad_session_params_init" (*mut VadSessionParams);
     vad_session_init = "vad_session_init" (Ptr, *const VadSessionParams, *mut Ptr) -> c_int;
     vad_session_free = "vad_session_free" (Ptr);
-    vad_set_abort_callback = "vad_set_abort_callback" (Ptr, AbortCallback, Ptr);
-    vad_params_init = "vad_params_init" (*mut VadParams);
-    vad_run = "vad_run" (Ptr, *const f32, c_int, *const VadParams) -> c_int;
     vad_stream_feed = "vad_stream_feed" (Ptr, *const f32, c_int) -> c_int;
     vad_stream_flush = "vad_stream_flush" (Ptr) -> c_int;
     vad_stream_reset = "vad_stream_reset" (Ptr);
     vad_result_init = "vad_result_init" (*mut VadResult);
     vad_get_result = "vad_get_result" (Ptr, *mut VadResult) -> c_int;
     vad_probs = "vad_probs" (Ptr) -> *const f32;
-    vad_segment_init = "vad_segment_init" (*mut VadSegment);
-    vad_get_segment = "vad_get_segment" (Ptr, c_int, *mut VadSegment) -> c_int;
     vad_get_timings = "vad_get_timings" (Ptr, *mut Timings) -> c_int;
 }
 

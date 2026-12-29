@@ -22,8 +22,10 @@ const at = (name) => join(dir, `${name}.gguf`);
 
 save("layout.json", { layouts: generated.STRUCT_LAYOUT, ids: generated.ABI_STRUCT_IDS, constants: Object.fromEntries(Object.entries(generated).filter(([, v]) => typeof v !== "object" && typeof v !== "function")) });
 
-// Timings differ between runs; a transcript inside an error goes with it.
-const plain = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === "timings" ? undefined : x)));
+// Timings differ between runs; `aborted` and the segments of a VAD result belong to calls the port leaves out.
+const LEFT_OUT = ["timings", "aborted"];
+const plain = (v) => JSON.parse(JSON.stringify(v, (k, x) => (LEFT_OUT.includes(k) ? undefined : x)));
+const scores = async (call) => { const { probs, firstFrame } = await call; return { probs, firstFrame }; };
 const failure = (e) => ({ error: e.constructor.name, message: e.message.replaceAll(dir, "<dir>"), status: e.status, ...(e.partialResult ? { partial: plain(e.partialResult) } : {}) });
 const attempt = async (f) => { try { return plain((await f()) ?? null); } catch (e) { return failure(e); } };
 const load = (name, options = {}) => t.TranscribeModel.load(at(name), { backend: "cpu", ...options });
@@ -32,21 +34,19 @@ const clip = (n) => Float32Array.from({ length: n }, (_, i) => (i >= 8000 && i <
 const pcm = clip(32000);
 
 const FEATURES = ["initial_prompt", "temperature_fallback", "long_form", "cancellation", "pnc", "itn", "diarization", "vocabulary", "context_prompt", "instruct", "transcript_prefix", "transcript_style"];
-const FAMILIES = ["whisper", "moonshine", "parakeet", "parakeet_buffered", "voxtral"];
 const info = async (m) => ({
-  capabilities: await attempt(() => m.capabilities), roles: m.roles, arch: m.arch, variant: m.variant, backend: m.backend, device: await attempt(() => { const { deviceType, name, kind } = m.device; return { deviceType, name, kind }; }),
-  vadInfo: await attempt(() => m.vadInfo), supports: FEATURES.filter((f) => m.supports(f)), accepts: FAMILIES.filter((kind) => m.accepts({ kind })), session: await attempt(() => { m.createSession(); }), vadSession: await attempt(() => { m.createVadSession(); })
+  capabilities: await attempt(() => m.capabilities), backend: m.backend, device: await attempt(() => { const { deviceType, name, kind } = m.device; return { deviceType, name, kind }; }),
+  supports: FEATURES.filter((f) => m.supports(f)), accepts: m.accepts({ kind: "parakeet_buffered" }), session: await attempt(() => { m.createSession(); }), vadSession: await attempt(() => { m.createVadSession(); })
 });
 const out = { info: {}, runs: [], streams: {}, vad: {}, errors: {}, order: {} };
 for (const name of Object.keys(models)) out.info[name] = await info(await load(name));
 out.info.metadataOnly = await info(await load("whisper", { metadataOnly: true }));
 
-const whisper = { kind: "whisper", initialPrompt: "Hello", conditionOnPrevTokens: true, temperature: 0, temperatureInc: 0.2, compressionRatioThold: 2.4, logprobThold: -1, noSpeechThold: 0.6, maxPrevContextTokens: 10, seed: 3, maxInitialTimestamp: 1 };
 for (const [name, options] of [
   ["whisper", {}], ["whisper", { timestamps: "none" }], ["whisper", { timestamps: "none", language: "en" }], ["whisper", { timestamps: "token" }], ["whisper", { language: "xx" }], ["whisper", { task: "translate", targetLanguage: "en" }],
-  ["whisper", { task: "translate", targetLanguage: "es" }], ["whisper", { family: whisper }], ["whisper", { keepSpecialTags: true, timestamps: "none" }], ["whisper", { pnc: "off", itn: "on" }], ["whisper", { diarize: "on", transcriptStyle: "clean", vocabulary: ["\u00f1u", "world"] }],
-  ["whisper", { language: "e\0n" }], ["whisper", { prefix: "x\0" }], ["whisper", { vocabulary: ["ok", "\0"] }], ["whisper", { family: { kind: "whisper", initialPrompt: "\0" } }], ["whisper", { prefix: "Hello" }], ["whisper", { prompt: "Say it", task: "instruct" }],
-  ["whisper", { family: { kind: "parakeet_buffered" } }], ["transducer", { family: { kind: "whisper" } }], 
+  ["whisper", { task: "translate", targetLanguage: "es" }], ["whisper", { keepSpecialTags: true, timestamps: "none" }], ["whisper", { pnc: "off", itn: "on" }], ["whisper", { diarize: "on", transcriptStyle: "clean" }],
+  ["whisper", { language: "e\0n" }], ["whisper", { task: "instruct" }],
+  ["whisper", { family: { kind: "parakeet_buffered" } }],
   ["transducer", {}], ["transducer", { timestamps: "none", language: "en-US" }], ["transducer", { timestamps: "word" }], ["transducer", { language: "fr" }], ["transducer", { specKDrafts: 2 }]
 ]) out.runs.push({ model: name, options, result: await attempt(async () => (await load(name)).transcribe(pcm, options)) });
 
@@ -58,26 +58,20 @@ async function stream(options, chunk) {
   return steps;
 }
 out.streams.plain = await attempt(() => stream({ timestamps: "none" }, 8000));
-out.streams.right = await attempt(() => stream({ timestamps: "none", language: "en", family: { kind: "parakeet", attContextRight: 3 } }, 2560));
+out.streams.language = await attempt(() => stream({ timestamps: "none", language: "en" }, 2560));
 out.streams.stable = await attempt(() => stream({ commitPolicy: "on_finalize", stablePrefixAgreementN: 3 }, 16000));
 out.streams.buffered = await attempt(() => stream({ family: { kind: "parakeet_buffered", chunkMs: 560, rightMs: 560 } }, 16000));
-out.streams.wrongSlot = await attempt(() => stream({ family: { kind: "whisper" } }, 16000));
 out.streams.unsupported = await attempt(async () => (await load("whisper")).createSession().stream());
 
 const detector = (await load("vad")).createVadSession({ nThreads: 1 });
-out.vad.run = await detector.run(pcm);
-out.vad.options = await detector.run(pcm, { threshold: 0.55, negThreshold: 0.5, minSpeechMs: 32, minSilenceMs: 32, speechPadMs: 0, maxSpeechMs: 320 });
 out.vad.stream = [];
-for (const n of [500, 100, 0, 4000, 1]) out.vad.stream.push(await detector.streamFeed(pcm.subarray(7000, 7000 + n)));
-out.vad.stream.push(await detector.streamFlush(), await detector.streamFeed(pcm.subarray(0, 600)));
+for (const n of [500, 100, 0, 4000, 1]) out.vad.stream.push(await scores(detector.streamFeed(pcm.subarray(7000, 7000 + n))));
+out.vad.stream.push(await scores(detector.streamFlush()), await scores(detector.streamFeed(pcm.subarray(0, 600))));
 await detector.streamReset();
-out.vad.stream.push(await detector.streamFeed(pcm.subarray(0, 600)), await detector.streamFlush(), await detector.streamFlush());
+out.vad.stream.push(await scores(detector.streamFeed(pcm.subarray(0, 600))), await scores(detector.streamFlush()), await scores(detector.streamFlush()));
 out.vad.notFinite = await attempt(() => detector.streamFeed(Float32Array.of(1, NaN)));
-out.vad.aborted = await attempt(() => detector.streamFeed(pcm, { signal: AbortSignal.abort() }));
-out.vad.empty = await attempt(() => detector.run(new Float32Array(0)));
 
 Object.assign(out.errors, { missing: await attempt(() => load("nope")), garbage: await attempt(() => load("garbage")) });
-out.errors.aborted = await attempt(async () => (await load("whisper")).transcribe(pcm, { signal: AbortSignal.abort() }));
 out.errors.empty = await attempt(async () => (await load("whisper")).transcribe(new Float32Array(0)));
 out.errors.notFinite = await attempt(async () => (await load("whisper")).transcribe(Float32Array.of(NaN, 1)));
 {
@@ -123,7 +117,7 @@ if (wav && existsSync(wav)) {
   const speech = Float32Array.from({ length: (bytes.length - start) >> 1 }, (_, i) => bytes.readInt16LE(start + 2 * i) / 32768);
   const cpu = (name) => t.TranscribeModel.load(join(real, name), { backend: "cpu" }), said = {};
   const vad = (await cpu("silero-vad-v6.2-F32.gguf")).createVadSession({ nThreads: 1 });
-  said.vad = await vad.run(speech);
+  said.vad = [await scores(vad.streamFeed(speech)), await scores(vad.streamFlush())];
   const small = await cpu("whisper-small-Q8_0.gguf");
   said.small = plain(await small.transcribe(speech, { timestamps: "none", language: "en" }));
   const nemotron = await cpu("nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf"), stream = await nemotron.createSession({ nThreads: 4 }).stream({ timestamps: "none", language: "en" }), texts = [];

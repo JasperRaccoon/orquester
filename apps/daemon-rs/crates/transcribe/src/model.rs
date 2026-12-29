@@ -1,6 +1,7 @@
 //! `TranscribeModel`.
 use crate::compute::Lock;
 use crate::errors::error;
+use crate::family::Slot;
 use crate::ffi::{self, init, optional, string, strings};
 use crate::native::{NativeModel, NativeSession, initialize, out_pointer};
 use crate::session::Session;
@@ -148,31 +149,7 @@ impl TranscribeModel {
     /// `model.accepts(family)`: whether it takes this family's extension; its values do not matter.
     pub fn accepts(&self, family: &FamilyExtension) -> Result<bool> {
         let native = self.handle()?;
-        Ok(unsafe { (native.lib.f.model_accepts_ext_kind)(native.ptr, family.slot().raw(), family.ext_kind()) })
-    }
-    /// `model.roles`.
-    pub fn roles(&self) -> Result<Vec<Role>> {
-        let native = self.handle()?;
-        let mask = unsafe { (native.lib.f.model_roles)(native.ptr) };
-        Ok(Role::ALL.iter().copied().filter(|r| mask & r.raw() as u32 != 0).collect())
-    }
-    /// `model.vadInfo`; `UnsupportedRole` on a model that is no detector.
-    pub fn vad_info(&self) -> Result<VadInfo> {
-        let native = self.handle()?;
-        let lib = native.lib;
-        let mut info = init(lib.f.vad_info_init);
-        lib.check(unsafe { (lib.f.vad_get_info)(native.ptr, &mut info) }, "reading vad info")?;
-        Ok(VadInfo { sample_rate: info.sample_rate, frame_samples: info.frame_samples })
-    }
-    /// `model.arch`: `"whisper"`, `"parakeet"`…
-    pub fn arch(&self) -> Result<String> {
-        let native = self.handle()?;
-        Ok(string(unsafe { (native.lib.f.model_arch)(native.ptr) }))
-    }
-    /// `model.variant`.
-    pub fn variant(&self) -> Result<String> {
-        let native = self.handle()?;
-        Ok(string(unsafe { (native.lib.f.model_variant)(native.ptr) }))
+        Ok(unsafe { (native.lib.f.model_accepts_ext_kind)(native.ptr, Slot::Stream.raw(), family.ext_kind()) })
     }
     /// `model.backend`: the one it runs on, as the library names it (`"CPU"`, `"Vulkan0"`).
     pub fn backend(&self) -> Result<String> {
