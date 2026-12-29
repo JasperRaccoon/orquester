@@ -15,6 +15,7 @@ import type { Root } from "react-dom/client";
 import type { SessionProfileDetail, SessionProfileItem, SessionProfileSummary } from "@orquester/api";
 
 import { OrquesterProvider } from "../../../context/orquester-context";
+import { profileItem } from "../../../lib/agent-profile/fixtures.test-helpers";
 import type { ApiClient } from "../../../lib/api-client";
 import { resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
@@ -123,21 +124,7 @@ function fakeApi(server: Server): ApiClient {
       revision: "r",
       instructions: { path: "", exists: false, bytes: 0, lines: 0, revision: "", warnings: [] },
       // Only Claude knows a marketplace.
-      items: agent !== "claude" ? [] : [
-        {
-          id: "marketplace:acme",
-          kind: "marketplace",
-          name: "acme",
-          enabled: true,
-          toggleable: false,
-          editable: false,
-          deletable: true,
-          locked: false,
-          source: { type: "user", label: "User" },
-          revision: "r",
-          warnings: []
-        }
-      ],
+      items: agent !== "claude" ? [] : [profileItem({ id: "marketplace:acme", kind: "marketplace", toggleable: false, editable: false })],
       fileErrors: [],
       readAt: "t"
     }),
