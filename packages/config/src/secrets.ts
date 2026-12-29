@@ -13,7 +13,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
-import { readRecords } from "./records.ts";
+import { readRecords, withCanonicalRepoKeys } from "./records.ts";
 import { nullProtoRecord } from "./workflows.ts";
 
 /** An environment variable name: what a command receives the value as. */
@@ -108,7 +108,8 @@ export function secretScopeKey(secret: { projectPath: string | null; repoKey?: s
 }
 
 /** Throws on a foreign version or shape (the daemon moves the file aside); tolerant per record. */
-export function parseSecretsFile(raw: unknown): SecretsFile {
+export function parseSecretsFile(value: unknown): SecretsFile {
+  const raw = withCanonicalRepoKeys(value, "secrets", "name");
   if (!isRecord(raw)) throw new Error("Not a version-1 secrets file");
   const version = raw.version === undefined ? 1 : raw.version;
   if (version !== 1) throw new Error("Not a version-1 secrets file");

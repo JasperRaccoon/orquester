@@ -2,6 +2,7 @@
 // wrote costs that record and never the file.
 
 import { z } from "zod";
+import { isRecord } from "./json.ts";
 
 /**
  * The records of `list` that read (`good`) and the entries that do not, exactly as found (`bad`), both
@@ -48,6 +49,28 @@ export function readRecordStore<T>(
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
   const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([name]) => name !== "version" && name !== key));
   return { records, rejected, extra };
+}
+
+/** A stored repo key as the daemon builds it today: GitLab's SSH-over-443 host is gitlab.com. */
+export function canonicalRepoKey(repoKey: string): string {
+  return repoKey.replace(/^altssh\.gitlab\.com\//, "gitlab.com/");
+}
+
+/**
+ * A store with the `repoKey` of each record of its list `key` made canonical. A record keeps its own key
+ * when another one with the same `identity` fields has the canonical one: neither may hide the other.
+ */
+export function withCanonicalRepoKeys(raw: unknown, key: string, ...identity: string[]): unknown {
+  const list = isRecord(raw) ? raw[key] : undefined;
+  if (!isRecord(raw) || !Array.isArray(list)) return raw;
+  const idOf = (record: Record<string, unknown>, repoKey: unknown): string => JSON.stringify([repoKey, ...identity.map((field) => record[field])]);
+  const taken = new Set(list.filter(isRecord).map((record) => idOf(record, record.repoKey)));
+  const records = list.map((record: unknown) => {
+    if (!isRecord(record) || typeof record.repoKey !== "string") return record;
+    const repoKey = canonicalRepoKey(record.repoKey);
+    return taken.has(idOf(record, repoKey)) ? record : { ...record, repoKey };
+  });
+  return { ...raw, [key]: records };
 }
 
 /** `<where>: <message>` of the first issue; an issue with no path is about "the file". */

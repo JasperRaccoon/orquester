@@ -7,7 +7,8 @@ use rt::json::{self, Map as JsonMap, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use zod::{DatetimeOptions, Schema, ZodError, z};
+use std::collections::HashSet;
+use zod::{DatetimeOptions, Schema, Val, ZodError, z};
 
 type Map = JsonMap<String, Value>;
 
@@ -45,6 +46,35 @@ pub fn read_record_store<T: DeserializeOwned>(
     let (records, rejected) = read_records(outer.get(key), schema, fresh);
     let extra = raw.as_object().map(|record| without_keys(record, &["version", key])).unwrap_or_default();
     Ok((records, rejected, extra))
+}
+
+/// A stored repo key as the daemon builds it today: GitLab's SSH-over-443 host is gitlab.com.
+pub fn canonical_repo_key(repo_key: &str) -> String {
+    repo_key.strip_prefix("altssh.gitlab.com/").map_or_else(|| repo_key.to_owned(), |path| format!("gitlab.com/{path}"))
+}
+
+/// `z.string().transform(canonicalRepoKey)`.
+pub fn repo_key_string() -> Schema {
+    z::string().transform(|key| Val(Some(canonical_repo_key(key.str()).into())))
+}
+
+/// A store with the `repoKey` of each record of its list `key` made canonical. A record keeps its own key when another one with the
+/// same `identity` fields has the canonical one: neither may hide the other.
+pub fn with_canonical_repo_keys(raw: &Value, key: &str, identity: &[&str]) -> Value {
+    let id_of = |record: &Value, repo_key: Option<&Value>| {
+        let parts = identity.iter().map(|field| record.get(field)).chain([repo_key]);
+        json::stringify(&parts.map(|part| part.cloned().unwrap_or_default()).collect::<Value>())
+    };
+    let mut raw = raw.clone();
+    let Some(list) = raw.get_mut(key).and_then(Value::as_array_mut) else { return raw };
+    let taken: HashSet<String> = list.iter().map(|record| id_of(record, record.get("repoKey"))).collect();
+    for record in list {
+        let Some(repo_key) = json::get_str(record, &["repoKey"]).map(|key| Value::from(canonical_repo_key(key))) else { continue };
+        if !taken.contains(&id_of(record, Some(&repo_key))) {
+            record["repoKey"] = repo_key;
+        }
+    }
+    raw
 }
 
 /// `[...read, ...unread]`.

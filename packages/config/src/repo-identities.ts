@@ -14,7 +14,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
-import { readRecordStore } from "./records.ts";
+import { readRecordStore, withCanonicalRepoKeys } from "./records.ts";
 
 /**
  * An icon file's name: a generated id plus an extension, never derived from the repo key. Strict
@@ -84,7 +84,13 @@ export interface RepoIdentitiesFile {
 
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseRepoIdentitiesConfig(raw: unknown): RepoIdentitiesFile {
-  const { records: identities, rejected, extra } = readRecordStore(raw, "repo identities", "identities", repoIdentityRecordSchema, ({ repoKey }) => repoKey);
+  const { records: identities, rejected, extra } = readRecordStore(
+    withCanonicalRepoKeys(raw, "identities"),
+    "repo identities",
+    "identities",
+    repoIdentityRecordSchema,
+    ({ repoKey }) => repoKey
+  );
   return { version: 1, identities, rejected, extra };
 }
 

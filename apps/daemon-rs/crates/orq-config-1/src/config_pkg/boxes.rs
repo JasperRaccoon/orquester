@@ -8,7 +8,7 @@
 //! - `box-secrets.json` (mode 0600): provider credentials (provider id → field id → value), Tailscale credentials,
 //!   `windowsPasswords` (box id → the administrator password the provider returned at creation). Never sent to clients,
 //!   never logged.
-use super::records::read_records;
+use super::records::{read_records, repo_key_string};
 use rt::json::{Map as JsonMap, Value};
 use rt::{Regex, re};
 use serde::{Deserialize, Serialize};
@@ -45,7 +45,7 @@ zod::schema! {
         ("remoteUrl", z::string().optional()),
         ("ref", z::string().optional()),
         ("repoId", z::string().optional()),
-        ("repoKey", z::string().optional()),
+        ("repoKey", repo_key_string().optional()),
         ("repoName", z::string().optional()),
         ("templateCommand", z::string().optional()),
         ("templateStartedAt", z::string().optional()),

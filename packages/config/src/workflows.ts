@@ -14,7 +14,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
-import { readRecords, readRecordStore } from "./records.ts";
+import { canonicalRepoKey, readRecords, readRecordStore } from "./records.ts";
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -645,7 +645,7 @@ export type ScheduleCursor = z.infer<typeof scheduleCursorSchema>;
 export const gitTriggerCursorSchema = z
   .object({
     /** The repo key this cursor was built for; a changed repo re-baselines. */
-    repoKey: z.string(),
+    repoKey: z.string().transform(canonicalRepoKey),
     /** The event config fingerprint; a changed filter re-baselines. */
     eventKey: z.string(),
     baselined: z.boolean().default(false),

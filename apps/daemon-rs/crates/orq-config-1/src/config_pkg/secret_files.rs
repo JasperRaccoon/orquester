@@ -7,7 +7,7 @@
 //! `@orquester/api` re-exports the repo-key and managed-path rules for the rest of the daemon. A vault this build cannot
 //! read is kept VERBATIM in `rejected`; a bad outer shape is an error, so the daemon moves the file aside. Any change to an
 //! existing field's TYPE or MEANING must bump the file `version`.
-use super::records::{iso_datetime, read_record_store, with_unread};
+use super::records::{iso_datetime, read_record_store, with_canonical_repo_keys, with_unread};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::{Error, Regex, re, str16};
@@ -305,9 +305,10 @@ pub struct SecretVaultsFile {
 
 /// Entry-wise tolerant; a bad outer shape (a `version` other than 1 included) is an error.
 pub fn parse_secret_vaults_config(raw: &Value) -> rt::Result<SecretVaultsFile> {
+    let raw = with_canonical_repo_keys(raw, "vaults", &["workspace"]);
     let mut keys = HashSet::new();
     let (vaults, rejected, extra) =
-        read_record_store(raw, "secret vaults", "vaults", &SECRET_VAULT_RECORD_SCHEMA, |vault: &SecretVaultRecordConfig| {
+        read_record_store(&raw, "secret vaults", "vaults", &SECRET_VAULT_RECORD_SCHEMA, |vault: &SecretVaultRecordConfig| {
             keys.insert(secret_vault_key(&vault.workspace, &vault.repo_key))
         })?;
     Ok(SecretVaultsFile { version: 1, vaults, rejected, extra })

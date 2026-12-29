@@ -7,7 +7,9 @@
 //! second secret of one name in one scope) is kept VERBATIM in `rejected`; an allowed command it cannot read stays in its secret's
 //! `allowed_rejected`. A bad outer shape is an error, so the daemon moves the file aside. Any change to an existing field's TYPE or MEANING
 //! must bump the file `version`.
-use orq_config_1::config_pkg::records::{iso_datetime, other_version, read_records, with_unread, without_keys};
+use orq_config_1::config_pkg::records::{
+    iso_datetime, other_version, read_records, with_canonical_repo_keys, with_unread, without_keys,
+};
 use rt::json::{self, Value};
 use rt::{Error, Regex, re};
 use serde::{Deserialize, Serialize};
@@ -167,6 +169,7 @@ fn read_secret(entry: &Value) -> Option<StoredSecret> {
 
 /// An error on a foreign version or shape (the daemon moves the file aside); tolerant per record.
 pub fn parse_secrets_file(raw: &Value) -> rt::Result<SecretsFile> {
+    let raw = &with_canonical_repo_keys(raw, "secrets", &["name"]);
     let refused = || Error::new("Not a version-1 secrets file");
     let record = raw.as_object().ok_or_else(refused)?;
     if other_version(record, SECRETS_STORE_VERSION).is_some() || record.get("secrets").is_some_and(|secrets| !secrets.is_array()) {

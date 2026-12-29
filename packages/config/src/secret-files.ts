@@ -18,7 +18,7 @@
 
 import { z } from "zod";
 import { isRecord } from "./json.ts";
-import { readRecordStore } from "./records.ts";
+import { readRecordStore, withCanonicalRepoKeys } from "./records.ts";
 import { nullProtoRecord } from "./workflows.ts";
 
 /** The index file's name inside `secretFilesDir`. */
@@ -224,7 +224,7 @@ export interface SecretVaultsFile {
 /** Entry-wise tolerant; the outer shape (a `version` other than 1 included) throws. */
 export function parseSecretVaultsConfig(raw: unknown): SecretVaultsFile {
   const { records: vaults, rejected, extra } = readRecordStore(
-    raw,
+    withCanonicalRepoKeys(raw, "vaults", "workspace"),
     "secret vaults",
     "vaults",
     secretVaultRecordSchema,

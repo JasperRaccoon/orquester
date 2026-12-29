@@ -9,7 +9,7 @@
 //! Any change to an existing field's TYPE or MEANING must bump the file `version`: an older build passes a new field
 //! through, but would serve and rewrite a changed one wrongly. Configs check SHAPE; editor limits are enforced on write by
 //! `validate_workflow` (`@orquester/api`), never on read.
-use super::records::{iso_datetime, read_record_store};
+use super::records::{iso_datetime, read_record_store, repo_key_string};
 use indexmap::IndexMap;
 use rt::json::{self, Map as JsonMap, Value};
 use rt::serde_ext::lenient;
@@ -712,7 +712,7 @@ zod::schema! {
 
     /// Keyed `<workflowId>:<nodeId>`; the poller owns the shape of `seen`.
     pub static GIT_TRIGGER_CURSOR_SCHEMA = loose_object([
-        ("repoKey", z::string()),
+        ("repoKey", repo_key_string()),
         ("eventKey", z::string()),
         ("baselined", z::boolean().default(false)),
         ("seen", z::record(z::string(), z::string()).default(json!({}))),

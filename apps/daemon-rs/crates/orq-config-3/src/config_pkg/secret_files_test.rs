@@ -173,6 +173,31 @@ fn a_repeated_workspace_and_repo_key_keeps_the_first() {
     assert_eq!(parsed.rejected, [second]);
 }
 
+/// a repo key stored under altssh.gitlab.com reads as gitlab.com's, unless that would hide another record
+#[test]
+fn a_repo_key_stored_under_altssh_reads_as_gitlab_com() {
+    let (old, today) = ("altssh.gitlab.com/acme/site", "gitlab.com/acme/site");
+    let vaults = [vault(json!({ "repoKey": old })), vault(json!({ "repoKey": old, "workspace": "b" })), vault(json!({ "repoKey": today }))];
+    let parsed = read(&json!({ "version": 1, "vaults": vaults }));
+    let keys: Vec<_> = parsed.vaults.iter().map(|v| (v.workspace.as_str(), v.repo_key.as_str())).collect();
+    assert_eq!(keys, [("acme", old), ("b", today), ("acme", today)]);
+    assert!(parsed.rejected.is_empty());
+
+    let stored = |fields: Value| {
+        let record = json!({ "repoKey": old, "createdAt": "2026-10-19T09:00:00.000Z", "updatedAt": "2026-10-19T09:00:00.000Z" });
+        with(record, fields)
+    };
+    let shared = Some(Some(today.to_owned()));
+    let secret = stored(json!({ "id": "sec_aaaaaaaaaa", "name": "TOKEN", "projectPath": "/ws/acme/site", "value": "v" }));
+    assert_eq!(parse_secrets_file(&json!({ "secrets": [secret] })).unwrap().secrets[0].repo_key, shared);
+    let identity = stored(json!({ "label": "Site" }));
+    assert_eq!(parse_repo_identities_config(&json!({ "identities": [identity] })).unwrap().identities[0].repo_key, today);
+    let prompt = stored(json!({ "id": "p", "title": "T", "body": "b", "projectPath": "/ws/acme/site" }));
+    assert_eq!(parse_saved_prompts_config(&json!({ "prompts": [prompt] })).unwrap().prompts[0].repo_key, shared);
+    let cursor = json!({ "repoKey": format!("{old}|anonymous"), "eventKey": "push" });
+    assert_eq!(parse_workflow_state_file(&json!({ "git": { "w:n": cursor } })).git["w:n"].repo_key, format!("{today}|anonymous"));
+}
+
 /// the outer shape throws
 #[test]
 fn the_outer_shape_throws() {

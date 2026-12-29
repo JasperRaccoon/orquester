@@ -15,7 +15,7 @@
  */
 
 import { z } from "zod";
-import { readRecords } from "./records.ts";
+import { canonicalRepoKey, readRecords } from "./records.ts";
 
 export const BOXES_STORE_VERSION = 1;
 export const BOX_SECRETS_VERSION = 1;
@@ -45,7 +45,7 @@ export const storedBoxProjectSchema = z
     remoteUrl: z.string().optional(),
     ref: z.string().optional(),
     repoId: z.string().optional(),
-    repoKey: z.string().optional(),
+    repoKey: z.string().transform(canonicalRepoKey).optional(),
     repoName: z.string().optional(),
     /** Template tab: the command typed into the box's first terminal. */
     templateCommand: z.string().optional(),
