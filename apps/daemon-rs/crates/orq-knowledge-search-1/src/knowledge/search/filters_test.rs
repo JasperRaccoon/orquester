@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/filters.test.ts
 use super::*;
 use orq_api_5::api_pkg::encode_knowledge_filter_list;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn meta() -> KnowledgeEntryMeta {
     KnowledgeEntryMeta {
@@ -14,8 +14,11 @@ fn meta() -> KnowledgeEntryMeta {
     }
 }
 
+fn parse(filters: Value) -> Result<KnowledgeEntryFilter> {
+    parse_knowledge_filters(Some(&json::from_value(filters).unwrap()))
+}
 fn parsed(filters: Value) -> KnowledgeEntryFilter {
-    parse_knowledge_filters(Some(&json::from_value(filters).unwrap())).unwrap()
+    parse(filters).unwrap()
 }
 
 fn matches(meta: KnowledgeEntryMeta, filter: &KnowledgeEntryFilter) -> bool {
@@ -71,7 +74,7 @@ fn years_use_posted_at_else_saved_at() {
     assert!(!matches(meta(), &filter));
     assert!(matches(of(Some("2025-04-22"), &meta().saved_at), &filter));
     assert!(matches(of(None, "2025-12-31T23:00:00.000Z"), &filter));
-    refusal(parse_knowledge_filters_json(Some(&json!({ "years": ["26"] }))));
+    refusal(parse(json!({ "years": ["26"] })));
 }
 
 /// date bounds are inclusive, compare dates on the day, and posted bounds drop undated entries
@@ -96,11 +99,11 @@ fn invalid_input_is_refused() {
     for filters in [
         json!({ "postedAfter": "yesterday" }),
         json!({ "savedBefore": "2026-13-45" }),
+        json!({ "savedAfter": "2026-12-01T09" }),
+        json!({ "postedBefore": "2026-12-01T25:00" }),
         json!({ "kinds": many }),
-        json!({ "kinds": [3] }),
-        json!({ "authors": "om" }),
     ] {
-        refusal(parse_knowledge_filters_json(Some(&filters)));
+        refusal(parse(filters));
     }
 }
 

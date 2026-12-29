@@ -38,11 +38,9 @@ export const normalizeAuthor = (value: string): string => value.replace(/\s+/g, 
 
 function list(values: readonly string[] | undefined, what: string, normalize: (value: string) => string, check?: (value: string) => boolean): ReadonlySet<string> | null {
   if (values === undefined) return null;
-  if (!Array.isArray(values)) throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} must be a list.`);
   if (values.length > KNOWLEDGE_FILTER_MAX_VALUES) throw new KnowledgeError("KNOWLEDGE_INVALID", `At most ${KNOWLEDGE_FILTER_MAX_VALUES} ${what}.`);
   const out = new Set<string>();
   for (const raw of values) {
-    if (typeof raw !== "string") throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} must be strings.`);
     const value = normalize(raw);
     if (value.length === 0) continue;
     if (check && !check(value)) throw new KnowledgeError("KNOWLEDGE_INVALID", `"${raw.slice(0, 40)}" is not a valid ${what.replace(/s$/, "")}.`);
@@ -53,10 +51,9 @@ function list(values: readonly string[] | undefined, what: string, normalize: (v
 
 function bound(value: string | undefined, what: string): string | null {
   if (value === undefined) return null;
-  if (typeof value !== "string") throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} must be an ISO date.`);
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
-  if (!ISO_DATE.test(trimmed) || Number.isNaN(Date.parse(trimmed.slice(0, 10)))) {
+  if (!ISO_DATE.test(trimmed) || Number.isNaN(Date.parse(trimmed))) {
     throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} is not an ISO date (YYYY-MM-DD or a date-time): "${trimmed.slice(0, 40)}".`);
   }
   return trimmed;
@@ -65,7 +62,7 @@ function bound(value: string | undefined, what: string): string | null {
 /** Validate and normalize request filters. Throws `KNOWLEDGE_INVALID` with a readable message. */
 export function parseKnowledgeFilters(filters: KnowledgeSearchFilters | undefined | null): KnowledgeEntryFilter {
   if (!filters) return NO_FILTER;
-  const parsed: KnowledgeEntryFilter = {
+  return {
     kinds: list(filters.kinds, "kinds", normalizeKind),
     authors: list(filters.authors, "authors", normalizeAuthor),
     years: list(filters.years, "years", (value) => value.trim(), (value) => YEAR.test(value)),
@@ -74,7 +71,6 @@ export function parseKnowledgeFilters(filters: KnowledgeSearchFilters | undefine
     savedAfter: bound(filters.savedAfter, "savedAfter"),
     savedBefore: bound(filters.savedBefore, "savedBefore")
   };
-  return isEmptyFilter(parsed) ? NO_FILTER : parsed;
 }
 
 /**
@@ -104,18 +100,6 @@ export function splitFilterList(value: string | undefined, what = "A filter list
   return out.length > 0 ? out : undefined;
 }
 
-export function isEmptyFilter(filter: KnowledgeEntryFilter): boolean {
-  return (
-    filter.kinds === null &&
-    filter.authors === null &&
-    filter.years === null &&
-    filter.postedAfter === null &&
-    filter.postedBefore === null &&
-    filter.savedAfter === null &&
-    filter.savedBefore === null
-  );
-}
-
 /**
  * Compare an entry's date with an inclusive bound: on the YYYY-MM-DD prefix when either side is a
  * bare date, else as full ISO strings. Negative = before, 0 = same, positive = after.
@@ -132,7 +116,6 @@ export function entryYear(meta: Pick<KnowledgeEntryMeta, "postedAt" | "savedAt">
 
 /** Whether an entry passes the filter (visibility is checked separately). */
 export function entryMatchesFilter(meta: Pick<KnowledgeEntryMeta, "kind" | "author" | "handle" | "postedAt" | "savedAt">, filter: KnowledgeEntryFilter): boolean {
-  if (filter === NO_FILTER) return true;
   if (filter.kinds && !filter.kinds.has(normalizeKind(meta.kind))) return false;
   if (filter.authors) {
     const author = meta.author ? normalizeAuthor(meta.author) : null;

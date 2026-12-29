@@ -1053,6 +1053,7 @@ async fn search_refuses_what_the_daemon_would() {
         x(json!({ "years": ["25"] })),
         x(json!({ "years": ["2025-01"] })),
         x(json!({ "postedAfter": "last week" })),
+        x(json!({ "savedAfter": "2026-12-01T25:00" })),
         x(json!({ "postedBefore": "2026-13-45" })),
         x(json!({ "savedAfter": "" })),
         x(json!({ "savedBefore": "27/10/2026" })),

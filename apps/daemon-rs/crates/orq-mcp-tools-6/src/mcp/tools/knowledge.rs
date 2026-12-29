@@ -43,7 +43,7 @@ use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
 use orq_mcp_1::mcp::result::{cap_text, clip_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolAnnotations, ToolCaller,
-    ToolResultKind, ToolSpec, closed_world, define_tool,
+    ToolSpec, closed_world, define_tool,
 };
 use rt::json::{self, Value};
 use rt::{Regex, Result, base64, buffer, date, num, promise, str16};
@@ -1240,7 +1240,7 @@ fn filter_values(max: usize) -> Schema {
 }
 
 fn date_bound() -> Schema {
-    let valid = |value: &str| ISO_DATE.test(value) && !date::parse(&str16::slice(value, 0, 10)).is_nan();
+    let valid = |value: &str| ISO_DATE.test(value) && !date::parse(value).is_nan();
     z::string().trim().refine(move |value| valid(value.str()), "a date bound is an ISO date (YYYY-MM-DD) or date-time")
 }
 
@@ -1339,7 +1339,6 @@ where
         toolset: ToolsetId::Knowledge,
         tier: tier.into(),
         annotations,
-        result_kind: ToolResultKind::Text,
     };
     let scope = move |_args, _ctx| std::future::ready(Ok(claim.clone()));
     OrquesterTool::new(spec, scope, move |args, ctx| {

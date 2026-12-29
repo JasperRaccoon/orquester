@@ -799,6 +799,7 @@ test("knowledge_search: refuses what the daemon would — no query and no exampl
     { query: "x", postedAfter: "last week" },
     { query: "x", postedBefore: "2026-13-45" },
     { query: "x", savedAfter: "" },
+    { query: "x", savedAfter: "2026-12-01T25:00" },
     { query: "x", savedBefore: "27/10/2026" },
     { query: "x", sort: "oldest" },
     { query: "x", cursor: "" },

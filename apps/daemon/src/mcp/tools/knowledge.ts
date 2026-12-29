@@ -958,7 +958,7 @@ const dateBound = () =>
   z
   .string()
   .trim()
-  .refine((value) => ISO_DATE.test(value) && !Number.isNaN(Date.parse(value.slice(0, 10))), "a date bound is an ISO date (YYYY-MM-DD) or date-time");
+  .refine((value) => ISO_DATE.test(value) && !Number.isNaN(Date.parse(value)), "a date bound is an ISO date (YYYY-MM-DD) or date-time");
 
 /** The typed filters of a search call (top level, so an agent fills them from the question). */
 interface SearchFilterArgs {
@@ -1095,7 +1095,6 @@ const knowledgeSearch = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_search");
     const similarTo = [...new Set(args.similarTo ?? [])];
@@ -1140,7 +1139,6 @@ const knowledgeGet = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_get");
     if ((args.id === undefined) === (args.ids === undefined)) throw new ToolError("INVALID_ARGUMENT", `Pass id, or ids (up to ${KNOWLEDGE_GET_MAX_IDS}): exactly one of them.`);
@@ -1180,7 +1178,6 @@ const knowledgeSave = defineTool({
   planSafe: true,
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_save");
     const body: KnowledgeSaveRequest = {
@@ -1204,7 +1201,6 @@ const knowledgeUpdate = defineTool({
   tier: "act",
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_update");
     const { id, ...fields } = args;
@@ -1227,7 +1223,6 @@ const knowledgeDelete = defineTool({
   tier: "act",
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(DESTRUCTIVE),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_delete");
     const outcomes: KnowledgeDeleteOutcome[] = [];
@@ -1266,7 +1261,6 @@ const knowledgeMerge = defineTool({
   tier: "act",
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(DESTRUCTIVE),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_merge");
     const ids = [...new Set(args.ids)];
@@ -1295,7 +1289,6 @@ const knowledgeCollections = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("metadata", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     sessionIdOf(caller, "knowledge_collections");
     // No graph named: every graph the chat knows (this is how it learns it may save into one it does not search).
@@ -1351,7 +1344,6 @@ const knowledgeInsights = defineTool({
   tier: "read",
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_insights");
     const refs = [...new Set(args.collections ?? [])];
@@ -1381,7 +1373,6 @@ const workerNextTask = defineTool({
   planSafe: true,
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_worker_next_task");
     if (args.taskId === undefined) {
@@ -1417,7 +1408,6 @@ const workerSubmit = defineTool({
   planSafe: true,
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
-  resultKind: "text",
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_worker_submit");
     const body: KnowledgeWorkerSubmitRequest = { sessionId, taskId: args.taskId, answer: args.answer };

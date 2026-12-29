@@ -6,8 +6,7 @@
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{KNOWLEDGE_FILTER_MAX_VALUES, KnowledgeEntryMeta, KnowledgeErrorCode, KnowledgeSearchFilters};
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeError;
-use rt::json::{self, Value};
-use rt::{Error, Result, date, intl, re, sort, str16};
+use rt::{Error, Result, date, intl, json, re, sort, str16};
 use std::cmp::Ordering;
 
 /// A validated, normalized filter set; `None` fields are not filtered on.
@@ -23,16 +22,6 @@ pub struct KnowledgeEntryFilter {
     pub saved_before: Option<String>,
 }
 
-pub const NO_FILTER: KnowledgeEntryFilter = KnowledgeEntryFilter {
-    kinds: None,
-    authors: None,
-    years: None,
-    posted_after: None,
-    posted_before: None,
-    saved_after: None,
-    saved_before: None,
-};
-
 /// An author display name or a handle, as compared: lowercase, whitespace collapsed, leading "@"s dropped.
 pub fn normalize_author(value: &str) -> String {
     str16::trim(&re!(r"\s+", "g").replace(value, " ")).trim_start_matches('@').to_lowercase()
@@ -46,15 +35,13 @@ fn invalid(message: String) -> Error {
     KnowledgeError::new(KnowledgeErrorCode::Invalid, message).into()
 }
 
-fn list(values: Option<&Value>, what: &str, normalize: fn(&str) -> String, check: Option<fn(&str) -> bool>) -> Result<Option<IndexSet<String>>> {
+fn list(values: Option<&[String]>, what: &str, normalize: fn(&str) -> String, check: Option<fn(&str) -> bool>) -> Result<Option<IndexSet<String>>> {
     let Some(values) = values else { return Ok(None) };
-    let Value::Array(values) = values else { return Err(invalid(format!("{what} must be a list."))) };
     if values.len() > KNOWLEDGE_FILTER_MAX_VALUES {
         return Err(invalid(format!("At most {KNOWLEDGE_FILTER_MAX_VALUES} {what}.")));
     }
     let mut out = IndexSet::new();
     for raw in values {
-        let Value::String(raw) = raw else { return Err(invalid(format!("{what} must be strings."))) };
         let value = normalize(raw);
         if value.is_empty() {
             continue;
@@ -67,15 +54,14 @@ fn list(values: Option<&Value>, what: &str, normalize: fn(&str) -> String, check
     Ok((!out.is_empty()).then_some(out))
 }
 
-fn bound(value: Option<&Value>, what: &str) -> Result<Option<String>> {
+fn bound(value: Option<&str>, what: &str) -> Result<Option<String>> {
     let Some(value) = value else { return Ok(None) };
-    let Value::String(value) = value else { return Err(invalid(format!("{what} must be an ISO date."))) };
     let trimmed = str16::trim(value);
     if trimmed.is_empty() {
         return Ok(None);
     }
     let iso = re!(r"^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$");
-    if !iso.test(trimmed) || date::parse(&str16::slice(trimmed, 0, 10)).is_nan() {
+    if !iso.test(trimmed) || date::parse(trimmed).is_nan() {
         return Err(invalid(format!("{what} is not an ISO date (YYYY-MM-DD or a date-time): \"{}\".", str16::slice(trimmed, 0, 40))));
     }
     Ok(Some(trimmed.to_owned()))
@@ -83,22 +69,15 @@ fn bound(value: Option<&Value>, what: &str) -> Result<Option<String>> {
 
 /// Validate and normalize request filters. Fails with `KNOWLEDGE_INVALID` and a readable message.
 pub fn parse_knowledge_filters(filters: Option<&KnowledgeSearchFilters>) -> Result<KnowledgeEntryFilter> {
-    parse_knowledge_filters_json(filters.map(json::to_value).as_ref())
-}
-
-/// [`parse_knowledge_filters`] over a request body's raw `filters`. TS validates the types here too ("kinds must be a list.", "authors must be
-/// strings.", "postedAfter must be an ISO date."), so a route that takes unvalidated JSON asks this before it reads the body into
-/// [`KnowledgeSearchFilters`]. A present `null` is of the wrong type, an absent key is not filtered on.
-pub fn parse_knowledge_filters_json(filters: Option<&Value>) -> Result<KnowledgeEntryFilter> {
-    let get = |key: &str| filters.and_then(|filters| filters.get(key));
+    let Some(filters) = filters else { return Ok(KnowledgeEntryFilter::default()) };
     Ok(KnowledgeEntryFilter {
-        kinds: list(get("kinds"), "kinds", normalize_kind, None)?,
-        authors: list(get("authors"), "authors", normalize_author, None)?,
-        years: list(get("years"), "years", |value| str16::trim(value).to_owned(), Some(|value| re!(r"^\d{4}$").test(value)))?,
-        posted_after: bound(get("postedAfter"), "postedAfter")?,
-        posted_before: bound(get("postedBefore"), "postedBefore")?,
-        saved_after: bound(get("savedAfter"), "savedAfter")?,
-        saved_before: bound(get("savedBefore"), "savedBefore")?,
+        kinds: list(filters.kinds.as_deref(), "kinds", normalize_kind, None)?,
+        authors: list(filters.authors.as_deref(), "authors", normalize_author, None)?,
+        years: list(filters.years.as_deref(), "years", |value| str16::trim(value).to_owned(), Some(|value| re!(r"^\d{4}$").test(value)))?,
+        posted_after: bound(filters.posted_after.as_deref(), "postedAfter")?,
+        posted_before: bound(filters.posted_before.as_deref(), "postedBefore")?,
+        saved_after: bound(filters.saved_after.as_deref(), "savedAfter")?,
+        saved_before: bound(filters.saved_before.as_deref(), "savedBefore")?,
     })
 }
 
@@ -118,11 +97,6 @@ pub fn split_filter_list(value: Option<&str>, what: Option<&str>) -> Result<Opti
     };
     let out: Vec<String> = parts.iter().map(|part| str16::trim(part)).filter(|part| !part.is_empty()).map(str::to_owned).collect();
     Ok((!out.is_empty()).then_some(out))
-}
-
-/// Whether nothing is filtered on.
-pub fn is_empty_filter(filter: &KnowledgeEntryFilter) -> bool {
-    *filter == NO_FILTER
 }
 
 /// The year an entry is filed under: `posted_at`, else `saved_at` (the `years` facet's rule).
