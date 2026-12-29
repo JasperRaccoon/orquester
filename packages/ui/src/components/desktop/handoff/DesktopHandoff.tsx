@@ -20,6 +20,7 @@ import { Hand, ListTree, Lock } from "lucide-react";
 
 import type { DesktopActor, DesktopControl, DesktopController, DesktopSummary } from "@orquester/api";
 
+import { boxesErrorText } from "../../../lib/boxes/errors";
 import { cn } from "../../../lib/cn";
 import { parseDesktopSummary } from "../../../lib/desktop-state";
 import { desktopActionsStore, loadDesktopActionLog } from "../../../lib/desktops/actions-store";
@@ -47,12 +48,6 @@ import { clientToBox, type Rect, type ViewPoint } from "./overlay.logic";
 /** Elements whose input is not desktop input (the toolbar, this UI's own controls, local-only controls). */
 const NOT_DESKTOP_INPUT = "[data-desktop-toolbar], [data-desktop-handoff]";
 const TOAST_MS = 6000;
-
-function errorText(err: unknown): string {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : "The request failed.";
-}
 
 /** A desktop's recent actions (oldest first) and unseen count, as the store has them. */
 export function useDesktopActionRing(desktopId: string): DesktopActionRing {
@@ -129,7 +124,7 @@ export function useDesktopHandoff(targets: DesktopHandoffTargets, desktop: Deskt
           return true;
         })
         .catch((err: unknown) => {
-          setToast({ text: errorText(err), tone: "danger", giveBack: false });
+          setToast({ text: boxesErrorText(err), tone: "danger", giveBack: false });
           return false;
         })
         .finally(() => {

@@ -15,13 +15,6 @@ import {
 
 export const GPT_IMAGE_AUTO_ACCOUNT = "auto";
 
-/** The daemon's error text for a failed request (`ApiError.serverMessage`), else the error's own, else `fallback`. */
-export function gptImageErrorText(err: unknown, fallback: string): string {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : fallback;
-}
-
 /** One choice of the Account control. */
 export interface GptImageAccountOption {
   /** `"auto"` or the account id, as the settings store it. */

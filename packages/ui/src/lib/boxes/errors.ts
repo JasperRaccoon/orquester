@@ -1,7 +1,7 @@
 import { UnexpectedResponseError, classifyConnectionError } from "../connection/failure";
 
 /**
- * What to say of a failed boxes request: the daemon's own text (`ApiError.serverMessage`), else that it
+ * What to say of a failed request: the daemon's own text (`ApiError.serverMessage`), else that it
  * answered an error or could not be reached, else the error's own text, else `fallback`.
  */
 export function boxesErrorText(err: unknown, fallback = "The request failed."): string {

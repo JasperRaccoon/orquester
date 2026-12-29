@@ -59,6 +59,7 @@ import {
   SettingsSection
 } from "./primitives";
 import { BoxesPluginSection } from "../boxes/settings/BoxesPluginSection";
+import { boxesErrorText } from "../../lib/boxes/errors";
 import { takeBoxesSettingsFocus, useBoxesSettingsFocus } from "../../lib/boxes/hooks";
 import { useBoxes } from "../../lib/boxes/store";
 import { KnowledgePluginSection } from "../knowledge/KnowledgePluginSection";
@@ -73,13 +74,6 @@ const PLUGIN_GLYPH: Record<PluginId, React.ReactNode> = {
   "knowledge-graph": <Waypoints size={18} />,
   devices: <Smartphone size={18} />,
   "gpt-image": <ImagePlus size={18} />
-};
-
-/** The daemon's error text for a failed request, else the error's own. */
-const errorText = (err: unknown): string => {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : "The request failed.";
 };
 
 type PluginAction = "toggle" | "engine" | "check" | "rollback" | "remove";
@@ -139,7 +133,7 @@ export const PluginsSettings: React.FC = () => {
 
   const load = useCallback(() => {
     setLoadError(null);
-    loadPlugins().catch((err: unknown) => setLoadError(errorText(err)));
+    loadPlugins().catch((err: unknown) => setLoadError(boxesErrorText(err)));
   }, [loadPlugins]);
 
   // On open, on a connection switch and after every reconnect: the broadcast
@@ -161,7 +155,7 @@ export const PluginsSettings: React.FC = () => {
       if (next && useAppStore.getState().api === requestedOn) upsertPlugin(next);
     } catch (err) {
       if (useAppStore.getState().api !== requestedOn) return;
-      setActionError({ pluginId: plugin.id, title: ACTION_FAILED[action], detail: errorText(err) });
+      setActionError({ pluginId: plugin.id, title: ACTION_FAILED[action], detail: boxesErrorText(err) });
     } finally {
       setPending(null);
     }

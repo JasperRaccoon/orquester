@@ -5,6 +5,7 @@ import { EmptyState } from "../main/EmptyState";
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
 import { ApiError } from "../../lib/api-client";
+import { boxesErrorText } from "../../lib/boxes/errors";
 import { WhiteboardConflictError, isWhiteboardScene, whiteboardText } from "../../lib/whiteboard";
 import type { WhiteboardSync } from "./ExcalidrawBoard";
 
@@ -16,12 +17,6 @@ type Load =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ready"; text: string; generation: number };
-
-const errorText = (err: unknown): string => {
-  const server = (err as { serverMessage?: unknown } | null)?.serverMessage;
-  if (typeof server === "string" && server) return server;
-  return err instanceof Error && err.message ? err.message : String(err);
-};
 
 /** The daemon answers 400 for a file it cannot read, a missing one included. */
 const isGone = (err: unknown): boolean => err instanceof ApiError && (err.status === 400 || err.status === 404);
@@ -81,7 +76,7 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
         if (signal?.aborted || reloadOnly) return;
         setLoad({
           status: "error",
-          message: isGone(err) ? "The file may have been moved, renamed or deleted." : errorText(err)
+          message: isGone(err) ? "The file may have been moved, renamed or deleted." : boxesErrorText(err, String(err))
         });
       }
     },

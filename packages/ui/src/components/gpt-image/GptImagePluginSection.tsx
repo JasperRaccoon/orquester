@@ -11,6 +11,7 @@ import { Check, ImagePlus, Loader2, RefreshCw, Users } from "lucide-react";
 import type { GptImageSettingsResponse } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
+import { boxesErrorText } from "../../lib/boxes/errors";
 import { useNow } from "../../lib/boxes/hooks";
 import { accountUsageRows, type UsageBar } from "../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../store/app";
@@ -20,7 +21,6 @@ import { Badge, EmptyState, InfoRow, Notice, SettingRow, SettingsCard, SettingsS
 import {
   GPT_IMAGE_AUTO_ACCOUNT,
   gptImageAccountOptions,
-  gptImageErrorText,
   gptImageFolderProblem,
   gptImageQuotaAccountId,
   gptImageSettingsForm,
@@ -91,7 +91,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
       },
       (err: unknown) => {
         if (generation.current === at && useAppStore.getState().api === api) {
-          setLoadError(gptImageErrorText(err, "Could not read the settings."));
+          setLoadError(boxesErrorText(err, "Could not read the settings."));
         }
       }
     );
@@ -161,7 +161,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
       setForm(gptImageSettingsForm(answer.settings));
       setJustSaved(true);
     } catch (err) {
-      if (useAppStore.getState().api === api) setSaveError(gptImageErrorText(err, "Could not save the settings."));
+      if (useAppStore.getState().api === api) setSaveError(boxesErrorText(err, "Could not save the settings."));
     } finally {
       setSaving(false);
     }
