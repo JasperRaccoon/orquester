@@ -10,7 +10,7 @@ use orq_api_5::api_pkg::{AgentEventRequest, CreateSessionRequest, RegistryEntry,
 use orq_config_3::config_pkg::{SESSION_RECORD_SCHEMA, SessionRecord, SessionsConfig, create_default_sessions_config, parse_sessions_config};
 use orq_html_preview_1::plugins::session_env::{session_node_options, session_node_preload};
 use orq_root_5::tmux::{
-    CaptureOptions, NewSessionOptions, TerminalSize, Tmux, session_command_shell, session_env_base, session_env_command, session_path, tmux_available, tmux_version_ok,
+    NewSessionOptions, TerminalSize, Tmux, session_command_shell, session_env_base, session_env_command, session_path, tmux_available, tmux_version_ok,
 };
 use pty::{IPty, IPtyForkOptions};
 use rt::abort::AbortSignal;
@@ -72,7 +72,7 @@ impl SessionTmux for Tmux {
         Tmux::attach_args(self, id)
     }
     async fn capture_pane(&self, id: &str) -> String {
-        Tmux::capture_pane(self, id, CaptureOptions::default()).await
+        Tmux::capture_pane(self, id).await
     }
     async fn has_session(&self, id: &str) -> bool {
         Tmux::has_session(self, id).await
@@ -90,7 +90,7 @@ impl SessionTmux for Tmux {
         Tmux::set_window_size_latest(self).await;
     }
     async fn scrub_global_secrets(&self) {
-        Tmux::scrub_global_secrets(self, None).await;
+        Tmux::scrub_global_secrets(self).await;
     }
     async fn inherited_env_value(&self, key: &str) -> Option<String> {
         Tmux::inherited_env_value(self, key).await
@@ -727,7 +727,10 @@ pub async fn write_addon_env_launch_script(launch: LaunchCommand, env: &Env, uns
     let command: Vec<_> = [&bin].into_iter().chain(&args).map(|word| shell_quote(word)).collect();
     let head = ["#!/bin/sh", "script_dir=${0%/*}", "rm -f -- \"$0\"", "rmdir \"$script_dir\" 2>/dev/null || true"].map(str::to_owned);
     let lines: Vec<_> = head.into_iter().chain(unsets).chain(exports).chain([format!("exec {}", command.join(" ")), String::new()]).collect();
-    fs::write_file_with(&script, lines.join("\n"), WriteFileOptions { mode: 0o600, ..Default::default() }).await?;
+    if let Err(error) = fs::write_file_with(&script, lines.join("\n"), WriteFileOptions { mode: 0o600, ..Default::default() }).await {
+        let _ = fs::rm(&dir, RmOptions::RECURSIVE_FORCE).await;
+        return Err(error);
+    }
     Ok(AddonEnvLaunch { bin: shell, args: vec![script], dir: Some(dir) })
 }
 
@@ -816,7 +819,13 @@ impl SessionManager {
         // shells (`-l`, what a terminal emulator does). Some agents (OpenCode on locked service users) also need to be spawned as a child of a
         // real shell.
         let base_launch = build_launch_command(&entry, true, resume_launch_args(&entry, req.resume_conversation_id.as_deref()));
-        let wrapped = write_addon_env_launch_script(base_launch, &addon_env, &unset).await?;
+        let wrapped = match write_addon_env_launch_script(base_launch, &addon_env, &unset).await {
+            Ok(wrapped) => wrapped,
+            Err(error) => {
+                self.sessions.remove(&id);
+                return Err(SessionError::new(error.message()).into());
+            }
+        };
         let Placement { cols, rows, cwd, .. } = place;
         let command = NewSessionOptions { id: id.clone(), cols, rows, cwd, env, bin: wrapped.bin.clone(), args: wrapped.args.clone() };
         if let Err(error) = self.tmux.new_session(command).await {
@@ -833,7 +842,11 @@ impl SessionManager {
             self.kill_tmux_session(&id);
             return Err(SessionError::new("Session was closed before launch completed.").into());
         }
-        self.attach(&session)?;
+        if let Err(error) = self.attach(&session) {
+            self.sessions.remove(&id);
+            self.kill_tmux_session(&id);
+            return Err(SessionError::new(error.message()).into());
+        }
 
         // Type the launch command as soon as the attach PTY exists. Ordering is safe without any delay: the bytes queue in the attach client's
         // stdin (and then in the pane's tty) until the shell's first read.
@@ -888,7 +901,8 @@ impl SessionManager {
             // hangs up. tmux tells: if the session is still alive the daemon is just shutting down, so leave status running and the next boot
             // reattaches.
             rt::spawn(async move {
-                if me.tmux.has_session(&session.id()).await {
+                // Closed while tmux was asked: "closed" is out already, as above.
+                if me.tmux.has_session(&session.id()).await || !me.sessions.is_current(&session) {
                     session.pty.take();
                     return;
                 }

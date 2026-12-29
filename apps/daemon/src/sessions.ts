@@ -318,6 +318,7 @@ export async function writeAddonEnvLaunchScript(
   const exports = entries.map(([key, value]) => `export ${key}=${shellQuote(value)}`);
   const unsetLines = unsets.map((key) => `unset ${key}`);
   const command = [shellQuote(launch.bin), ...launch.args.map(shellQuote)].join(" ");
+  const cleanup = () => rm(dir, { recursive: true, force: true });
   await writeFile(
     script,
     [
@@ -331,12 +332,11 @@ export async function writeAddonEnvLaunchScript(
       ""
     ].join("\n"),
     { encoding: "utf8", mode: 0o600 }
-  );
-  return {
-    bin: shell,
-    args: [script],
-    cleanup: () => rm(dir, { recursive: true, force: true })
-  };
+  ).catch(async (error: unknown) => {
+    await cleanup().catch(() => undefined);
+    throw error;
+  });
+  return { bin: shell, args: [script], cleanup };
 }
 
 /**
@@ -498,12 +498,13 @@ export class SessionManager implements ISessionManager {
       tmux: true,
       resumeArgs: resumeLaunchArgs(entry, req.resumeConversationId)
     });
-    const wrapped = await writeAddonEnvLaunchScript(baseLaunch, addonEnv, unsetEnv);
+    let wrapped: Awaited<ReturnType<typeof writeAddonEnvLaunchScript>> | undefined;
     try {
+      wrapped = await writeAddonEnvLaunchScript(baseLaunch, addonEnv, unsetEnv);
       await this.tmux.newSession({ id, cols, rows, cwd, env, bin: wrapped.bin, args: wrapped.args });
     } catch (error) {
       this.sessions.delete(id);
-      await wrapped.cleanup();
+      await wrapped?.cleanup();
       throw new SessionError(error instanceof Error ? error.message : String(error));
     }
     const cleanupTimer = setTimeout(() => {
@@ -515,7 +516,13 @@ export class SessionManager implements ISessionManager {
       void this.tmux.killSession(id);
       throw new SessionError("Session was closed before launch completed.");
     }
-    this.attach(session);
+    try {
+      this.attach(session);
+    } catch (error) {
+      this.sessions.delete(id);
+      void this.tmux.killSession(id);
+      throw new SessionError(error instanceof Error ? error.message : String(error));
+    }
 
     // Type the launch command as soon as the attach PTY exists. Ordering is
     // safe without any delay: the bytes queue in the attach client's stdin (and
@@ -581,7 +588,8 @@ export class SessionManager implements ISessionManager {
       // disambiguate via tmux: if the session is still alive the daemon is just
       // shutting down — leave status running so the next boot reattaches.
       void this.tmux.hasSession(id).then((alive) => {
-        if (alive) {
+        // Closed while tmux was asked: "closed" is out already, as above.
+        if (alive || this.sessions.get(id) !== session) {
           session.pty = null;
           return;
         }
