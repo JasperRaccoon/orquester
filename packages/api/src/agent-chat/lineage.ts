@@ -13,7 +13,7 @@
  */
 
 import type { ModelSelection } from "./adapter-types.ts";
-import { headChars } from "./goal.ts";
+import { headChars, oneLine } from "./goal.ts";
 import type { CausedBy } from "./thread.ts";
 
 /**
@@ -370,8 +370,8 @@ const MERGE_BACK_LABELS: Record<ThreadLineageRelation, string> = {
 
 /** Quote a title for the header: one line, `"` and `\` escaped. */
 function quoteTitle(title: string): string {
-  const oneLine = headChars(title.replace(/\s+/g, " ").trim(), 200) || "Untitled";
-  return oneLine.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const line = headChars(oneLine(title), 200) || "Untitled";
+  return line.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
 /**

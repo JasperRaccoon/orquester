@@ -8,6 +8,7 @@
 // calling `withStepProtocol` on its own message.
 
 import {
+  oneLine,
   outcomeHandle,
   outputRequired,
   outputTypeText,
@@ -18,11 +19,6 @@ import {
 } from "@orquester/api";
 
 import { clipChars } from "../gates/state.ts";
-
-/** One line of help text, flattened (an author's description may span lines). */
-function oneLine(text: string | undefined): string {
-  return (text ?? "").replace(/\s+/g, " ").trim();
-}
 
 /**
  * The protocol block: the allowed outcomes with their descriptions, the outputs with their
@@ -35,15 +31,15 @@ export function stepProtocolBlock(config: Pick<AgentBlockConfig, "outcomes" | "o
   if (outcomes.length > 0) {
     lines.push("", "Pick exactly one `outcome`:");
     for (const outcome of outcomes) {
-      const label = clipChars(oneLine(outcome.label), WORKFLOW_LIMITS.labelChars).text;
-      const description = oneLine(outcome.description);
+      const label = clipChars(oneLine(outcome.label ?? ""), WORKFLOW_LIMITS.labelChars).text;
+      const description = oneLine(outcome.description ?? "");
       lines.push(`- \`${outcome.id}\`${label && label !== outcome.id ? ` (${label})` : ""}${description ? `: ${description}` : ""}`);
     }
   }
   if (outputs.length > 0) {
     lines.push("", "Fill `outputs` with:");
     for (const output of outputs) {
-      const description = oneLine(output.description);
+      const description = oneLine(output.description ?? "");
       lines.push(`- \`${output.name}\` (${outputTypeText(output)}${outputRequired(output) ? ", required" : ", optional"})${description ? `: ${description}` : ""}`);
     }
   }

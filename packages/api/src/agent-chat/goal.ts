@@ -122,6 +122,11 @@ export function headChars(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
 }
 
+/** `text` trimmed and on one-space gaps. */
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 function isGoalStatus(value: unknown): value is AgentGoalStatus {
   return typeof value === "string" && GOAL_STATUSES.has(value);
 }

@@ -69,6 +69,7 @@ import {
   MAX_EXCHANGE_HOPS,
   MAX_PENDING_REPLY_SUBSCRIPTIONS,
   MAX_TURN_INPUT_CHARS,
+  oneLine,
   parseCausedBy,
   parseInterruptCause,
   replyDeliveryContext,
@@ -2267,10 +2268,6 @@ function givenChip(index: number, chip: unknown): NonNullable<MergeOutboxEntry["
 /** Ended before its message ran, and its chat was sent nothing about it. */
 function endedUnsent(sub: Sub): boolean {
   return sub.state === "done" && !sub.posted && sub.ended !== undefined && sub.ended !== "delivered" && sub.ended !== "closed";
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 /** `workspace/project` of a project path, as a header names it. */

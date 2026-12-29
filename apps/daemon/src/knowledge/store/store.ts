@@ -8,6 +8,7 @@ import {
   KNOWLEDGE_SAVE_MAX_ENTRIES,
   knowledgeCitation,
   knowledgeMergeKeep,
+  oneLine,
   type CreateKnowledgeCollectionRequest,
   type KnowledgeCollection,
   type KnowledgeColor,
@@ -273,7 +274,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   resolveCollection(ref: string): KnowledgeCollection | null {
     const byId = this.getCollection(ref.trim());
     if (byId) return byId;
-    const key = ref.replace(/\s+/g, " ").trim().toLowerCase();
+    const key = oneLine(ref).toLowerCase();
     const record = this.collectionsFile.collections.find((c) => c.name.toLowerCase() === key);
     return record ? toCollection(record) : null;
   }
@@ -393,7 +394,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
         created.push(toCollection(record));
       }
       const resolve = (ref: string): string | null => {
-        const key = ref.replace(/\s+/g, " ").trim();
+        const key = oneLine(ref);
         const record =
           plannedRecords.find((c) => c.id === key) ?? plannedRecords.find((c) => c.name.toLowerCase() === key.toLowerCase());
         return record?.id ?? null;

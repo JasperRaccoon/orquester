@@ -13,7 +13,7 @@
  */
 
 import type { ComposerContextRecord } from "./adapter-types.ts";
-import { headChars } from "./goal.ts";
+import { headChars, oneLine } from "./goal.ts";
 import { parseMergeBackMessage } from "./lineage.ts";
 import type { CausedBy } from "./thread.ts";
 import { sessionToolNameOfData, sessionToolReferences } from "./session-tools.ts";
@@ -172,9 +172,9 @@ const HEADER_PROJECT_MAX_CHARS = 120;
  * inside an escape or a surrogate pair.
  */
 function quoteThreadTitle(title: string): string {
-  const oneLine = title.replace(/\s+/g, " ").trim() || "Untitled";
+  const line = oneLine(title) || "Untitled";
   let out = "";
-  for (const char of oneLine) {
+  for (const char of line) {
     const piece = char === "\\" || char === '"' ? `\\${char}` : char;
     if (out.length + piece.length > QUOTED_TITLE_MAX_CHARS) break;
     out += piece;
@@ -189,9 +189,9 @@ function headerSessionId(sessionId: string): string {
 
 /** A project label (`workspace/project`) as a header carries it: one line, no `]` or `·`, cut whole characters. */
 function headerProject(project: string): string {
-  const oneLine = project.replace(/[\]·]/g, "").replace(/\s+/g, " ").trim();
+  const line = oneLine(project.replace(/[\]·]/g, ""));
   let out = "";
-  for (const char of oneLine) {
+  for (const char of line) {
     if (out.length + char.length > HEADER_PROJECT_MAX_CHARS) break;
     out += char;
   }
@@ -285,7 +285,7 @@ export const UNTRUSTED_NOTICE =
 export type ReplyNoticeKind = "empty" | "failed" | "interrupted" | "closed" | "closed-after-reply" | "exchange-limit";
 
 function noticeTitle(title: string): string {
-  return headChars(title.replace(/\s+/g, " ").trim(), QUOTED_TITLE_MAX_CHARS) || "Untitled";
+  return headChars(oneLine(title), QUOTED_TITLE_MAX_CHARS) || "Untitled";
 }
 
 /**
@@ -303,7 +303,7 @@ export function replyNoticeText(kind: ReplyNoticeKind, input: { title: string; s
     case "empty":
       return `"${title}" finished its turn without a written reply. ${look}`;
     case "failed":
-      return `"${title}"'s turn failed before it replied${input.error ? `: ${headChars(input.error.replace(/\s+/g, " ").trim(), 500)}` : ""}. ${look}`;
+      return `"${title}"'s turn failed before it replied${input.error ? `: ${headChars(oneLine(input.error), 500)}` : ""}. ${look}`;
     case "interrupted":
       return `"${title}"'s turn was interrupted before it replied. ${look}`;
     case "closed":

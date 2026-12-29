@@ -1,6 +1,10 @@
 /**
- * Text helpers shared by BM25, chunking and snippets. Deterministic and dependency-free.
+ * Text helpers shared by BM25, chunking and snippets. Deterministic.
  */
+
+import { oneLine } from "@orquester/api";
+
+export { oneLine };
 
 // English and Spanish function words (the saved material mixes both).
 const STOPWORDS = new Set(
@@ -257,11 +261,6 @@ export function chunkBody(body: string): TextSpan[] {
 }
 
 const SNIPPET_MAX = 240;
-
-/** `text` trimmed and on one-space gaps. */
-export function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
 
 function cut(text: string, max = SNIPPET_MAX): string {
   if (text.length <= max) return text;
