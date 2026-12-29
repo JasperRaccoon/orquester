@@ -52,10 +52,6 @@ pub fn decode(s: impl AsRef<[u8]>) -> Vec<u8> {
     }
     out
 }
-/// `btoa(binary)` of bytes (TS builds the binary string from bytes first).
-pub fn btoa(bytes: impl AsRef<[u8]>) -> String {
-    encode(bytes)
-}
 /// `atob(s)` as the bytes its characters stand for; `InvalidCharacterError` where it throws.
 pub fn atob(s: &str) -> Result<Vec<u8>> {
     let mut t: Vec<u8> = s.bytes().filter(|b| !matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r')).collect();
