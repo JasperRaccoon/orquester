@@ -12,6 +12,7 @@ orq-adapter-codex-3.workspace = true
 orq-adapters-1.workspace = true
 orq-agent-host-orchestration-1.workspace = true
 orq-agent-host-session-tools-2.workspace = true
+orq-agent-host-support-1.workspace = true
 orq-agent-host-support-2.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-session-tools-1.workspace = true

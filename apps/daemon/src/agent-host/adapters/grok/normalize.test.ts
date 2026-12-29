@@ -1566,3 +1566,11 @@ test("an update whose name is no name is the unmapped warning, whatever number i
     Array(3).fill(["runtime.warning", "grok: unmapped ACP session/update variant"])
   );
 });
+
+test("a warning about an unknown event never carries the secrets the event holds", () => {
+  const [row] = normalizer().handleSessionUpdate(frame({ sessionUpdate: { env: { PLAIN: "orq-secret-1" } }, token: "orq-secret-2" }));
+  assert.deepEqual(row?.payload, {
+    message: "grok: unmapped ACP session/update variant",
+    detail: { sessionUpdate: { env: { PLAIN: "[redacted]" } } }
+  });
+});

@@ -45,6 +45,7 @@ import { nonBlank, parseSessionToolName } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 
 import { excerpt } from "../../../error-text.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
 import { asReceived } from "../../support/frame-shape.ts";
 
 import {
@@ -652,7 +653,7 @@ function triage(
         type: "runtime.warning",
         payload: {
           message: `OpenCode sent an unknown event '${raw.type}'.`,
-          detail: raw.properties
+          detail: scrubFrame(raw.properties)
         }
       });
     }
@@ -666,7 +667,7 @@ function triage(
       type: "runtime.warning",
       payload: {
         message: `OpenCode sent a '${raw.type}' frame in an unrecognised shape.`,
-        detail: raw.properties
+        detail: scrubFrame(raw.properties)
       }
     });
   }
@@ -913,7 +914,7 @@ function demux(
             type: "runtime.warning",
             payload: {
               message: `OpenCode retry ${status.attempt ?? 1}: ${status.message ?? "retrying"}`,
-              detail: asReceived(status)
+              detail: scrubFrame(asReceived(status))
             }
           });
         }

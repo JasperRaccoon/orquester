@@ -47,6 +47,7 @@ import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sd
 
 import type { Clock, IdGen } from "../../adapter.ts";
 import { describeFailure } from "../../orchestration/events.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
 import { asReceived, shaped, shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
 import {
   classifyToolItemType,
@@ -781,7 +782,7 @@ export class ClaudeNormalizer {
       type: "runtime.warning",
       payload: {
         message,
-        ...(detail !== undefined ? { detail: asReceived(detail) } : {}),
+        ...(detail !== undefined ? { detail: scrubFrame(asReceived(detail)) } : {}),
         ...failureFields(failure)
       }
     };
@@ -799,7 +800,7 @@ export class ClaudeNormalizer {
       payload: {
         message,
         class: errorClass,
-        ...(detail !== undefined ? { detail: asReceived(detail) } : {}),
+        ...(detail !== undefined ? { detail: scrubFrame(asReceived(detail)) } : {}),
         ...failureFields(failure)
       }
     };
@@ -4871,7 +4872,7 @@ function previewUnknownSdkContent(received: unknown): string | undefined {
   if (entries.length === 0) {
     return undefined;
   }
-  const preview = safeJson(Object.fromEntries(entries));
+  const preview = safeJson(scrubFrame(Object.fromEntries(entries)));
   if (preview === undefined) {
     return undefined;
   }

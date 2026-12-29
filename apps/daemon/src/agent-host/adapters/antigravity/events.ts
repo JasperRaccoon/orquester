@@ -146,7 +146,7 @@ export class AntigravityEvents {
         // Echo of the user's own prompt, already committed by the host.
         return;
       default:
-        this.warn(`Unrecognized Antigravity update: ${headChars(String(update.sessionUpdate), 100)}`);
+        this.warn(`Unrecognized Antigravity update: ${headChars(redactStderr(String(update.sessionUpdate)), 100)}`);
     }
   }
 

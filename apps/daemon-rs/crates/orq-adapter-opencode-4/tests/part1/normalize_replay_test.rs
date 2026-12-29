@@ -274,6 +274,25 @@ fn unrecognised_frame_takes_the_fallback() {
     assert!(message.as_str().unwrap().contains("unknown event 'session.next.text.delta.v9'"));
 }
 
+/// a warning about an unknown event never carries the secrets the event holds
+#[test]
+fn a_warning_never_carries_the_events_secrets() {
+    let mut run = live_session("ses_1");
+    let retry = json!({ "type": "retry", "attempt": 2, "message": "busy", "headers": { "plain": "orq-secret-3" } });
+    let frames = [
+        json!({ "type": "session.next.future.v9", "properties": { "sessionID": "ses_1", "env": { "PLAIN": "orq-secret-1" } } }),
+        json!({ "type": "session.updated", "properties": { "sessionID": "ses_1", "apiKey": "orq-secret-2" } }),
+        json!({ "type": "session.status", "properties": { "sessionID": "ses_1", "status": retry } }),
+    ];
+    let events: Vec<_> = frames.into_iter().flat_map(|raw| run.normalize(&frame(raw)).events).collect();
+    let expected = json!([
+        { "sessionID": "ses_1", "env": { "PLAIN": "[redacted]" } },
+        { "sessionID": "ses_1", "apiKey": "[redacted]" },
+        { "type": "retry", "attempt": 2, "message": "busy", "headers": { "plain": "[redacted]" } },
+    ]);
+    assert_eq!(column(&of_type(&events, "runtime.warning"), "payload.detail"), expected);
+}
+
 /// a re-stated title is mirrored once, not on every session.updated
 #[test]
 fn restated_title_is_mirrored_once() {

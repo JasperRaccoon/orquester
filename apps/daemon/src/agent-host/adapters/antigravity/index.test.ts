@@ -223,6 +223,14 @@ test("full access grants only one use and leaves interactions to the user", asyn
   assert.doesNotMatch(JSON.stringify(failure), /private token data/);
 });
 
+test("a warning about an unknown event never carries the secrets the event holds", () => {
+  const rows: RuntimeEvent[] = [];
+  const events = new AntigravityEvents(createFakeContext().context, "t", event => rows.push(event));
+  const update = { sessionUpdate: "Bearer orq-secret-1", token: "orq-secret-2" };
+  events.update(update as unknown as Parameters<AntigravityEvents["update"]>[0]);
+  assert.deepEqual(rows.map(event => event.payload), [{ message: "Unrecognized Antigravity update: Bearer [redacted]" }]);
+});
+
 test("an odd update costs a warning or its own row, never the turn or the updates after it", () => {
   const rows: RuntimeEvent[] = [];
   const events = new AntigravityEvents(createFakeContext().context, "t", event => rows.push(event));

@@ -145,6 +145,23 @@ describe("a collab child never hijacks the parent's turn", () => {
       "surfaced, never silently dropped"
     );
   });
+
+  it("a warning about an unknown event never carries the secrets the event holds", () => {
+    const { normaliser } = make();
+    const secret = { env: { PLAIN: "orq-secret-1" }, accessToken: "orq-secret-2", header: "Bearer orq-secret-3" };
+    const masked = { env: { PLAIN: "[redacted]" }, accessToken: "[redacted]", header: "Bearer [redacted]" };
+    const events = [
+      ...normaliser.notification("some/futureNotification" as never, secret),
+      ...normaliser.notification("thread/goal/updated" as never, { threadId: PARENT, turnId: null, goal: secret })
+    ];
+    assert.deepEqual(
+      events.map((event) => event.payload),
+      [
+        { message: "Unrecognised codex notification: some/futureNotification", detail: masked },
+        { message: "Unrecognised codex goal", detail: masked }
+      ]
+    );
+  });
 });
 
 /** The `item/started` params of a running command. */

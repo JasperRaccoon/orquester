@@ -72,6 +72,7 @@ import {
   type BackgroundTaskRun,
   type TaskScope
 } from "./background-tasks.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
 import { readableNotification } from "./frames.ts";
 import { GrokGoalTracker } from "./goal.ts";
 import { GrokHistoryCollector } from "./history.ts";
@@ -519,7 +520,7 @@ export class GrokNormalizer {
         return [
           this.event("runtime.warning", {
             message: "grok: unmapped ACP session/update variant",
-            detail: { sessionUpdate: (update as { sessionUpdate?: unknown }).sessionUpdate }
+            detail: { sessionUpdate: scrubFrame((update as { sessionUpdate?: unknown }).sessionUpdate) }
           })
         ];
       }
@@ -570,7 +571,7 @@ export class GrokNormalizer {
         return [
           this.event("runtime.warning", {
             message: "grok: unmapped ACP session/update variant",
-            detail: { sessionUpdate: (update as { sessionUpdate?: unknown }).sessionUpdate, childSession: true }
+            detail: { sessionUpdate: scrubFrame((update as { sessionUpdate?: unknown }).sessionUpdate), childSession: true }
           })
         ];
       }

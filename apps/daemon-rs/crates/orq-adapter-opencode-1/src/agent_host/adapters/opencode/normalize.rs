@@ -34,6 +34,7 @@ use orq_adapter_codex_3::agent_host::adapters::opencode::state::{
     child_agent_usage, claim_prompt, end_interruption, final_output_remainder, is_cut_final_output, merge_open_code_assistant_text,
     open_turn, step_total_tokens,
 };
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ApprovalDecision, CanonicalItemType, CanonicalRequestType, ContentDeltaPayload, ItemLifecyclePayload, ProviderRefs,
     RequestOpenedPayload, RequestResolvedPayload, RuntimeContentStreamKind, RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent,
@@ -538,9 +539,10 @@ pub fn end_interruption_if_new_run(state: &mut OpenCodeSessionState) {
 /// warned about.
 fn triage(state: &OpenCodeSessionState, raw: &OpenCodeRawEvent, frame: &Value, out: &mut NormalizerEmitter) -> Option<OpenCodeHandledEvent> {
     let mut warn = |message: String| {
+        let detail = raw.properties.as_ref().map(|properties| scrub_frame(properties, &[]));
         out.emit(
             NormalizerEventBase { turn_id: state.active_turn_id.as_deref(), raw: Some(frame), ..Default::default() },
-            RuntimeEventBody::RuntimeWarning(RuntimeWarningPayload { message, detail: raw.properties.clone(), ..Default::default() }),
+            RuntimeEventBody::RuntimeWarning(RuntimeWarningPayload { message, detail, ..Default::default() }),
         );
     };
     if !is_handled_event_type(&raw.r#type) {
@@ -724,7 +726,7 @@ fn demux(state: &mut OpenCodeSessionState, event: OpenCodeHandledEvent, raw: &Va
                 }
                 if let OpenCodeSessionStatus::Retry { attempt, message } = status {
                     let message = format!("OpenCode retry {}: {}", attempt.unwrap_or(1), message.as_deref().unwrap_or("retrying"));
-                    let detail = rt::json::get(raw, &["properties", "status"]).cloned();
+                    let detail = rt::json::get(raw, &["properties", "status"]).map(|status| scrub_frame(status, &[]));
                     out.emit(on_turn(), RuntimeEventBody::RuntimeWarning(RuntimeWarningPayload { message, detail, ..Default::default() }));
                 }
             }

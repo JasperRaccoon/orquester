@@ -11,6 +11,7 @@ indexmap.workspace = true
 orq-adapter-grok-1.workspace = true
 orq-adapters-1.workspace = true
 orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-support-1.workspace = true
 orq-api-agent-chat-13.workspace = true
 
 [dev-dependencies]

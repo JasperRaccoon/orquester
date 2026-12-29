@@ -398,6 +398,25 @@ mod unknown_frame_contract {
         assert!(warnings(&events)[0].contains("brand_new_subtype"));
     }
 
+    /// a warning about an unknown event never carries the secrets the event holds
+    #[test]
+    fn a_warning_never_carries_the_events_secrets() {
+        let normalizer = new_normalizer();
+        for kind in [json!({ "type": "totally_new_frame" }), json!({ "type": "system", "subtype": "brand_new_subtype" })] {
+            let mut frame = kind.clone();
+            frame["env"] = json!({ "PLAIN": "orq-secret-1" });
+            frame["accessToken"] = json!("orq-secret-2");
+            let mut masked = kind;
+            masked["env"] = json!({ "PLAIN": "[redacted]" });
+            masked["accessToken"] = json!("[redacted]");
+            let events = feed(&normalizer, frame);
+            let expected = r#"is not handled: {"env":{"PLAIN":"[redacted]"},"accessToken":"[redacted]"}"#;
+            assert!(warnings(&events)[0].ends_with(expected), "{:?}", warnings(&events));
+            let warning = events.iter().find_map(|event| event.as_runtime_warning()).unwrap();
+            assert_eq!(warning.payload.detail, Some(masked));
+        }
+    }
+
     /// consumes the undeclared wire-only frames without a warning
     #[test]
     fn consumes_the_undeclared_wire_only_frames_without_a_warning() {

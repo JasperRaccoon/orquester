@@ -34,6 +34,7 @@ use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{XaiAsk
 use orq_adapter_grok_1::agent_host::adapters::grok::goal::{GrokGoalTracker, GrokGoalTrackerOptions, GrokSessionOpened};
 use orq_adapter_grok_1::agent_host::adapters::grok::usage::{parse_response_completed_usage, parse_xai_usage, turn_token_usage};
 use orq_adapter_grok_1::agent_host::adapters::grok::xai_meta::{context_tokens_of, is_replay_frame};
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ApprovalDecision, CanonicalRequestType, HookCompletedPayload, HookOutcome, HookStartedPayload, ProviderThreadTurnSnapshot,
     RequestOpenedPayload, RequestResolvedPayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBody, RuntimeEventRaw,
@@ -510,7 +511,7 @@ impl GrokNormalizer {
     fn unmapped_acp_update(&self, body: &Value, child_session: bool) -> RuntimeEvent {
         let mut detail = Map::new();
         if let Some(name) = body.get("sessionUpdate") {
-            detail.insert("sessionUpdate".to_owned(), name.clone());
+            detail.insert("sessionUpdate".to_owned(), scrub_frame(name, &[]));
         }
         if child_session {
             detail.insert("childSession".to_owned(), true.into());

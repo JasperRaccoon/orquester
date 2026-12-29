@@ -32,6 +32,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { isRecord } from "@orquester/config/json";
+import { scrubFrame } from "../../store/raw-log.ts";
 import { asReceived } from "../../support/frame-shape.ts";
 import type { CodexProtocol, ServerNotificationMethod } from "./_generated/index.ts";
 import { childItemId, notificationThreadId, routeCodexChildNotification } from "./child-routing.ts";
@@ -1036,7 +1037,7 @@ export class CodexNormaliser {
           return [
             {
               type: "runtime.warning",
-              payload: { message: "Unrecognised codex goal", detail: p.goal },
+              payload: { message: "Unrecognised codex goal", detail: scrubFrame(p.goal) },
               raw: raw()
             }
           ];
@@ -1114,7 +1115,7 @@ export class CodexNormaliser {
             type: "runtime.warning",
             payload: {
               message: `Unrecognised codex notification: ${String(method)}`,
-              detail: asReceived(params)
+              detail: scrubFrame(asReceived(params))
             },
             raw: raw()
           }

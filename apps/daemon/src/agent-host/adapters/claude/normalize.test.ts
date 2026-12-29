@@ -393,6 +393,19 @@ describe("claude normaliser — the unknown-frame contract", () => {
     assert.ok(warning.payload.message.includes("brand_new_subtype"));
   });
 
+  it("a warning about an unknown event never carries the secrets the event holds", () => {
+    const { normalizer } = feedable();
+    const secrets = { env: { PLAIN: "orq-secret-1" }, accessToken: "orq-secret-2" };
+    const masked = { env: { PLAIN: "[redacted]" }, accessToken: "[redacted]" };
+    for (const kind of [{ type: "totally_new_frame" }, { type: "system", subtype: "brand_new_subtype" }]) {
+      const events = normalizer.handleMessage({ ...kind, ...secrets } as unknown as SDKMessage);
+      const warning = events.find((event) => event.type === "runtime.warning");
+      assert.ok(warning);
+      assert.ok(warning.payload.message.endsWith(`is not handled: ${JSON.stringify(masked)}`));
+      assert.deepEqual(warning.payload.detail, { ...kind, ...masked });
+    }
+  });
+
   it("consumes the undeclared wire-only frames without a warning", () => {
     const { normalizer } = feedable();
     for (const frame of [

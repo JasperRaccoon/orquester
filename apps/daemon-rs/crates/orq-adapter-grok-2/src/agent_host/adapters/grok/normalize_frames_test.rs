@@ -109,6 +109,18 @@ fn an_update_without_a_name_is_the_unmapped_warning() {
     }
 }
 
+/// "a warning about an unknown event never carries the secrets the event holds"
+#[test]
+fn a_warning_never_carries_the_events_secrets() {
+    let update = json!({ "sessionUpdate": { "env": { "PLAIN": "orq-secret-1" } }, "token": "orq-secret-2" });
+    let events = acp(&normalizer(), "session-1", update);
+    let expected = json!({
+        "message": "grok: unmapped ACP session/update variant",
+        "detail": { "sessionUpdate": { "env": { "PLAIN": "[redacted]" } } },
+    });
+    assert_eq!(events[0]["payload"], expected);
+}
+
 /// The CLI's own spawns name no call: each is an agent of its own, and its session's frames are its rows, whatever case the id comes in.
 #[test]
 fn a_child_sessions_frames_are_its_agents_rows_until_its_run_ends() {

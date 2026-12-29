@@ -347,7 +347,7 @@ impl AntigravityEvents {
             // Echo of the user's own prompt, already committed by the host.
             Some("user_message_chunk") => {}
             _ => {
-                let kind = kind.map_or_else(|| "undefined".to_owned(), json::string);
+                let kind = kind.map_or_else(|| "undefined".to_owned(), |kind| redact_stderr(&json::string(kind), RedactOptions::default()));
                 self.warn(&format!("Unrecognized Antigravity update: {}", &kind[..str16::byte_index(&kind, 100)]));
             }
         }

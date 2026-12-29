@@ -2,6 +2,7 @@
 use super::ClaudeNormalizer;
 use super::outcome::ClaudeFailure;
 use super::state::ToolInFlight;
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ApprovalDecision, ApprovalOption, CanonicalRequestType, ItemLifecyclePayload, ProviderRefs, RequestOpenedPayload, RequestResolvedPayload, RuntimeErrorClass,
     RuntimeErrorPayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw, RuntimeEventRawSource, RuntimeFailureReason, RuntimeItemStatus,
@@ -181,6 +182,7 @@ impl ClaudeNormalizer {
     /// `runtime.warning` on the turn in flight.
     pub fn warning(&self, message: &str, detail: Option<Value>, failure: Option<ClaudeFailure>) -> RuntimeEvent {
         let (reason, resets_at) = failure_fields(failure);
+        let detail = detail.map(|detail| scrub_frame(&detail, &[]));
         let payload = RuntimeWarningPayload { message: message.to_owned(), detail, reason, resets_at };
         RuntimeEvent::new(self.active_base(None), RuntimeEventBody::RuntimeWarning(payload))
     }
@@ -194,6 +196,7 @@ impl ClaudeNormalizer {
         failure: Option<ClaudeFailure>,
     ) -> RuntimeEvent {
         let (reason, resets_at) = failure_fields(failure);
+        let detail = detail.map(|detail| scrub_frame(&detail, &[]));
         let payload = RuntimeErrorPayload { message: message.to_owned(), class: error_class, detail, reason, resets_at };
         RuntimeEvent::new(self.active_base(None), RuntimeEventBody::RuntimeError(payload))
     }

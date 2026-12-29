@@ -6,6 +6,7 @@ use super::state::PendingCompaction;
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_1::agent_host::adapters::claude::classify::{safe_json, trimmed_string};
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::{CompactBoundarySnapshotInput, compact_boundary_snapshot};
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AuthStatusPayload, HookCompletedPayload, HookOutcome, HookProgressPayload, HookStartedPayload, ModelReroutedPayload, RuntimeErrorClass,
     RuntimeEvent, RuntimeEventBody, RuntimeEventRaw, RuntimeSessionState, RuntimeThreadState, ThreadStartedPayload,
@@ -32,7 +33,7 @@ fn preview_unknown_sdk_content(message: &Value) -> Option<String> {
     if fields.is_empty() {
         return None;
     }
-    let preview = safe_json(&fields)?;
+    let preview = safe_json(&scrub_frame(&fields.into(), &[]))?;
     Some(if str16::len(&preview) > 200 { format!("{}...", &preview[..str16::byte_index(&preview, 197)]) } else { preview })
 }
 

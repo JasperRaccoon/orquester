@@ -18,6 +18,7 @@ use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::goal::{CodexGoalTracker, agent_goal_from_codex};
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker, CompleteTurnOptions, usage_windows_from_rate_limits};
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountRateLimitsUpdatedPayload, AuthStatusPayload, CanonicalItemType, CanonicalRequestType, ContentDeltaPayload, GoalUpdatedPayload,
     HookCompletedPayload, HookOutcome, HookStartedPayload, ItemLifecyclePayload, ModelReroutedPayload, ProviderRefs, ProviderUsageLimitsUpdate,
@@ -652,7 +653,7 @@ impl CodexNormaliser {
                     // A status this build does not know: surfaced, never folded as a clear and never dropped. The tracked goal stays as it
                     // was, but the provider did speak: counted, and a snapshot it was is over.
                     self.goals.unreadable();
-                    return Ok(vec![warning("Unrecognised codex goal".to_owned(), provider_goal.cloned())]);
+                    return Ok(vec![warning("Unrecognised codex goal".to_owned(), provider_goal.map(|goal| scrub_frame(goal, &[])))]);
                 };
                 let options = GoalUpdatedEventsOptions { turn_id: text(params, "turnId").map(str::to_owned), raw: Some(raw()) };
                 return Ok(goal_updated_events(self.goals.notified(Some(goal)), options));
@@ -714,7 +715,8 @@ impl CodexNormaliser {
             // A method the generated catalogue does not contain is surfaced as a warning, which never ends the turn.
             Method::Other(method) => {
                 // A frame with no `params` reads `null` here; it has no detail.
-                warning(format!("Unrecognised codex notification: {method}"), Some(params).filter(|params| !params.is_null()).cloned())
+                let detail = Some(params).filter(|params| !params.is_null()).map(|params| scrub_frame(params, &[]));
+                warning(format!("Unrecognised codex notification: {method}"), detail)
             }
         };
         Ok(vec![event])

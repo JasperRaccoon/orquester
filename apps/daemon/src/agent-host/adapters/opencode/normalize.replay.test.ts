@@ -297,6 +297,27 @@ test("an unrecognised frame takes the fallback rather than a catch-all drop", ()
   assert.match(String(event?.payload.message), /unknown event 'session\.next\.text\.delta\.v9'/);
 });
 
+test("a warning about an unknown event never carries the secrets the event holds", () => {
+  const run = liveSession("ses_1");
+  const frames: OpenCodeRawEvent[] = [
+    { type: "session.next.future.v9", properties: { sessionID: "ses_1", env: { PLAIN: "orq-secret-1" } } },
+    { type: "session.updated", properties: { sessionID: "ses_1", apiKey: "orq-secret-2" } },
+    {
+      type: "session.status",
+      properties: { sessionID: "ses_1", status: { type: "retry", attempt: 2, message: "busy", headers: { plain: "orq-secret-3" } } }
+    }
+  ];
+  const events = frames.flatMap((frame) => normalizeOpenCodeEvent(run.state, frame, run.ctx).events);
+  assert.deepEqual(
+    eventsOfType(events, "runtime.warning").map((event) => event.payload.detail),
+    [
+      { sessionID: "ses_1", env: { PLAIN: "[redacted]" } },
+      { sessionID: "ses_1", apiKey: "[redacted]" },
+      { type: "retry", attempt: 2, message: "busy", headers: { plain: "[redacted]" } }
+    ]
+  );
+});
+
 test("a re-stated title is mirrored once, not on every session.updated", () => {
   const { state, ctx } = liveSession("ses_1");
   state.activeTurnId = undefined;

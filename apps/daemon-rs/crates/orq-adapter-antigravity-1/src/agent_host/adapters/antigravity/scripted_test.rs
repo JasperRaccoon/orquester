@@ -222,6 +222,21 @@ async fn odd_updates() {
     s.done().await;
 }
 
+/// "a warning about an unknown event never carries the secrets the event holds"
+#[rt::test]
+async fn a_warning_never_carries_the_events_secrets() {
+    let s = scripted(initialize(), json!({ "sessionId": "s" })).await;
+    s.open().await;
+    s.script(json!([
+        update(json!({ "sessionUpdate": "Bearer orq-secret-1", "token": "orq-secret-2" })),
+        { "id": "$id", "result": { "stopReason": "end_turn" } },
+    ]))
+    .await;
+    let rows = without_turn(s.rows("turn.completed").await);
+    assert_eq!(rows[1], warning("Unrecognized Antigravity update: Bearer [redacted]"));
+    s.done().await;
+}
+
 /// a prompt's failure is told without the RPC's text; the first failure of a steered turn is its outcome, once every prompt ended
 #[rt::test]
 async fn failed_prompts_and_a_lost_cli() {

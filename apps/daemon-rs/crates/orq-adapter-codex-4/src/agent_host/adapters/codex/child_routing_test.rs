@@ -114,6 +114,19 @@ fn an_unknown_child_method_is_surfaced() {
     assert_eq!(types(&events), ["runtime.warning"], "surfaced, never silently dropped");
 }
 
+/// "a warning about an unknown event never carries the secrets the event holds"
+#[test]
+fn a_warning_never_carries_the_events_secrets() {
+    let normaliser = parent_normaliser();
+    let secret = json!({ "env": { "PLAIN": "orq-secret-1" }, "accessToken": "orq-secret-2", "header": "Bearer orq-secret-3" });
+    let masked = json!({ "env": { "PLAIN": "[redacted]" }, "accessToken": "[redacted]", "header": "Bearer [redacted]" });
+    let unknown = notify(&normaliser, "some/futureNotification", &secret);
+    let expected = json!({ "message": "Unrecognised codex notification: some/futureNotification", "detail": masked });
+    assert_eq!(payload(&unknown[0]), expected);
+    let goal = notify(&normaliser, "thread/goal/updated", &json!({ "threadId": PARENT, "turnId": null, "goal": secret }));
+    assert_eq!(payload(&goal[0]), json!({ "message": "Unrecognised codex goal", "detail": masked }));
+}
+
 /// "a settling turn does not reap a DIFFERENT turn's items"
 #[test]
 fn a_settling_turn_reaps_only_its_items() {
