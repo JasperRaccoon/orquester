@@ -49,10 +49,10 @@ Written by the crate authors. Read the section of a crate before you use it.
 
 **macOS:** type-checked only (aarch64 and x86_64, tests included), never run on a Mac.
 - `watch` is FSEvents for directories and kqueue for single files, as in libuv (`watch_fsevents.rs`; Linux: `watch_inotify.rs`). Only its pure event translation (`Watched::hears`) has run, on Linux.
-- `os` facts come from sysctl and mach (`os_macos.rs`), `sync`/`datasync` are `F_FULLFSYNC`, `copy_file` always copies (`FICLONE_FORCE` fails with ENOSYS).
+- `os` facts come from sysctl and mach (`os_macos.rs`), `sync` is `F_FULLFSYNC`, `copy_file` always copies (`FICLONE_FORCE` fails with ENOSYS).
 - The fs goldens were recorded on Linux, so their tests skip on macOS. Record them there with `tests/oracle/fs-programs.mjs` and name the file in `RT_FS_PROGRAMS`.
 
-**Not provided, unused by the daemon:** `matchesGlob`, `os.constants`, cp `filter`, bigint stats, `FileHandle` readv/writev/readLines/webstreams, readline terminal mode and `question`. `sync::cp` follows the promises algorithm. No `BLOCKED.md`.
+**Not provided, unused by the daemon:** `matchesGlob`, `os.constants`, `EOL`, `devNull`, `type`, `version`, `machine`, `endianness`, `freemem` and `setPriority`, `chown`, `lutimes`, `fdatasync`, `readFile` encodings other than utf8 and latin1, the sync `readdir` that is recursive and has types, cp `filter`, bigint stats, `FileHandle` chown/datasync/readv/writev/readLines/webstreams, readline terminal mode and `question`. `sync::cp` follows the promises algorithm. No `BLOCKED.md`.
 
 ## rt-process
 rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net, dgram, dns}`. `rt_core::env` (`rt::env`) is the process.env view behind it.
