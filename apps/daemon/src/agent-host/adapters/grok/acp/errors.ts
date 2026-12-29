@@ -154,8 +154,8 @@ function grokAuthFailureText(text: string): boolean {
 }
 
 /**
- * The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429 (the model
- * proxy's accepted risk, AGENTS.md), a bare 429 / "too many requests", or a rate / usage limit.
+ * The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429, a bare 429 /
+ * "too many requests", or a rate / usage limit.
  */
 function grokUsageLimitText(text: string): boolean {
   return (

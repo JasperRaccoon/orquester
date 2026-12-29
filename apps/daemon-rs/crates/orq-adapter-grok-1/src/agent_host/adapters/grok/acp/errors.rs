@@ -182,8 +182,8 @@ fn grok_auth_failure_text(text: &str) -> bool {
         || rt::re!(r#"\brun [`'"]?grok login\b"#, "i").test(text)
 }
 
-/// The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429 (the model proxy's accepted risk, AGENTS.md), a
-/// bare 429 / "too many requests", or a rate / usage limit.
+/// The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429, a bare 429 / "too many
+/// requests", or a rate / usage limit.
 fn grok_usage_limit_text(text: &str) -> bool {
     rt::re!(r"usage[-_ ]exhausted", "i").test(text)
         || rt::re!(r"\b429\b", "").test(text)

@@ -79,9 +79,8 @@ interface OpenChildItem {
   /**
    * The PARENT turn live when the call started, or null between parent turns:
    * every row of the call rides it, its output chunks and its end included —
-   * one call, one turn key (AGENTS.md, "A call's rows are one owner's and one
-   * turn's"). A child's own turn is a turn of another provider thread, which
-   * this thread's fold, index and rewinds know nothing of.
+   * one call, one turn key. A child's own turn is a turn of another provider
+   * thread, which this thread's fold, index and rewinds know nothing of.
    */
   turnId: string | null;
   providerItemId: string;

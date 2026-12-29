@@ -681,8 +681,7 @@ two different encodings of the same reset. The frame has **no percentage**: it c
 > draws; any other key is ignored) and falls back to the rules above. The host keeps each
 > thread's latest reading for its summary (`usageLimits`), and the daemon's usage service takes
 > it for the thread's account — the live usage the account row shows, at no cost to the
-> rate-limited `/api/oauth/usage` endpoint (AGENTS.md, "Claude usage is read off the model's own
-> responses"). No capture in this directory has the field yet.
+> rate-limited `/api/oauth/usage` endpoint. No capture in this directory has the field yet.
 
 ### 17. Miscellaneous, smaller
 
