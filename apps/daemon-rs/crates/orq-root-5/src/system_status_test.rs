@@ -698,7 +698,19 @@ async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn kill_refuses_when_the_system_lets_it_signal_nothing() {
-    // A childless process this user may not signal (the probe answers EPERM), put in the tree as an extra root. None when we are root.
+    if process::getuid() == 0 {
+        // Root may signal every process: the test runs again as nobody, beside a childless process of root's.
+        let foreign = sleeper();
+        let _doomed = Doomed(vec![pid_of(&foreign)]);
+        let name = format!("{}::kill_refuses_when_the_system_lets_it_signal_nothing", module_path!().split_once("::").unwrap().1);
+        let path = rt::env::get("PATH").unwrap_or_else(|| "/usr/bin:/bin".to_owned());
+        let env = Some(Env::from([("PATH".to_owned(), path)]));
+        let options = process::ExecFileOptions { uid: Some(65534), gid: Some(65534), cwd: Some("/".to_owned()), env, ..Default::default() };
+        let ran = process::exec_file("/proc/self/exe", &["--exact", &name], options).await.unwrap();
+        assert!(ran.stdout.contains("1 passed"), "{}", ran.stdout);
+        return;
+    }
+    // A childless process this user may not signal (the probe answers EPERM), put in the tree as an extra root. A container can have none.
     let listed = service().processes(SystemProcessesScope::Host).await.processes;
     let denied = |pid: i64| process::kill(pid, Signal::NONE).is_err_and(|error| error.code() == Some("EPERM"));
     let Some(foreign) = listed.iter().map(|row| row.pid).find(|&pid| pid > 1 && denied(pid) && listed.iter().all(|row| row.ppid != pid)) else {

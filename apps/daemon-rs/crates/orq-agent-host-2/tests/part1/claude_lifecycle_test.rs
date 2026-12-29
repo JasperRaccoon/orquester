@@ -3933,7 +3933,7 @@ async fn an_agent_first_named_already_finished_is_read_once() {
     assert_eq!(closed["itemId"], "toolu_read");
     assert_eq!(closed["payload"]["status"], "failed");
 
-    append(&transcript, &agent_said("r2", "m2", json!({ "type": "text", "text": "late" })));
+    append(&transcript, &agent_said("r2", "m2", json!({ "type": "tool_use", "id": "toolu_late", "name": "Read", "input": { "file_path": "a.txt" } })));
     let seen = h.seen();
     h.settle_files().await;
     h.advance(POLL_MS).await;

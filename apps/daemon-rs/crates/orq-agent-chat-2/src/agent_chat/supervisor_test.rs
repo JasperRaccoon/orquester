@@ -1499,6 +1499,7 @@ fn agent_host_supports_tolerates_every_shape_an_older_or_odd_host_answers() {
 /// The daemon's own environment holds push and daemon secrets, and the host must never inherit them: exactly these entries.
 #[test]
 fn the_launch_environment_is_built_explicitly_never_from_the_process_environment() {
+    rt::env::set("ORQUESTER_HTTP_PASSWORD", "daemon-secret-must-not-reach-host");
     let some = |value: &str| Some(value.to_owned());
     let env = build_agent_host_env(&AgentHostEnvInput {
         session_path: "/home/u/.local/bin:/usr/bin".into(),
