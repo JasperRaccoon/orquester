@@ -497,7 +497,7 @@ pub trait ISessionManager {
     /// Reattach to surviving sessions on boot (the local backend only hands the contributor its records back). A
     /// [`SessionsIndexUnreadableError`] when the tab records did not load.
     async fn reattach(&self) -> Result<()>;
-    /// Account ids currently in use by a running session (for the idle-account refresher).
+    /// Account ids currently in use by a running session or an unclaimed pane (for the idle-account refresher).
     fn live_account_ids(&self) -> IndexSet<String>;
     /// Panes that survived a boot whose index could not be read: alive, in no list. Known once `reattach()` has settled; none on a backend
     /// whose terminals end with it.
