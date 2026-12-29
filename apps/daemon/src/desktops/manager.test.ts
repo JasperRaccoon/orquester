@@ -1,32 +1,16 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DesktopHostStatus, DesktopSummary } from "@orquester/api";
+import type { DesktopSummary } from "@orquester/api";
 import { desktopRuntimeDir, desktopsIndexPath } from "@orquester/config";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
+import { HOST, atomicWrite, noTracker } from "./manager-testing.ts";
 
 // The manager against a scripted tmux: the "host" writes `ready` and the "app" its `.pgid`
 // and `.exit` as the real scripts do (write, then rename into place), so the manager's own
 // watchers drive it. No X server, no real process.
-
-const HOST: DesktopHostStatus = {
-  available: true,
-  audioAvailable: false,
-  tools: [],
-  ffmpegPulse: false,
-  ffmpegOpus: false,
-  renderNode: false,
-  tmuxUsable: true,
-  warnings: [],
-  installHint: null
-};
-
-async function atomicWrite(path: string, value: string): Promise<void> {
-  await writeFile(`${path}.tmp`, value);
-  await rename(`${path}.tmp`, path);
-}
 
 const tmux: DesktopTmux = {
   // The host comes up at once: display 99.
@@ -43,15 +27,6 @@ const tmux: DesktopTmux = {
   killServiceSession: async () => {}
 };
 
-const tracker = {
-  on: () => tracker,
-  start: async () => {
-    throw new Error("no X server in this test");
-  },
-  stop: () => {},
-  snapshot: () => ({ windows: [], activeWindowId: null })
-};
-
 /** A loaded manager in its own appdir, whose watchers and index writes end before the directory goes. */
 async function setup(t: TestContext, options: { createTracker?: () => unknown; logger?: DesktopManagerOptions["logger"] } = {}) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-desktop-manager-"));
@@ -62,7 +37,7 @@ async function setup(t: TestContext, options: { createTracker?: () => unknown; l
     hostStatus: async () => HOST,
     baseEnv: () => ({ PATH: "/usr/bin:/bin" }),
     renderNode: () => false,
-    createTracker: (options.createTracker ?? (() => tracker)) as DesktopManagerOptions["createTracker"],
+    createTracker: (options.createTracker ?? (() => noTracker)) as DesktopManagerOptions["createTracker"],
     tmpDir: appdir,
     logger: options.logger ?? { warn: () => {}, error: () => {} }
   });

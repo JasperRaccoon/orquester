@@ -1,15 +1,16 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopRoutes, type DesktopActionResponse, type DesktopActor, type DesktopHostStatus, type DesktopSummary } from "@orquester/api";
+import { desktopRoutes, type DesktopActionResponse, type DesktopActor, type DesktopSummary } from "@orquester/api";
 import { desktopsIndexPath } from "@orquester/config";
 import { testAuthSessions } from "../auth/testing.ts";
 import { testServer } from "../server-testing.ts";
 import { FakeDesktopAutomation, fakeScreenshotEncoder } from "./automation-testing.ts";
 import type { DesktopAutomationTarget } from "./automation/types.ts";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
+import { HOST, atomicWrite } from "./manager-testing.ts";
 
 // The automation routes on the real createServer with a real
 // DesktopManager: a scripted tmux brings the host up at once (as manager.test.ts does) and a fake
@@ -17,23 +18,6 @@ import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./
 
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 const CLAUDE: DesktopActor = { kind: "chat", threadId: "t1", label: "Claude" };
-
-const HOST: DesktopHostStatus = {
-  available: true,
-  audioAvailable: false,
-  tools: [],
-  ffmpegPulse: false,
-  ffmpegOpus: false,
-  renderNode: false,
-  tmuxUsable: true,
-  warnings: [],
-  installHint: null
-};
-
-async function atomicWrite(path: string, value: string): Promise<void> {
-  await writeFile(`${path}.tmp`, value);
-  await rename(`${path}.tmp`, path);
-}
 
 interface Harness {
   inject: ReturnType<typeof testServer>["inject"];

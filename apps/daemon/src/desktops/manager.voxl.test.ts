@@ -2,13 +2,14 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DesktopHostStatus, DesktopSummary, DesktopVoxlStatus } from "@orquester/api";
+import type { DesktopSummary, DesktopVoxlStatus } from "@orquester/api";
 import { desktopRuntimeDir, desktopsIndexPath } from "@orquester/config";
 import { DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
+import { HOST, atomicWrite, noTracker, until } from "./manager-testing.ts";
 import { VoxlUnavailableError } from "./voxl-streams.ts";
 
 // The manager's voxl backend against a scripted tmux: the host writes `ready`; the `voxl` window
@@ -16,24 +17,8 @@ import { VoxlUnavailableError } from "./voxl-streams.ts";
 // port it was given — or a voxl that cannot bind its port, or one that exits. The manager's own
 // watches drive everything; no X server, no real voxl.
 
-const HOST: DesktopHostStatus = {
-  available: true,
-  audioAvailable: false,
-  tools: [],
-  ffmpegPulse: false,
-  ffmpegOpus: false,
-  renderNode: false,
-  tmuxUsable: true,
-  warnings: [],
-  installHint: null
-};
 const VOXL: DesktopVoxlStatus = { available: true, version: "0.3.4", path: "/opt/orquester-tools/voxl/0.3.4/voxl" };
 const NO_VOXL: DesktopVoxlStatus = { available: false, version: null, path: null, reason: "voxl is not installed on the server." };
-
-async function atomicWrite(path: string, value: string): Promise<void> {
-  await writeFile(`${path}.tmp`, value);
-  await rename(`${path}.tmp`, path);
-}
 
 type VoxlBehaviour = "listen" | "bind-fails-once" | "exits";
 
@@ -86,14 +71,6 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
     listServiceWindows: async () => (h.voxlPane === null ? [] : [{ name: "voxl", panePid: h.voxlPane }]),
     killServiceSession: async () => {}
   };
-  const tracker = {
-    on: () => tracker,
-    start: async () => {
-      throw new Error("no X server in this test");
-    },
-    stop: () => {},
-    snapshot: () => ({ windows: [], activeWindowId: null })
-  };
   h.manager = new DesktopManager({
     baseDir: appdir,
     indexFile: desktopsIndexPath(appdir),
@@ -102,7 +79,7 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
     voxlStatus: typeof voxl === "function" ? voxl : async () => voxl,
     baseEnv: () => ({ PATH: "/usr/bin:/bin" }),
     renderNode: () => false,
-    createTracker: (() => tracker) as unknown as DesktopManagerOptions["createTracker"],
+    createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
     tmpDir: appdir,
     logger: { warn: () => {}, error: () => {} }
   });
@@ -113,20 +90,6 @@ async function harness(t: TestContext, voxl: DesktopVoxlStatus | (() => Promise<
   });
   await h.manager.load();
   return h;
-}
-
-/** The desktop's summary once it satisfies `predicate` (now, or at an `updated`). */
-function until(manager: DesktopManager, id: string, predicate: (summary: DesktopSummary) => boolean): Promise<DesktopSummary> {
-  const current = manager.get(id);
-  if (current && predicate(current)) return Promise.resolve(current);
-  return new Promise((resolve) => {
-    const listener = (summary: DesktopSummary) => {
-      if (summary.id !== id || !predicate(summary)) return;
-      manager.off("updated", listener);
-      resolve(summary);
-    };
-    manager.on("updated", listener);
-  });
 }
 
 test("a new desktop streams with voxl when the host has one, else RFB; a request may name either", async (t) => {

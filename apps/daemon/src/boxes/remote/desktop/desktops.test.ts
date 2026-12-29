@@ -4,9 +4,10 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DESKTOP_UNAVAILABLE_CODE, type DesktopHostStatus } from "@orquester/api";
+import { DESKTOP_UNAVAILABLE_CODE } from "@orquester/api";
 import type { StoredBox } from "@orquester/config";
 import { DesktopError } from "../../../desktops/manager.ts";
+import { HOST } from "../../../desktops/manager-testing.ts";
 import { localBoxConnection, localSysInfo } from "../../testing.ts";
 import { boxRecord, fakeAgentConnection, fakeBoxes } from "../exec/testing.ts";
 import { BoxDesktopHost } from "./host.ts";
@@ -18,18 +19,6 @@ import { BOX_DESKTOP_TMUX_SERVER, BoxDesktopTmux } from "./tmux.ts";
 // installer refusals read, the in-box tmux's argv and listings, and watches
 // across a reconnect. The whole stack for real: vm-desktop.integration.test.ts.
 
-const READY: DesktopHostStatus = {
-  available: true,
-  audioAvailable: false,
-  tools: [],
-  ffmpegPulse: false,
-  ffmpegOpus: false,
-  renderNode: false,
-  tmuxUsable: true,
-  warnings: [],
-  installHint: null
-};
-
 type DesktopInstaller = Pick<BoxGuiInstaller, "desktopStatus" | "ensureDesktop">;
 
 function harness(options: { record?: Partial<StoredBox> | null; os?: "linux" | "darwin" | "win32"; installer?: Partial<DesktopInstaller> } = {}) {
@@ -38,8 +27,8 @@ function harness(options: { record?: Partial<StoredBox> | null; os?: "linux" | "
   if (options.record !== null) boxes.add(boxRecord("b1", options.record), undefined);
   boxes.setConnection("b1", connection);
   const installer: DesktopInstaller = {
-    desktopStatus: async () => READY,
-    ensureDesktop: async () => READY,
+    desktopStatus: async () => HOST,
+    ensureDesktop: async () => HOST,
     ...options.installer
   };
   const desktops = new BoxDesktops({ registry: boxes.registry, hub: boxes.hub, installer });
@@ -108,7 +97,7 @@ test("a VM that starts being destroyed while its status is read is refused like 
     installer: {
       desktopStatus: async () => {
         h.boxes.update("b1", { state: "destroying" });
-        return READY;
+        return HOST;
       }
     }
   });
@@ -121,11 +110,11 @@ test("progress lines reach the caller", async () => {
     installer: {
       ensureDesktop: async (_connection, options) => {
         options?.onProgress?.("Unpacking openbox…");
-        return READY;
+        return HOST;
       }
     }
   });
-  assert.deepEqual(await h.desktops.ensure("b1", (line) => lines.push(line)), READY);
+  assert.deepEqual(await h.desktops.ensure("b1", (line) => lines.push(line)), HOST);
   assert.deepEqual(lines, ["Unpacking openbox…"]);
 });
 

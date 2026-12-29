@@ -1,12 +1,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DESKTOP_UNAVAILABLE_CODE, type DesktopHostStatus, type DesktopSummary } from "@orquester/api";
 import { desktopsIndexPath } from "@orquester/config";
 import { type DesktopBoxes, type DesktopGroupOwner, type DesktopHost, LocalDesktopHost } from "./desktop-host.ts";
 import { DesktopError, DesktopManager, type DesktopManagerOptions, type DesktopTmux } from "./manager.ts";
+import { HOST, atomicWrite, noTracker, until } from "./manager-testing.ts";
 
 // The manager's VM-desktop paths against a fake box: its "machine" is a temp
 // dir on this one (LocalDesktopHost underneath, a box id and a link that can
@@ -14,23 +15,7 @@ import { DesktopError, DesktopManager, type DesktopManagerOptions, type DesktopT
 // manager.test.ts does. The real stack through a box link:
 // boxes/remote/desktop/vm-desktop.integration.test.ts.
 
-const READY: DesktopHostStatus = {
-  available: true,
-  audioAvailable: false,
-  tools: [],
-  ffmpegPulse: false,
-  ffmpegOpus: false,
-  renderNode: false,
-  tmuxUsable: true,
-  warnings: [],
-  installHint: null
-};
-const MISSING: DesktopHostStatus = { ...READY, available: false, installHint: "Orquester installs it when a desktop opens." };
-
-async function atomicWrite(path: string, value: string): Promise<void> {
-  await writeFile(`${path}.tmp`, value);
-  await rename(`${path}.tmp`, path);
-}
+const MISSING: DesktopHostStatus = { ...HOST, available: false, installHint: "Orquester installs it when a desktop opens." };
 
 const tmux: DesktopTmux = {
   newServiceSession: async (opts) => atomicWrite(join(opts.cwd, "ready"), "42\n"),
@@ -38,15 +23,6 @@ const tmux: DesktopTmux = {
   listServiceSessions: async () => [],
   listServiceWindows: async () => [],
   killServiceSession: async () => {}
-};
-
-const tracker = {
-  on: () => tracker,
-  start: async () => {
-    throw new Error("no X server in this test");
-  },
-  stop: () => {},
-  snapshot: () => ({ windows: [], activeWindowId: null })
 };
 
 interface FakeBox {
@@ -145,8 +121,8 @@ function fakeBox(appdir: string): FakeBox {
   const fake: FakeBox = {
     host,
     ensureCalls: 0,
-    status: READY,
-    ensure: async () => READY,
+    status: HOST,
+    ensure: async () => HOST,
     sessions: new Set(),
     killed: [],
     signals: [],
@@ -185,8 +161,8 @@ async function setup(t: TestContext, options: { readyTimeoutMs?: number } = {}) 
     baseDir: appdir,
     indexFile: desktopsIndexPath(appdir),
     tmux,
-    hostStatus: async () => READY,
-    createTracker: (() => tracker) as unknown as DesktopManagerOptions["createTracker"],
+    hostStatus: async () => HOST,
+    createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
     boxes: box.boxes,
     ...(options.readyTimeoutMs ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
     tmpDir: appdir,
@@ -215,7 +191,7 @@ test("a VM desktop whose stack is missing installs it first, its progress in sta
     );
     onProgress("  Setting up openbox …  ");
     await shown;
-    return READY;
+    return HOST;
   };
   const created: DesktopSummary[] = [];
   manager.on("created", (summary) => created.push(summary));
@@ -234,7 +210,7 @@ test("a VM desktop whose stack is missing installs it first, its progress in sta
   assert.deepEqual(index.desktops[0].box, { id: "b1", dir: join(appdir, "box-home", ".orquester", "desktops", desktop.id) });
 
   // A box whose stack is there starts without installing.
-  box.status = READY;
+  box.status = HOST;
   await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
   assert.equal(box.ensureCalls, 1);
 });
@@ -285,7 +261,7 @@ test("a restart whose install fails leaves the desktop failed with the reason an
   const failed = manager.get(desktop.id)!;
   assert.equal(failed.status, "error");
   assert.match(failed.error ?? "", /could not be installed\.\nCheck the VM's apt sources\./);
-  box.status = READY;
+  box.status = HOST;
   assert.equal((await manager.restart(desktop.id)).status, "running");
 });
 
@@ -297,8 +273,8 @@ test("a VM desktop on a daemon without VM support ends stopped at boot, its reco
     baseDir: first.appdir,
     indexFile: desktopsIndexPath(first.appdir),
     tmux,
-    hostStatus: async () => READY,
-    createTracker: (() => tracker) as unknown as DesktopManagerOptions["createTracker"],
+    hostStatus: async () => HOST,
+    createTracker: (() => noTracker) as unknown as DesktopManagerOptions["createTracker"],
     logger: { warn: () => {}, error: () => {} }
   });
   t.after(() => withoutBoxes.shutdown());
@@ -316,20 +292,6 @@ test("a VM desktop on a daemon without VM support ends stopped at boot, its reco
   assert.equal(index.desktops[0].box.id, "b1");
 });
 
-/** The desktop's summary once `predicate` holds: now, or at the update that makes it so. */
-function until(manager: DesktopManager, id: string, predicate: (summary: DesktopSummary) => boolean): Promise<DesktopSummary> {
-  const current = manager.get(id);
-  if (current && predicate(current)) return Promise.resolve(current);
-  return new Promise((resolve) => {
-    const listener = (summary: DesktopSummary) => {
-      if (summary.id !== id || !predicate(summary)) return;
-      manager.off("updated", listener);
-      resolve(summary);
-    };
-    manager.on("updated", listener);
-  });
-}
-
 /** A running app with its pgid recorded, as app-run.sh leaves it. */
 async function runningApp(appdir: string, manager: DesktopManager, id: string, pgid: number): Promise<string> {
   const app = await manager.launchApp(id, { command: "sleep 600", cwd: "/ws/p", env: {} });
@@ -340,7 +302,7 @@ async function runningApp(appdir: string, manager: DesktopManager, id: string, p
 
 test("a VM missing only optional packages (sound, a compositor) gets them on the first desktop", async (t) => {
   const { box, manager } = await setup(t);
-  box.status = { ...READY, installHint: "Orquester installs xcompmgr pulseaudio ffmpeg in the box when a desktop opens." };
+  box.status = { ...HOST, installHint: "Orquester installs xcompmgr pulseaudio ffmpeg in the box when a desktop opens." };
   const desktop = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
   assert.equal(desktop.status, "running", desktop.error);
   assert.equal(box.ensureCalls, 1);
@@ -350,7 +312,7 @@ test("a stop while the VM installs is not undone when the install ends", async (
   const { box, manager } = await setup(t);
   box.status = MISSING;
   let finishInstall!: () => void;
-  box.ensure = () => new Promise((resolve) => (finishInstall = () => resolve(READY)));
+  box.ensure = () => new Promise((resolve) => (finishInstall = () => resolve(HOST)));
   const created = new Promise<DesktopSummary>((resolve) => manager.once("created", resolve));
   const creating = manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
   const { id } = await created;
@@ -366,7 +328,7 @@ test("a link blip while the VM installs leaves the install in charge: the deskto
   const { box, manager } = await setup(t);
   box.status = MISSING;
   let finishInstall!: () => void;
-  box.ensure = () => new Promise((resolve) => (finishInstall = () => resolve(READY)));
+  box.ensure = () => new Promise((resolve) => (finishInstall = () => resolve(HOST)));
   const created = new Promise<DesktopSummary>((resolve) => manager.once("created", resolve));
   const creating = manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
   const { id } = await created;
