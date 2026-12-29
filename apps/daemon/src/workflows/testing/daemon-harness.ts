@@ -24,7 +24,7 @@ import type { LsRemoteResult } from "../git-remote/index.ts";
 import type { ConditionalListOptions, ConditionalPage, PullRequestInfo, ReleaseInfo } from "../../providers/types.ts";
 import type { AccountsReader, UsageReader, WorkflowEngine } from "../contracts.ts";
 import type { FakeChatHost } from "../agent/testing/fake-chat-host.ts";
-import { flushAsync, type FakeClock } from "../agent/testing/fake-clock.ts";
+import type { FakeClock } from "../agent/testing/fake-clock.ts";
 import { staticAccounts, staticUsage } from "../agent/testing/fake-context.ts";
 import { createWorkflowDaemon, type WorkflowDaemon } from "../daemon-wiring.ts";
 import { realClock } from "../factory.ts";
@@ -35,7 +35,7 @@ import { WorkflowSecretsService } from "../secrets.ts";
 import { WorkflowService, publishWorkflowEvents } from "../service.ts";
 import { WorkflowStateStore } from "../state-store.ts";
 import type { GitRemoteReader } from "../triggers/git-poller.ts";
-import { silentLogger } from "./fakes.ts";
+import { flush, silentLogger } from "./fakes.ts";
 
 const quietStoreLogger = { warn: () => undefined, error: () => undefined };
 
@@ -242,7 +242,7 @@ export const finishedIn = (h: Booted, runId: string) => (): boolean => h.events.
  */
 export async function driveUntil(h: Booted, clock: FakeClock, done: () => boolean | Promise<boolean>, label: string): Promise<void> {
   for (let step = 0; step < 20_000; step += 1) {
-    await flushAsync(8);
+    await flush(8);
     await Promise.all([h.runStore.flush(), h.state.flush()]);
     if (await done()) return;
     const timer = clock.nextTimer();

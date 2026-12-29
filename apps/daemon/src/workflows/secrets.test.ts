@@ -1,21 +1,10 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { WorkflowError } from "./errors.ts";
 import { WorkflowSecretsService } from "./secrets.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-async function scratch(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-wf-secrets-"));
-  roots.push(dir);
-  return dir;
-}
+import { scratch } from "./testing/scratch.ts";
 
 function makeSecrets(file: string) {
   const lines: string[] = [];
@@ -29,7 +18,7 @@ async function rejectsWith(promise: Promise<unknown>, status: number, code: stri
 }
 
 test("values are stored 0600 (also after an existing file was looser) and never listed", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-secrets-");
   const file = join(dir, "daemon", "workflow-secrets.json");
   const { secrets, lines } = makeSecrets(file);
   await secrets.load();
@@ -52,7 +41,7 @@ test("values are stored 0600 (also after an existing file was looser) and never 
 });
 
 test("a workflow's own secret shadows a global one; list shows both scopes; deleteForWorkflow removes its own", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-secrets-");
   const file = join(dir, "workflow-secrets.json");
   const { secrets } = makeSecrets(file);
   await secrets.load();
@@ -82,7 +71,7 @@ test("a workflow's own secret shadows a global one; list shows both scopes; dele
 });
 
 test("names and values are validated: 400 SECRET_INVALID", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-secrets-");
   const { secrets } = makeSecrets(join(dir, "workflow-secrets.json"));
   await secrets.load();
   for (const name of ["lower", "1ABC", "A-B", "", `A${"B".repeat(64)}`]) {
@@ -95,7 +84,7 @@ test("names and values are validated: 400 SECRET_INVALID", async () => {
 });
 
 test("a foreign-version file is moved aside, without quoting a value", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-secrets-");
   const file = join(dir, "workflow-secrets.json");
   const content = JSON.stringify({ version: 2, global: { TOKEN: { value: "leak-me-not", updatedAt: "2026-09-28T10:00:00Z" } } });
   await writeFile(file, content);
@@ -109,7 +98,7 @@ test("a foreign-version file is moved aside, without quoting a value", async () 
 });
 
 test("an unreadable path makes the store read-only (503) and preserves existing content", async () => {
-  const file = join(await scratch(), "workflow-secrets.json");
+  const file = join(await scratch("orq-wf-secrets-"), "workflow-secrets.json");
   await mkdir(file);
   const sentinel = join(file, "keep");
   await writeFile(sentinel, "original");

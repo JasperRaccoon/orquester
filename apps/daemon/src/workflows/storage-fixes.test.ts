@@ -2,11 +2,10 @@
 // files and block/edge ids that can never key Object.prototype.
 
 import assert from "node:assert/strict";
-import fs, { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { readFile, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 
 import { validateWorkflow } from "@orquester/api";
 import { parseWorkflowsFile, workflowRecordSchema } from "@orquester/config";
@@ -14,17 +13,7 @@ import { parseWorkflowsFile, workflowRecordSchema } from "@orquester/config";
 import { WorkflowSecretsService } from "./secrets.ts";
 import type { PersistedRun } from "./contracts.ts";
 import { FileRunStore } from "./run-store.ts";
-
-const roots: string[] = [];
-after(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-});
-
-async function scratch(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "orq-wf-storage-"));
-  roots.push(dir);
-  return dir;
-}
+import { scratch } from "./testing/scratch.ts";
 
 const quiet = { warn: () => undefined, error: () => undefined };
 
@@ -88,7 +77,7 @@ test("block and connection ids that could key Object.prototype are refused, by t
 });
 
 test("the secrets file keeps what this build cannot read, verbatim, across a write", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-storage-");
   const file = join(dir, "workflow-secrets.json");
   const original = {
     version: 1,
@@ -112,7 +101,7 @@ test("the secrets file keeps what this build cannot read, verbatim, across a wri
 });
 
 test("the secrets store never indexes past its own maps", async () => {
-  const dir = await scratch();
+  const dir = await scratch("orq-wf-storage-");
   const secrets = new WorkflowSecretsService({ file: join(dir, "s.json"), logger: quiet });
   await secrets.load();
   await secrets.set("TOKEN", "value-1234", "wf-1");
@@ -128,7 +117,7 @@ test("the secrets store never indexes past its own maps", async () => {
 
 
 test("an unfinished run remains recoverable when the index lands before its pending save", async (t) => {
-  const dir = join(await scratch(), "runs");
+  const dir = join(await scratch("orq-wf-storage-"), "runs");
   const store = new FileRunStore({ dir, logger: quiet });
   await store.init();
   const run: PersistedRun = {

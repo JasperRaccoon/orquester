@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FakeChatHost } from "./testing/fake-chat-host.ts";
-import { FakeClock, flushAsync } from "./testing/fake-clock.ts";
+import { flush } from "../testing/fakes.ts";
+import { FakeClock } from "./testing/fake-clock.ts";
 import { createValidationCatalog } from "./validation-catalog.ts";
 
 test("nothing is known before the client is attached; ready() then reads the host's catalogue", async () => {
@@ -93,7 +94,7 @@ test("ready() waits for the newer read when expire() overtakes the one it starte
   catalog.expire();
   const newer = catalog.ready();
   held[0]!();
-  await flushAsync();
+  await flush();
   assert.equal(saved, false, "the overtaken read's answer was dropped");
   assert.equal(catalog.current(), undefined);
   assert.equal(held.length, 2, "current() joins the newer read");

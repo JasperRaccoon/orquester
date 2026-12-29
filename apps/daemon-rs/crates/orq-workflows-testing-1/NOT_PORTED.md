@@ -3,6 +3,7 @@
 - `services.test.ts`, the four "projects" tests: `crates/orq-workflows-1/src/workflows/projects_test.rs`, beside the module they test.
 - `services.test.ts`, "pushes per settings.notify, debounced per workflow and kind": `crates/orq-workflows-1/src/workflows/notifier_test.rs`.
 - `notifier.test.ts`: `crates/orq-workflows-1/src/workflows/notifier_test.rs`, beside the module it tests.
+- `testing/fakes.ts`, `createWorkflowRequest`: `request` in `crates/orq-workflows-2/src/workflows/service_test.rs` and `create_body` in `crates/orq-mcp-6/src/workflows/routes_test.rs`; the first is below this crate.
 
 # Cases inside ported tests that Rust types cannot hold
 

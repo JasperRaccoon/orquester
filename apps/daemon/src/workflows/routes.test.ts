@@ -20,6 +20,7 @@ import { WorkflowEngineError } from "./run-context.ts";
 import { WorkflowSecretsService } from "./secrets.ts";
 import { WorkflowService } from "./service.ts";
 import { buildWorkflowSummary } from "./summary.ts";
+import { createWorkflowRequest } from "./testing/fakes.ts";
 import { mintPrincipalToken, registerPrincipalHook } from "../mcp/principal.ts";
 import { PRINCIPAL_TOKEN_HEADER } from "@orquester/api/agent-chat";
 
@@ -78,22 +79,8 @@ async function harness(options: { engine?: WorkflowEngine | null; projects?: Wor
   return { app, dir, service, secrets, runStore, setEngine: (next) => void (engine = next) };
 }
 
-function createBody(overrides: Partial<CreateWorkflowRequest> = {}): CreateWorkflowRequest {
-  return {
-    name: "Nightly",
-    project: { kind: "existing", projectPath: "/w/ws/app" },
-    settings: { timezone: "UTC" },
-    nodes: [
-      { id: "t", type: "trigger.manual", name: "Start" },
-      { id: "c", type: "code", name: "Run" }
-    ],
-    edges: [{ source: "t", target: "c" }],
-    ...overrides
-  };
-}
-
 async function createWorkflow(h: Harness, overrides: Partial<CreateWorkflowRequest> = {}): Promise<Workflow> {
-  const response = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createBody(overrides) });
+  const response = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createWorkflowRequest(overrides) });
   assert.equal(response.statusCode, 201, response.body);
   return (response.json() as WorkflowWriteResponse).workflow;
 }
@@ -678,7 +665,7 @@ test("expression preview: pinned outputs replace recorded ones; with no run they
   const recorded = await preview({ node: "Join", templates: ["{{ nodes.Count.output }}"] });
   assert.equal(recorded.body.results[0].text, "42");
 
-  const bare = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createBody({ name: "Bare" }) });
+  const bare = await h.app.inject({ method: "POST", url: workflowRoutes.create, payload: createWorkflowRequest({ name: "Bare" }) });
   const bareId = (bare.json() as WorkflowWriteResponse).workflow;
   await h.service.patch(bareId.id, { revision: bareId.revision, ops: [{ op: "set_pinned", node: "Run", output: { ok: true } }] });
   const none = await preview({ templates: ["{{ nodes.Run.output.ok }}"] }, bareId.id);

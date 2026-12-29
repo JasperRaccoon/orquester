@@ -12,7 +12,8 @@ import type { DaemonApi } from "../../chat-client/index.ts";
 import type { DaemonMethod } from "../../mcp/daemon-api.ts";
 import type { AccountsReader } from "../../workflows/contracts.ts";
 import { emptyMemory } from "../../workflows/agent/failover.ts";
-import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
+import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { flush } from "../../workflows/testing/fakes.ts";
 import { createDaemonWorkerSessions, type DaemonWorkerCandidate } from "./daemon-workers.ts";
 import { KNOWLEDGE_INDEXER_PROFILE_ID, KNOWLEDGE_WORKER_PROMPT } from "./indexer-profile.ts";
 import { WorkerStartError } from "./workers.ts";
@@ -203,7 +204,7 @@ describe("createDaemonWorkerSessions", () => {
     const interrupting = sessions.interrupt("s1").then(() => (ended = true));
     // The interrupt was sent and the session read: the turn has not ended yet.
     await waiting;
-    await flushAsync();
+    await flush();
     assert.equal(ended, false, "still running: interrupt() waits");
     // The turn ends; the session's event wakes the wait.
     running = false;

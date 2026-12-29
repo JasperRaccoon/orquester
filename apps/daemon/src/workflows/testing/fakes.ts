@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   defaultNodeConfig,
   isRunActive,
+  type CreateWorkflowRequest,
   type ListWorkflowRunsResponse,
   type Workflow,
   type WorkflowNode,
@@ -52,8 +53,8 @@ interface ManualTimer {
 
 /** A clock that only moves when told to; timers fire in order, promise chains settling between them. */
 export class ManualClock implements Clock {
-  private current: number;
-  private timers: ManualTimer[] = [];
+  protected current: number;
+  protected timers: ManualTimer[] = [];
   private seq = 0;
 
   constructor(start: number | string = "2026-09-28T10:00:00.000Z") {
@@ -90,10 +91,15 @@ export class ManualClock implements Clock {
     this.current = target;
   }
 
+  /** The armed timer that falls due first. */
+  nextTimer(): ManualTimer | undefined {
+    return [...this.timers].sort((x, y) => x.at - y.at || x.seq - y.seq)[0];
+  }
+
   /** Moves to the first timer due by `target` and fires it; false when there is none. */
-  private fireDue(target: number): boolean {
-    const due = this.timers.filter((timer) => timer.at <= target).sort((x, y) => x.at - y.at || x.seq - y.seq)[0];
-    if (!due) return false;
+  protected fireDue(target: number): boolean {
+    const due = this.nextTimer();
+    if (!due || due.at > target) return false;
     this.current = Math.max(this.current, due.at);
     this.timers = this.timers.filter((timer) => timer !== due);
     due.fn();
@@ -175,6 +181,21 @@ export function workflow(
     updatedAt: "2026-09-28T09:00:00.000Z",
     ...Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== "settings" && key !== "name"))
   }) as Workflow;
+}
+
+/** What a client sends to create a workflow: a manual trigger and a code block. */
+export function createWorkflowRequest(overrides: Partial<CreateWorkflowRequest> = {}): CreateWorkflowRequest {
+  return {
+    name: "Nightly",
+    project: { kind: "existing", projectPath: "/w/ws/app" },
+    settings: { timezone: "UTC" },
+    nodes: [
+      { id: "t", type: "trigger.manual", name: "Start" },
+      { id: "c", type: "code", name: "Run" }
+    ],
+    edges: [{ source: "t", target: "c" }],
+    ...overrides
+  };
 }
 
 export class InMemoryWorkflowStore implements WorkflowStore {

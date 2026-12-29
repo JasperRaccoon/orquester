@@ -19,7 +19,8 @@ import {
   serializeKnowledgeLinkingState,
   type KnowledgeConceptMergeCheck
 } from "@orquester/config";
-import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
+import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { flush } from "../../workflows/testing/fakes.ts";
 import type {
   KnowledgeEntryChange,
   KnowledgeGraphPort,
@@ -412,7 +413,7 @@ describe("KnowledgeLinkingService — one child per run", () => {
     second.settings.set(true);
     second.settings.set(true);
     await second.until(() => second.service.status().state === "running");
-    await flushAsync(20);
+    await flush(20);
     assert.equal(children.length, 2, "one myKG child for the resumed run, never two on its session");
 
     // Stopping while a start is under way never leaves a child behind.
@@ -421,7 +422,7 @@ describe("KnowledgeLinkingService — one child per run", () => {
     const starting = third.service.start();
     await third.service.stop();
     await starting;
-    await flushAsync(20);
+    await flush(20);
     assert.equal(children.length, 2, "no child after stop()");
   });
 });
@@ -559,7 +560,7 @@ describe("KnowledgeLinkingService — concurrency raised while a run links", () 
 
     h.settings.value = { ...h.settings.value, concurrency: 2 };
     h.settings.set(true);
-    await flushAsync(20);
+    await flush(20);
     assert.equal(children.length, 2, "fewer chats need no relaunch");
   });
 });
@@ -1127,7 +1128,7 @@ describe("KnowledgeLinkingService — runs held off while the graph's files are 
     });
     // The debounce ends while the copy is still reading.
     await h.clock.advance(20_000);
-    await flushAsync();
+    await flush();
     // No run was recorded or is starting: a second copy is let in (it is refused as soon as one is).
     assert.equal(await h.service.withoutRuns(async () => "a second copy"), "a second copy");
     assert.equal(h.service.status().state, "queued", "the save still waits");
@@ -1636,7 +1637,7 @@ describe("KnowledgeLinkingService — phase 2: link gaps and pair checks", () =>
     assert.deepEqual([...h.service.gapQueued()].sort(), ids, "queued again after the edit");
     await h.clock.advance(20_000);
     await h.until(ranOk(h, 4));
-    await flushAsync(20);
+    await flush(20);
     await h.service.pairChecksIdle();
     assert.equal(h.service.pairChecks.all().length, 1);
     assert.equal(h.port.sessions.flatMap((s) => s.inputs).filter((i) => i.step === "pair-check").length, 1, "each pair is checked once per pair of content hashes");
@@ -1767,7 +1768,7 @@ describe("KnowledgeLinkingService — round task sources", () => {
     for (const id of ids) h.service.entriesChanged(await h.store.put(id, `body of ${id}`));
     // New work while a save waits: no round yet.
     round.work();
-    await flushAsync(20);
+    await flush(20);
     assert.equal(round.calls.length, 0, "no round while entries wait to be linked");
     await h.clock.advance(20_000);
     await h.until(ranOk(h, 1));
@@ -1784,7 +1785,7 @@ describe("KnowledgeLinkingService — round task sources", () => {
     assert.ok(state.tokens.total.in > runTokens, "the round's chats count");
     // More work: nothing is asked again.
     round.work();
-    await flushAsync(20);
+    await flush(20);
     await h.service.pairChecksIdle();
     const asked = h.port.sessions.flatMap((s) => s.inputs).filter((i) => i.step === "round-test").map((i) => i.input);
     assert.equal(asked.length, 5, "each item once");
@@ -1884,7 +1885,7 @@ describe("KnowledgeLinkingService — round task sources", () => {
     await h.until(() => h.port.sessions.some((s) => s.inputs.some((i) => i.input === "Item same")));
     await h.service.pairChecksIdle();
     round.work();
-    await flushAsync(20);
+    await flush(20);
     await h.service.pairChecksIdle();
     assert.equal(h.port.sessions.flatMap((s) => s.inputs).filter((i) => i.input === "Item same").length, 1);
   });
@@ -1919,7 +1920,7 @@ describe("KnowledgeLinkingService — round task sources", () => {
     await h.service.pairChecksIdle();
     const asked = askedBad();
     work();
-    await flushAsync(50);
+    await flush(50);
     await h.service.pairChecksIdle();
     assert.equal(askedBad(), asked, "never asked again");
     assert.deepEqual(recorded, ["good"]);
@@ -1950,7 +1951,7 @@ describe("KnowledgeLinkingService — round task sources", () => {
     await h.until(ranOk(h, 1));
     await firstRecording;
     // The round's chats end and its inbox is harvested while the answer is still being recorded.
-    await flushAsync(50);
+    await flush(50);
     assert.deepEqual(recorded, ["slow"], "the harvest waits for the recording instead of recording the answer again");
     release();
     await h.service.pairChecksIdle();

@@ -5,8 +5,9 @@ import type { EventMessage, SessionSummary } from "@orquester/api";
 import { agentChatRoutes, type ChatBusySwitchState, type LatestTurnSummary } from "@orquester/api/agent-chat";
 
 import type { DaemonApi, DaemonMethod, DaemonResponse } from "../../mcp/daemon-api.ts";
+import { flush } from "../testing/fakes.ts";
 import { takeBaseline } from "./classify.ts";
-import { flushAsync, FakeClock } from "./testing/fake-clock.ts";
+import { FakeClock } from "./testing/fake-clock.ts";
 import { waitForIdle, watchAgent } from "./watch.ts";
 
 const T0 = Date.parse("2026-11-14T06:00:00.000Z");
@@ -62,7 +63,7 @@ function fakeApi(chat: { summary: SessionSummary; turns?: LatestTurnSummary[] })
 
 test("a chat a busy account switch fences is not idle: a gate's message waits instead of re-posting into the fence", async () => {
   const wait = (accountSwitch: ChatBusySwitchState | null) =>
-    waitForIdle({ api: fakeApi({ summary: { ...IDLE, accountSwitch } }), sessionId: "s1", clock: new FakeClock(new Date(T0)), signal: new AbortController().signal, until: new Date(T0) });
+    waitForIdle({ api: fakeApi({ summary: { ...IDLE, accountSwitch } }), sessionId: "s1", clock: new FakeClock(T0), signal: new AbortController().signal, until: new Date(T0) });
   assert.equal(await wait(SWITCH), "timeout");
   assert.equal(await wait(null), "idle");
 });
@@ -70,7 +71,7 @@ test("a chat a busy account switch fences is not idle: a gate's message waits in
 test("a busy account switch does not end a watch: the turn it stops is no failure, the turn that continues is watched", async () => {
   const turn = (turnId: string, state: LatestTurnSummary["state"]): LatestTurnSummary => ({ turnId, state, startedAt: null, completedAt: state === "running" ? null : new Date(T0).toISOString() });
   const watch = (goal: ChatBusySwitchState["goal"] = null) => {
-    const clock = new FakeClock(new Date(T0));
+    const clock = new FakeClock(T0);
     const chat: Parameters<typeof fakeApi>[0] = { summary: { ...IDLE, latestTurn: turn("t2", "interrupted"), accountSwitch: { ...SWITCH, goal } } };
     const outcome: { value?: Awaited<ReturnType<typeof watchAgent>> } = {};
     void watchAgent({
@@ -87,7 +88,7 @@ test("a busy account switch does not end a watch: the turn it stops is no failur
   };
 
   const moved = watch();
-  await flushAsync();
+  await flush();
   assert.equal(moved.outcome.value, undefined, "the switch stopped the turn");
   // The fence lifts with the continue turn posted; the summary still names the stopped one.
   moved.chat.summary = { ...moved.chat.summary, accountSwitch: null };
@@ -102,7 +103,7 @@ test("a busy account switch does not end a watch: the turn it stops is no failur
   // A goal the switch paused goes on after `/goal resume`, which opens no turn by itself.
   const paused = { objective: "ship", status: "paused", continuing: false } as const;
   const goal = watch("continuing");
-  await flushAsync();
+  await flush();
   goal.chat.summary = { ...goal.chat.summary, accountSwitch: null, goal: paused };
   await goal.clock.advance(30_000);
   assert.equal(goal.outcome.value, undefined, "the goal is still to go on");
@@ -115,7 +116,7 @@ test("a busy account switch does not end a watch: the turn it stops is no failur
 
   // A switch that ends with nothing continuing leaves the stopped turn as the answer.
   const stopped = watch();
-  await flushAsync();
+  await flush();
   stopped.chat.summary = { ...stopped.chat.summary, accountSwitch: null };
   await stopped.clock.advance(10_000);
   assert.deepEqual(stopped.outcome.value, { kind: "failed", message: "The agent's turn was interrupted." });

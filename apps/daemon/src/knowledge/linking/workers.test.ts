@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
+import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { flush } from "../../workflows/testing/fakes.ts";
 import { InboxBroker } from "./inbox.ts";
 import { FakeWorkerPort, writeMykgTask, type FakeAccountBehaviour } from "./testing.ts";
 import { WorkerPool, WorkerStartError, type WorkerPoolEvent } from "./workers.ts";
@@ -101,20 +102,20 @@ async function drain(h: Harness, count: number): Promise<void> {
   await untilAnswered(h, count);
   h.broker.finish("run-finished");
   await h.pool.settle(60_000);
-  await flushAsync(10);
+  await flush(10);
 }
 
 describe("WorkerPool", () => {
   it("starts chats only for tasks no chat will take, up to the concurrency", async () => {
     const h = await harness({ mode: "manual", concurrency: 2 });
     h.pool.reconcile();
-    await flushAsync();
+    await flush();
     assert.equal(h.port.sessions.length, 0, "an empty inbox costs nothing");
     await h.addTasks(1);
-    await flushAsync();
+    await flush();
     assert.equal(h.port.sessions.length, 1, "one task, one chat");
     await h.addTasks(4);
-    await flushAsync();
+    await flush();
     assert.equal(h.port.sessions.length, 2, "never more than the concurrency");
     assert.deepEqual(
       h.events.filter((e) => e.kind === "worker").map((e) => e.kind === "worker" && e.record.state),
@@ -125,13 +126,13 @@ describe("WorkerPool", () => {
   it("tells each pick how many chats every account already runs or starts, a burst of starts included", async () => {
     const h = await harness({ mode: "manual", concurrency: 3 });
     await h.addTasks(3);
-    await flushAsync();
+    await flush();
     assert.equal(h.port.sessions.length, 3);
     assert.deepEqual(h.port.busySeen, [{}, { a1: 1 }, { a1: 2 }]);
     h.port.sessions[0]!.end({ kind: "done" });
     await h.untilEvent((e) => e.kind === "worker" && e.record.sessionId === h.port.sessions[0]!.id && e.record.state !== "running");
     await h.addTasks(1);
-    await flushAsync();
+    await flush();
     assert.deepEqual(h.port.busySeen.at(-1), { a1: 2 }, "an ended chat no longer counts");
   });
 
@@ -172,7 +173,7 @@ describe("WorkerPool", () => {
   it("stop() interrupts a working chat's turn and lets it end before reading its usage: the last turn's tokens count", async () => {
     const h = await harness({ mode: "manual", concurrency: 1 });
     await h.addTasks(1);
-    await flushAsync();
+    await flush();
     const chat = h.port.sessions[0]!;
     chat.answered.push("earlier-task");
     chat.runningTurn = { in: 500, out: 50 }; // reported only once the turn ends
@@ -191,7 +192,7 @@ describe("WorkerPool", () => {
   it("a chat that failed mid-turn is interrupted before its usage is read; one that finished is not interrupted", async () => {
     const h = await harness({ mode: "manual", concurrency: 1 });
     await h.addTasks(2);
-    await flushAsync();
+    await flush();
     const failing = h.port.sessions[0]!;
     failing.runningTurn = { in: 300, out: 30 };
     failing.end({ kind: "failed", message: "crashed" });
@@ -204,7 +205,7 @@ describe("WorkerPool", () => {
       h.port.calls.filter((call) => call.endsWith(`:${failing.id}`)),
       [`interrupt:${failing.id}`, `usage:${failing.id}`, `stop:${failing.id}`]
     );
-    await flushAsync();
+    await flush();
     const done = h.port.sessions[1]!;
     done.end({ kind: "done" });
     await h.untilEvent((e) => e.kind === "worker" && e.record.sessionId === done.id && e.record.state === "done");
@@ -248,31 +249,31 @@ describe("WorkerPool", () => {
     const h = await harness({ concurrency: 1, accounts: ["a1"], behaviour: { a1: { limitAfter: 1, resetsAt: "2026-10-23T11:00:00.000Z" } } });
     await h.addTasks(2);
     await h.untilEvent((e) => e.kind === "paused");
-    await flushAsync(10);
+    await flush(10);
     h.broker.finish("run-finished");
     await h.pool.settle(60_000);
     const after = h.events.length;
     await h.clock.advance(2 * 60 * 60_000);
-    await flushAsync(10);
+    await flush(10);
     assert.deepEqual(h.events.slice(after), [], "no resume (or anything else) after the run ended");
   });
 
   it("says no-account when there is no Claude account at all", async () => {
     const h = await harness({ concurrency: 1, accounts: [] });
     await h.addTasks(1);
-    await flushAsync();
+    await flush();
     assert.deepEqual(h.events.at(-1), { kind: "paused", reason: "no-account", resumesAt: null, message: "No Claude account." });
   });
 
   it("a chat that fails mid-task has its lease reassigned to a new chat", async () => {
     const h = await harness({ mode: "manual", concurrency: 1 });
     const [id] = await h.addTasks(1);
-    await flushAsync();
+    await flush();
     const first = h.port.sessions[0]!;
     const taken = await h.broker.next(first.id);
     assert.equal(taken.kind === "task" && taken.task.taskId, id);
     first.end({ kind: "failed", message: "the CLI crashed" });
-    await flushAsync(20);
+    await flush(20);
     assert.equal(h.port.sessions.length, 2, "a replacement chat starts for the released task");
     const again = await h.broker.next(h.port.sessions[1]!.id);
     assert.equal(again.kind === "task" && again.task.taskId, id);
@@ -282,7 +283,7 @@ describe("WorkerPool", () => {
     const h = await harness({ mode: "manual", concurrency: 1 });
     const [id] = await h.addTasks(1);
     for (let round = 0; round < 6; round += 1) {
-      await flushAsync(20);
+      await flush(20);
       const chat = h.port.sessions[round];
       if (!chat) break;
       const taken = await h.broker.next(chat.id);
@@ -290,7 +291,7 @@ describe("WorkerPool", () => {
       // The chat gives up on it (it ends its turn without submitting).
       chat.end({ kind: "done" });
     }
-    await flushAsync(20);
+    await flush(20);
     assert.equal(h.port.sessions.length, 3, "three chats tried it, no fourth is started");
     assert.deepEqual(
       h.events.filter((e) => e.kind === "error").map((e) => e.kind === "error" && e.message),
@@ -301,7 +302,7 @@ describe("WorkerPool", () => {
   it("an answer restarts the streak, even from a chat that keeps running: give-ups between answers never end the run", async () => {
     const h = await harness({ mode: "manual", concurrency: 2 });
     const [hard] = await h.addTasks(5);
-    await flushAsync(20);
+    await flush(20);
     let giver = h.port.sessions[0]!;
     const steady = h.port.sessions[1]!;
     assert.equal((await h.broker.next(giver.id)).kind === "task", true);
@@ -312,7 +313,7 @@ describe("WorkerPool", () => {
       assert.ok(submitted.accepted);
       held = submitted.next;
       giver.end({ kind: "done" });
-      await flushAsync(20);
+      await flush(20);
       giver = h.port.sessions.at(-1)!;
       const taken = await h.broker.next(giver.id);
       assert.equal(taken.kind === "task" && taken.task.taskId, hard);
@@ -335,14 +336,14 @@ describe("WorkerPool", () => {
       throw new WorkerStartError("The Knowledge indexer profile could not be prepared: disk full", true);
     };
     await h.addTasks(1);
-    await flushAsync();
+    await flush();
     assert.deepEqual(h.events.at(-1), { kind: "error", message: "The Knowledge indexer profile could not be prepared: disk full" });
   });
 
   it("stop() interrupts and closes every chat", async () => {
     const h = await harness({ mode: "manual", concurrency: 2 });
     await h.addTasks(2);
-    await flushAsync();
+    await flush();
     await h.pool.stop();
     assert.ok(h.port.sessions.length === 2 && h.port.sessions.every((s) => s.stopped?.interrupt === true));
     assert.equal(h.pool.size, 0);
@@ -358,7 +359,7 @@ describe("WorkerPool", () => {
       return start(input);
     };
     await h.addTasks(1);
-    await flushAsync();
+    await flush();
     await h.pool.stop();
     const interrupt = h.port.interrupt.bind(h.port);
     let ended = (): void => undefined;
@@ -371,12 +372,12 @@ describe("WorkerPool", () => {
     const settle = (): void => void h.pool.settle(120_000).then(() => (settled += 1));
     settle();
     created();
-    await flushAsync(20);
+    await flush(20);
     settle();
-    await flushAsync(20);
+    await flush(20);
     assert.equal(settled, 0, "the late chat is still being closed");
     ended();
-    await flushAsync(20);
+    await flush(20);
     assert.equal(h.port.sessions[0]!.stopped?.interrupt, true, "the late chat is closed");
     assert.equal(settled, 2, "no clock time passed");
   });
@@ -406,7 +407,7 @@ describe("WorkerPool", () => {
     assert.deepEqual(h.port.calls, [], "neither read nor closed");
     await h.addTasks(1);
     h.port.sessions[0]!.end({ kind: "limit", reason: "usage_limit", resetsAt: "2026-10-23T15:00:00.000Z", message: "You've hit your limit" });
-    await flushAsync(20);
+    await flush(20);
     assert.deepEqual(h.port.coolDowns, [{ accountId: "a1", resetsAt: "2026-10-23T15:00:00.000Z" }]);
     assert.deepEqual(h.port.sessions.slice(1).map((s) => s.accountId), ["a2"], "another account takes over");
   });

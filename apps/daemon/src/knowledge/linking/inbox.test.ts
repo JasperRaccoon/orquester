@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
+import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
+import { flush } from "../../workflows/testing/fakes.ts";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize } from "@orquester/api";
 import { clearAnsweredTasks, clearUnansweredTasks, contextRoom, InboxBroker, nodeInboxFiles, parseWorkerAnswer, pass2AnswerProblem, type InboxBrokerOptions, type InboxFiles } from "./inbox.ts";
 import { mykgTaskId as taskId, writeMykgTask } from "./testing.ts";
@@ -83,7 +84,7 @@ function untilWaiting(broker: InboxBroker, count: number): Promise<void> {
 
 /** Ends the run once `promise` is parked waiting for the next task (a submit's answer long-polls). */
 async function finishing<T>(h: Harness, promise: Promise<T>): Promise<T> {
-  await flushAsync();
+  await flush();
   h.broker.finish("run-finished");
   return promise;
 }
@@ -405,7 +406,7 @@ describe("InboxBroker", () => {
     const got = await waiting;
     assert.equal(got.kind === "task" && got.task.taskId, id);
     const parked = h.broker.next("w2");
-    await flushAsync();
+    await flush();
     h.broker.finish("run-finished");
     assert.deepEqual(await parked, { kind: "done", reason: "run-finished" });
     assert.deepEqual(await h.broker.next("w3"), { kind: "done", reason: "run-finished" });
@@ -416,7 +417,7 @@ describe("InboxBroker", () => {
     const watched = new InboxBroker({ clock: h.clock });
     await watched.attach(h.dir);
     const waiting = watched.next("w1");
-    await flushAsync();
+    await flush();
     const id = await h.addTask("S", "seen by the watcher");
     const got = await waiting;
     assert.equal(got.kind === "task" && got.task.taskId, id);
