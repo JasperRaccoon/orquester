@@ -230,6 +230,16 @@ async function unpackedImport(appdir: string, name: string): Promise<string> {
   return dir;
 }
 
+test("a graph name cut to fit its number never ends in half an emoji", async (t) => {
+  const appdir = await appdirOf(t);
+  const registry = await open(appdir);
+  // " (2)" leaves 56 units: the last one is the emoji's first half.
+  const given = { name: `${"a".repeat(55)}😀 and`, description: "", subject: "", prompts: "neutral" as const };
+  await registry.adoptImported(await unpackedImport(appdir, "one"), given);
+  const second = await registry.adoptImported(await unpackedImport(appdir, "two"), given);
+  assert.equal(second.info.name, `${"a".repeat(55)} (2)`);
+});
+
 test("an imported graph becomes a new private graph in one step, keeps the prompts it was built with, and a taken name is numbered", async (t) => {
   const appdir = await appdirOf(t);
   await legacyBase(appdir);

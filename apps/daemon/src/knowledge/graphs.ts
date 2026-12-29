@@ -73,6 +73,7 @@ import { oneLine } from "./search/text.ts";
 import { KnowledgeError, type KnowledgeLogger } from "./store/errors.ts";
 import { readTextOrNull, writeFileAtomic } from "./store/fs.ts";
 import { newKnowledgeGraphId, newKnowledgeLineageId } from "./store/ids.ts";
+import { headUnits } from "./store/validate.ts";
 
 /** The root graph's name when its record is first written. */
 export const KNOWLEDGE_ROOT_GRAPH_NAME = "Main";
@@ -573,7 +574,7 @@ export class KnowledgeGraphRegistry {
   private freeName(name: string, taken: ReadonlySet<string>): string {
     for (let n = 2; ; n += 1) {
       const suffix = ` (${n})`;
-      const candidate = `${name.slice(0, KNOWLEDGE_GRAPH_NAME_MAX - suffix.length)}${suffix}`;
+      const candidate = `${headUnits(name, KNOWLEDGE_GRAPH_NAME_MAX - suffix.length)}${suffix}`;
       if (!taken.has(candidate.toLowerCase())) return candidate;
     }
   }

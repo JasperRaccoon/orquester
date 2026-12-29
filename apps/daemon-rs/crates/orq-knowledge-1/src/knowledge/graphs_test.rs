@@ -324,6 +324,20 @@ fn told(registry: &KnowledgeGraphRegistry) -> Value {
     Value::Object(registry.list().into_iter().map(of).collect())
 }
 
+/// a graph name cut to fit its number never ends in half an emoji
+#[rt::test]
+async fn a_graph_name_cut_to_fit_its_number_never_ends_in_half_an_emoji() {
+    let home = temp_dir("kg-graphs-");
+    let appdir = home.path();
+    let registry = open(appdir).await;
+    // " (2)" leaves 56 units: the last one is the emoji's first half.
+    let name = format!("{}😀 and", "a".repeat(55));
+    let given = || unpacked(&name, "", "", KnowledgeGraphPrompts::Neutral);
+    registry.adopt_imported(&unpacked_import(appdir, "one").await, given(), None).await.unwrap();
+    let second = registry.adopt_imported(&unpacked_import(appdir, "two").await, given(), None).await.unwrap();
+    assert_eq!(second.info.name, format!("{} (2)", "a".repeat(55)));
+}
+
 /// an imported graph becomes a new private graph in one step, keeps the prompts it was built with, and a taken name is numbered
 #[rt::test]
 async fn an_imported_graph_becomes_a_new_private_graph_in_one_step() {
