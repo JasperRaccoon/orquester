@@ -202,6 +202,8 @@ func handleAgentUpdate(ctx context.Context, a *Agent, _ *Link, raw json.RawMessa
 		a.updateMu.Lock()
 		a.pendingUpdate = p
 		a.updateMu.Unlock()
+		// The last process may have ended before the update was stored.
+		a.applyPendingUpdate()
 		return nil, rpcErr("BUSY", fmt.Sprintf("%d detached processes running; the update is applied once they end", running))
 	}
 	path, err := a.stageUpdate(ctx, p.URL, p.SHA256)
