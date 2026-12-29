@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -202,6 +202,19 @@ class FakeChild extends EventEmitter {
   }
 }
 
+/** The children started so far, and the spawner that starts them. */
+function fakeChildren(): { children: FakeChild[]; spawn: SpawnMykg } {
+  const children: FakeChild[] = [];
+  return {
+    children,
+    spawn: (_file, args) => {
+      const child = new FakeChild(args);
+      children.push(child);
+      return child as unknown as ChildProcess;
+    }
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Harness
 // ---------------------------------------------------------------------------
@@ -296,7 +309,14 @@ async function harness(options: {
 const lastRun = (h: Harness) => h.service.snapshot().lastRun;
 const ranOk = (h: Harness, runs: number) => () => h.service.snapshot().recentRuns.filter((run) => run.outcome === "ok").length >= runs;
 
+/** `state.json` once every write asked for so far has landed (the service does not wait for the ones a finished run or round asks for). */
 async function readState(h: Harness) {
+  await (h.service as unknown as { stateFile: { flush(): Promise<void> } }).stateFile.flush();
+  return onDisk(h);
+}
+
+/** `state.json` as it is right now. */
+async function onDisk(h: Harness) {
   return parseKnowledgeLinkingState(JSON.parse(await readFile(knowledgeStatePath(h.appdir), "utf8")));
 }
 
@@ -308,14 +328,8 @@ const ID = (n: number) => `ke_${String(n).padStart(12, "0")}`;
 
 describe("KnowledgeLinkingService — the coalesced queue", () => {
   it("a save made while start() still loads the state reports queued, and is linked once loading finishes", async () => {
-    const children: FakeChild[] = [];
-    const h = await harness({
-      spawn: (_file, args) => {
-        const child = new FakeChild(args);
-        children.push(child);
-        return child as unknown as ChildProcess;
-      }
-    });
+    const { children, spawn } = fakeChildren();
+    const h = await harness({ spawn });
     const change = await h.store.put(ID(1), "one");
     const starting = h.service.start();
     // state.json is still being read: the change is buffered, and the status says it is waiting.
@@ -330,14 +344,8 @@ describe("KnowledgeLinkingService — the coalesced queue", () => {
   });
 
   it("starts 20 s after the last change, never later than 2 min after the first; relabels never queue", async () => {
-    const children: FakeChild[] = [];
-    const h = await harness({
-      spawn: (_file, args) => {
-        const child = new FakeChild(args);
-        children.push(child);
-        return child as unknown as ChildProcess;
-      }
-    });
+    const { children, spawn } = fakeChildren();
+    const h = await harness({ spawn });
     await h.service.start();
     h.service.entriesChanged({ kind: "relabelled", entryIds: [ID(1)] });
     assert.deepEqual(h.service.status(), { state: "idle" });
@@ -357,7 +365,7 @@ describe("KnowledgeLinkingService — the coalesced queue", () => {
     await h.clock.advance(1);
     await h.until(() => children.length === 1);
     assert.deepEqual(children[0]!.args, ["extract-graph", knowledgeMykgInputDir(h.appdir)], "the first run is a full extract");
-    const state = await readState(h);
+    const state = await onDisk(h);
     assert.equal(state.currentRun?.entryIds.length, 8, "the run is persisted with its entries before the child runs");
     assert.deepEqual(state.pendingEntryIds, []);
 
@@ -387,19 +395,14 @@ describe("KnowledgeLinkingService — the coalesced queue", () => {
 
 describe("KnowledgeLinkingService — one child per run", () => {
   it("two environment changes in a row resume an interrupted run once, and a stopped service starts none", async () => {
-    const children: FakeChild[] = [];
-    const spawn: SpawnMykg = (_file, args) => {
-      const child = new FakeChild(args);
-      children.push(child);
-      return child as unknown as ChildProcess;
-    };
+    const { children, spawn } = fakeChildren();
     const first = await harness({ spawn, workerMode: "manual" });
     await first.service.start();
     first.service.entriesChanged(await first.store.put(ID(1), "one"));
     await first.clock.advance(20_000);
     await first.until(() => children.length === 1);
     await first.service.stop();
-    assert.ok((await readState(first)).currentRun, "the interrupted run stays recorded");
+    assert.ok((await onDisk(first)).currentRun, "the interrupted run stays recorded");
 
     const second = await harness({ appdir: first.appdir, store: first.store, spawn, workerMode: "manual" });
     second.settings.on = false;
@@ -449,12 +452,7 @@ describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
     await writeFile(knowledgeStatePath(appdir), serializeKnowledgeLinkingState(state));
     const pipeline = (flattenedAt: string) =>
       writeFile(join(intermediate, "pipeline_state.json"), JSON.stringify({ status: "running", steps: { pass1: { status: "done", completed_at: flattenedAt }, schema_flatten: { status: "done", completed_at: flattenedAt }, pass2: { status: "running" } } }));
-    const children: FakeChild[] = [];
-    const spawn: SpawnMykg = (_file, args) => {
-      const child = new FakeChild(args);
-      children.push(child);
-      return child as unknown as ChildProcess;
-    };
+    const { children, spawn } = fakeChildren();
     const growArgs = ["extract-graph", knowledgeMykgInputDir(appdir), "--session", session, "--update", "--append-with-grow-schema"];
 
     // Its schema last grew before the run started (an earlier run's): this run still grows it.
@@ -505,7 +503,6 @@ describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
     await third.service.start();
     await third.until(() => children.length === 3);
     assert.deepEqual(children[2]!.args, growArgs.slice(0, -1));
-    await third.service.stop();
   });
 });
 
@@ -530,7 +527,6 @@ describe("KnowledgeLinkingService — a Pass 2 answer myKG would fail its batch 
     assert.equal(answered.length, 2, "asked once more after the refusal");
     assert.equal(h.port.sessions.reduce((sum, session) => sum + session.refused, 0), 1);
     assert.equal(h.store.linkStates.get(ID(1)), "linked");
-    await h.service.stop();
   });
 });
 
@@ -545,12 +541,7 @@ describe("KnowledgeLinkingService — concurrency raised while a run links", () 
     state.currentRun = { id: "kr_more", mode: "update", startedAt: "2026-10-23T09:30:00.000Z", session, entryIds: [ID(1)], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null };
     await mkdir(dirname(knowledgeStatePath(appdir)), { recursive: true });
     await writeFile(knowledgeStatePath(appdir), serializeKnowledgeLinkingState(state));
-    const children: FakeChild[] = [];
-    const spawn: SpawnMykg = (_file, args) => {
-      const child = new FakeChild(args);
-      children.push(child);
-      return child as unknown as ChildProcess;
-    };
+    const { children, spawn } = fakeChildren();
     const h = await harness({ appdir, spawn, workerMode: "manual" });
     h.settings.value = { ...h.settings.value, concurrency: 1 };
     const inFlight = async () => /pass2:\n(?:\s+\w+: .*\n)*?\s+max_workers: (\d+)/.exec(await readFile(join(h.mykgDir, "mykg_config.yaml"), "utf8"))?.[1];
@@ -570,19 +561,16 @@ describe("KnowledgeLinkingService — concurrency raised while a run links", () 
     h.settings.set(true);
     await flushAsync(20);
     assert.equal(children.length, 2, "fewer chats need no relaunch");
-    await h.service.stop();
   });
 });
 
 describe("KnowledgeLinkingService — a myKG child left running by the previous daemon", () => {
   it("is stopped (SIGTERM, SIGKILL after the grace) and gone before the resumed run starts its own child", async () => {
     const events: string[] = [];
-    const children: FakeChild[] = [];
-    const spawn: SpawnMykg = (_file, args) => {
-      const child = new FakeChild(args);
-      children.push(child);
+    const { children, spawn: spawnChild } = fakeChildren();
+    const spawn: SpawnMykg = (...call) => {
       events.push("spawn");
-      return child as unknown as ChildProcess;
+      return spawnChild(...call);
     };
     const probe = (alive: () => boolean, onSignal: (signal: NodeJS.Signals) => void): MykgProcessProbe => ({
       cmdline: async (pid) => (pid === 4242 && alive() ? `/venv/bin/python /venv/bin/mykg extract-graph ${knowledgeMykgInputDir(first.appdir)} --session s` : null),
@@ -595,7 +583,7 @@ describe("KnowledgeLinkingService — a myKG child left running by the previous 
     await first.clock.advance(20_000);
     await first.until(() => children.length === 1);
     await first.service.stop();
-    const recorded = (await readState(first)).currentRun!;
+    const recorded = (await onDisk(first)).currentRun!;
     assert.equal(recorded.pid, 4242);
     assert.equal(recorded.pidStartTime, 777, "the child's start time is recorded with its pid");
 
@@ -629,7 +617,6 @@ describe("KnowledgeLinkingService — a myKG child left running by the previous 
     await second.clock.advance(1_000);
     await starting;
     assert.deepEqual(events, ["spawn", "SIGTERM", "SIGKILL", "spawn"]);
-    await second.service.stop();
   });
 
   it("a survivor that cannot be stopped pauses the run with an error instead of starting a second child", async () => {
@@ -661,13 +648,12 @@ describe("KnowledgeLinkingService — a myKG child left running by the previous 
     assert.equal(status.state === "paused" && status.reason, "error");
     assert.match(second.service.snapshot().lastError?.message ?? "", /did not stop/);
     assert.ok((await readState(second)).currentRun, "the run stays recorded for the retry");
-    await second.service.stop();
   });
 });
 
 describe("KnowledgeLinkingService — tasks a previous myKG process left in the inbox", () => {
   it("a re-run hands workers only the tasks its own process asks for; answered tasks stay cached", async () => {
-    const children: FakeChild[] = [];
+    const { children, spawn } = fakeChildren();
     const clock = new FakeClock("2026-10-23T10:00:00.000Z");
     const settleMs = 120_000;
     let settlementStarted: (() => void) | null = null;
@@ -677,15 +663,7 @@ describe("KnowledgeLinkingService — tasks a previous myKG process left in the 
       if (ms === settleMs) settlementStarted?.();
       return timer;
     };
-    const h = await harness({
-      clock,
-      workerMode: "manual",
-      spawn: (_file, args) => {
-        const child = new FakeChild(args);
-        children.push(child);
-        return child as unknown as ChildProcess;
-      }
-    });
+    const h = await harness({ clock, workerMode: "manual", spawn });
     const failRun = async (child: FakeChild): Promise<void> => {
       const settling = new Promise<void>((resolve) => { settlementStarted = resolve; });
       child.exit(1);
@@ -759,61 +737,38 @@ describe("KnowledgeLinkingService — the rebuild estimate", () => {
 });
 
 describe("KnowledgeLinkingService — link states", () => {
-  it("an entry edited while its run is in flight stays pending and goes in the next run", async () => {
-    const children: FakeChild[] = [];
-    const h = await harness({
-      spawn: (_file, args) => {
-        const child = new FakeChild(args);
-        children.push(child);
-        return child as unknown as ChildProcess;
-      }
-    });
+  /** Entries 1 and 2 are in a run whose child waits to be told; `edit` changes entry 1 meanwhile, then the child ends well. */
+  async function editedMidRun(edit: (h: Harness) => void | Promise<void>): Promise<Harness> {
+    const { children, spawn } = fakeChildren();
+    const h = await harness({ spawn });
     await h.service.start();
     h.service.entriesChanged(await h.store.put(ID(1), "one"));
     h.service.entriesChanged(await h.store.put(ID(2), "two"));
     await h.clock.advance(20_000);
     await h.until(() => children.length === 1);
-    h.service.entriesChanged(await h.store.put(ID(1), "one, edited mid-run"));
+    await edit(h);
     const session = "2026-10-23T10-00-20";
     children[0]!.stdout.write(`Session: ${session}\n`);
     const paths = mykgSessionPaths(h.mykgDir, session);
     await mkdir(paths.output, { recursive: true });
     await writeFile(paths.nodes, "");
-    await h.until(() => h.service.snapshot().lastRun?.outcome === "running");
+    await h.until(() => lastRun(h)?.outcome === "running");
     children[0]!.exit(0);
     await h.until(ranOk(h, 1));
+    return h;
+  }
+
+  it("an entry edited while its run is in flight stays pending and goes in the next run", async () => {
+    const h = await editedMidRun(async (h) => h.service.entriesChanged(await h.store.put(ID(1), "one, edited mid-run")));
     assert.equal(h.store.linkStates.get(ID(2)), "linked");
     assert.equal(h.store.linkStates.has(ID(1)), false, "never marked linked from a stale extraction");
     assert.deepEqual((await readState(h)).pendingEntryIds, [ID(1)]);
     assert.equal(h.service.status().state, "queued");
   });
-});
 
-describe("KnowledgeLinkingService — link states (metadata edits)", () => {
   it("an entry whose title or author is edited mid-run (its body hash unchanged) stays pending too", async () => {
-    const children: FakeChild[] = [];
-    const h = await harness({
-      spawn: (_file, args) => {
-        const child = new FakeChild(args);
-        children.push(child);
-        return child as unknown as ChildProcess;
-      }
-    });
-    await h.service.start();
-    h.service.entriesChanged(await h.store.put(ID(1), "one"));
-    h.service.entriesChanged(await h.store.put(ID(2), "two"));
-    await h.clock.advance(20_000);
-    await h.until(() => children.length === 1);
     // The store's `edited` for a title change: the mirror moved, the body's contentHash did not.
-    h.service.entriesChanged({ kind: "edited", entryIds: [ID(1)] });
-    const session = "2026-10-23T10-00-20";
-    children[0]!.stdout.write(`Session: ${session}\n`);
-    const paths = mykgSessionPaths(h.mykgDir, session);
-    await mkdir(paths.output, { recursive: true });
-    await writeFile(paths.nodes, "");
-    await h.until(() => h.service.snapshot().lastRun?.outcome === "running");
-    children[0]!.exit(0);
-    await h.until(ranOk(h, 1));
+    const h = await editedMidRun((h) => h.service.entriesChanged({ kind: "edited", entryIds: [ID(1)] }));
     assert.equal(h.store.linkStates.get(ID(2)), "linked");
     assert.equal(h.store.linkStates.has(ID(1)), false, "its new header line is not in the graph yet");
     assert.deepEqual((await readState(h)).pendingEntryIds, [ID(1)]);
@@ -873,7 +828,7 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
     const runId = (await readState(first)).currentRun!.id;
     // The daemon stops mid-run: the child goes, the run stays recorded.
     await first.service.stop();
-    const persisted = await readState(first);
+    const persisted = await onDisk(first);
     assert.equal(persisted.currentRun?.id, runId);
     assert.ok(persisted.currentRun?.session, "the session the run created is known");
 
@@ -887,7 +842,6 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
     assert.deepEqual(argv.at(-1), ["extract-graph", knowledgeMykgInputDir(first.appdir), "--session", persisted.currentRun!.session]);
     const answeredAfterRestart = second.port.sessions.reduce((sum, s) => sum + s.answered.length, 0);
     assert.equal(answeredAfterRestart, 2, "the task answered before the restart is not asked again");
-    await second.service.stop();
   });
 
   it("an update that fails after myKG deleted the graph puts the last good graph back, and a restart loads it", async () => {
@@ -915,7 +869,6 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
     await restarted.service.start();
     assert.deepEqual(restarted.graph.loads, [output]);
     assert.equal(await readFile(join(output, "nodes.jsonl"), "utf8"), good);
-    await restarted.service.stop();
   });
 
   it("a failed run keeps the error, marks its entries failed, and a later change retries it", async () => {
@@ -1065,6 +1018,68 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
     assert.equal((await h.log()).length, spawned + 1);
   });
 
+  it("a rebuild of a graph without entries has nothing to do: linking is idle, also after a restart", async () => {
+    const h = await harness();
+    await h.service.start();
+    await h.service.rebuild();
+    assert.deepEqual(h.service.status(), { state: "idle" });
+    assert.equal((await readState(h)).rebuildRequested, false);
+  });
+
+  it("a run or a rebuild whose record cannot be written is not left queued: the run waits for the error retry, the rebuild is refused", async () => {
+    const h = await harness();
+    // A directory in its place: the write's rename fails.
+    const path = knowledgeStatePath(h.appdir);
+    await h.service.start();
+    await mkdir(path, { recursive: true });
+    h.service.entriesChanged(await h.store.put(ID(1), "one"));
+    await h.clock.advance(20_000);
+    await h.until(() => h.service.status().state === "paused");
+    const status = h.service.status();
+    assert.match(status.state === "paused" ? status.message : "", /could not start/);
+    assert.deepEqual(status.state === "paused" && [status.reason, status.resumesAt, status.pendingEntries], ["error", "2026-10-23T10:30:20.000Z", 1]);
+    await assert.rejects(h.service.rebuild());
+    assert.deepEqual(h.service.status(), status, "nothing is queued for the refused rebuild");
+    await rm(path, { recursive: true });
+    await h.clock.advance(30 * 60_000);
+    await h.until(ranOk(h, 1));
+    assert.equal(lastRun(h)!.mode, "full");
+    assert.equal(h.store.linkStates.get(ID(1)), "linked");
+  });
+
+  it("a run whose end cannot be recorded, or that cannot be resumed, stays recorded and is resumed at the error retry", async () => {
+    const h = await harness();
+    const setLinkState = h.store.setLinkState.bind(h.store);
+    h.store.setLinkState = async () => {
+      throw new Error("disk full");
+    };
+    await h.service.start();
+    h.service.entriesChanged(await h.store.put(ID(1), "one"));
+    await h.clock.advance(20_000);
+    const pausedFor = (why: RegExp) => () => {
+      const status = h.service.status();
+      return status.state === "paused" && status.reason === "error" && why.test(status.message);
+    };
+    await h.until(pausedFor(/end could not be recorded: disk full/));
+    await h.service.idle();
+    const run = (await readState(h)).currentRun!.id;
+    h.store.setLinkState = setLinkState;
+
+    // The retry cannot write myKG's config (a directory in its place).
+    const config = join(h.mykgDir, "mykg_config.yaml");
+    await rm(config);
+    await mkdir(config);
+    await h.clock.advance(30 * 60_000);
+    await h.until(pausedFor(/could not be resumed/));
+    assert.equal((await readState(h)).currentRun?.id, run);
+
+    await rm(config, { recursive: true });
+    await h.clock.advance(30 * 60_000);
+    await h.until(ranOk(h, 1));
+    assert.equal(lastRun(h)!.id, run);
+    assert.equal(h.store.linkStates.get(ID(1)), "linked");
+  });
+
   it("only the run's own worker chats pass the worker gate", async () => {
     const h = await harness({ workerMode: "manual" });
     await h.service.start();
@@ -1121,7 +1136,6 @@ describe("KnowledgeLinkingService — runs held off while the graph's files are 
       (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY"
     );
     assert.equal(copied, false);
-    await h.service.stop();
   });
 });
 
@@ -1165,6 +1179,20 @@ describe("KnowledgeLinkingService — pair-check chats a crashed daemon left", (
     const state = await readState(h);
     assert.deepEqual(state.tokens.total, { in: 1010, out: 101 });
     assert.ok(state.workers.filter((w) => w.sessionId.startsWith("pair-") && w.sessionId !== "pair-old").every((w) => w.state === "done" && w.finishedAt !== null));
+  });
+});
+
+describe("KnowledgeLinkingService — a state.json that cannot be read", () => {
+  it("fails the start and is not written over", async () => {
+    const h = await harness();
+    const path = knowledgeStatePath(h.appdir);
+    await mkdir(dirname(path), { recursive: true });
+    // A link to itself: every read fails, a write's rename would replace it.
+    await symlink(path, path);
+    await assert.rejects(h.service.start(), { code: "ELOOP" });
+    h.service.entriesChanged(await h.store.put(ID(1), "one"));
+    await h.service.stop();
+    assert.ok((await lstat(path)).isSymbolicLink());
   });
 });
 
@@ -1339,7 +1367,6 @@ describe("KnowledgeLinkingService — phase 2: re-linking with neighbour context
     await second.until(ranOk(second, 2));
     assert.equal(lastRun(second)!.entries, 3);
     assert.equal(withContext(second), 3);
-    await second.service.stop();
   });
 
   it("a waiting save goes first; the plugin switched off pauses re-linking; a restart resumes the batch without asking again what it already answered", async () => {
@@ -1381,13 +1408,11 @@ describe("KnowledgeLinkingService — phase 2: re-linking with neighbour context
 
     const second = await harness({ appdir: first.appdir, store: first.store, accounts: ["b1"], extra: { graphView: graph.view } });
     await second.service.start();
-    await second.until(() => lastRun(second)?.id === persisted.currentRun!.id && lastRun(second)?.outcome === "ok");
-    assert.equal(lastRun(second)!.id, persisted.currentRun!.id, "the same run, resumed");
+    await second.until(() => lastRun(second)?.id === persisted.currentRun!.id && lastRun(second)?.outcome === "ok"); // the same run, resumed
     assert.equal(pass2Inputs(second).length, 2, "the answer given with context before the restart was kept, not cleared again");
     assert.equal(withContext(second), 2);
     assert.ok(ids.every((id) => first.store.linkContexts.get(id) === LINK_CONTEXT_VERSION));
     assert.equal(second.service.snapshot().relink, null);
-    await second.service.stop();
   });
 
   it("records the context version only for entries whose task was shown context; never re-links an entry without a vector", async () => {
@@ -1681,10 +1706,11 @@ const roundTaskKey = (item: string): string =>
 const attemptsOf = (h: Harness, item: string): number =>
   (h.service.pairChecks as unknown as { attempts: Map<string, { failures: number }> }).attempts.get(roundTaskKey(item))?.failures ?? 0;
 
+const roundTask = (item: string): KnowledgeRoundTask => ({ label: `round-test ${item}`, system: 'Answer {"ok": true}.', user: `Item ${item}`, payload: { item } });
+
 /** A round task source that asks for the items it is given, once each, and records the answers. */
 function fakeRoundSource(items: string[]) {
   const listeners = new Set<() => void>();
-  const asked = new Set<string>();
   const recorded: string[] = [];
   const calls: string[] = [];
   let probe: () => string = () => "";
@@ -1692,14 +1718,11 @@ function fakeRoundSource(items: string[]) {
     step: "round-test",
     async tasks(): Promise<KnowledgeRoundTask[]> {
       calls.push(probe());
-      const fresh = items.filter((item) => !asked.has(item) && !recorded.includes(item)).slice(0, 2);
-      return fresh.map((item) => ({ label: `round-test ${item}`, system: "Answer {\"ok\": true}.", user: `Item ${item}`, payload: { item } }));
+      return items.filter((item) => !recorded.includes(item)).slice(0, 2).map(roundTask);
     },
     validate: (value) => ((value as { ok?: unknown } | null)?.ok === true ? null : 'Answer {"ok": true}.'),
     async record(payload) {
-      const item = (payload as { item: string }).item;
-      asked.add(item);
-      recorded.push(item);
+      recorded.push((payload as { item: string }).item);
     },
     onWork(listener) {
       listeners.add(listener);
@@ -1826,26 +1849,16 @@ describe("KnowledgeLinkingService — round task sources", () => {
 
   it("an answer that changes nothing (the source asks the same item again) is not asked again before the next graph load", async () => {
     const graph = fakeGraphView();
-    const listeners = new Set<() => void>();
+    const round = fakeRoundSource([]);
     let calls = 0;
-    const source: KnowledgeRoundTaskSource = {
-      step: "round-test",
-      // A source whose answers are not kept (a read-only file): it offers the same item every time,
-      // for a few rounds at most here (without the rule, each would ask it again).
-      async tasks(options) {
-        calls += 1;
-        if (calls > 5) return [];
-        const task = { label: "round-test same", system: 'Answer {"ok": true}.', user: "Item same", payload: { item: "same" } };
-        return options?.skip?.(task) ? [] : [task];
-      },
-      validate: (value) => ((value as { ok?: unknown } | null)?.ok === true ? null : 'Answer {"ok": true}.'),
-      async record() {},
-      onWork(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      }
+    // A source whose answers are not kept (a read-only file): it offers the same item every time,
+    // for a few rounds at most here (without the rule, each would ask it again).
+    round.source.tasks = async (options) => {
+      calls += 1;
+      const task = roundTask("same");
+      return calls > 5 || options?.skip?.(task) ? [] : [task];
     };
-    const h = await harness({ extra: { graphView: graph.view, roundTasks: [source] } });
+    const h = await harness({ extra: { graphView: graph.view, roundTasks: [round.source] } });
     graph.ready([ID(1), ID(2)]);
     await h.service.start();
     for (const id of [ID(1), ID(2)]) h.service.entriesChanged(await h.store.put(id, `body of ${id}`));
@@ -1853,7 +1866,7 @@ describe("KnowledgeLinkingService — round task sources", () => {
     await h.until(ranOk(h, 1));
     await h.until(() => h.port.sessions.some((s) => s.inputs.some((i) => i.input === "Item same")));
     await h.service.pairChecksIdle();
-    for (const listener of listeners) listener();
+    round.work();
     await flushAsync(20);
     await h.service.pairChecksIdle();
     assert.equal(h.port.sessions.flatMap((s) => s.inputs).filter((i) => i.input === "Item same").length, 1);
@@ -1861,28 +1874,12 @@ describe("KnowledgeLinkingService — round task sources", () => {
 
   it("an item no chat answers acceptably cannot sink its round, and after three rounds it is never asked again", async () => {
     const graph = fakeGraphView();
-    const listeners = new Set<() => void>();
-    const recorded: string[] = [];
-    const source: KnowledgeRoundTaskSource = {
-      step: "round-test",
-      async tasks(options) {
-        const tasks = ["bad", "good"]
-          .filter((item) => !recorded.includes(item))
-          .map((item) => ({ label: `round-test ${item}`, system: 'Answer {"ok": true}.', user: `Item ${item}`, payload: { item } }));
-        return tasks.filter((task) => !options?.skip?.(task));
-      },
-      // No answer to "bad" is ever acceptable.
-      validate: (value, payload) =>
-        (payload as { item: string }).item === "bad" ? "Not acceptable." : (value as { ok?: unknown } | null)?.ok === true ? null : 'Answer {"ok": true}.',
-      async record(payload) {
-        recorded.push((payload as { item: string }).item);
-      },
-      onWork(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      }
-    };
-    const work = (): void => listeners.forEach((listener) => listener());
+    const { source, recorded, work } = fakeRoundSource([]);
+    source.tasks = async (options) =>
+      ["bad", "good"].filter((item) => !recorded.includes(item)).map(roundTask).filter((task) => !options?.skip?.(task));
+    // No answer to "bad" is ever acceptable.
+    const { validate } = source;
+    source.validate = (value, payload) => ((payload as { item: string }).item === "bad" ? "Not acceptable." : validate(value, payload));
     const h = await harness({ extra: { graphView: graph.view, roundTasks: [source] } });
     graph.ready([ID(1), ID(2)]);
     await h.service.start();
@@ -1903,7 +1900,6 @@ describe("KnowledgeLinkingService — round task sources", () => {
     work();
     await h.until(() => h.service.pairChecks.gaveUp(roundTaskKey("bad")));
     await h.service.pairChecksIdle();
-    assert.ok(h.service.pairChecks.gaveUp(roundTaskKey("bad")), "given up after three rounds");
     const asked = askedBad();
     work();
     await flushAsync(50);
@@ -1916,43 +1912,31 @@ describe("KnowledgeLinkingService — round task sources", () => {
 
   it("an answer still being recorded when its round ends is recorded once, not again by the round's harvest", async () => {
     const graph = fakeGraphView();
-    const listeners = new Set<() => void>();
-    const records: string[] = [];
+    const { source, recorded, work } = fakeRoundSource(["slow"]);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let recording!: () => void;
     const firstRecording = new Promise<void>((resolve) => (recording = resolve));
-    const source: KnowledgeRoundTaskSource = {
-      step: "round-test",
-      async tasks() {
-        return records.length > 0 ? [] : [{ label: "round-test slow", system: 'Answer {"ok": true}.', user: "Item slow", payload: { item: "slow" } }];
-      },
-      validate: (value) => ((value as { ok?: unknown } | null)?.ok === true ? null : 'Answer {"ok": true}.'),
-      async record(payload) {
-        records.push((payload as { item: string }).item);
-        if (records.length === 1) {
-          recording();
-          await gate; // a slow write: the round ends meanwhile (this was its last task)
-        }
-      },
-      onWork(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      }
+    const { record } = source;
+    source.record = async (payload, answer) => {
+      await record(payload, answer);
+      if (recorded.length > 1) return;
+      recording();
+      await gate; // a slow write: the round ends meanwhile (this was its last task)
     };
     const h = await harness({ extra: { graphView: graph.view, roundTasks: [source] } });
     graph.ready([ID(1), ID(2)]);
     await h.service.start();
     for (const id of [ID(1), ID(2)]) h.service.entriesChanged(await h.store.put(id, `body of ${id}`));
-    for (const listener of listeners) listener(); // the source has work: a round once linking is idle
+    work(); // the source has work: a round once linking is idle
     await h.clock.advance(20_000);
     await h.until(ranOk(h, 1));
     await firstRecording;
     // The round's chats end and its inbox is harvested while the answer is still being recorded.
     await flushAsync(50);
-    assert.deepEqual(records, ["slow"], "the harvest waits for the recording instead of recording the answer again");
+    assert.deepEqual(recorded, ["slow"], "the harvest waits for the recording instead of recording the answer again");
     release();
     await h.service.pairChecksIdle();
-    assert.deepEqual(records, ["slow"]);
+    assert.deepEqual(recorded, ["slow"]);
   });
 });
