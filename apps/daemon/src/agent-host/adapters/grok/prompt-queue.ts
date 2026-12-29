@@ -188,13 +188,11 @@ class GrokPromptQueue {
   }
 
   /** Forget a waiting CLI prompt (a cancel ended it, or it ended while merged). */
-  dropPending(promptId: string): boolean {
+  dropPending(promptId: string): void {
     const index = this.pending.findIndex((wake) => wake.prompt.promptId === promptId);
-    if (index === -1) {
-      return false;
+    if (index !== -1) {
+      this.pending.splice(index, 1);
     }
-    this.pending.splice(index, 1);
-    return true;
   }
 
   /**
