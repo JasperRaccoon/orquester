@@ -68,10 +68,12 @@ use serde_json::{Value, json};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
-/// How long a host teardown lets the consumers read what the adapters' teardown queued, once every `stop_all` resolved ([`Running::stop`]). Reading a
-/// closed stream to its end takes a few milliseconds per row; the bound only matters for a stream that never ends. It is the one wait on the
-/// consumers: the stop awaits them nowhere else, so a stream that never ends holds the stop for this long and no longer.
+/// A host teardown lets the consumers read what the adapters' teardown queued, once every `stop_all` resolved ([`Running::stop`]), until one of these
+/// spans passes with no event taken. Reading a closed stream to its end takes a few milliseconds per row, longer on a loaded machine; the bound only
+/// matters for a stream that never ends. It is the one wait on the consumers: the stop awaits them nowhere else.
 const TEARDOWN_CONSUME_MS: i64 = 1_000;
+/// The end of that wait for a stream that never stops producing, well inside the supervisor's 30 s for a host to exit.
+const TEARDOWN_CONSUME_MAX_MS: i64 = 10_000;
 
 // Small host-local helpers
 
@@ -409,6 +411,8 @@ struct Running {
     ownership: Rc<ThreadOwnership>,
     shutdown: AbortController,
     consumers: RefCell<Vec<Promise<()>>>,
+    /// Events the consumers took off the adapters' streams: the teardown's sign that they still read.
+    events_taken: Rc<Cell<u64>>,
     stopping: Cell<bool>,
     stopped: OnceCell<Promise<Result<()>>>,
     intentional_stop_markers: RefCell<Vec<String>>,
@@ -518,8 +522,14 @@ impl Running {
         // (the turn's settle, each live task's `stopped`, the `session.exited`) lands when its child exits. The orchestrator's stop below ends
         // consumption at once, so a row still queued then never reached the log: each consumer reads its stream to the end first. Bounded: a stream
         // that never ends must not hold the stop.
-        let consumers = self.consumers.borrow().clone();
-        time::timeout(TEARDOWN_CONSUME_MS, promise::all_settled(consumers)).await;
+        let consumers = promise::all_settled(self.consumers.borrow().clone());
+        let read = rt::spawn(async move { _ = consumers.await });
+        for _ in 0..TEARDOWN_CONSUME_MAX_MS / TEARDOWN_CONSUME_MS {
+            let seen = self.events_taken.get();
+            if time::timeout(TEARDOWN_CONSUME_MS, read.clone()).await.is_some() || self.events_taken.get() == seen {
+                break;
+            }
+        }
         if let Err(error) = self.orchestrator.stop().await {
             self.logger.warn("agent-host: orchestrator stop failed", Some((&error).into()));
         }
@@ -850,7 +860,12 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
 
     // The server is created after the orchestrator; a release ends the thread's streams there.
     let server_slot: Rc<OnceCell<Rc<AgentHostServer>>> = Rc::default();
+    let events_taken = Rc::<Cell<u64>>::default();
     let orchestrator = create_orchestrator(OrchestratorOptions {
+        on_event_taken: {
+            let events_taken = events_taken.clone();
+            Some(Rc::new(move || events_taken.set(events_taken.get() + 1)))
+        },
         store: store.clone(),
         ownership: Some(ownership.clone()),
         on_thread_released: {
@@ -996,6 +1011,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         ownership,
         shutdown,
         consumers: RefCell::default(),
+        events_taken,
         stopping: Cell::new(false),
         stopped: OnceCell::new(),
         intentional_stop_markers: RefCell::default(),
@@ -1020,29 +1036,35 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
         generation: Some(boot.generation),
         // Host updates: the owned set kept and the rest released first (their last rows still reach the index), then the shared caches this
         // host stops writing: the thread index (flushed and closed) and the provider-snapshot file. Store sweeps stop by themselves (`sweep_scope`).
-        // Repeatable.
+        // Repeatable. The supervisor unretires a host whose retire is still under way, so each cache is let go only while the host still retires.
         on_retire: {
             let running = running.clone();
             Some(Rc::new(move || {
                 let running = running.clone();
                 Box::pin(async move {
                     let owned_thread_ids = running.orchestrator.retire().await?;
-                    running.snapshots.suspend_persistence();
-                    running.snapshots.flush().await;
-                    running.thread_index.suspend().await;
+                    if running.ownership.retiring() {
+                        running.snapshots.suspend_persistence();
+                        running.snapshots.flush().await;
+                    }
+                    if running.ownership.retiring() {
+                        running.thread_index.suspend().await;
+                    }
                     Ok(RetireHostResponse { owned_thread_ids })
                 })
             }))
         },
         // The caches back: the index reopened and caught up over every thread this host owns (it wrote them while the file was closed), the
-        // snapshot file written again.
+        // snapshot file written again. Not for a host retired again meanwhile.
         on_unretire: {
             let running = running.clone();
             Some(Rc::new(move || {
                 let running = running.clone();
                 Box::pin(async move {
                     let owned_thread_ids = running.orchestrator.unretire().await?;
-                    running.snapshots.resume_persistence();
+                    if !running.ownership.retiring() {
+                        running.snapshots.resume_persistence();
+                    }
                     running.open_thread_index();
                     Ok(RetireHostResponse { owned_thread_ids })
                 })

@@ -100,14 +100,16 @@ import { createDaemonBoxSyncClient, createDaemonBoxTokenSource } from "./boxes/d
 import { connectBoxRelay } from "../boxes/client/index.ts";
 
 /**
- * How long a host teardown lets the consumers read what the adapters'
- * teardown queued, once every `stopAll()` resolved (`stop()` below). Reading
- * a closed stream to its end takes a few milliseconds per row; the bound only
- * matters for a stream that never ends. It is the one wait on the consumers:
- * `stop()` awaits them nowhere else, so a stream that never ends holds the
- * stop for this long and no longer.
+ * A host teardown lets the consumers read what the adapters' teardown queued,
+ * once every `stopAll()` resolved (`stop()` below), until one of these spans
+ * passes with no event taken. Reading a closed stream to its end takes a few
+ * milliseconds per row, longer on a loaded machine; the bound only matters
+ * for a stream that never ends. It is the one wait on the consumers: `stop()`
+ * awaits them nowhere else.
  */
 const TEARDOWN_CONSUME_MS = 1_000;
+/** The end of that wait for a stream that never stops producing, well inside the supervisor's 30 s for a host to exit. */
+const TEARDOWN_CONSUME_MAX_MS = 10_000;
 
 // ---------------------------------------------------------------------------
 // Small host-local helpers
@@ -635,9 +637,14 @@ export async function startAgentHost(
 
   // The server is created after the orchestrator; a release ends the thread's streams there.
   let endThreadStreams = (_threadId: string): void => undefined;
+  /** Events the consumers took off the adapters' streams: the teardown's sign that they still read. */
+  let eventsTaken = 0;
   orchestrator = createOrchestrator({
     store,
     ownership,
+    onEventTaken: () => {
+      eventsTaken += 1;
+    },
     onThreadReleased: (threadId) => endThreadStreams(threadId),
     stopForeignProviderProcesses: async (threadId) => {
       const swept = await stopThreadProviderGroups(threadId);
@@ -732,21 +739,27 @@ export async function startAgentHost(
     // Host updates: the owned set kept and the rest released first — their last rows
     // still reach the index — then the shared caches this host stops writing: the thread index
     // (flushed and closed) and the provider-snapshot file. Store sweeps stop by themselves
-    // (`sweepScope`). Repeatable.
+    // (`sweepScope`). Repeatable. The supervisor unretires a host whose retire is still under
+    // way, so each cache is let go only while the host still retires.
     onRetire: async (): Promise<RetireHostResponse> => {
       const ownedThreadIds = await host.retire();
-      snapshots.suspendPersistence();
-      await snapshots.flush();
-      await threadIndex.suspend().catch((error: unknown) => {
-        logger.warn("agent-host: the thread index did not close cleanly for the retirement", error);
-      });
+      if (ownership.retiring) {
+        snapshots.suspendPersistence();
+        await snapshots.flush();
+      }
+      if (ownership.retiring) {
+        await threadIndex.suspend().catch((error: unknown) => {
+          logger.warn("agent-host: the thread index did not close cleanly for the retirement", error);
+        });
+      }
       return { ownedThreadIds };
     },
     // The caches back — the index reopened and caught up over every thread this host
-    // owns (it wrote them while the file was closed), the snapshot file written again.
+    // owns (it wrote them while the file was closed), the snapshot file written again. Not for a
+    // host retired again meanwhile.
     onUnretire: async (): Promise<RetireHostResponse> => {
       const ownedThreadIds = await host.unretire();
-      snapshots.resumePersistence();
+      if (!ownership.retiring) snapshots.resumePersistence();
       openThreadIndex();
       return { ownedThreadIds };
     },
@@ -892,14 +905,18 @@ export async function startAgentHost(
     // consumption at once, so a row still queued then never reached the log:
     // each consumer reads its stream to the end first. Bounded — a stream
     // that never ends must not hold the stop.
-    let consumed: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      Promise.allSettled(consumers),
-      new Promise<void>((resolve) => {
-        consumed = setTimeout(resolve, TEARDOWN_CONSUME_MS);
-      })
-    ]);
-    clearTimeout(consumed);
+    let stalled: NodeJS.Timeout | undefined;
+    await new Promise<void>((resolve) => {
+      let seen = eventsTaken;
+      let waitedMs = 0;
+      stalled = setInterval(() => {
+        waitedMs += TEARDOWN_CONSUME_MS;
+        if (eventsTaken === seen || waitedMs >= TEARDOWN_CONSUME_MAX_MS) resolve();
+        seen = eventsTaken;
+      }, TEARDOWN_CONSUME_MS);
+      void Promise.allSettled(consumers).then(() => resolve());
+    });
+    clearInterval(stalled);
     await host.stop().catch((error: unknown) => {
       logger.warn("agent-host: orchestrator stop failed", error);
     });

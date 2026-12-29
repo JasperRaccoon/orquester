@@ -209,6 +209,8 @@ pub struct OrchestratorOptions {
     /// Host updates (`ownership`): which threads this host owns: the boot's foreign threads, and while retiring its owned set.
     /// `None`: it owns every thread.
     pub ownership: Option<Rc<ThreadOwnership>>,
+    /// A consumer took an event off an adapter's stream: the host's teardown waits while they still come.
+    pub on_event_taken: Option<Rc<dyn Fn()>>,
     /// Host updates: a thread was released to the next host; its open streams end. A failure is logged.
     pub on_thread_released: Option<Rc<dyn Fn(&str) -> Result<()>>>,
     /// Host updates: stop the provider processes another host may have left for a thread this host is adopting

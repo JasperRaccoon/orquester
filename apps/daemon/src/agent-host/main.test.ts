@@ -8,19 +8,21 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, readdir, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { watch } from "node:fs";
 
-import { agentChatDir } from "@orquester/config";
+import type { RuntimeEvent } from "@orquester/api/agent-chat";
+import { agentChatDir, agentChatThreadEventsPath, agentHostTokenPath } from "@orquester/config";
 
-import type { AdapterLogger } from "./adapter.ts";
-import { AGENT_HOST_ENV } from "./host-protocol.ts";
+import type { AdapterLogger, AgentAdapter } from "./adapter.ts";
+import { AGENT_HOST_ENV, agentHostRoutes } from "./host-protocol.ts";
 import { startAgentHost } from "./main.ts";
 import { createScriptedAdapter } from "./orchestration/testing/index.ts";
+import { callHost } from "./server/testing.ts";
 
 const quietLogger = (): AdapterLogger => ({
   debug: () => {},
@@ -28,6 +30,29 @@ const quietLogger = (): AdapterLogger => ({
   warn: () => {},
   error: () => {}
 });
+
+/** A host on `appdir` with this Claude adapter, its thread "t1" loaded. */
+async function hostWithThread(appdir: string, adapter: AgentAdapter, extraEnv: Record<string, string> = {}) {
+  const host = await startAgentHost({
+    appdir,
+    env: { HOME: appdir, PATH: "/usr/bin:/bin", ORQUESTER_APPDIR: appdir, TMPDIR: join(appdir, "tmp"), ...extraEnv },
+    logger: quietLogger(),
+    adapterFactories: { claude: async () => adapter }
+  });
+  await host.ready;
+  await host.orchestrator.createThread({
+    threadId: "t1",
+    projectPath: appdir,
+    cwd: appdir,
+    title: "t1",
+    refId: "claude",
+    accountId: "",
+    home: "system",
+    modelSelection: { model: "test-model" },
+    runtimeMode: "approval-required"
+  });
+  return host;
+}
 
 describe("agent host boot — the store's host-wide sweep", () => {
   it("sweeps once at boot, so a restart collects what accumulated while it was down", async (t) => {
@@ -144,5 +169,82 @@ describe("agent host stop", () => {
     assert.equal(repeatEnded, false, "the process would exit with a provider child still stopping");
     release();
     await Promise.all([first, repeat]);
+  });
+
+  it("the teardown's rows are all written, however slowly they are read", async (t) => {
+    const appdir = await mkdtemp(join(tmpdir(), "agent-host-stop-"));
+    t.after(() => rm(appdir, { recursive: true, force: true, maxRetries: 3 }));
+    const scripted = createScriptedAdapter({ id: "claude" });
+    const rows = ["row 1", "row 2", "row 3", "row 4", "row 5"];
+    // Every row the teardown queued takes 600 ms to read.
+    let tearingDown = false;
+    const adapter: AgentAdapter = {
+      ...scripted,
+      events: {
+        async *[Symbol.asyncIterator]() {
+          for await (const event of scripted.events) {
+            if (tearingDown) {
+              await new Promise((resolve) => setImmediate(resolve));
+              t.mock.timers.tick(600);
+            }
+            yield event;
+          }
+        }
+      },
+      stopAll: async () => {
+        tearingDown = true;
+        for (const message of rows) {
+          scripted.emit({
+            eventId: message,
+            threadId: "t1",
+            createdAt: new Date(0).toISOString(),
+            type: "runtime.warning",
+            payload: { message }
+          } as RuntimeEvent);
+        }
+        scripted.close();
+      }
+    };
+    const host = await hostWithThread(appdir, adapter);
+
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    await host.stop();
+
+    const log = await readFile(agentChatThreadEventsPath(appdir, "t1"), "utf8");
+    assert.deepEqual(rows.filter((row) => log.includes(row)), rows);
+  });
+});
+
+describe("agent host updates", () => {
+  it("a retire that ends after its unretire leaves the thread index open", async (t) => {
+    const appdir = await mkdtemp(join(tmpdir(), "agent-host-retire-"));
+    t.after(() => rm(appdir, { recursive: true, force: true, maxRetries: 3 }));
+    const adapter = createScriptedAdapter({ id: "claude" });
+    let fail: (error: Error) => void = () => undefined;
+    adapter.hasSession = () => true;
+    const closing = new Promise<void>((entered) => {
+      adapter.stopSession = () => {
+        entered();
+        return new Promise((_, reject) => {
+          fail = reject;
+        });
+      };
+    });
+    const socketPath = join(appdir, "h.sock");
+    const host = await hostWithThread(appdir, adapter, { [AGENT_HOST_ENV.socket]: socketPath });
+    try {
+      const address = { socketPath, token: (await readFile(agentHostTokenPath(appdir, 0), "utf8")).trim() };
+      const retire = callHost(address, "POST", agentHostRoutes.retire);
+      await closing;
+      const unretire = callHost(address, "POST", agentHostRoutes.unretire);
+      while (host.orchestrator.isRetiring()) await new Promise((resolve) => setImmediate(resolve));
+      fail(new Error("the session did not close"));
+      assert.equal((await unretire).status, 200);
+      assert.equal((await retire).status, 200);
+      assert.equal(host.orchestrator.searchThreads({ q: "anything", limit: 1 }).indexed, true);
+    } finally {
+      adapter.close();
+      await host.stop();
+    }
   });
 });

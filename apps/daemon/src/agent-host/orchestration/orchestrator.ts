@@ -466,6 +466,8 @@ export interface OrchestratorOptions {
    * boot's foreign threads, and while retiring its owned set. Absent: it owns every thread.
    */
   ownership?: ThreadOwnership;
+  /** A consumer took an event off an adapter's stream: the host's teardown waits while they still come. Must not throw. */
+  onEventTaken?: () => void;
   /** Host updates: a thread was released to the next host; its open streams end. Must not throw. */
   onThreadReleased?: (threadId: string) => void;
   /**
@@ -7054,6 +7056,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     try {
       for await (const event of adapter.events) {
         if (stopped) break;
+        options.onEventTaken?.();
         try {
           const runtime = runtimes.get(event.threadId);
           liveness.observe(event);

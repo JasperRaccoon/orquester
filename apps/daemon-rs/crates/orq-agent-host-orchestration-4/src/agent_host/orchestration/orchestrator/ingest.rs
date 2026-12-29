@@ -174,6 +174,9 @@ impl Core {
                             events.return_();
                             return;
                         }
+                        if let Some(on_event_taken) = &core.options.on_event_taken {
+                            on_event_taken();
+                        }
                         if let Err(error) = core.consume_event(&adapter, Rc::new(event)).await {
                             core.logger.error("agent-host: failed to ingest a runtime event", Some((&error).into()));
                         }

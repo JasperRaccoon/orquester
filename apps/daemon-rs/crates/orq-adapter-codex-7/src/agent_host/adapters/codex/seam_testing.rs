@@ -327,6 +327,7 @@ pub async fn orchestrated_codex(script: MockTurnScript, cleanups: &mut Vec<Clean
         launch_profile: None,
         secrets: None,
         ownership: None,
+        on_event_taken: None,
         on_thread_released: None,
         stop_foreign_provider_processes: None,
     });
