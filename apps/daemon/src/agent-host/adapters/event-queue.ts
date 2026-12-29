@@ -1,5 +1,6 @@
 /**
- * An adapter's single event stream (`events`): Codex's, Claude's and Antigravity's.
+ * An adapter's single event stream (`events`): Codex's, Claude's and
+ * Antigravity's. A Claude session's prompt is one too.
  *
  * `AgentAdapter.events` has exactly **one** consumer, the host's ingestion, so
  * this is a plain FIFO rather than a broadcast. Its cap matters: ingestion

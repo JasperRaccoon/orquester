@@ -5,13 +5,13 @@
 //! applies to the CLI.
 use claude_sdk::EffortLevel;
 use indexmap::IndexSet;
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     BooleanProviderOptionDescriptor, ModelCapabilities, ModelSelection, ProviderModel, ProviderModelAutoCompact, ProviderOptionChoice,
     ProviderOptionDescriptor, ProviderOptionSelectionValue, SelectProviderOptionDescriptor,
 };
 use rt::json::Value;
-use rt::{num, str16};
-use std::cmp::Ordering;
+use rt::str16;
 use std::sync::LazyLock;
 
 /// The CLI version this adapter was validated against, and
@@ -27,22 +27,9 @@ pub fn parse_claude_version(output: &str) -> Option<String> {
     rt::re!(r"(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?").exec(output).map(|found| found.text().to_owned())
 }
 
-/// Compare two dotted versions numerically. Unparsable segments count as 0, which is deliberate: a version that cannot be read must fail a
-/// minimum rather than pass it.
-fn compare_versions(left: &str, right: &str) -> Ordering {
-    let segments = |version: &str| -> Vec<f64> {
-        let value = |segment: &str| Some(num::parse_int(segment, 10)).filter(|n| n.is_finite()).unwrap_or(0.0);
-        version.split(['.', '+', '-']).map(value).collect()
-    };
-    let (a, b) = (segments(left), segments(right));
-    (0..a.len().max(b.len()))
-        .map(|index| (a.get(index).copied().unwrap_or(0.0), b.get(index).copied().unwrap_or(0.0)))
-        .find(|(x, y)| x != y)
-        .map_or(Ordering::Equal, |(x, y)| if x < y { Ordering::Less } else { Ordering::Greater })
-}
 /// Whether `version` is [`MINIMUM_CLAUDE_CLI_VERSION`] or newer; false for one that could not be read.
 pub fn meets_minimum_claude_version(version: Option<&str>) -> bool {
-    version.is_some_and(|version| compare_versions(version, MINIMUM_CLAUDE_CLI_VERSION).is_ge())
+    meets_minimum_version(version, MINIMUM_CLAUDE_CLI_VERSION)
 }
 
 /// What a CLI that fails [`meets_minimum_claude_version`] is refused with.

@@ -705,6 +705,7 @@ apps/daemon/src/agent-host/support/env.ts	orq-agent-host-support-2	src/agent_hos
 apps/daemon/src/agent-host/support/leftover-processes.testing.ts	orq-agent-host-support-2	src/agent_host/support/leftover_processes_testing.rs
 apps/daemon/src/agent-host/support/leftover-processes.ts	orq-agent-host-support-2	src/agent_host/support/leftover_processes.rs
 apps/daemon/src/agent-host/support/leftover-work.ts	orq-agent-host-support-2	src/agent_host/support/leftover_work.rs
+apps/daemon/src/agent-host/support/minimum-version.ts	orq-agent-host-support-2	src/agent_host/support/minimum_version.rs
 apps/daemon/src/agent-host/support/provider-leftovers.ts	orq-agent-host-support-2	src/agent_host/support/provider_leftovers.rs
 apps/daemon/src/agent-host/support/workspace-snapshots.ts	orq-agent-host-support-2	src/agent_host/support/workspace_snapshots.rs
 apps/daemon/src/broadcaster.ts	orq-root-3	src/broadcaster.rs
@@ -1014,6 +1015,7 @@ apps/daemon/src/agent-host/boxes/daemon-client.ts	orq-agent-host-boxes-1	src/age
 apps/daemon/src/agent-host/boxes/index.ts	orq-agent-host-boxes-1	src/agent_host/boxes/mod.rs
 apps/daemon/src/agent-host/boxes/token-policy.ts	orq-agent-host-boxes-1	src/agent_host/boxes/token_policy.rs
 apps/daemon/src/agent-host/adapters/attachment-lines.ts	orq-adapters-1	src/agent_host/adapters/attachment_lines.rs
+apps/daemon/src/agent-host/adapters/event-queue.ts	orq-adapters-1	src/agent_host/adapters/event_queue.rs
 apps/daemon/src/agent-host/adapters/mcp-app-capture.ts	orq-adapters-1	src/agent_host/adapters/mcp_app_capture.rs
 apps/daemon/src/agent-host/adapters/pending.ts	orq-adapters-1	src/agent_host/adapters/pending.rs
 apps/daemon/src/agent-host/adapters/profile-manifest.ts	orq-adapters-1	src/agent_host/adapters/profile_manifest.rs
@@ -1125,6 +1127,7 @@ apps/daemon/src/agent-host/store/tool-output.ts	orq-agent-host-store-1	src/agent
 apps/daemon/src/agent-host/adapters/grok/fixtures.ts	orq-html-preview-1	src/agent_host/adapters/grok/fixtures.rs
 apps/daemon/src/agent-host/adapters/grok/index.ts	orq-html-preview-1	src/agent_host/adapters/grok/mod.rs
 apps/daemon/src/agent-host/adapters/grok/testing/capture-driver.ts	orq-html-preview-1	src/agent_host/adapters/grok/testing/capture_driver.rs
+apps/daemon/src/agent-host/adapters/grok/testing/spawn-frames.ts	orq-html-preview-1	src/agent_host/adapters/grok/testing/spawn_frames.rs
 apps/daemon/src/gpt-image/accounts.ts	orq-html-preview-1	src/gpt_image/accounts.rs
 apps/daemon/src/gpt-image/errors.ts	orq-html-preview-1	src/gpt_image/errors.rs
 apps/daemon/src/gpt-image/routes.ts	orq-html-preview-1	src/gpt_image/routes.rs
@@ -1175,7 +1178,6 @@ apps/daemon/src/sessions.ts	orq-root-6	src/sessions.rs
 apps/daemon/src/terminal-history.ts	orq-root-6	src/terminal_history.rs
 apps/daemon/src/agent-host/adapters/claude/box-launch.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/box_launch.rs
 apps/daemon/src/agent-host/adapters/claude/decisions.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/decisions.rs
-apps/daemon/src/agent-host/adapters/claude/prompt-queue.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/prompt_queue.rs
 apps/daemon/src/agent-host/adapters/claude/session.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/session.rs
 apps/daemon/src/agent-host/adapters/claude/settings-env.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/settings_env.rs
 apps/daemon/src/agent-host/adapters/claude/stopped-subagents.ts	orq-adapter-claude-5	src/agent_host/adapters/claude/stopped_subagents.rs
@@ -1249,7 +1251,6 @@ apps/daemon/src/knowledge/search/near-copy.ts	orq-knowledge-search-2	src/knowled
 apps/daemon/src/knowledge/search/similarity.ts	orq-knowledge-search-2	src/knowledge/search/similarity.rs
 apps/daemon/src/agent-host/adapters/codex/box-launch.ts	orq-adapter-codex-6	src/agent_host/adapters/codex/box_launch.rs
 apps/daemon/src/agent-host/adapters/codex/context-windows.ts	orq-adapter-codex-6	src/agent_host/adapters/codex/context_windows.rs
-apps/daemon/src/agent-host/adapters/codex/event-queue.ts	orq-adapter-codex-6	src/agent_host/adapters/codex/event_queue.rs
 apps/daemon/src/agent-host/adapters/codex/fork.ts	orq-adapter-codex-6	src/agent_host/adapters/codex/fork.rs
 apps/daemon/src/agent-host/adapters/codex/index.ts	orq-adapter-codex-6	src/agent_host/adapters/codex/mod.rs
 apps/daemon/src/agent-host/adapters/opencode/fork.ts	orq-adapter-opencode-5	src/agent_host/adapters/opencode/fork.rs
@@ -1511,6 +1512,7 @@ apps/daemon/src/workflows/triggers/scheduler.ts	orq-workflows-triggers-1	src/wor
 apps/daemon/src/workflows/triggers/test-support.ts	orq-workflows-triggers-1	src/workflows/triggers/test_support.rs
 apps/daemon/src/workflows/daemon-wiring.ts	orq-workflows-4	src/workflows/daemon_wiring.rs
 apps/daemon/src/agent-host/adapters/codex/seam-testing.ts	orq-adapter-codex-7	src/agent_host/adapters/codex/seam_testing.rs
+apps/daemon/src/agent-host/adapters/codex/session-testing.ts	orq-adapter-codex-7	src/agent_host/adapters/codex/session_testing.rs
 apps/daemon/src/agent-host/adapters/codex/testing.ts	orq-adapter-codex-7	src/agent_host/adapters/codex/testing.rs
 apps/daemon/src/mcp/testing/scenario-world.ts	orq-adapter-codex-7	src/mcp/testing/scenario_world.rs
 apps/daemon/src/workflows/testing/daemon-harness.ts	orq-adapter-codex-7	src/workflows/testing/daemon_harness.rs

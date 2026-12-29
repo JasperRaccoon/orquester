@@ -18,7 +18,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use orq_config_3::config_pkg::IdleCompactionMode;
 use rt::abort::AbortSignal;
-use rt::console::{Logged, inspect, inspect_fields};
+use rt::console::{Logged, Logger, inspect, inspect_fields};
 use rt::date::Date;
 use rt::{Env, Error, ErrorClass, LocalBoxFuture, Promise, Result, str16};
 use serde::{Deserialize, Serialize};
@@ -651,6 +651,17 @@ pub trait AdapterLogger {
     fn info(&self, message: &str, detail: Option<LogDetail<'_>>);
     fn warn(&self, message: &str, detail: Option<LogDetail<'_>>);
     fn error(&self, message: &str, detail: Option<LogDetail<'_>>);
+}
+
+/// An [`AdapterLogger`] as the [`Logger`] of a leftover sweep (`support/provider_leftovers.rs`).
+pub struct LeftoversLogger(pub Rc<dyn AdapterLogger>);
+impl Logger for LeftoversLogger {
+    fn debug(&self, line: &str) {
+        self.0.debug(line, None);
+    }
+    fn warn(&self, line: &str) {
+        self.0.warn(line, None);
+    }
 }
 
 /// A seam, so log rotation and retention are testable against a set clock.

@@ -14,6 +14,8 @@ import { join } from "node:path";
 
 import type { ModelSelection, RuntimeMode } from "@orquester/api/agent-chat";
 
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
+
 /**
  * Argv per runtime mode. **The flag position moves**: `--permission-mode` is a
  * *global* option and must precede the `agent` subcommand, while
@@ -139,29 +141,11 @@ export function parseGrokVersion(output: string): string | null {
   return match === null ? null : match[1];
 }
 
-/** Numeric-segment compare; a non-numeric suffix is ignored. -1 / 0 / 1. */
-function compareVersions(a: string, b: string): number {
-  const left = a.split(/[.+-]/).map((part) => Number.parseInt(part, 10));
-  const right = b.split(/[.+-]/).map((part) => Number.parseInt(part, 10));
-  const length = Math.max(left.length, right.length);
-  for (let index = 0; index < length; index += 1) {
-    const l = Number.isFinite(left[index]) ? (left[index] as number) : 0;
-    const r = Number.isFinite(right[index]) ? (right[index] as number) : 0;
-    if (l !== r) {
-      return l < r ? -1 : 1;
-    }
-  }
-  return 0;
-}
-
 export function meetsMinimumGrokVersion(version: string | null): boolean {
   // A CLI whose version cannot be read normally counts as unsupported. Grok's
   // is read from the handshake itself, so null means a protocol surprise, not
   // an old binary: allowing it keeps a working CLI usable.
-  if (version === null) {
-    return true;
-  }
-  return compareVersions(version, MINIMUM_GROK_VERSION) >= 0;
+  return version === null || meetsMinimumVersion(version, MINIMUM_GROK_VERSION);
 }
 
 export function versionGateMessage(version: string | null): string {

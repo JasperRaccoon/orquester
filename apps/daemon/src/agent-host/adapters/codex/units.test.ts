@@ -13,7 +13,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import type { ProviderSnapshot, RuntimeEvent } from "@orquester/api/agent-chat";
 
-import { AsyncEventQueue } from "./event-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { createCodexAdapter } from "./index.ts";
 import { agentMessageItem, createFakeContext, writeMockCodexServer, type MockConfig } from "./testing.ts";
 import { classifyItem, type CodexThreadItem } from "./items.ts";

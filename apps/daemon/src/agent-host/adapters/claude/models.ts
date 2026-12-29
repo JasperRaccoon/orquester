@@ -14,6 +14,8 @@ import type {
   ProviderOptionSelectionValue
 } from "@orquester/api/agent-chat";
 
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
+
 /**
  * The CLI version this adapter was validated against, and the floor it
  * refuses below.
@@ -32,32 +34,8 @@ export function parseClaudeVersion(output: string): string | null {
   return match ? match[0] : null;
 }
 
-/**
- * Compare two dotted versions numerically. Returns <0, 0 or >0. Unparsable
- * segments count as 0, which is deliberate: a version that cannot be read must
- * fail a minimum rather than pass it.
- */
-function compareVersions(left: string, right: string): number {
-  const a = left.split(/[.+-]/);
-  const b = right.split(/[.+-]/);
-  const length = Math.max(a.length, b.length);
-  for (let index = 0; index < length; index += 1) {
-    const x = Number.parseInt(a[index] ?? "0", 10);
-    const y = Number.parseInt(b[index] ?? "0", 10);
-    const xn = Number.isFinite(x) ? x : 0;
-    const yn = Number.isFinite(y) ? y : 0;
-    if (xn !== yn) {
-      return xn < yn ? -1 : 1;
-    }
-  }
-  return 0;
-}
-
 export function meetsMinimumClaudeVersion(version: string | null): boolean {
-  if (version === null) {
-    return false;
-  }
-  return compareVersions(version, MINIMUM_CLAUDE_CLI_VERSION) >= 0;
+  return meetsMinimumVersion(version, MINIMUM_CLAUDE_CLI_VERSION);
 }
 
 export function claudeVersionGateMessage(version: string | null): string {

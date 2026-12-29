@@ -66,6 +66,7 @@ import {
 } from "../../support/tail-file.ts";
 import { createDeferred, type Deferred } from "../../orchestration/runtime-seams.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { classifyRequestType, summarizeToolRequest, trimmedString } from "./classify.ts";
 import {
   buildClaudeResumeCursor,
@@ -105,7 +106,6 @@ import {
   type BackgroundShellChange,
   type WorkflowAgentChange
 } from "./normalize.ts";
-import { PromptQueue } from "./prompt-queue.ts";
 import { clearSubagentStopMarkers, type SubagentMarkerClear } from "./stopped-subagents.ts";
 import { buildAskUserQuestionReply, parseAskUserQuestionInput } from "./questions.ts";
 import {
@@ -324,7 +324,13 @@ export class ClaudeSession {
   readonly normalizer: ClaudeNormalizer;
 
   private readonly options: ClaudeSessionOptions;
-  private readonly promptQueue = new PromptQueue();
+  /**
+   * The SDK prompt, one per session: a turn is pushed onto it and `query()` is
+   * never re-made, so a steer goes into the running loop. Closing it ends the
+   * input; breaking out of the message `for await` instead kills the CLI
+   * (fixtures/claude README).
+   */
+  private readonly promptQueue = new AsyncEventQueue<SDKUserMessage>({ maxBuffered: Infinity });
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingUserInputs = new Map<string, PendingUserInput>();
   private readonly stderr: StderrCapture;

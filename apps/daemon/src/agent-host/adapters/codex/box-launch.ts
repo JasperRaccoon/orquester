@@ -17,7 +17,8 @@
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { MINIMUM_CODEX_VERSION, meetsMinimumVersion } from "./probe.ts";
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
+import { MINIMUM_CODEX_VERSION } from "./probe.ts";
 import type { CodexProfileLaunch } from "./profile.ts";
 import { CODEX_SESSION_TOOLS_TOKEN_ENV } from "./session-tools.ts";
 

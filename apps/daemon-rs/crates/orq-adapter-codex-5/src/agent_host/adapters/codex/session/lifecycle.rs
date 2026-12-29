@@ -9,14 +9,14 @@ use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::CompleteTurnOptions;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
-use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
+use orq_agent_host_boxes_1::agent_host::adapter::LeftoversLogger;
 use orq_agent_host_boxes_1::agent_host::boxes::BoxSpawnInput;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{
     ChildExitReason, ProviderChild, SpawnProviderChildOptions, describe_exit, exit_outcome, spawn_provider_child,
 };
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifiedStderrLine, StderrLineClass};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversLogger, ProviderLeftoversOptions};
+use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     MCP_APP_EXTENSION_ID, MCP_APP_MIME_TYPE, ProviderRefs, ProviderSession, ProviderSessionStatus, RuntimeErrorClass, RuntimeErrorPayload,
     RuntimeEventBody, RuntimeItemStatus, RuntimeSessionState, RuntimeTaskCompletedStatus, RuntimeTurnState, RuntimeWarningPayload,
@@ -47,17 +47,6 @@ fn redact_codex_auth_frame(frame: &Value) -> Cow<'_, Value> {
         }
     }
     out
-}
-
-/// The adapter's logger, for the leftover sweep.
-struct LeftoversLogger(Rc<dyn AdapterLogger>);
-impl ProviderLeftoversLogger for LeftoversLogger {
-    fn debug(&self, line: &str) {
-        self.0.debug(line, None);
-    }
-    fn warn(&self, line: &str) {
-        self.0.warn(line, None);
-    }
 }
 
 /// The session as its [`CodexPeer`]'s owner.

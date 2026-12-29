@@ -25,6 +25,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import { CODEX_ADAPTER_CAPABILITIES, CODEX_REF_IDS } from "./capabilities.ts";
@@ -73,34 +74,6 @@ interface CodexProbeInput {
 export function codexVersionFromUserAgent(userAgent: string): string | null {
   const match = /\/([^\s]+)/.exec(userAgent);
   return match?.[1] ?? null;
-}
-
-/**
- * Compare two dotted versions. Returns true when `version` is at least
- * `minimum`. An unreadable version is treated as **unsupported** wherever a
- * window
- * exists.
- */
-export function meetsMinimumVersion(version: string | null, minimum: string): boolean {
-  if (version === null) {
-    return false;
-  }
-  const parse = (value: string): number[] =>
-    value
-      .split(/[.+-]/)
-      .map((part) => Number.parseInt(part, 10))
-      .map((part) => (Number.isFinite(part) ? part : 0));
-  const left = parse(version);
-  const right = parse(minimum);
-  const length = Math.max(left.length, right.length);
-  for (let index = 0; index < length; index += 1) {
-    const a = left[index] ?? 0;
-    const b = right[index] ?? 0;
-    if (a !== b) {
-      return a > b;
-    }
-  }
-  return true;
 }
 
 /**

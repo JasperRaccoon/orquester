@@ -1251,6 +1251,7 @@
    "apps/daemon/src/agent-host/support/leftover-processes.testing.ts",
    "apps/daemon/src/agent-host/support/leftover-processes.ts",
    "apps/daemon/src/agent-host/support/leftover-work.ts",
+   "apps/daemon/src/agent-host/support/minimum-version.ts",
    "apps/daemon/src/agent-host/support/provider-leftovers.ts",
    "apps/daemon/src/agent-host/support/workspace-snapshots.ts"
   ],
@@ -2020,6 +2021,7 @@
   "name": "orq-adapters-1",
   "files": [
    "apps/daemon/src/agent-host/adapters/attachment-lines.ts",
+   "apps/daemon/src/agent-host/adapters/event-queue.ts",
    "apps/daemon/src/agent-host/adapters/mcp-app-capture.ts",
    "apps/daemon/src/agent-host/adapters/pending.ts",
    "apps/daemon/src/agent-host/adapters/profile-manifest.ts"
@@ -2289,6 +2291,7 @@
    "apps/daemon/src/agent-host/adapters/grok/fixtures.ts",
    "apps/daemon/src/agent-host/adapters/grok/index.ts",
    "apps/daemon/src/agent-host/adapters/grok/testing/capture-driver.ts",
+   "apps/daemon/src/agent-host/adapters/grok/testing/spawn-frames.ts",
    "apps/daemon/src/gpt-image/accounts.ts",
    "apps/daemon/src/gpt-image/errors.ts",
    "apps/daemon/src/gpt-image/routes.ts",
@@ -2404,7 +2407,6 @@
   "files": [
    "apps/daemon/src/agent-host/adapters/claude/box-launch.ts",
    "apps/daemon/src/agent-host/adapters/claude/decisions.ts",
-   "apps/daemon/src/agent-host/adapters/claude/prompt-queue.ts",
    "apps/daemon/src/agent-host/adapters/claude/session.ts",
    "apps/daemon/src/agent-host/adapters/claude/settings-env.ts",
    "apps/daemon/src/agent-host/adapters/claude/stopped-subagents.ts"
@@ -2618,7 +2620,6 @@
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/box-launch.ts",
    "apps/daemon/src/agent-host/adapters/codex/context-windows.ts",
-   "apps/daemon/src/agent-host/adapters/codex/event-queue.ts",
    "apps/daemon/src/agent-host/adapters/codex/fork.ts",
    "apps/daemon/src/agent-host/adapters/codex/index.ts"
   ],
@@ -3423,6 +3424,7 @@
   "name": "orq-adapter-codex-7",
   "files": [
    "apps/daemon/src/agent-host/adapters/codex/seam-testing.ts",
+   "apps/daemon/src/agent-host/adapters/codex/session-testing.ts",
    "apps/daemon/src/agent-host/adapters/codex/testing.ts",
    "apps/daemon/src/mcp/testing/scenario-world.ts",
    "apps/daemon/src/workflows/testing/daemon-harness.ts"

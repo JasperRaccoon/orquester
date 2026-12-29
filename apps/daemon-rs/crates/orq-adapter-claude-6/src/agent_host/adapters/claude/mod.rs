@@ -36,7 +36,7 @@ use orq_adapter_claude_4::agent_host::adapters::claude::probe::{
 };
 use orq_adapter_claude_5::agent_host::adapters::claude::box_launch::{PrepareClaudeBoxSessionInput, prepare_claude_box_session};
 use orq_adapter_claude_5::agent_host::adapters::claude::session::{ClaudeSendTurnInput, ClaudeSession, ClaudeSessionOptions};
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::{
     AdapterContext, AdapterMethods, AgentAdapter, ApprovalResponseOptions, BuildEnvInput, ForkConversationInput, ForkConversationResult,
     RefreshSnapshotInput, RollbackTarget, RuntimeEventStream, SendTurnInput, SendTurnResult, SessionCatalog, StartSessionInput, StopSessionOptions,

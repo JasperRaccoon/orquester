@@ -7,7 +7,8 @@ use orq_adapter_codex_3::agent_host::adapters::codex::decisions::{
     unknown_available_decisions,
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{CommandExecutionApprovalDecision, RequestPermissionProfile};
-use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, codex_version_from_user_agent, meets_minimum_version};
+use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, codex_version_from_user_agent};
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, InteractionMode, RUNTIME_MODES, RuntimeMode};
 use rt::json;
 use serde::Serialize;

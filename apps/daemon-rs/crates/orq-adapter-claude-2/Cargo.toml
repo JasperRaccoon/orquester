@@ -17,6 +17,7 @@ orq-agent-host-boxes-1.workspace = true
 orq-agent-host-session-tools-1.workspace = true
 orq-agent-host-session-tools-2.workspace = true
 orq-agent-host-support-1.workspace = true
+orq-agent-host-support-2.workspace = true
 orq-agent-isolation-1.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-session-profiles-1.workspace = true

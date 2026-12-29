@@ -38,8 +38,7 @@ pub use turns::{ClaudeSendTurnInput, ClaudeSentTurn};
 use self::goals::GoalTranscriptCheck;
 use self::state::{BackgroundShellTail, HistoryPrefetch, PendingApproval, PendingUserInput, TranscriptWalk, WorkflowRunTails};
 use super::box_launch::ClaudeBoxSession;
-use super::prompt_queue::PromptQueue;
-use claude_sdk::{EffortLevel, PermissionMode, Query};
+use claude_sdk::{EffortLevel, PermissionMode, Query, SDKUserMessage};
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::ClaudeScopedLimitNames;
 use orq_adapter_claude_2::agent_host::adapters::claude::profile_launch::{ClaudeProfileLaunch, ClaudeProfileLaunchFiles};
@@ -50,6 +49,7 @@ use orq_adapter_claude_3::agent_host::adapters::claude::normalize::{ClaudeNormal
 use orq_adapter_claude_4::agent_host::adapters::claude::config_dir::claude_config_dir;
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::ClaudeAdapterDeps;
 use orq_adapter_claude_4::agent_host::adapters::claude::goal_transcript::{ClaudeGoalTranscript, ClaudeGoalTranscriptOptions};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterContext;
 use orq_agent_host_boxes_1::agent_host::boxes::BoxLaunch;
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifyOptions, StderrCapture};
@@ -107,7 +107,9 @@ pub struct ClaudeSession {
 
     me: Weak<ClaudeSession>,
     options: ClaudeSessionOptions,
-    prompt_queue: Rc<PromptQueue>,
+    /// The SDK prompt, one per session: a turn is pushed onto it and `query()` is never re-made, so a steer goes into the running loop. Closing
+    /// it ends the input; breaking out of the message loop instead kills the CLI (fixtures/claude README).
+    prompt_queue: Rc<AsyncEventQueue<SDKUserMessage>>,
     pending_approvals: RefCell<IndexMap<String, PendingApproval>>,
     pending_user_inputs: RefCell<IndexMap<String, PendingUserInput>>,
     stderr: StderrCapture,
@@ -228,7 +230,7 @@ impl ClaudeSession {
                 thread_id: options.thread_id.clone(),
                 normalizer,
                 me: me.clone(),
-                prompt_queue: PromptQueue::new(),
+                prompt_queue: Rc::new(AsyncEventQueue::new(EventQueueOptions { max_buffered: usize::MAX, ..Default::default() })),
                 pending_approvals: RefCell::default(),
                 pending_user_inputs: RefCell::default(),
                 stderr,

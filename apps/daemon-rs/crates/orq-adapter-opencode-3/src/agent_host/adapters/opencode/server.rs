@@ -28,14 +28,14 @@ use indexmap::{IndexMap, IndexSet};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeClientOptions, OpenCodeRequestOptions};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::open_code_routes;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::semver::{meets_minimum_open_code_version, too_old_message};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LeftoversLogger, LogDetail};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxSpawnInput};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{
     ChildExitReason, ProviderChild, SpawnProviderChildOptions, describe_exit, spawn_provider_child,
 };
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifiedStderrLine, ClassifyOptions, StderrCapture, StderrLineClass};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversLogger, ProviderLeftoversOptions};
+use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversOptions};
 use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxHostForward};
 use orq_github_links_1::agent_host::adapters::opencode::cli_inventory::{LoadModelsFromCliInput, OpenCodeCliSpawn, load_models_from_cli};
 use orq_api_5::api_pkg::box_methods;
@@ -234,17 +234,6 @@ async fn probe_free_port(host: &str) -> Result<u16> {
 /// A new server password.
 fn new_password() -> String {
     base64::encode_url(crypto::random_bytes(24))
-}
-
-/// The adapter's logger, for the leftover sweep.
-struct LeftoversLogger(Rc<dyn AdapterLogger>);
-impl ProviderLeftoversLogger for LeftoversLogger {
-    fn debug(&self, line: &str) {
-        self.0.debug(line, None);
-    }
-    fn warn(&self, line: &str) {
-        self.0.warn(line, None);
-    }
 }
 
 struct PoolEntry {

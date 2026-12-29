@@ -1,6 +1,6 @@
-//! Port of apps/daemon/src/agent-host/adapters/codex/event-queue.ts
+//! Port of apps/daemon/src/agent-host/adapters/event-queue.ts
 //!
-//! An adapter's single event stream (`events`): Codex's, Claude's and Antigravity's.
+//! An adapter's single event stream (`events`): Codex's, Claude's and Antigravity's. A Claude session's prompt is one too.
 //!
 //! `AgentAdapter::events` has exactly **one** consumer, the host's ingestion, so this is a plain FIFO rather than a
 //! broadcast. Its cap matters: ingestion batches and a wedged consumer must cost a bounded amount of memory, not the host.

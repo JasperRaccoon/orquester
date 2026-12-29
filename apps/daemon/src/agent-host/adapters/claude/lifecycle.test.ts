@@ -31,7 +31,8 @@ import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext, type AgentAdapter, type SendTurnResult, type StartSessionInput } from "../../adapter.ts";
 import { resumeCursorFor } from "../../orchestration/resume.ts";
 import type { ChildExitReason, ProviderChild } from "../../support/spawn.ts";
-import { AsyncEventQueue } from "../codex/event-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
+import { resolutionsOf } from "../../ingestion/test-harness.ts";
 import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import type { ClaudeAdapterDeps } from "./deps.ts";
 import { countingIds, readClaudeFixture } from "./fixtures.ts";
@@ -158,7 +159,8 @@ class ScriptedQuery {
   readonly contextUsage: ContextUsageBehaviour;
   contextUsageCalls = 0;
 
-  /** Resolves once the peer has been handed a turn. */
+  /** How many turns {@link nextTurn} has waited for. */
+  private awaited = 0;
   private turnWaiters: Array<() => void> = [];
   private initResolves: boolean;
   interruptReceipt: { still_queued: string[] } = { still_queued: [] };
@@ -196,10 +198,15 @@ class ScriptedQuery {
     }
   }
 
+  /** Resolves once the peer has been handed one turn more than the calls before waited for. */
   nextTurn(): Promise<void> {
-    return soon("a turn", () => `${this.received.length} message(s)`, new Promise((resolve) => {
-      this.turnWaiters.push(resolve);
-    }));
+    this.awaited += 1;
+    const handed = async (count: number): Promise<void> => {
+      while (this.received.length < count) {
+        await new Promise<void>((resolve) => this.turnWaiters.push(resolve));
+      }
+    };
+    return soon("a turn", () => `${this.received.length} message(s)`, handed(this.awaited));
   }
 
   emit(message: SDKMessage): void {
@@ -1069,7 +1076,7 @@ describe("claude adapter — attachment delivery", () => {
         interactionMode: "default"
       });
       const peer = harness.peers[0]!;
-      if (!peer.received.length) await peer.nextTurn();
+      await peer.nextTurn();
       const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
       assert.deepEqual(content.map(block => block.type), ["image", "image", "image", "text"]);
       assert.ok(content.at(-1)?.text?.includes(`[Image #4] shot.png: ${nodePath.join(dir, "last")}`));
@@ -1090,7 +1097,7 @@ describe("claude adapter — attachment delivery", () => {
       interactionMode: "default"
     });
     const peer = harness.peers[0]!;
-    if (!peer.received.length) await peer.nextTurn();
+    await peer.nextTurn();
     const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
     assert.ok(content.at(-1)?.text?.includes(`[Image #1] shot.png: ${path}`));
   });
@@ -1669,17 +1676,11 @@ describe("claude adapter — a card nobody answered is withdrawn", () => {
     return { harness, reply, abort };
   }
 
-  const resolutions = (harness: Harness): RuntimeEvent[] =>
-    harness.events.filter(
-      (event) =>
-        (event.type === "request.resolved" || event.type === "user-input.resolved") && event.requestId === "req-1"
-    );
-
   it("a stop settles an open question once, withdrawn", async () => {
     const { harness, reply } = await parked("AskUserQuestion");
     await harness.adapter.stopSession(START.threadId);
     await harness.drain();
-    const rows = resolutions(harness);
+    const rows = resolutionsOf(harness.events, "req-1");
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.payload, { answers: {}, withdrawn: true });
     assert.equal(((await reply) as { behavior: string }).behavior, "deny");
@@ -1689,7 +1690,7 @@ describe("claude adapter — a card nobody answered is withdrawn", () => {
     const { harness, abort } = await parked("Bash");
     abort.abort();
     await harness.drain();
-    const rows = resolutions(harness);
+    const rows = resolutionsOf(harness.events, "req-1");
     assert.equal(rows.length, 1);
     assert.equal((rows[0]!.payload as { withdrawn?: boolean }).withdrawn, true);
   });
@@ -1698,7 +1699,7 @@ describe("claude adapter — a card nobody answered is withdrawn", () => {
     const { harness } = await parked("Bash");
     harness.adapter.respondToApproval(START.threadId, "req-1", "cancel");
     await harness.drain();
-    const rows = resolutions(harness);
+    const rows = resolutionsOf(harness.events, "req-1");
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.payload, { requestType: "command_execution_approval", decision: "cancel" });
   });

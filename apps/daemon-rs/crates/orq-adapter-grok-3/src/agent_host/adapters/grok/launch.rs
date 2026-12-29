@@ -5,10 +5,10 @@
 //!
 //! Everything that decides *how the child is started*: argv per runtime mode, the extra environment, the minimum-version gate, the model /
 //! reasoning-effort payload for `session/set_model`, and the one piece of on-disk configuration the host owns.
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, RuntimeMode};
 use rt::fs::{MkdirOptions, WriteFileOptions};
 use rt::{fs, json, num, path, str16};
-use std::cmp::Ordering;
 
 /// Argv per runtime mode. **The flag position moves**: `--permission-mode` is a *global* option and must precede the `agent` subcommand,
 /// while `--always-approve` is an option *of* `agent` and must follow it. It is `grok agent stdio`, never `grok --acp`.
@@ -93,18 +93,10 @@ pub fn parse_grok_version(output: &str) -> Option<String> {
     Some(rt::re!(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)").exec(output)?.str(1).to_owned())
 }
 
-/// Numeric-segment compare; a non-numeric suffix is ignored.
-fn compare_versions(a: &str, b: &str) -> Ordering {
-    let parts = |version: &str| -> Vec<f64> { rt::re!(r"[.+-]").split(version).into_iter().map(|part| num::parse_int(part, 10)).collect() };
-    let (left, right) = (parts(a), parts(b));
-    let at = |parts: &[f64], index: usize| parts.get(index).copied().filter(|part| part.is_finite()).unwrap_or(0.0);
-    (0..left.len().max(right.len())).map(|index| at(&left, index).total_cmp(&at(&right, index))).find(|order| order.is_ne()).unwrap_or(Ordering::Equal)
-}
-
 /// Whether a session may start against this CLI. An unreadable version passes: it is read from the handshake itself, so `None` means the
 /// handshake told us nothing, a protocol surprise rather than an old binary.
 pub fn meets_minimum_grok_version(version: Option<&str>) -> bool {
-    version.is_none_or(|version| compare_versions(version, MINIMUM_GROK_VERSION).is_ge())
+    version.is_none() || meets_minimum_version(version, MINIMUM_GROK_VERSION)
 }
 
 /// The refusal of a CLI below the minimum, naming the version it needs.

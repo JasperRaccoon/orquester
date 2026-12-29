@@ -10,7 +10,6 @@
 //! `orq-adapter-opencode-1`); this file is the [`AgentAdapter`] surface and the per-thread bookkeeping around it.
 pub mod box_launch;
 pub mod context_windows;
-pub mod event_queue;
 pub mod fork;
 
 /// Layer one: the pending seed the snapshot registry reads at construction.
@@ -20,7 +19,6 @@ use self::box_launch::{CodexBoxGrant, CodexBoxSessionPieces, CodexBoxSessionPiec
 use self::context_windows::{
     CodexContextWindows, ReadCodexContextWindowsInput, codex_auto_compact_config, read_codex_context_windows, with_codex_auto_compact,
 };
-use self::event_queue::{AsyncEventQueue, EventQueueOptions};
 use self::fork::{CODEX_FORK_NO_THREAD, ForkCodexThreadInput, codex_thread_id_of, fork_codex_thread};
 use async_trait::async_trait;
 use indexmap::IndexMap;
@@ -35,9 +33,8 @@ use orq_adapter_codex_5::agent_host::adapters::codex::session::{
     CodexBoxLaunch, CodexInterruptOptions, CodexSendTurnInput, CodexSession, CodexSessionOptions, CodexSessionToolsGrant,
 };
 use orq_adapter_opencode_1::agent_host::adapters::codex::capabilities::CODEX_ADAPTER_CAPABILITIES;
-use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{
-    CodexProbeInput, MINIMUM_CODEX_VERSION, meets_minimum_version, probe_codex, uninstalled_codex_snapshot,
-};
+use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{CodexProbeInput, MINIMUM_CODEX_VERSION, probe_codex, uninstalled_codex_snapshot};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapters_1::agent_host::adapters::mcp_app_capture::McpAppSnapshotStore;
 use orq_adapters_1::agent_host::adapters::profile_manifest::load_profile_manifest;
 use orq_agent_host_boxes_1::agent_host::adapter::{
@@ -52,6 +49,7 @@ use orq_agent_host_session_tools_2::agent_host::session_tools::{SessionToolsLaun
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, McpAppCallToolResult, ProviderSession, ProviderSnapshot,
     ProviderSnapshotStatus, RuntimeEvent, ThreadSnapshot, WorkspaceSnapshot,

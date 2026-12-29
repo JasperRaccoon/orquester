@@ -8,7 +8,7 @@ pub mod session;
 use self::config::{AntigravityConfig, DEFAULT_MODEL};
 use self::session::{AntigravityInit, AntigravitySession, CLIENT_INFO, SIGN_IN, failure_message, initialize, permission_answers_written};
 use indexmap::IndexMap;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::AcpRpcError;
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::peer::AcpRequestOptions;
 use orq_adapter_grok_3::agent_host::adapters::grok::acp::connection::{AcpConnection, AcpConnectionOptions};

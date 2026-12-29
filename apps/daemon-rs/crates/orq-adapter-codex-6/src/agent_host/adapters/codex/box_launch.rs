@@ -12,11 +12,12 @@
 use indexmap::IndexMap;
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::CODEX_SESSION_TOOLS_TOKEN_ENV;
 use orq_adapter_codex_5::agent_host::adapters::codex::profile::CodexProfileLaunch;
-use orq_adapter_opencode_1::agent_host::adapters::codex::probe::{MINIMUM_CODEX_VERSION, meets_minimum_version};
+use orq_adapter_opencode_1::agent_host::adapters::codex::probe::MINIMUM_CODEX_VERSION;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::McpBridgeArgv;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_1::api_pkg::box_protocol::{BoxPathParams, box_methods};
 use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxRequestOptions};
 use rt::{Env, Result, json, re};

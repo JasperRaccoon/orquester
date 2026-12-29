@@ -20,11 +20,11 @@ use orq_adapter_claude_4::agent_host::adapters::claude::config_dir::claude_confi
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::CLAUDE_CONTEXT_USAGE_DEADLINE_MS;
 use orq_adapter_claude_4::agent_host::adapters::claude::goal_transcript::LocateClaudeTranscriptInput;
 use orq_adapter_claude_4::agent_host::adapters::claude::probe::parse_initialization_commands;
-use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
+use orq_agent_host_boxes_1::agent_host::adapter::LeftoversLogger;
 use orq_agent_host_session_tools_2::agent_host::session_tools::launch_home_key;
 use orq_agent_host_support_1::agent_host::support::stderr::StderrLineClass;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversLogger, ProviderLeftoversOptions};
+use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversOptions};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ProviderSession, ProviderSessionStatus, RuntimeErrorClass, RuntimeSessionExitKind, RuntimeSessionState, SessionExitedPayload,
 };
@@ -32,17 +32,6 @@ use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
 use rt::{Error, Promise, Result, path, process};
 use serde_json::json;
 use std::rc::Rc;
-
-/// The adapter's logger, for the leftover sweep.
-struct LeftoversLogger(Rc<dyn AdapterLogger>);
-impl ProviderLeftoversLogger for LeftoversLogger {
-    fn debug(&self, line: &str) {
-        self.0.debug(line, None);
-    }
-    fn warn(&self, line: &str) {
-        self.0.warn(line, None);
-    }
-}
 
 impl ClaudeSession {
     /// The profile's launch files go: from the box for a box session. Never fails.
@@ -197,7 +186,8 @@ impl ClaudeSession {
                 logger: Rc::new(LeftoversLogger(options.context.logger.clone())),
             })));
         }
-        let query = match (options.deps.query)(QueryParams { prompt: Prompt::stream(self.prompt_queue.messages()), options: built.options }) {
+        let prompt = futures::stream::unfold(self.prompt_queue.clone(), |queue| async move { queue.next().await.map(|message| (message, queue)) });
+        let query = match (options.deps.query)(QueryParams { prompt: Prompt::stream(prompt), options: built.options }) {
             Ok(query) => query,
             Err(error) => {
                 self.update_record(|record| {

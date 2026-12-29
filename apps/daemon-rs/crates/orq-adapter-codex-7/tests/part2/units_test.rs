@@ -7,7 +7,7 @@ use orq_adapter_codex_3::agent_host::adapters::codex::usage::{CodexUsageTracker,
 use orq_adapter_codex_4::agent_host::adapters::codex::items::classify_item;
 use orq_adapter_codex_5::agent_host::adapters::codex::modes::normalise_skill_mentions;
 use orq_adapter_codex_6::agent_host::adapters::codex::create_codex_adapter;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::{AsyncEventQueue, EventQueueOptions};
+use orq_adapters_1::agent_host::adapters::event_queue::{AsyncEventQueue, EventQueueOptions};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{MockCodexServer, MockConfig, RawFrame, create_fake_context, write_mock_codex_server};
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RefreshSnapshotInput, StartSessionInput};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{

@@ -16,7 +16,7 @@ use futures::{FutureExt, StreamExt};
 use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{FixtureLineKind, counting_ids, read_claude_fixture};
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::ClaudeAdapterDeps;
 use orq_adapter_claude_6::agent_host::adapters::claude::create_claude_adapter_with;
-use orq_adapter_codex_6::agent_host::adapters::codex::event_queue::AsyncEventQueue;
+use orq_adapters_1::agent_host::adapters::event_queue::AsyncEventQueue;
 use orq_agent_host_2::agent_host::session_tools::testing::recording_session_tools;
 use orq_agent_host_boxes_1::agent_host::adapter::{
     APPROVAL_REDIRECT_MESSAGE, AdapterContext, AgentAdapter, ApprovalResponseOptions, Clock, ForkConversationInput, ForkCut, RefreshSnapshotInput,

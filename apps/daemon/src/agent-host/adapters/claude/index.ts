@@ -35,7 +35,7 @@ import type {
   SendTurnResult,
   StartSessionInput
 } from "../../adapter.ts";
-import { AsyncEventQueue } from "../codex/event-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
 import { claudeTurnBoundariesFromCursor, readClaudeResumeCursor, type ClaudeResumeCursor } from "./cursor.ts";
 import { defaultClaudeAdapterDeps, type ClaudeAdapterDeps } from "./deps.ts";

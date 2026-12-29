@@ -16,12 +16,13 @@ use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexPeer;
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::usage_windows_from_rate_limits;
 use orq_adapters_1::agent_host::adapters::pending::pending_status_message;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::minimum_version::meets_minimum_version;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, ModelCapabilities, ProviderAuth, ProviderAuthStatus, ProviderModel, ProviderOptionChoice, ProviderOptionDescriptor,
     ProviderSnapshot, ProviderSnapshotStatus, ProviderUsageLimits, ProviderUsageUnavailable, ProviderUsageUnavailableReason,
     SelectProviderOptionDescriptor, Skill, SkillScope, SlashCommand, WorkspaceSnapshot,
 };
-use rt::{Result, num, re};
+use rt::{Result, re};
 use std::collections::HashSet;
 use serde_json::Value;
 use std::rc::Rc;
@@ -65,25 +66,6 @@ type OnWarning = Option<Rc<dyn Fn(&str, Option<&Value>)>>;
 /// Parse the version out of `initialize`'s `userAgent`, the ONLY source.
 pub fn codex_version_from_user_agent(user_agent: &str) -> Option<String> {
     re!(r"\/([^\s]+)").exec(user_agent)?.get(1).map(str::to_owned)
-}
-
-/// Compare two dotted versions: whether `version` is at least `minimum`. An unreadable version is **unsupported** wherever a window
-/// exists.
-pub fn meets_minimum_version(version: Option<&str>, minimum: &str) -> bool {
-    let Some(version) = version else { return false };
-    let parse = |value: &str| -> Vec<f64> {
-        let parts = re!(r"[.+-]").split(value).into_iter().map(|part| num::parse_int(part, 10));
-        parts.map(|part| if part.is_finite() { part } else { 0.0 }).collect()
-    };
-    let (left, right) = (parse(version), parse(minimum));
-    for index in 0..left.len().max(right.len()) {
-        let a = left.get(index).copied().unwrap_or(0.0);
-        let b = right.get(index).copied().unwrap_or(0.0);
-        if a != b {
-            return a > b;
-        }
-    }
-    true
 }
 
 /// Run the whole probe against an already-handshaken peer.

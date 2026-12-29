@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 import type { RuntimeMode } from "@orquester/api/agent-chat";
 import { RUNTIME_MODES } from "@orquester/api/agent-chat";
 
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
 import {
   approvalOptionsFromAvailableDecisions,
   toCommandDecision,
@@ -22,7 +23,7 @@ import {
   runtimeModeToThreadConfig,
   runtimeModeToTurnSandboxPolicy
 } from "./modes.ts";
-import { MINIMUM_CODEX_VERSION, codexVersionFromUserAgent, meetsMinimumVersion } from "./probe.ts";
+import { MINIMUM_CODEX_VERSION, codexVersionFromUserAgent } from "./probe.ts";
 
 describe("decision mapping — the Codex column", () => {
   it("maps every decision on a command approval", () => {

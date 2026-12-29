@@ -5,7 +5,7 @@ import {
 } from "@orquester/api/agent-chat";
 import type { AdapterContext, AdapterFactory } from "../../adapter.ts";
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
-import { AsyncEventQueue } from "../codex/event-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { AcpConnection } from "../grok/acp/connection.ts";
 import type { NewSessionResponse, SessionNotification } from "../grok/acp/_generated/schema.ts";
 import { AcpRpcError } from "../grok/acp/errors.ts";

@@ -41,16 +41,16 @@ import {
   type StartSessionInput
 } from "../../adapter.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
+import { meetsMinimumVersion } from "../../support/minimum-version.ts";
 import { describeExit, spawnProviderChild } from "../../support/spawn.ts";
 import { MAX_WORKSPACE_SNAPSHOTS, keepNonEmpty } from "../../support/workspace-snapshots.ts";
 import { CODEX_ADAPTER_CAPABILITIES } from "./capabilities.ts";
-import { AsyncEventQueue } from "./event-queue.ts";
+import { AsyncEventQueue } from "../event-queue.ts";
 import { projectCodexHistory } from "./history.ts";
 import { CODEX_FORK_NO_THREAD, codexThreadIdOf, forkCodexThread } from "./fork.ts";
 import { CodexPeer } from "./protocol.ts";
 import {
   MINIMUM_CODEX_VERSION,
-  meetsMinimumVersion,
   probeCodex,
   uninstalledCodexSnapshot
 } from "./probe.ts";
