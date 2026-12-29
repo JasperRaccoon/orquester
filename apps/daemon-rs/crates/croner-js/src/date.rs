@@ -46,8 +46,6 @@ pub enum DateInput {
     Now,
     /// A `Date`, in epoch milliseconds.
     Ms(i64),
-    /// `new Date(NaN)`.
-    Invalid,
     /// An ISO 8601 string (or anything `Date.parse` reads); without a zone it is in the job's zone.
     Text(String),
     Cron(CronDate),
@@ -76,16 +74,6 @@ impl From<Option<i64>> for DateInput {
 impl From<&str> for DateInput {
     fn from(text: &str) -> Self {
         DateInput::Text(text.to_string())
-    }
-}
-impl From<String> for DateInput {
-    fn from(text: String) -> Self {
-        DateInput::Text(text)
-    }
-}
-impl From<CronDate> for DateInput {
-    fn from(date: CronDate) -> Self {
-        DateInput::Cron(date)
     }
 }
 
@@ -204,7 +192,6 @@ impl CronDate {
         match date.into() {
             DateInput::Now => blank.from_date(rt_core::time::now_ms()),
             DateInput::Ms(ms) => blank.from_date(ms),
-            DateInput::Invalid => Err(Error::type_error("CronDate: Invalid date passed to CronDate constructor")),
             DateInput::Text(text) if text.is_empty() => Err(Error::type_error("CronDate: Invalid type (string) passed to CronDate constructor")),
             DateInput::Text(text) => blank.from_string(&text),
             DateInput::Cron(date) => Ok(date),
