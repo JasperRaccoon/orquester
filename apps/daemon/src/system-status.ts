@@ -1409,13 +1409,12 @@ function isUserManager(proc: ProcSnapshot): boolean {
  * host's launch marker ({@link launchMarkerOf}), labelled with its chat when the
  * daemon knows it. What an orphan started comes with it as its descendant
  * ({@link collectTree}), never as a root of its own; and a marked process whose
- * parent still runs outside every root is that parent's —
- * no marker makes it ours. A gap by construction: an orphan another subreaper
- * adopted (a container's non-pid-1 init) has a live parent that looks like any
- * other, and is not rooted either. Such orphans
- * outlive a session, a deploy or a host crash by design
- * (`agent-host/support/leftover-processes.ts`), and their environment is all
- * that still names them. Only processes of this daemon's own uid are read
+ * parent still runs outside every root is that parent's — no marker makes it
+ * ours. A gap by construction: an orphan another subreaper adopted (a
+ * container's non-pid-1 init) has a live parent that looks like any other, and
+ * is not rooted either. Such orphans outlive a session, a deploy or a host
+ * crash by design (`agent-host/support/leftover-processes.ts`), and their
+ * environment is all that still names them. Only processes of this daemon's own uid are read
  * (another user's environment is not ours to read, and nothing of theirs is
  * ours to kill), and only those no root already reaches.
  */

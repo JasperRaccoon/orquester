@@ -649,19 +649,19 @@ async fn a_marked_orphan_is_managed_listed_labelled_and_killable() {
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_marked_orphan_the_users_service_manager_adopted_is_managed() {
     // A shell that goes by the name and arguments of `systemd --user`, with a marked child of its own, looks to the scan like the manager and
-    // an orphan.
+    // an orphan. The marked shell announces the pids itself: it carries its marker by then.
     let dir = temp_dir("orq-user-manager-");
     std::os::unix::fs::symlink("/bin/sh", dir.join("systemd")).unwrap();
     let mut env = unmarked_env();
     env.insert("MANAGER".into(), dir.join("systemd"));
     let script = format!(
-        r#"setsid "$MANAGER" -c '{AGENT_LAUNCH_ENV_VAR}={} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' --user &"#,
+        r#"setsid "$MANAGER" -c '{AGENT_LAUNCH_ENV_VAR}={} ORQUESTER_SESSION_ID=chat-1 sh -c "sleep 30 & echo \$PPID \$\$ \$!; wait" & wait' --user &"#,
         rt::crypto::random_uuid()
     );
     let (pids, gone) = orphaned(&script, env).await;
     let doomed = Doomed(pids.clone());
     let listed = service_knowing("chat-1").processes(SystemProcessesScope::Host).await.processes;
-    let [manager, marked] = pids[..] else { panic!("two pids: {pids:?}") };
+    let [manager, marked, _] = pids[..] else { panic!("three pids: {pids:?}") };
     let orphan = row(&listed, marked).expect("the marked orphan");
     assert_eq!(orphan.managed, Some(true));
     assert_eq!(orphan.session_id.as_deref(), Some("chat-1"));
@@ -674,9 +674,9 @@ async fn a_marked_orphan_the_users_service_manager_adopted_is_managed() {
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]
 async fn a_marked_process_with_a_live_parent_outside_every_root_is_no_orphan() {
-    // Only a process init adopted, or whose parent is gone, is what a provider CLI left behind; what such an orphan started comes with it, as
-    // a descendant. A marked process whose parent is alive and none of ours (here an unmarked shell that set the marker on its child by hand)
-    // is that parent's, and no marker makes it ours.
+    // Only a process init or the user's service manager adopted, or whose parent is gone, is what a provider CLI left behind; what such an
+    // orphan started comes with it, as a descendant. A marked process whose parent is alive and none of ours (here an unmarked shell that set
+    // the marker on its child by hand) is that parent's, and no marker makes it ours.
     let script = format!(
         r#"setsid sh -c '{AGENT_LAUNCH_ENV_VAR}={} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' &"#,
         rt::crypto::random_uuid()

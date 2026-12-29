@@ -658,14 +658,15 @@ test("a marked orphan the user's own service manager adopted is managed", async 
   }
   // A shell that goes by the name and arguments of `systemd --user`, with a
   // marked child of its own, looks to the scan like the manager and an orphan.
+  // The marked shell announces the pids itself: it carries its marker by then.
   const dir = await mkdtemp(join(tmpdir(), "orq-user-manager-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await symlink("/bin/sh", join(dir, "systemd"));
   const { pids, gone } = await orphaned(
-    `setsid "$MANAGER" -c '${AGENT_LAUNCH_ENV_VAR}=${randomUUID()} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' --user &`,
+    `setsid "$MANAGER" -c '${AGENT_LAUNCH_ENV_VAR}=${randomUUID()} ORQUESTER_SESSION_ID=chat-1 sh -c "sleep 30 & echo \\$PPID \\$\\$ \\$!; wait" & wait' --user &`,
     { ...unmarkedEnv(), MANAGER: join(dir, "systemd") }
   );
-  const [manager, marked] = pids as [number, number];
+  const [manager, marked] = pids as [number, number, number];
   try {
     const status = service({ listSessionIds: () => new Set(["chat-1"]) });
     const listed = (await status.processes("host")).processes;
@@ -689,11 +690,11 @@ test("a marked process whose parent still runs outside every root is no orphan: 
   if (!SYSTEM_STATUS_SUPPORTED) {
     return;
   }
-  // Only a process init adopted — or whose parent is gone — is what a provider
-  // CLI left behind; what such an orphan started comes with it, as a
-  // descendant. A marked process whose parent is alive and none of ours (here
-  // an unmarked shell that set the marker on its child by hand) is that
-  // parent's, and no marker makes it ours.
+  // Only a process init or the user's service manager adopted — or whose parent
+  // is gone — is what a provider CLI left behind; what such an orphan started
+  // comes with it, as a descendant. A marked process whose parent is alive and
+  // none of ours (here an unmarked shell that set the marker on its child by
+  // hand) is that parent's, and no marker makes it ours.
   const { pids, gone } = await orphaned(
     `setsid sh -c '${AGENT_LAUNCH_ENV_VAR}=${randomUUID()} ORQUESTER_SESSION_ID=chat-1 sleep 30 & echo "$$ $!"; wait' &`,
     unmarkedEnv()
