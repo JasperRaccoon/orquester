@@ -15,6 +15,7 @@ use orq_agent_host_1::agent_host::services::{
     UpsertSessionBindingInput,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+pub use orq_agent_host_boxes_1::agent_host::adapter_testing::{TestClock, create_test_clock};
 use orq_agent_host_ingestion_1::agent_host::ingestion::activities::{RuntimeEventToActivitiesOptions, runtime_event_to_activities};
 use orq_agent_host_ingestion_2::agent_host::ingestion::IngestionSink;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::{LaunchConfigStore, ThreadLaunchConfig};
@@ -687,39 +688,6 @@ pub fn create_recording_logger() -> Rc<RecordingLogger> {
 }
 
 // Deterministic clock and ids
-
-/// A clock that moves only when told. The timers have their own (the runtime's paused clock).
-#[derive(Debug)]
-pub struct TestClock {
-    current: Cell<i64>,
-}
-impl TestClock {
-    pub fn now(&self) -> Date {
-        Date::new(self.current.get() as f64)
-    }
-    pub fn now_iso(&self) -> String {
-        self.now().to_iso_string().expect("TestClock: a time out of range")
-    }
-    pub fn advance(&self, ms: i64) {
-        self.current.set(self.current.get() + ms);
-    }
-    pub fn set(&self, ms: i64) {
-        self.current.set(ms);
-    }
-}
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        TestClock::now(self)
-    }
-    fn now_iso(&self) -> String {
-        TestClock::now_iso(self)
-    }
-}
-
-/// A [`TestClock`] at `start_ms` (TS's default: 0).
-pub fn create_test_clock(start_ms: i64) -> Rc<TestClock> {
-    Rc::new(TestClock { current: Cell::new(start_ms) })
-}
 
 /// Ids off one counter: `evt-1`, `<prefix>2`, `uuid-3`.
 #[derive(Debug, Default)]

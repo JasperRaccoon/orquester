@@ -3,27 +3,16 @@
 //! A reconnect's `read_tail(after)` reads `events.ndjson` from line `after + 1` when this process appended it (`replay_cursors.rs`). A missing offset
 //! permits a scan only on small logs. Bytes read are observed at the real filesystem boundary.
 use crate::common::*;
-use orq_agent_host_1::agent_host::services::{AppendInput, AppendResult, Clock, IdGen};
-use orq_agent_host_2::agent_host::orchestration::testing::create_test_host_on;
+use orq_agent_host_1::agent_host::services::{AppendInput, AppendResult, IdGen};
+use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock, create_test_host_on};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadReadOptions;
 use orq_agent_host_store_1::agent_host::store::{AgentThreadStore, ThreadStoreOptions, create_thread_store};
-use rt::date::Date;
 use rt::testing::{FileReadGuard, on_file_read};
 
 const START: &str = "2026-01-01T00:00:00.000Z";
 
-/// A clock that stays where a test puts it.
-struct TestClock(Cell<i64>);
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        rt::date::iso(self.0.get())
-    }
-}
 fn fixed_clock() -> Rc<TestClock> {
-    Rc::new(TestClock(Cell::new(rt::date::parse_ms(START).unwrap())))
+    create_test_clock(rt::date::parse_ms(START).unwrap())
 }
 
 #[derive(Default)]
@@ -136,12 +125,12 @@ async fn a_thread_idle_for_the_drop_interval_loses_its_cursors_reconnects_then_r
     let whole = size_of(&events_path(&root));
     reads.clear();
 
-    clock.0.set(clock.0.get() + (10 * 60_000) - 1);
+    clock.advance(10 * 60_000 - 1);
     assert_eq!(store.drop_idle_replay_cursors(None), 0, "not idle long enough");
     store.read_tail("t1", 2).await.unwrap();
     assert!(reads.bytes() > 0 && reads.bytes() < whole);
 
-    clock.0.set(clock.0.get() + 1);
+    clock.advance(1);
     assert_eq!(store.drop_idle_replay_cursors(None), 1);
     reads.clear();
     let idle = store.read_tail("t1", 2).await.unwrap().unwrap();

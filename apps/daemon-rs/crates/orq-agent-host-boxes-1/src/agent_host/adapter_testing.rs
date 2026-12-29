@@ -38,6 +38,39 @@ impl Clock for FixedClock {
     }
 }
 
+/// A clock that moves only when told. The timers have their own (the runtime's paused clock).
+#[derive(Debug)]
+pub struct TestClock {
+    current: Cell<i64>,
+}
+impl TestClock {
+    pub fn now(&self) -> Date {
+        Date::from_ms(self.current.get())
+    }
+    pub fn now_iso(&self) -> String {
+        rt::date::iso(self.current.get())
+    }
+    pub fn advance(&self, ms: i64) {
+        self.current.set(self.current.get() + ms);
+    }
+    pub fn set(&self, ms: i64) {
+        self.current.set(ms);
+    }
+}
+impl Clock for TestClock {
+    fn now(&self) -> Date {
+        TestClock::now(self)
+    }
+    fn now_iso(&self) -> String {
+        TestClock::now_iso(self)
+    }
+}
+
+/// A [`TestClock`] at `start_ms` (TS's default: 0).
+pub fn create_test_clock(start_ms: i64) -> Rc<TestClock> {
+    Rc::new(TestClock { current: Cell::new(start_ms) })
+}
+
 /// `e1`, `<prefix>-2`, `u3`.
 #[derive(Default)]
 struct CountedIds(Cell<i64>);

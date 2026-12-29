@@ -17,6 +17,7 @@ use orq_adapter_claude_3::agent_host::adapters::claude::fixtures::{FixtureLineKi
 use orq_adapter_claude_4::agent_host::adapters::claude::deps::ClaudeAdapterDeps;
 use orq_adapter_claude_6::agent_host::adapters::claude::create_claude_adapter_with;
 use orq_adapters_1::agent_host::adapters::event_queue::AsyncEventQueue;
+use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock};
 use orq_agent_host_2::agent_host::session_tools::testing::recording_session_tools;
 use orq_agent_host_boxes_1::agent_host::adapter::{
     APPROVAL_REDIRECT_MESSAGE, AdapterContext, AgentAdapter, ApprovalResponseOptions, Clock, ForkConversationInput, ForkCut, RefreshSnapshotInput,
@@ -44,7 +45,7 @@ use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::abort::{AbortController, AbortSignal};
 use rt::crypto::random_uuid;
-use rt::date::{self, Date};
+use rt::date;
 use rt::fs::{MkdirOptions, sync};
 use rt::json::with;
 use rt::promise::{after_microtasks, tick};
@@ -387,17 +388,6 @@ struct HarnessOptions {
     attachments_dir: Option<String>,
 }
 
-/// The injected clock: 2026-09-21, moved by the harness alone.
-struct TestClock(Cell<i64>);
-impl Clock for TestClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.0.get())
-    }
-    fn now_iso(&self) -> String {
-        date::iso(self.0.get())
-    }
-}
-
 struct Harness {
     adapter: Rc<dyn AgentAdapter>,
     events: Rc<RefCell<Vec<Value>>>,
@@ -407,6 +397,7 @@ struct Harness {
     first_peer: Promise<Rc<ScriptedQuery>>,
     /// Every `logger.debug` message, in order.
     debug: Rc<DebugLines>,
+    /// 2026-09-21, moved by the harness alone.
     clock: Rc<TestClock>,
 }
 
@@ -416,7 +407,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
     let peers: Rc<RefCell<Vec<Rc<ScriptedQuery>>>> = Rc::default();
     let query_options: Rc<RefCell<Vec<Options>>> = Rc::default();
     let debug = Rc::new(DebugLines::default());
-    let clock = Rc::new(TestClock(Cell::new(date::utc(2026, 8, 21, 0, 0, 0, 0))));
+    let clock = create_test_clock(date::utc(2026, 8, 21, 0, 0, 0, 0));
     let first_peer = Deferred::new();
     let first = first_peer.promise();
 
@@ -536,13 +527,13 @@ impl Harness {
     }
     /// Moves the injected clock, then the timers, so a window expires without a real wait.
     async fn advance(&self, ms: i64) {
-        self.clock.0.set(self.clock.0.get() + ms);
+        self.clock.advance(ms);
         rt::time::advance(ms.unsigned_abs()).await;
     }
     /// Lets the file operations under way finish: a paused clock moves only once nothing is running, so this returns a millisecond later.
     async fn settle_files(&self) {
         rt::time::sleep(1).await;
-        self.clock.0.set(self.clock.0.get() + 1);
+        self.clock.advance(1);
     }
     async fn initialized(&self) {
         let peer = self.first_peer.clone().await;
@@ -3226,7 +3217,7 @@ async fn an_unmet_goal_waits_for_the_background_and_a_throttled_change_is_flushe
     peer.emit(goal_task_started());
     h.wait_for("task.started").await;
 
-    let emitted = h.clock.0.get();
+    let emitted = h.clock.now().get_time() as i64;
     let before = end_goal_turn(&h, &peer).await;
     let waiting = settled_goal(&h, before, "progress").await;
     assert_eq!(waiting["payload"]["goal"]["phase"], "waiting-background");
@@ -3236,7 +3227,7 @@ async fn an_unmet_goal_waits_for_the_background_and_a_throttled_change_is_flushe
     let before = end_goal_turn(&h, &peer).await;
     h.settle_files().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "throttled, not dropped");
-    h.advance(emitted + 29_999 - h.clock.0.get()).await;
+    h.advance(emitted + 29_999 - h.clock.now().get_time() as i64).await;
     drain().await;
     assert_eq!(goal_rows(&h, before), [] as [Value; 0], "never before the throttle window ends");
     h.advance(1).await;
