@@ -107,8 +107,6 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   /** Where the Android tooling runs: the machine. */
   protected abstract readonly x: DeviceExecutor;
   protected abstract readonly timing: BoxAndroidHostTiming;
-  /** What decides the capacity, for the message that refuses a device beyond it. */
-  protected readonly capacityHint: string = "";
 
   private readonly events = new EventEmitter();
   protected phase: Phase = "pending";
@@ -116,6 +114,8 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   protected working: string | null = null;
   protected checkedAt: string | null = null;
   private preparing: Promise<void> | null = null;
+  /** Aborts the prepare in progress ({@link stopPreparing}). */
+  private prepareAbort = new AbortController();
   private readonly progressListeners = new Set<(progress: DeviceHostProgress) => void>();
   protected layoutValue: AndroidLayout | null = null;
   protected env: NodeJS.ProcessEnv | null = null;
@@ -175,6 +175,11 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   /** A profile as this host runs it. */
   protected hostProfile(profile: DeviceProfile): DeviceProfile {
     return profile;
+  }
+
+  /** The capacity, in the message that refuses a device beyond it. */
+  protected capacityLimit(total: number): string {
+    return `${total} emulators now`;
   }
 
   // -------------------------------------------------------------------------
@@ -246,14 +251,22 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   /** Install and start what is missing (joins a run in progress). */
   prepare(_link: BoxConnection, signal: AbortSignal, onProgress?: (progress: DeviceHostProgress) => void): Promise<void> {
+    if (this.disposed || this.tearingDown) return Promise.reject(new DeviceError("UNAVAILABLE", `${this.label} is no longer a device host.`));
     if (onProgress) this.progressListeners.add(onProgress);
     const run =
       this.preparing ??
-      (this.preparing = this.runPrepare(signal).finally(() => {
+      (this.preparing = this.runPrepare(AbortSignal.any([signal, this.prepareAbort.signal])).finally(() => {
         this.preparing = null;
         this.progressListeners.clear();
       }));
     return onProgress ? run.finally(() => this.progressListeners.delete(onProgress)) : run;
+  }
+
+  /** End the prepare in progress (it rejects with `CANCELLED`) and wait for it: what it started is then known, and can be stopped. */
+  private async stopPreparing(): Promise<void> {
+    this.prepareAbort.abort(new DeviceError("CANCELLED", `${this.label} was stopped while it was being prepared.`));
+    this.prepareAbort = new AbortController();
+    await this.preparing?.catch(() => undefined);
   }
 
   protected async readToolVersions(): Promise<void> {
@@ -560,6 +573,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   /** Idle: stop the hub and the agent-device daemon there (the next prepare starts them). */
   async stopHelpers(): Promise<void> {
+    await this.stopPreparing();
     await this.deps.directGate?.stop();
     await this.hub?.stop().catch(() => undefined);
     await this.agent?.stop().catch(() => undefined);
@@ -572,6 +586,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   /** The plugin or Android went off: no new boot; boots in flight end (bounded); every emulator and helper in the box stops. */
   async teardown(): Promise<void> {
     this.tearingDown = true;
+    await this.stopPreparing();
     if (this.inFlight.size > 0) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([Promise.allSettled([...this.inFlight]), new Promise<void>((resolve) => (timer = setTimeout(resolve, TEARDOWN_WAIT_MS)))]);
@@ -593,6 +608,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   /** Stop watching: the hub, agent-device and emulators keep running in the box (a restart reattaches). */
   async dispose(): Promise<void> {
     this.disposed = true;
+    await this.stopPreparing();
     this.stopTimers();
     await this.deps.directGate?.dispose();
     await this.hub?.forget().catch(() => undefined);
@@ -653,7 +669,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
   protected requireRoom(): void {
     const total = this.capacityTotal();
     if (this.leasedCount() + this.reserved.size >= total) {
-      throw new DeviceError("DEVICE_CAPACITY", `${this.label} runs ${this.leasedCount()} of at most ${total} emulators now${this.capacityHint}. Release a device first.`);
+      throw new DeviceError("DEVICE_CAPACITY", `${this.label} runs ${this.leasedCount()} of at most ${this.capacityLimit(total)}. Release a device first.`);
     }
   }
 
@@ -715,6 +731,8 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   protected async sample(): Promise<void> {
     if (!this.deps.connection()?.connected) return;
+    // A check that got no answer (the link dropped) says nothing about an emulator: the next sample asks again.
+    await this.dropDead().catch((error) => this.deps.logger.warn(`[devices] checking the running emulators on ${this.id} failed`, errorText(error)));
     const before = this.capacity().total;
     const memory = await this.x.memAvailable().catch(() => null);
     if (memory !== null) {
@@ -722,6 +740,16 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
       this.sampledAt = new Date().toISOString();
     }
     if (this.capacity().total !== before) this.emitChange();
+  }
+
+  /** An emulator that died by itself frees its slot, and its lease becomes lost: `listDevices` no longer has it. */
+  private async dropDead(): Promise<void> {
+    for (const record of [...this.emulators.values()]) {
+      // A golden boot watches its own process.
+      if (record.golden || (await verifyEmulator(this.x, record.pid, this.marker(), record.startTicks)) || this.emulators.get(record.serial) !== record) continue;
+      this.deps.logger.warn(`[devices] ${record.serial} (${record.profile}) on ${this.id} is no longer running (log: ${record.logPath})`);
+      await this.stopRecord(record);
+    }
   }
 
   private async checkAgentDevice(): Promise<void> {

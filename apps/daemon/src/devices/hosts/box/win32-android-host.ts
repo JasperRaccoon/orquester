@@ -114,7 +114,6 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
 
   protected readonly x: DeviceExecutor;
   protected readonly timing = TIMING;
-  protected override readonly capacityHint = " (its free memory decides)";
   private probe: WindowsAndroidProbe | null = null;
   /** What of the pinned toolchain is in place (artifact id → installed). */
   private installed = new Map<WindowsArtifact["id"], boolean>();
@@ -269,6 +268,7 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
 
       this.working = null;
       await this.sample();
+      signal.throwIfAborted();
       this.startTimers();
       this.checkedAt = new Date().toISOString();
       this.setPhase("ready", null);
@@ -279,7 +279,7 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
       this.checkedAt = new Date().toISOString();
       if (signal.aborted) {
         this.setPhase("needs-setup", "Preparing the machine was cancelled.");
-        throw error;
+        throw isDeviceError(signal.reason) ? signal.reason : error;
       }
       const message = isDeviceError(error) ? error.message : `Preparing ${this.label} failed: ${errorText(error)}`;
       if (failedCheck) this.emitProgress({ step: failedCheck, label: failedCheck, state: "failed", detail: message });
@@ -532,12 +532,13 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
       try {
         record = await this.launch(profile, request.leaseId, launch, signal, progress);
       } catch (error) {
-        if (signal.aborted || !launch.snapshot || isDeviceError(error)) throw error;
+        const noDesktop = error instanceof NoDesktopSessionError;
+        if (signal.aborted || (!launch.snapshot && !noDesktop) || isDeviceError(error)) throw error;
         // The snapshot did not load (another emulator build, a broken restore): boot it cold. Nobody signed in at the
         // desktop: in a mode that does without it.
-        this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot from ${launch.snapshot} (${errorText(error)}); booting it cold`);
+        this.deps.logger.warn(`[devices] ${profile.id} on ${this.id} did not boot from ${launch.snapshot ?? "a cold start"} (${errorText(error)}); booting it cold`);
         progress("start-device", `Starting ${profile.label} (cold boot)`);
-        record = await this.launch(profile, request.leaseId, error instanceof NoDesktopSessionError ? windowsLeaseLaunch(golden, plan, false) : { gpu: launch.gpu, coldBoot: true }, signal, progress);
+        record = await this.launch(profile, request.leaseId, noDesktop ? windowsLeaseLaunch(golden, plan, false) : { gpu: launch.gpu, coldBoot: true }, signal, progress);
       }
     } catch (error) {
       if (signal.aborted) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
@@ -562,6 +563,10 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
   private machineName(): string {
     const name = this.deps.record()?.machineName;
     return typeof name === "string" && name ? name : "Your Windows machine";
+  }
+
+  protected override capacityLimit(total: number): string {
+    return `${total} emulator${total === 1 ? "" : "s"} now (its free memory decides)`;
   }
 
   protected nodePath(): string {

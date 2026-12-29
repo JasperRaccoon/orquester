@@ -293,6 +293,37 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     await host.teardown();
   });
 
+  it("an emulator that dies by itself is no longer listed and frees its slot; a link lost while it is checked keeps it", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    h.leases.push(lease("held"));
+    const { deviceId } = await host.boot({ leaseId: "held", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    const exec = h.box.connection.exec;
+    let lost = true;
+    const sampled = new Promise<void>((resolve) => {
+      h.box.connection.exec = (spec) => {
+        // A link lost while a program runs reads as its SIGHUP.
+        if (lost && spec.args?.[0] === `/proc/${pid}/stat`) return exec({ command: "/bin/sh", args: ["-c", "kill -HUP $$"] });
+        if (spec.args?.[0] === "/proc/meminfo") resolve();
+        return exec(spec);
+      };
+    });
+    t.mock.timers.tick(15_000);
+    await sampled;
+    assert.equal(host.capacity().used, 1);
+    lost = false;
+    process.kill(pid, "SIGKILL");
+    assert.equal(await waitForExit(pid, 5_000), true);
+    const freed = new Promise<void>((resolve) => host.onChange(() => host.capacity().used === 0 && resolve()));
+    t.mock.timers.tick(15_000);
+    await freed;
+    assert.ok(!(await host.listDevices()).some((device) => device.booted));
+    await host.teardown();
+  });
+
   it("the device tools' checks read working while they install", async () => {
     const h = await harness();
     const host = h.make();
@@ -308,6 +339,19 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     await assert.rejects(prepared);
     assert.deepEqual(working.sort(), ["tool:agent-device", "tool:expo-device-hub"]);
     await host.teardown();
+  });
+
+  it("torn down while it prepares, ends the prepare and leaves no helper running", async () => {
+    const h = await harness();
+    const host = h.make();
+    let teardown: Promise<void> | null = null;
+    const preparing = host.prepare(h.box.connection, signal(), (progress) => {
+      if (progress.step === "hub" && progress.state === "done") teardown ??= host.teardown();
+    });
+    await assert.rejects(preparing, { code: "CANCELLED" });
+    await teardown;
+    assert.deepEqual([host.hubOrigin(), host.agentDeviceConfigPath()], [null, null]);
+    await assert.rejects(host.prepare(h.box.connection, signal()), /no longer a device host/);
   });
 
   it("fails at once without KVM (the box record's report or the probe), naming the reason", async () => {

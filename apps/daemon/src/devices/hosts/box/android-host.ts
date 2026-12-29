@@ -376,6 +376,7 @@ export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
       this.working = null;
       await this.refreshStatus();
       await this.sample();
+      signal.throwIfAborted();
       this.startTimers();
       this.checkedAt = new Date().toISOString();
       this.setPhase("ready", null);
@@ -386,7 +387,7 @@ export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
       this.checkedAt = new Date().toISOString();
       if (signal.aborted) {
         this.setPhase("needs-setup", "Preparing the host was cancelled.");
-        throw error;
+        throw isDeviceError(signal.reason) ? signal.reason : error;
       }
       const message = isDeviceError(error) ? error.message : `Preparing ${this.label} failed: ${errorText(error)}`;
       if (failedCheck) this.emitProgress({ step: failedCheck, label: failedCheck, state: "failed", detail: message });

@@ -391,6 +391,37 @@ async fn an_emulator_stopped_on_reattach_frees_its_slot() {
     host.teardown().await.unwrap();
 }
 
+/// an emulator that dies by itself is no longer listed and frees its slot; a link lost while it is checked keeps it
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_emulator_that_dies_by_itself_frees_its_slot() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let booted = h.boot(&host, "held").await;
+    let pid = h.pid_of(&booted.device_id).await;
+    let exec = h.r#box.connection.exec.borrow().clone();
+    let lost = Rc::new(Cell::new(true));
+    let (cut, stat) = (lost.clone(), format!("/proc/{pid}/stat"));
+    h.r#box.connection.exec.replace(Rc::new(move |mut spec| {
+        // A link lost while a program runs reads as its SIGHUP.
+        if cut.get() && spec.args.first() == Some(&stat) {
+            spec.command = "/bin/sh".to_owned();
+            spec.args = vec!["-c".to_owned(), "kill -HUP $$".to_owned()];
+        }
+        exec(spec)
+    }));
+    host.sample().await;
+    assert_eq!(host.capacity().used, 1);
+    lost.set(false);
+    rt::process::kill(pid, rt::process::SIGKILL).unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap());
+    host.sample().await;
+    assert_eq!(host.capacity().used, 0);
+    assert!(!host.list_devices(None).await.unwrap().iter().any(|device| device.booted));
+    host.teardown().await.unwrap();
+}
+
 /// the device tools' checks read working while they install
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
@@ -414,6 +445,29 @@ async fn the_tools_checks_read_working_while_they_install() {
     working.borrow_mut().sort();
     assert_eq!(*working.borrow(), ["tool:agent-device", "tool:expo-device-hub"]);
     host.teardown().await.unwrap();
+}
+
+/// torn down while it prepares, ends the prepare and leaves no helper running
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn torn_down_while_it_prepares_ends_the_prepare_and_leaves_no_helper_running() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    let teardown: Rc<RefCell<Option<Promise<()>>>> = Rc::default();
+    let (stopping, watched) = (teardown.clone(), host.clone());
+    let on_progress: ProgressFn = Rc::new(move |progress| {
+        if progress.step == "hub" && progress.state == DeviceHostProgressState::Done && stopping.borrow().is_none() {
+            let host = watched.clone();
+            *stopping.borrow_mut() = Some(rt::spawn(async move { host.teardown().await.unwrap() }));
+        }
+    });
+    let error = host.prepare(h.link(), &signal(), Some(on_progress)).await.unwrap_err();
+    assert_eq!(error.downcast_ref::<DeviceError>().unwrap().code, Code::Cancelled);
+    let teardown = teardown.take().unwrap();
+    teardown.await;
+    assert_eq!((host.hub_origin(), host.agent_device_config_path()), (None, None));
+    let error = h.prepare(&host).await.unwrap_err();
+    assert!(error.message().contains("no longer a device host"), "{error}");
 }
 
 /// fails at once without KVM (the box record's report or the probe), naming the reason

@@ -61,7 +61,7 @@ use orq_devices_1::devices::android::readiness::fix_actions;
 use orq_devices_1::devices::android::state::{
     EmulatorRecord, HostStateFile, HubRecord, ReattachHub, empty_host_state, parse_host_state, plan_reattach, serialize_host_state,
 };
-use orq_devices_1::devices::errors::{DeviceErrorCodeOrGeneric as Code, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, is_device_error};
 use orq_devices_1::devices::host::{
     AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostProgress, DeviceHostProgressState, DeviceHostState,
     DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions, DeviceUploadedFile, ProgressFn,
@@ -80,7 +80,7 @@ use orq_devices_hosts_2::devices::hosts::r#box::agent_device_config::{box_agent_
 use orq_devices_hosts_2::devices::hosts::r#box::local_agent_device::{EnsureLocalAgentDeviceInput, ensure_local_agent_device, local_agent_device_entry};
 use orq_devices_hosts_2::devices::hosts::r#box::problems::{UnreachableOs, unreachable_problem};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::MachineDeviceLoad;
-use rt::abort::AbortSignal;
+use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::crypto::random_uuid;
 use rt::events::{Emitter, Subscription};
@@ -151,6 +151,8 @@ pub struct BoxWindowsAndroidHost {
     probe: RefCell<Option<WindowsAndroidProbe>>,
     checked_at: RefCell<Option<String>>,
     preparing: RefCell<Option<Promise<rt::Result<()>>>>,
+    /// Aborts the prepare in progress ([`Self::stop_preparing`]).
+    prepare_abort: RefCell<AbortController>,
     progress_listeners: RefCell<Vec<ProgressFn>>,
     layout: RefCell<Option<Rc<AndroidLayout>>>,
     env: RefCell<Option<Env>>,
@@ -206,6 +208,7 @@ impl BoxWindowsAndroidHost {
                 probe: RefCell::default(),
                 checked_at: RefCell::default(),
                 preparing: RefCell::default(),
+                prepare_abort: RefCell::default(),
                 progress_listeners: RefCell::default(),
                 layout: RefCell::default(),
                 env: RefCell::default(),
@@ -271,6 +274,9 @@ impl BoxWindowsAndroidHost {
     /// Install and start what is missing (joins a run in progress). It runs whether or not the answer is awaited. Fails with a
     /// `DeviceError` for the owner; the host is then `needs-setup` (a fix action can retry) or `failed`.
     pub fn prepare(&self, _link: Rc<dyn BoxConnection>, signal: &AbortSignal, on_progress: Option<ProgressFn>) -> Promise<rt::Result<()>> {
+        if self.disposed.get() || self.tearing_down.get() {
+            return Promise::resolved(refuse(Code::Unavailable, format!("{} is no longer a device host.", self.deps.label)));
+        }
         if let Some(listener) = on_progress {
             let mut listeners = self.progress_listeners.borrow_mut();
             if !listeners.iter().any(|known| Rc::ptr_eq(known, &listener)) {
@@ -280,7 +286,7 @@ impl BoxWindowsAndroidHost {
         if let Some(preparing) = &*self.preparing.borrow() {
             return preparing.clone();
         }
-        let (host, signal) = (self.rc(), signal.clone());
+        let (host, signal) = (self.rc(), AbortSignal::any(&[signal.clone(), self.prepare_abort.borrow().signal()]));
         let preparing = rt::spawn(async move {
             let prepared = host.run_prepare(&signal).await;
             host.preparing.replace(None);
@@ -291,6 +297,17 @@ impl BoxWindowsAndroidHost {
             self.preparing.replace(Some(preparing.clone()));
         }
         preparing
+    }
+
+    /// End the prepare in progress (it fails with `CANCELLED`) and wait for it: what it started is then known, and can be stopped.
+    async fn stop_preparing(&self) {
+        let message = format!("{} was stopped while it was being prepared.", self.deps.label);
+        let abort = self.prepare_abort.take();
+        abort.abort_with(DeviceError::new(Code::Cancelled, message).into());
+        let preparing = self.preparing.borrow().clone();
+        if let Some(preparing) = preparing {
+            let _ = preparing.await;
+        }
     }
 
     // Lifecycle (the factory calls these)
@@ -314,6 +331,7 @@ impl BoxWindowsAndroidHost {
 
     /// Idle: stop the hub and the agent-device daemon there (the next prepare starts them).
     pub async fn stop_helpers(&self) -> rt::Result<()> {
+        self.stop_preparing().await;
         if let Some(hub) = self.hub() {
             let _ = hub.stop().await;
         }
@@ -330,6 +348,7 @@ impl BoxWindowsAndroidHost {
     /// stops, then the host is disposed. From its first poll on, `boot` refuses.
     pub async fn teardown(&self) -> rt::Result<()> {
         self.tearing_down.set(true);
+        self.stop_preparing().await;
         let in_flight = self.in_flight.borrow().clone();
         if !in_flight.is_empty() {
             let waited = Deferred::new();
@@ -581,6 +600,7 @@ impl DeviceHost for BoxWindowsAndroidHost {
     /// Stop watching: the hub, agent-device and emulators keep running there (a restart reattaches).
     async fn dispose(&self) -> rt::Result<()> {
         self.disposed.set(true);
+        self.stop_preparing().await;
         self.stop_timers();
         if let Some(hub) = self.hub() {
             let _ = hub.forget().await;
@@ -615,9 +635,9 @@ impl BoxWindowsAndroidHost {
         let Err(error) = self.prepare_steps(signal).await else { return Ok(()) };
         let failed_check = self.working.take();
         self.checked_at.replace(Some(rt::date::now_iso()));
-        if signal.aborted() {
+        if let Some(reason) = signal.reason() {
             self.set_phase(Phase::NeedsSetup, Some("Preparing the machine was cancelled."));
-            return Err(error);
+            return Err(if is_device_error(&reason) { reason } else { error });
         }
         let known = is_device_error(&error);
         let message = if known { error.message().to_owned() } else { format!("Preparing {} failed: {}", self.deps.label, error.message()) };
@@ -728,6 +748,7 @@ impl BoxWindowsAndroidHost {
 
         self.working.replace(None);
         self.sample().await;
+        signal.throw_if_aborted()?;
         self.start_timers();
         self.checked_at.replace(Some(rt::date::now_iso()));
         self.set_phase(Phase::Ready, None);
@@ -1300,12 +1321,12 @@ impl BoxWindowsAndroidHost {
         let mut started = self.launch(profile, &request.lease_id, how.clone(), &signal, &progress).await;
         if let Err(error) = &started
             && !signal.aborted()
-            && let Some(snapshot) = how.snapshot
+            && (how.snapshot.is_some() || error.is::<NoDesktopSessionError>())
             && !is_device_error(error)
         {
             // The snapshot did not load (another emulator build, a broken restore): boot it cold. Nobody signed in at the desktop: in
             // a mode that does without it.
-            self.warn(format!("{} on {} did not boot from {snapshot} ({}); booting it cold", profile.id, self.id, error.message()));
+            self.warn(format!("{} on {} did not boot from {} ({}); booting it cold", profile.id, self.id, how.snapshot.as_deref().unwrap_or("a cold start"), error.message()));
             progress("start-device", format!("Starting {} (cold boot)", profile.label));
             let cold = if error.is::<NoDesktopSessionError>() {
                 windows_lease_launch(golden.as_ref().map(Into::into), &plan, false)
@@ -1672,6 +1693,10 @@ impl BoxWindowsAndroidHost {
         if !self.connected() {
             return;
         }
+        // A check that got no answer (the link dropped) says nothing about an emulator: the next sample asks again.
+        if let Err(error) = self.drop_dead().await {
+            self.warn(format!("checking the running emulators on {} failed {}", self.id, error.message()));
+        }
         let before = self.capacity().total;
         if let Ok(Some(memory)) = self.x.mem_available().await {
             self.mem_available.set(Some(memory));
@@ -1680,6 +1705,22 @@ impl BoxWindowsAndroidHost {
         if self.capacity().total != before {
             self.emit_change();
         }
+    }
+
+    /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it.
+    async fn drop_dead(&self) -> rt::Result<()> {
+        // A golden boot watches its own process.
+        let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden).cloned().collect();
+        for record in records {
+            let marker = appdir_marker(&self.layout()?);
+            let runs = verify_emulator(&*self.x, record.pid, &marker, record.start_ticks).await?.is_some();
+            if runs || self.emulators.borrow().get(&record.serial).is_none_or(|current| current.pid != record.pid) {
+                continue;
+            }
+            self.warn(format!("{} ({}) on {} is no longer running (log: {})", record.serial, record.profile, self.id, record.log_path));
+            self.stop_record(&record).await?;
+        }
+        Ok(())
     }
 
     async fn check_agent_device(&self) {
