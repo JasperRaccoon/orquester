@@ -17,7 +17,6 @@
 use indexmap::IndexSet;
 use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::{box_path_syntax, map_host_value};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
-use orq_agent_host_support_2::agent_host::support::env::account_home_env_var;
 use orq_api_5::api_pkg::BoxOs;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
 use rt::{Env, json};
@@ -72,11 +71,6 @@ pub fn build_box_provider_env(input: BuildBoxProviderEnvInput<'_>) -> BoxEnvResu
     let stripped = |key: &str| HOST_ONLY_VARS.contains(&key) || BOX_STRIPPED_CREDENTIAL_VARS.contains(&key);
     let kept = host_env.iter().filter(|(key, _)| !stripped(key));
     let mut env: Env = kept.map(|(key, value)| (key.clone(), map_host_value(&box_.paths, value))).collect();
-    // The account home is a path by contract; map it even when the generic rule would not.
-    let home_var = account_home_env_var(adapter);
-    if let Some(account_home) = host_env.get(home_var).filter(|home| home.starts_with('/')) {
-        env.insert(home_var.to_owned(), map_host_value(&box_.paths, account_home));
-    }
     // Tooling: already in the box's own syntax.
     for (key, value) in box_.tooling.env.iter().filter(|(key, _)| !stripped(key)) {
         env.insert(key.clone(), value.clone());
