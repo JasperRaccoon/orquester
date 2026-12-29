@@ -42,6 +42,7 @@ import {
   base64,
   BOX_TAG_KEY,
   baseSizeId,
+  boxIdFromTags,
   isGpuKind,
   isManagedName,
   isNotFound,
@@ -235,12 +236,6 @@ function eligibleRegion(region: LinodeRegion): boolean {
 function createdAt(value: string | undefined): string | null {
   if (!value) return null;
   return isoOrNull(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
-}
-
-function boxIdFromTags(tags: string[] | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
 }
 
 function tagsFor(request: ProviderCreateRequest): string[] {

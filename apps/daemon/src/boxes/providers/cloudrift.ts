@@ -86,27 +86,27 @@ function apiKey(credentials: ProviderCredentials): string {
 
 /** One CloudRift call in its envelope, with the key scrubbed from any error it raises. */
 async function call<T>(
-  credentials: ProviderCredentials | null,
+  credentials: ProviderCredentials,
   path: string,
   data: unknown,
   options: ProviderCallOptions,
   extra: Partial<ProviderRequest> = {}
 ): Promise<ProviderResponse<{ version?: string; data?: T }>> {
-  const key = credentials ? apiKey(credentials) : null;
+  const key = apiKey(credentials);
   try {
     return await providerRequest<{ version?: string; data?: T }>(
       PROVIDER,
       {
         method: "POST",
         url: `${API}${path}`,
-        headers: key ? { "X-API-Key": key } : {},
+        headers: { "X-API-Key": key },
         body: data === undefined ? undefined : { version: CLOUDRIFT_PROTOCOL, data },
         ...extra
       },
       options
     );
   } catch (error) {
-    if (key && error instanceof ProviderHttpError && (error.message.includes(key) || JSON.stringify(error.body ?? "").includes(key))) {
+    if (error instanceof ProviderHttpError && (error.message.includes(key) || JSON.stringify(error.body ?? "").includes(key))) {
       const scrub = (text: string): string => text.split(key).join("…");
       const body = typeof error.body === "string" ? scrub(error.body) : null;
       throw new ProviderHttpError(PROVIDER, error.status, scrub(error.message), body);

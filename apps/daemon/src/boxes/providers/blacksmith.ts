@@ -85,26 +85,20 @@ export const BLACKSMITH_REGION = "blacksmith";
 const CANCEL_WAIT_MS = 90_000;
 const FORCE_CANCEL_WAIT_MS = 120_000;
 
-/** The runner the cache-warming run uses when the device service names none. */
+/** The size of the runner a cache-warming run uses, on the OS's default image (the one device hosts use). */
 const DEVICE_CACHE_DEFAULT_SIZES: Readonly<Record<BlacksmithOs, string>> = { linux: "8vcpu", macos: "6vcpu" };
 
-interface BlacksmithAccess {
-  token: string;
+interface BlacksmithCall extends GithubCallOptions {
   org: string;
   repository: string;
 }
 
-function access(credentials: ProviderCredentials): BlacksmithAccess {
+function github(credentials: ProviderCredentials, options: ProviderCallOptions): BlacksmithCall {
   const token = credentials[BLACKSMITH_CREDENTIAL_KEYS.githubToken]?.trim();
   const org = credentials[BLACKSMITH_CREDENTIAL_KEYS.org]?.trim();
   if (!token || !org) throw new Error("Blacksmith: finish the macOS setup (Git hosting account and GitHub org) first");
   const repository = credentials[BLACKSMITH_CREDENTIAL_KEYS.repo]?.trim() || `${org}/${BLACKSMITH_CONTROL_REPO_NAME}`;
-  return { token, org, repository };
-}
-
-function github(credentials: ProviderCredentials, options: ProviderCallOptions): GithubCallOptions & BlacksmithAccess {
-  const resolved = access(credentials);
-  return { ...resolved, signal: options.signal };
+  return { token, org, repository, signal: options.signal };
 }
 
 /** The template options the setup committed the workflow with (the Tailscale join). */
@@ -115,7 +109,7 @@ function workflowOptions(credentials: ProviderCredentials): BlacksmithWorkflowOp
 }
 
 /** The control repo with its workflows as this build writes them (re-committed when stale). */
-async function readyControlRepo(credentials: ProviderCredentials, call: GithubCallOptions & BlacksmithAccess): Promise<ControlRepo> {
+async function readyControlRepo(credentials: ProviderCredentials, call: BlacksmithCall): Promise<ControlRepo> {
   const repo = await getControlRepo(call.repository, call);
   if (repo === null) throw new Error(`Blacksmith: the control repo ${call.repository} is missing; run the Blacksmith setup again`);
   await ensureControlWorkflows(repo, workflowOptions(credentials), call);
@@ -199,7 +193,7 @@ export const BLACKSMITH_ADAPTER: BoxProviderAdapter = {
   maxLifetimeMinutes: BLACKSMITH_MAX_LIFETIME_MINUTES,
 
   async validate(credentials, options) {
-    let call: GithubCallOptions & BlacksmithAccess;
+    let call: BlacksmithCall;
     try {
       call = github(credentials, options);
     } catch (error) {
@@ -335,10 +329,6 @@ export const BLACKSMITH_ADAPTER: BoxProviderAdapter = {
 
 export interface DeviceCacheWarmRequest {
   os: BlacksmithOs;
-  /** A size id of the OS (default {@link DEVICE_CACHE_DEFAULT_SIZES}). */
-  size?: string;
-  /** An image id of the OS (default: the OS's default image — the one device hosts use). */
-  image?: string;
 }
 
 export interface DeviceCacheWarmRun {
@@ -369,7 +359,7 @@ export async function dispatchDeviceCacheWarm(
 ): Promise<DeviceCacheWarmRun> {
   if (request.os !== "macos" && request.os !== "linux") throw new Error(`Blacksmith: unknown OS ${String(request.os)}`);
   const call = github(credentials, options);
-  const { runner } = runnerFor(request.os, request.size ?? DEVICE_CACHE_DEFAULT_SIZES[request.os], request.image ?? null);
+  const { runner } = runnerFor(request.os, DEVICE_CACHE_DEFAULT_SIZES[request.os], null);
   const repo = await readyControlRepo(credentials, call);
   const inputs: BlacksmithDeviceCacheInputs = { request_id: randomUUID(), os: request.os, runner };
   const run = await dispatchWorkflowRun(

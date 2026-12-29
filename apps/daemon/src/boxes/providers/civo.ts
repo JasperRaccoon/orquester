@@ -40,6 +40,7 @@ import { CIVO_INSTANCE_HOURLY_USD, roundUsd, type CivoInstanceFamily } from "./p
 import {
   assertKind,
   BOX_TAG_KEY,
+  boxIdFromTags,
   isManagedName,
   isoOrNull,
   managedBoxId,
@@ -253,12 +254,6 @@ async function defaultNetworkId(credentials: ProviderCredentials, region: string
 
 function tagsFor(request: ProviderCreateRequest): string {
   return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)].join(" ");
-}
-
-function boxIdFromTags(tags: string[] | null | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
 }
 
 async function listInstances(credentials: ProviderCredentials, region: string, options: ProviderCallOptions): Promise<CivoInstance[]> {

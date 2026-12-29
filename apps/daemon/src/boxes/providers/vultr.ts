@@ -33,6 +33,7 @@ import {
   assertKind,
   base64,
   BOX_TAG_KEY,
+  boxIdFromTags,
   isManagedName,
   isNotFound,
   isoOrNull,
@@ -198,12 +199,6 @@ async function resolveOsId(credentials: ProviderCredentials, request: ProviderCr
 
 function tagsFor(request: ProviderCreateRequest): string[] {
   return [BOX_TAG_KEY, ...Object.entries(request.tags).map(([key, value]) => `${key}=${value}`)];
-}
-
-function boxIdFromTags(tags: string[] | undefined): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags?.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
 }
 
 export const vultrAdapter: BoxProviderAdapter = {

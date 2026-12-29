@@ -92,6 +92,13 @@ export function base64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
 
+/** The box id of an `orquester-box=<boxId>` tag. */
+export function boxIdFromTags(tags: readonly string[] | null | undefined): string | null {
+  const prefix = `${BOX_TAG_KEY}=`;
+  const tag = tags?.find((entry) => entry.startsWith(prefix));
+  return tag ? tag.slice(prefix.length) : null;
+}
+
 /** The box id an instance belongs to: the tag value when present, else parsed from `orq-<boxId>`. */
 export function managedBoxId(tagValue: string | null | undefined, name: string): string | null {
   if (typeof tagValue === "string" && tagValue.length > 0) return tagValue;

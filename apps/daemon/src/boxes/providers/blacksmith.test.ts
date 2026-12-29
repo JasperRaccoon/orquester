@@ -220,9 +220,8 @@ test("dispatchDeviceCacheWarm starts the device-cache workflow; deviceCacheWarmS
   assert.equal(run.displayTitle, `orq-cache-linux-${run.inputs.request_id}`);
   assert.equal(linux.runner, "blacksmith-8vcpu-ubuntu-2404");
 
-  const mac = await drive(t, dispatchDeviceCacheWarm(credentials, { os: "macos", size: "12vcpu" }, options));
-  assert.equal(github.runs.get(Number(mac.runId))!.inputs.runner, "blacksmith-12vcpu-macos-26");
-  await assert.rejects(dispatchDeviceCacheWarm(credentials, { os: "linux", size: "6vcpu" }, options), /unknown Linux size/);
+  const mac = await drive(t, dispatchDeviceCacheWarm(credentials, { os: "macos" }, options));
+  assert.equal(github.runs.get(Number(mac.runId))!.inputs.runner, "blacksmith-6vcpu-macos-26");
   await assert.rejects(dispatchDeviceCacheWarm(credentials, { os: "windows" as "linux" }, options), /unknown OS/);
 
   assert.deepEqual(await deviceCacheWarmStatus(credentials, linux.runId, options), {

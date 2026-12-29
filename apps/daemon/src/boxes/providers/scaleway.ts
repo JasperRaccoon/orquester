@@ -48,6 +48,7 @@ import {
   assertKind,
   baseSizeId,
   BOX_TAG_KEY,
+  boxIdFromTags,
   isGpuKind,
   isManagedName,
   isNotFound,
@@ -303,12 +304,6 @@ function blockVolumeIds(server: ScalewayServer): string[] {
   return Object.values(server.volumes ?? {})
     .filter((volume) => volume.volume_type === "sbs_volume")
     .map((volume) => volume.id);
-}
-
-function boxIdFromTags(tags: string[]): string | null {
-  const prefix = `${BOX_TAG_KEY}=`;
-  const tag = tags.find((entry) => entry.startsWith(prefix));
-  return tag ? tag.slice(prefix.length) : null;
 }
 
 function refVolumeIds(ref: ProviderInstanceRef): string[] {
