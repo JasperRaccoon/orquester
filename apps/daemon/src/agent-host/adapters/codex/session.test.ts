@@ -232,7 +232,7 @@ describe("codex session — start, turn, stop", () => {
   });
 
   it("only reloads MCP config before a turn once a server has announced itself", async () => {
-    // an MCP server added to `config.toml` mid-session is not
+    // An MCP server added to `config.toml` mid-session is not
     // picked up until the thread restarts, so the turn is preceded by a
     // `config/mcpServer/reload`. It is gated on the one live signal that MCP
     // is configured at all — paying a round trip before EVERY turn on the
@@ -498,7 +498,7 @@ describe("codex session — approvals", () => {
   });
 
   it("refuses a PARTIALLY renderable question set rather than answering half of it", async () => {
-    // a per-question validation failure maps to `invalidParams`; answering
+    // A per-question validation failure maps to `invalidParams`; answering
     // only the survivors tells the model the dropped question never existed
     // and it proceeds on an answer it never got.
     const r = rig({
@@ -530,7 +530,7 @@ describe("codex session — approvals", () => {
   });
 
   it("asks the reply-less async questions as a dismissible message-mode card", async () => {
-    // the second question path: the answer is an ordinary turn, not a
+    // The second question path: the answer is an ordinary turn, not a
     // JSON-RPC reply, so there is no pending request.
     const r = rig({
       turns: [{ kind: "async-questions", title: "Which branch?", options: ["main", "dev"] }]
@@ -2062,7 +2062,7 @@ describe("codex session — rollback", () => {
 
 describe("codex session — stderr is home-path redacted", () => {
   it("collapses the account home and HOME to ~ before the line leaves the host", async () => {
-    // the excerpt is "redacted before it leaves the host — home paths
+    // The excerpt is "redacted before it leaves the host — home paths
     // collapsed to `~`". `redactStderr` only collapses the dirs it is HANDED,
     // so this is a call-site test: the function's own tests cannot catch a
     // `new StderrCapture()` built with no options.

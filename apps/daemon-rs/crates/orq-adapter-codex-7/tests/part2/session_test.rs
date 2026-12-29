@@ -460,7 +460,7 @@ async fn keeps_image_numbers_and_resolves_overflow_images_as_paths() {
 /// only reloads MCP config before a turn once a server has announced itself
 #[rt::test]
 async fn only_reloads_mcp_config_before_a_turn_once_a_server_has_announced_itself() {
-    // an MCP server added to `config.toml` mid-session is not picked up until the thread restarts, so the turn is preceded by a
+    // An MCP server added to `config.toml` mid-session is not picked up until the thread restarts, so the turn is preceded by a
     // `config/mcpServer/reload`, gated on the one live signal that MCP is configured at all.
     let r = rig(MockConfig::turns([text("a")]));
     r.start().await;
@@ -669,7 +669,7 @@ async fn refused_question(r: &Rig) -> Option<Value> {
 /// refuses a PARTIALLY renderable question set rather than answering half of it
 #[rt::test]
 async fn refuses_a_partially_renderable_question_set_rather_than_answering_half_of_it() {
-    // a per-question validation failure maps to `invalidParams`; answering only the survivors tells the model the dropped question never existed
+    // A per-question validation failure maps to `invalidParams`; answering only the survivors tells the model the dropped question never existed
     // and it proceeds on an answer it never got.
     let ask = MockUserInputTurn { with_unrenderable: Some(true), ..user_input("q", "H", "Q?", &[("a", "b")]) };
     let r = rig(MockConfig::turns([MockTurnScript::UserInput(ask)]));
@@ -682,7 +682,7 @@ async fn refuses_a_partially_renderable_question_set_rather_than_answering_half_
 /// asks the reply-less async questions as a dismissible message-mode card
 #[rt::test]
 async fn asks_the_reply_less_async_questions_as_a_dismissible_message_mode_card() {
-    // the second question path: the answer is an ordinary turn, not a JSON-RPC reply, so there is no pending request.
+    // The second question path: the answer is an ordinary turn, not a JSON-RPC reply, so there is no pending request.
     let ask = MockAsyncQuestionsTurn { title: "Which branch?".to_owned(), options: vec!["main".to_owned(), "dev".to_owned()] };
     let r = rig(MockConfig::turns([MockTurnScript::AsyncQuestions(ask)]));
     r.start().await;
@@ -1918,7 +1918,7 @@ async fn pages_back_only_as_far_as_the_named_turn_and_reads_ids_without_items() 
 /// collapses the account home and HOME to ~ before the line leaves the host
 #[rt::test]
 async fn collapses_the_account_home_and_home_to_a_tilde_before_the_line_leaves_the_host() {
-    // the excerpt is "redacted before it leaves the host, home paths collapsed to `~`". The redaction only collapses the dirs it is HANDED, so this is
+    // The excerpt is "redacted before it leaves the host, home paths collapsed to `~`". The redaction only collapses the dirs it is HANDED, so this is
     // a call-site test: its own tests cannot catch a `StderrCapture` built with no options.
     let account_home = "/var/lib/orquester/daemon/agent-accounts/codex/acc-secret/home";
     let stderr = Some(format!("ERROR codex: cannot read {account_home}/auth.json (HOME=/var/lib/orquester)\n"));
