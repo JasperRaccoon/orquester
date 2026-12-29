@@ -15,7 +15,8 @@ export const TMUX_NO_SERVER = /no server running|error connecting to .*\((No suc
 const SERVICE_SESSION_PREFIX = "orqsvc-";
 
 /** Throws unless `name` is inside the service namespace (see SERVICE_SESSION_PREFIX). */
-function assertServiceName(name: string): void {
+// boxes: exported so desktops in a box guard their service session names the same way.
+export function assertServiceName(name: string): void {
   if (!name.startsWith(SERVICE_SESSION_PREFIX)) {
     throw new Error(`service session name must start with "${SERVICE_SESSION_PREFIX}" (got "${name}")`);
   }

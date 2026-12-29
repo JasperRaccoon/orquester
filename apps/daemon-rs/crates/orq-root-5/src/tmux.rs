@@ -18,7 +18,8 @@ pub static TMUX_NO_SERVER: LazyLock<&'static Regex> =
 const SERVICE_SESSION_PREFIX: &str = "orqsvc-";
 
 /// Fails unless `name` is inside the service namespace (see [`SERVICE_SESSION_PREFIX`]).
-fn assert_service_name(name: &str) -> Result<()> {
+// boxes: exported so desktops in a box guard their service session names the same way.
+pub fn assert_service_name(name: &str) -> Result<()> {
     if !name.starts_with(SERVICE_SESSION_PREFIX) {
         return Err(Error::new(format!("service session name must start with \"{SERVICE_SESSION_PREFIX}\" (got \"{name}\")")));
     }

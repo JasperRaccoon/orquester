@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use orq_boxes_1::boxes::contracts::BoxConnection;
 use orq_desktops_1::desktops::manager::{DesktopTmux, NewServiceSessionOptions, NewServiceWindowOptions, ServiceWindow};
 use orq_boxes_remote_2::boxes::remote::exec::run::{BoxRunError, BoxRunErrorCode, BoxRunOptions, BoxRunResult, run_in_box};
-use orq_root_5::tmux::TMUX_NO_SERVER;
+use orq_root_5::tmux::{TMUX_NO_SERVER, assert_service_name};
 use rt::env::Env;
 use rt::{Error, Result, num, re, str16};
 use std::rc::Rc;
@@ -15,18 +15,9 @@ use std::rc::Rc;
 /// The private tmux server VM desktops run on.
 pub const BOX_DESKTOP_TMUX_SERVER: &str = "orquester-desktops";
 
-const SERVICE_SESSION_PREFIX: &str = "orqsvc-";
 const TMUX_TIMEOUT_MS: i64 = 15_000;
 /// A listing's output is the box's to say: never more than this.
 const TMUX_OUTPUT_BYTES: usize = 1024 * 1024;
-
-/// Fails unless `name` is in the service namespace, as the host's `Tmux` does.
-fn assert_service_name(name: &str) -> Result<()> {
-    if name.starts_with(SERVICE_SESSION_PREFIX) {
-        return Ok(());
-    }
-    Err(Error::new(format!("service session name must start with \"{SERVICE_SESSION_PREFIX}\" (got \"{name}\")")))
-}
 
 fn env_args(env: &Env) -> impl Iterator<Item = String> {
     env.iter().filter(|(_, value)| !value.contains('\n')).flat_map(|(key, value)| ["-e".to_owned(), format!("{key}={value}")])
