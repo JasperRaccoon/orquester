@@ -4,7 +4,7 @@ import type { SystemPortsResponse, SystemProcessesResponse, SystemResourcesRespo
 import type { AgentHostStatusResponse } from "@orquester/api/agent-chat";
 import { usePollWhileActive } from "../../hooks";
 import { useApi } from "../../context/orquester-context";
-import { errorText } from "../../lib/error-text";
+import { errorStatus, errorText } from "../../lib/error-text";
 import { useAppStore } from "../../store/app";
 
 /**
@@ -28,18 +28,12 @@ export interface SystemPoll<T> {
   refresh: () => void;
 }
 
-/** HTTP status of a thrown API error, or null. */
-export function statusOf(error: unknown): number | null {
-  const status = (error as { status?: unknown } | null | undefined)?.status;
-  return typeof status === "number" ? status : null;
-}
-
 /**
  * The daemon refused the request's credential (401) or locked it out (the bearer lockout's 429,
  * `TOO_MANY_ATTEMPTS`; any other 429 says nothing about the credential).
  */
 function refusedCredential(error: unknown): boolean {
-  const status = statusOf(error);
+  const status = errorStatus(error);
   if (status === 401) return true;
   return status === 429 && (error as { body?: { code?: unknown } | null }).body?.code === "TOO_MANY_ATTEMPTS";
 }
@@ -104,7 +98,7 @@ function usePolledResource<T>(
         }
         // A 404 means this daemon predates the route: stop polling rather than
         // hammer it every 3 s for something it will never serve.
-        const missing = statusOf(err) === 404;
+        const missing = errorStatus(err) === 404;
         const refused = refusedCredential(err);
         if (refused) {
           useAppStore.getState().credentialRefused(requestApi, err);

@@ -25,7 +25,7 @@ import { useApi } from "../../../context/orquester-context";
 import { useIsDesktop } from "../../../hooks";
 import { cn } from "../../../lib/cn";
 import { copyText } from "../../../lib/clipboard";
-import { errorText } from "../../../lib/error-text";
+import { errorStatus, errorText } from "../../../lib/error-text";
 import { downloadBlob, downloadUrl } from "../../../lib/files";
 import type { ApiClient } from "../../../lib/api-client";
 import { useAppStore } from "../../../store/app";
@@ -33,7 +33,6 @@ import { ActivityPulse, Button, ContextMenu, Glide, IconButton, Skeleton, type C
 import { Badge, EmptyState, Notice } from "../../settings/primitives";
 import { levelTone, SystemUnsupported } from "../SystemResources";
 import { barWidth, formatBytes, formatDuration, formatPercent } from "../system-format";
-import { statusOf } from "../use-system-status";
 import { StorageDeleteDialog, StorageRenameDialog } from "./StorageDialogs";
 import { StorageList } from "./StorageList";
 import { StorageTreemap } from "./StorageTreemap";
@@ -268,7 +267,7 @@ export const StorageView: React.FC = () => {
       (error: unknown) => {
         // An older daemon has no such route: its 404 carries no storage code
         // (remote: NOT_FOUND; the socket: Fastify's default body).
-        if (statusOf(error) === 404 && !storageErrorCode(error)?.startsWith("STORAGE_")) setUnavailable(true);
+        if (errorStatus(error) === 404 && !storageErrorCode(error)?.startsWith("STORAGE_")) setUnavailable(true);
         else setStatusError(errorText(error));
       }
     );
