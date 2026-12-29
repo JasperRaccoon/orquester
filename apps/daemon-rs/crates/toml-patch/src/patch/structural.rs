@@ -166,10 +166,8 @@ impl Patcher<'_> {
             }
             first_inserted.get_or_insert_with(|| item.clone());
         }
-        if let Some(first) = first_inserted {
-            if first.is_table() {
-                self.materialised.insert(first.id);
-            }
+        if let Some(first) = first_inserted.filter(Node::is_table) {
+            self.materialised.insert(first.id);
         }
         Ok(())
     }
