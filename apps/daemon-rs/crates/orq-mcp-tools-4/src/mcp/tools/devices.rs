@@ -33,6 +33,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{
     DeviceCallOptions, DeviceToolCloseInput, DeviceToolForwardAction, DeviceToolForwardInput, DeviceToolInstallInput, DeviceToolList, DeviceToolOpenInput,
 };
 use orq_mcp_1::mcp::errors::tool_error;
+use orq_mcp_1::mcp::result::clip_text;
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
@@ -50,8 +51,8 @@ use zod::{Schema, z};
 
 const DISABLED: &str = "Device simulators are not available right now. Ask the owner to turn the plugin on in Settings → Plugins.";
 /// `read_device_tool_reference`'s caps on the row's words (longer ones would be dropped, not cut).
-const REF_NAME_MAX: usize = 120;
-const REF_SUMMARY_MAX: usize = 200;
+const REF_NAME_MAX: i64 = 120;
+const REF_SUMMARY_MAX: i64 = 200;
 const GB: f64 = 1_073_741_824.0;
 
 /// The method, or a refusal when this transport has no device backend.
@@ -93,13 +94,9 @@ fn lease_view(lease: &DeviceLeaseSummary) -> Map<String, Value> {
 }
 
 /// One line of at most `max` characters: control characters and line breaks become spaces.
-fn ref_text(text: &str, max: usize) -> Option<String> {
+fn ref_text(text: &str, max: i64) -> Option<String> {
     let line = rt::re!(r"[\u0000-\u001f\u007f\u2028\u2029\s]+", "g").replace(text, " ");
-    let line = json::non_empty(Some(str16::trim(&line)))?;
-    if line.chars().count() <= max {
-        return Some(line.to_owned());
-    }
-    Some(format!("{}…", line.chars().take(max - 1).collect::<String>()))
+    json::non_empty(Some(str16::trim(&line))).map(|line| clip_text(line, max))
 }
 
 /// The result's `deviceRef` (kept through slimming): the device, its lease, a kept screenshot, and the words a reloaded chat row reads

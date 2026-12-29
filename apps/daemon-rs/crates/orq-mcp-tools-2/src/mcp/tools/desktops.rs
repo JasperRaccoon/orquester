@@ -44,7 +44,7 @@ const LOG_RESULT_BYTES: i64 = 50_000;
 /// The most of the daemon's install hint an error quotes.
 const MAX_HINT_CHARS: i64 = 500;
 /// The chat row's summary cap (`DesktopToolReference::summary`, one line), in code points.
-const REF_SUMMARY_MAX: usize = 200;
+const REF_SUMMARY_MAX: i64 = 200;
 
 const NOT_FOUND_HINT: &str = " get_desktops shows the desktops with their apps and windows.";
 
@@ -678,11 +678,7 @@ fn desktop_ref(desktop: &Value, result: &Value) -> DesktopToolReference {
     let text = |value, path: &[&str]| json::get_str(value, path).map(str::to_owned);
     let summary = json::get_str(result, &["summary"]).unwrap_or_default();
     let line = re!(r"[\u0000-\u001f\u007f\u2028\u2029\s]+", "g").replace(summary, " ");
-    let mut line = str16::trim(&line).to_owned();
-    if let Some((cut, _)) = line.char_indices().nth(REF_SUMMARY_MAX - 1).filter(|_| line.chars().count() > REF_SUMMARY_MAX) {
-        line.truncate(cut);
-        line.push('…');
-    }
+    let line = clip_text(str16::trim(&line), REF_SUMMARY_MAX);
     DesktopToolReference {
         desktop_id: text(desktop, &["id"]).unwrap_or_default(),
         project_path: project_path_of(desktop),

@@ -509,9 +509,7 @@ const REF_SUMMARY_MAX = 200;
 
 /** The result's `desktopRef` (kept through slimming): the desktop, a kept screenshot, and the row's words. */
 function desktopRef(desktop: DesktopSummary, result: DesktopActionResponse): DesktopToolReference {
-  const line = result.summary.replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
-  const chars = [...line];
-  const summary = chars.length <= REF_SUMMARY_MAX ? line : `${chars.slice(0, REF_SUMMARY_MAX - 1).join("")}…`;
+  const summary = clipText(result.summary.replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim(), REF_SUMMARY_MAX);
   return {
     desktopId: desktop.id,
     projectPath: desktop.projectPath,

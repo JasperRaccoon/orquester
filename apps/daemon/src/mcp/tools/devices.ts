@@ -52,6 +52,7 @@ import { callerHostPath } from "../addressing.ts";
 import { chatCaller, defineTool, DESTRUCTIVE, ownChatClaim, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError, unwrap } from "../errors.ts";
+import { clipText } from "../result.ts";
 import { imageResult } from "../../session-tools/results.ts";
 import { money } from "./boxes.ts";
 
@@ -91,9 +92,7 @@ const REF_SUMMARY_MAX = 200;
 /** One line of at most `max` characters: control characters and line breaks become spaces. */
 function refText(text: string, max: number): string | undefined {
   const line = text.replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
-  if (line === "") return undefined;
-  const chars = [...line];
-  return chars.length <= max ? line : `${chars.slice(0, max - 1).join("")}…`;
+  return line === "" ? undefined : clipText(line, max);
 }
 
 /**
