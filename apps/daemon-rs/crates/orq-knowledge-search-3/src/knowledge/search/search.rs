@@ -548,7 +548,7 @@ impl KnowledgeSearch {
         let visible_scope = if narrow.is_some() { knowledge_scope(visibility, known.iter().cloned(), None) } else { scope.clone() };
         for id in similar_to.iter().chain(&unlike) {
             if !self.store.get_meta(id).is_some_and(|meta| entry_in_scope(&meta, &visible_scope)) {
-                return Err(not_found(format!("No visible entry \"{}\".", str16::slice(id, 0, 80))));
+                return Err(not_found(format!("No visible entry \"{}\".", str16::head(id, 80))));
             }
         }
         let fingerprint = search_fingerprint(query, narrow.as_deref(), &filter, &similar_to, &unlike, sort, diverse, visibility);
@@ -1111,7 +1111,7 @@ impl KnowledgeSearch {
             let collections = self.store.list_collections();
             let names: Vec<String> = collections.iter().filter(|collection| sees(&collection.id)).map(|collection| format!("\"{}\"", collection.name)).collect();
             let listed = if names.is_empty() { "No collections are visible.".to_owned() } else { format!("Collections: {}.", names.join(", ")) };
-            let message = format!("No collection \"{}\" here. {listed}", str16::slice(reference, 0, 80));
+            let message = format!("No collection \"{}\" here. {listed}", str16::head(reference, 80));
             return Err(KnowledgeError::new(KnowledgeErrorCode::UnknownCollection, message).into());
         }
         Ok(out)

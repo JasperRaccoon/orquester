@@ -126,7 +126,7 @@ pub fn voxl_bind_failed(log: &str) -> bool {
     log.contains("AddrInUse") || log.contains("Address already in use")
 }
 
-const MAX_REASON: i64 = 300;
+const MAX_REASON: usize = 300;
 
 /// The line of voxl's log that best says why it stopped (the last error-looking one, else the last one), or "".
 pub fn voxl_failure_line(log: &str) -> String {
@@ -134,7 +134,7 @@ pub fn voxl_failure_line(log: &str) -> String {
     let harmless = rt::re!("framebuffer not found|falling back to GetImage", "i");
     let lines: Vec<&str> = log.split('\n').map(rt::str16::trim).filter(|line| !line.is_empty() && !harmless.test(line)).collect();
     let error = lines.iter().rev().find(|line| rt::re!("error|panicked|failed|refused|cannot|can't", "i").test(line));
-    rt::str16::slice(error.or(lines.last()).copied().unwrap_or_default(), 0, MAX_REASON).into_owned()
+    rt::str16::head(error.or(lines.last()).copied().unwrap_or_default(), MAX_REASON).to_owned()
 }
 
 /// A viewer's text frame, as the relay passes it on to voxl: `sz,w,h` (the viewer's window size, which voxl applies to the display) is
@@ -298,7 +298,7 @@ pub async fn voxl_version_of(bin: &str) -> VoxlVersion {
         Err(error) => (error.downcast_ref::<ExecException>().map(|error| error.stderr.clone()).unwrap_or_default(), error.message().to_owned()),
     };
     let last = rt::str16::trim(&stderr).split('\n').next_back().filter(|line| !line.is_empty()).unwrap_or(&message);
-    VoxlVersion::Reason(format!("{bin} --version failed: {}", rt::str16::slice(last, 0, MAX_REASON)))
+    VoxlVersion::Reason(format!("{bin} --version failed: {}", rt::str16::head(last, MAX_REASON)))
 }
 
 /// [`VoxlProbe::new`]'s options.

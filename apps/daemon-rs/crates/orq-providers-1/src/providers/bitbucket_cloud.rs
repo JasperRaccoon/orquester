@@ -131,7 +131,7 @@ async fn bb_request_once(
     }
     if !res.ok() {
         let full_text = res.text().await.unwrap_or_default();
-        let text = str16::slice(&full_text, 0, 200);
+        let text = str16::head(&full_text, 200);
         if status == 429 {
             let wait = retry_after_ms(res.header("retry-after"), None);
             let message = format!("Bitbucket {method} {path_or_url} → 429: rate limit exceeded. {text}");
@@ -387,7 +387,7 @@ impl GitProvider for BitbucketCloudProvider {
         // Bitbucket's `ssh -T` never grants a shell either: parse the greeting.
         let parse = |text: &str| {
             match rt::re!(r"logged in as ([^\s.]+)", "i").exec(text) {
-                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::slice(text, 0, 200).into_owned()) },
+                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::head(text, 200).to_owned()) },
                 None => {
                     let message = ssh_failure_line(text);
                     let message = if message.is_empty() { "No greeting from Bitbucket.".to_owned() } else { message };

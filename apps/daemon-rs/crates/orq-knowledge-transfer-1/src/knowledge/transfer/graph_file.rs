@@ -86,7 +86,6 @@ use orq_knowledge_linking_1::knowledge::linking::mykg_files::{
     read_failed_entry_ids,
 };
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use orq_root_5::ts_worker::start_ts_worker;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, write_file_with};
@@ -579,7 +578,7 @@ async fn unpack(options: &UnpackGraphFileOptions) -> Result<UnpackedGraphFile> {
     extract(options).await?;
     for name in readdir(dir).await? {
         if !is_top_level(&name) {
-            return Err(refused(format!("it holds \"{}\", which is not part of a graph file.", str16::slice(&name, 0, 80))));
+            return Err(refused(format!("it holds \"{}\", which is not part of a graph file.", str16::head(&name, 80))));
         }
     }
     let marker = read_marker(dir).await?;
@@ -721,7 +720,7 @@ async fn read_marker(dir: &str) -> Result<KnowledgeGraphExportMarker> {
 
 /// `text`'s first `max` UTF-16 units without half a character, trimmed.
 fn cut(text: &str, max: usize) -> String {
-    str16::trim(&head_units(text, max)).to_owned()
+    str16::trim(str16::head(text, max)).to_owned()
 }
 
 /// The record fields, cut to this build's limits (the registry numbers a name that is taken).
@@ -760,7 +759,7 @@ async fn check_entries(dir: &str) -> Result<Vec<FileEntry>> {
         let path = join(&[dir, &name]);
         let id = match entry_id_of(&name) {
             Some(id) if fs::is_file(&path).await => id,
-            _ => return Err(refused(format!("\"{ENTRIES_DIR}/{}\" is not an entry.", str16::slice(&name, 0, 80)))),
+            _ => return Err(refused(format!("\"{ENTRIES_DIR}/{}\" is not an entry.", str16::head(&name, 80)))),
         };
         match read_file_to_string(&path).await.and_then(|text| parse_entry_file(&text, id)) {
             Ok(parsed) => entries.push(FileEntry { id: id.to_owned(), link_state: parsed.meta.link_state }),

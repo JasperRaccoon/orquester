@@ -457,8 +457,8 @@ impl HubRelay {
                 return relay.close_both(1011, "device hub unreachable");
             }
             let reason = String::from_utf8_lossy(reason);
-            let reason = str16::slice(&reason, 0, 120);
-            relay.close_both(close_code_for(code), if reason.is_empty() { "device stream closed" } else { &reason });
+            let reason = str16::head(&reason, 120);
+            relay.close_both(close_code_for(code), if reason.is_empty() { "device stream closed" } else { reason });
         });
         let relay = self.clone();
         upstream.on_unexpected_response(move |_, response| {

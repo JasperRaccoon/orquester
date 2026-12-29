@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { DesktopVoxlStatus } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   DESKTOP_MAX_HEIGHT,
   DESKTOP_MAX_WIDTH,
@@ -127,7 +128,7 @@ export function voxlFailureLine(log: string): string {
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !HARMLESS_LOG.test(line));
   const pick = [...lines].reverse().find((line) => /error|panicked|failed|refused|cannot|can't/i.test(line)) ?? lines.at(-1) ?? "";
-  return pick.slice(0, MAX_REASON);
+  return headChars(pick, MAX_REASON);
 }
 
 /**
@@ -249,7 +250,7 @@ export function voxlVersionOf(bin: string): Promise<{ version: string } | { reas
         return;
       }
       const detail = String(stderr ?? "").trim().split("\n").at(-1) || (error?.message ?? "no version printed");
-      resolve({ reason: `${bin} --version failed: ${detail.slice(0, MAX_REASON)}` });
+      resolve({ reason: `${bin} --version failed: ${headChars(detail, MAX_REASON)}` });
     });
   });
 }

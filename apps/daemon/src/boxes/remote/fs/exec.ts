@@ -9,6 +9,7 @@
 import { EventEmitter } from "node:events";
 import type { Readable } from "node:stream";
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { BoxConnection, BoxProcess } from "../../contracts.ts";
 import type { SearchProcess, SearchSpawn } from "../../../search.ts";
 import type { BoxProjectFs } from "./project-fs.ts";
@@ -175,7 +176,7 @@ export function runBoxCommand(
       resolve({
         code,
         stdout: Buffer.concat(chunks),
-        stderr: stderr.slice(0, 8192),
+        stderr: headChars(stderr, 8192),
         overflow,
         timedOut
       });

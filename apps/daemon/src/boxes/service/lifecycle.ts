@@ -41,6 +41,7 @@ import {
   type BoxSetupStepState,
   type BoxSysInfo
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { agentAccountsDir, agentChatThreadsDir, sessionProfilePreparedRootDir, type StoredBox } from "@orquester/config";
 
 import type {
@@ -343,7 +344,7 @@ async function readText(stream: Readable, max: number): Promise<string> {
     text += chunk;
     if (text.length > max) {
       stream.destroy();
-      return text.slice(0, max);
+      return headChars(text, max);
     }
   }
   return text;

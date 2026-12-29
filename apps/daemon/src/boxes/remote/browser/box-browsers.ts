@@ -49,6 +49,7 @@ import puppeteer, { type Browser, type ConnectionTransport } from "puppeteer-cor
 import { WebSocket } from "ws";
 
 import type { BoxDetachedProcInfo } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredBox } from "@orquester/config";
 
 import { abortable } from "../../../abortable.ts";
@@ -375,7 +376,7 @@ export class BoxBrowsers {
     }
     const progress = (line: string): void => {
       const text = line.trim();
-      if (text && !signal.aborted) onProgress(text.slice(0, PROGRESS_MAX_CHARS));
+      if (text && !signal.aborted) onProgress(headChars(text, PROGRESS_MAX_CHARS));
     };
     let connection = location.connection ?? this.deps.hub.get(boxId);
     if (!connection?.connected) {

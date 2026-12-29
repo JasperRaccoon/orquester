@@ -573,7 +573,7 @@ impl KnowledgeStore {
             let Some(record) = record else {
                 let message = format!(
                     "{at}: no collection \"{}\". {} To make a new one, pass it in newCollections with a description.",
-                    str16::slice(reference, 0, 80),
+                    str16::head(reference, 80),
                     valid_names_hint(records)
                 );
                 return Err(KnowledgeError::new(KnowledgeErrorCode::UnknownCollection, message).into());
@@ -649,7 +649,7 @@ impl KnowledgeStore {
                 // By id (the Knowledge tab) or by name (an agent's knowledge_update), as saving resolves them.
                 let Some(collection) = self.resolve_collection(reference) else {
                     let hint = valid_names_hint(&self.collections_file().collections);
-                    let message = format!("No collection \"{}\". {hint}", str16::slice(reference, 0, 80));
+                    let message = format!("No collection \"{}\". {hint}", str16::head(reference, 80));
                     return Err(KnowledgeError::new(KnowledgeErrorCode::UnknownCollection, message).into());
                 };
                 if !collections.contains(&collection.id) {
@@ -744,11 +744,11 @@ impl KnowledgeStore {
             return Err(invalid(format!("A merge takes 2 to {KNOWLEDGE_MERGE_MAX_ENTRIES} entry ids.")));
         }
         if let Some((_, repeated)) = ids.iter().enumerate().find(|(index, id)| ids[..*index].contains(id)) {
-            return Err(invalid(format!("Entry {} is named twice.", str16::slice(repeated, 0, 80))));
+            return Err(invalid(format!("Entry {} is named twice.", str16::head(repeated, 80))));
         }
         let keep = request.keep.as_ref().map(|keep| ids.iter().position(|id| id == keep).ok_or_else(|| invalid("keep must be one of the ids merged.")));
         let keep = keep.transpose()?;
-        let find = |id: &String| self.get_meta(id).ok_or_else(|| not_found(format!("No such entry: {}.", str16::slice(id, 0, 80))));
+        let find = |id: &String| self.get_meta(id).ok_or_else(|| not_found(format!("No such entry: {}.", str16::head(id, 80))));
         let metas = ids.iter().map(find).collect::<Result<Vec<_>>>()?;
         let kept = keep.map(|index| &metas[index]).or_else(|| knowledge_merge_keep(&metas)).unwrap_or(&metas[0]);
         let others = || metas.iter().filter(|meta| meta.id != kept.id);

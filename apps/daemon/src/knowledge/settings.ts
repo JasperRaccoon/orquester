@@ -34,6 +34,7 @@ import {
   knowledgeLegacyAccountPolicy,
   type KnowledgeSettings
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { accountPolicySchema, storedKnowledgeSettings, type AccountPolicy } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 import type { KnowledgeSettingsPort } from "./ports.ts";
@@ -222,7 +223,7 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
    */
   private checkAccount(id: string, { allowUnknown = false } = {}): void {
     const account = this.options.accounts.list().accounts.find((candidate) => candidate.id === id);
-    const shown = JSON.stringify(id.slice(0, 100));
+    const shown = JSON.stringify(headChars(id, 100));
     if (!account) {
       if (allowUnknown) return;
       throw unknownAccount(`There is no agent account ${shown}.`);

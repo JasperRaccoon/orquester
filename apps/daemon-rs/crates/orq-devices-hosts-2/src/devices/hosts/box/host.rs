@@ -1700,7 +1700,7 @@ impl BoxDeviceHost {
         // Not JSON: judged by the status alone.
         let parsed = json::parse(&response.text().await?).unwrap_or(Value::Null);
         if !response.ok() || parsed.get("ok") == Some(&Value::Bool(false)) {
-            let error = parsed.get("error").and_then(Value::as_str).map(|error| format!(": {}", str16::slice(error, 0, 300)));
+            let error = parsed.get("error").and_then(Value::as_str).map(|error| format!(": {}", str16::head(error, 300)));
             let (action, status, error) = (posix::basename(path), response.status(), error.unwrap_or_default());
             return Err(unavailable(format!("The device hub refused {action} (HTTP {status}{error}).")));
         }

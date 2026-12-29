@@ -1,4 +1,5 @@
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { AccountError } from "../account-error";
 
@@ -79,7 +80,7 @@ export interface SshProbe {
 /** The line of a failed `ssh`'s output that says why: its last one, for its warnings and their banner (a changed host key's) come first. */
 export function sshFailureLine(text: string): string {
   const lines = text.split("\n").map((line) => line.trim());
-  return (lines.filter((line) => line !== "" && !line.startsWith("@")).at(-1) ?? "").slice(0, 200);
+  return headChars(lines.filter((line) => line !== "" && !line.startsWith("@")).at(-1) ?? "", 200);
 }
 
 /** Options for creating a repo; `owner` is an id from `listOwners`. */

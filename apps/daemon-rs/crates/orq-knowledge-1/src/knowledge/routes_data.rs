@@ -545,7 +545,7 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
             let scope = ctx.scope();
             for id in &body.ids {
                 if !ctx.store.get_meta(id).is_some_and(|meta| entry_in_scope(&meta, &scope)) {
-                    return Err(not_found(format!("No such entry: {}.", str16::slice(id, 0, 80))));
+                    return Err(not_found(format!("No such entry: {}.", str16::head(id, 80))));
                 }
             }
             let outcome = ctx.store.merge_entries(KnowledgeMergeRequest { session_id: None, ..body }).await?;

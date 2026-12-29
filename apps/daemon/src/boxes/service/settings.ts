@@ -26,6 +26,7 @@ import {
   type SetBoxConnectionRequest,
   type SetBoxProviderCredentialsRequest
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredBox } from "@orquester/config";
 
 import type { BoxProviderAdapter, BoxProviderRegistry, ProviderCredentials, TailscaleKeys } from "../contracts.ts";
@@ -214,7 +215,7 @@ export class BoxSettings implements BoxConnectivity {
 
   adapter(id: string): BoxProviderAdapter {
     const adapter = this.deps.providers.get(id as BoxProviderId);
-    if (!adapter) throw new BoxError(404, "BOX_INVALID_REQUEST", `No box provider "${id.slice(0, 64)}".`);
+    if (!adapter) throw new BoxError(404, "BOX_INVALID_REQUEST", `No box provider "${headChars(id, 64)}".`);
     return adapter;
   }
 

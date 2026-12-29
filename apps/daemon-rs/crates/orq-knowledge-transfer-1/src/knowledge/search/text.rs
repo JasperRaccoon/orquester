@@ -2,7 +2,6 @@
 //!
 //! Text helpers shared by BM25, chunking and snippets. Deterministic. Offsets and lengths are UTF-16 units.
 use super::vector_index::VectorEntryText;
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 pub use rt::str16::one_line;
 use rt::json::{self, Value};
 use rt::{Regex, re, str16};
@@ -466,12 +465,12 @@ fn cut(text: String) -> String {
     if str16::len(&text) <= max {
         return text;
     }
-    let slice = head_units(&text, max - 1);
-    let kept = match str16::last_index_of(&slice, " ") {
-        Some(space) if space as f64 > max as f64 * 0.6 => str16::slice(&slice, 0, space as i64),
-        _ => slice.clone(),
+    let slice = str16::head(&text, max - 1);
+    let kept = match str16::last_index_of(slice, " ") {
+        Some(space) if space as f64 > max as f64 * 0.6 => str16::head(slice, space),
+        _ => slice,
     };
-    format!("{}…", str16::trim_end(&kept))
+    format!("{}…", str16::trim_end(kept))
 }
 
 /// Sentence-ish pieces: lines, then sentence ends.

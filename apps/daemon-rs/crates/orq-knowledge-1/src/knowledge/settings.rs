@@ -217,7 +217,7 @@ impl KnowledgeSettingsService {
     /// Refuses `KNOWLEDGE_UNKNOWN_ACCOUNT` when `id` is another agent's account, or no account's unless `allow_unknown`.
     fn check_account(&self, id: &str, allow_unknown: bool) -> Result<()> {
         let account = self.options.accounts.accounts().into_iter().find(|candidate| candidate.id == id);
-        let shown = json::quote(&str16::slice(id, 0, 100));
+        let shown = json::quote(str16::head(id, 100));
         match account {
             None if allow_unknown => Ok(()),
             None => Err(unknown_account(format!("There is no agent account {shown}."))),

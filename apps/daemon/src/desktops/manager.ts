@@ -25,6 +25,7 @@ import {
   type DesktopWindowsPayload,
   type RecentLaunch
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   DESKTOP_DEFAULT_RENDER_THREADS,
   DESKTOP_DEFAULT_SIZE,
@@ -651,7 +652,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     this.emitUpdated(rt);
     try {
       const host = await boxes.ensure(boxId, (line) => {
-        const detail = line.trim().slice(0, MAX_STATUS_DETAIL);
+        const detail = headChars(line.trim(), MAX_STATUS_DETAIL);
         if (!detail) return;
         rt.statusDetail = detail;
         if (rt.progressTimer) return;

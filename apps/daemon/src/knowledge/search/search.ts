@@ -24,6 +24,7 @@ import {
   type KnowledgeSearchSort,
   type KnowledgeVisibility
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { isKnowledgeEntryId } from "@orquester/config";
 import type { KnowledgeEntryChange, KnowledgeStorePort, KnowledgeVectorHit, KnowledgeVectorIndex, KnowledgeVectorThresholds } from "../ports.ts";
 import type { KnowledgePairChecksPort } from "../ports.ts";
@@ -362,7 +363,7 @@ export class KnowledgeSearch {
     const visibleScope = narrow ? knowledgeScope(visibility, known) : scope;
     for (const id of [...similarTo, ...unlike]) {
       const meta = this.store.getMeta(id);
-      if (!meta || !entryInScope(meta, visibleScope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No visible entry "${id.slice(0, 80)}".`);
+      if (!meta || !entryInScope(meta, visibleScope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No visible entry "${headChars(id, 80)}".`);
     }
     const fingerprint = searchFingerprint({ query, narrow, filter, similarTo, unlike, sort, diverse, visibility });
     if (cursor && cursor.h !== fingerprint) {
@@ -948,7 +949,7 @@ export class KnowledgeSearch {
         .map((c) => `"${c.name}"`);
       throw new KnowledgeError(
         "KNOWLEDGE_UNKNOWN_COLLECTION",
-        `No collection "${ref.slice(0, 80)}" here. ${names.length > 0 ? `Collections: ${names.join(", ")}.` : "No collections are visible."}`
+        `No collection "${headChars(ref, 80)}" here. ${names.length > 0 ? `Collections: ${names.join(", ")}.` : "No collections are visible."}`
       );
     }
     return out;

@@ -228,7 +228,7 @@ function prepareMatch(operands: RuleOperands): RuleMatchJob | null {
   let text = ruleText(operands.left);
   if (text.length > RULE_MATCH_MAX_INPUT) {
     operands.warnings.push(`Rule "matches": only the first ${RULE_MATCH_MAX_INPUT / 1024} KB of the value were searched`);
-    text = text.slice(0, RULE_MATCH_MAX_INPUT);
+    text = headChars(text, RULE_MATCH_MAX_INPUT);
   }
   return { source: compiled.regex.source, flags: compiled.regex.flags, text };
 }

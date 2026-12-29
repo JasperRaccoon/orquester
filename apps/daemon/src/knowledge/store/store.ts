@@ -22,6 +22,7 @@ import {
   type UpdateKnowledgeCollectionRequest,
   type UpdateKnowledgeEntryRequest
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   type KnowledgeCollectionsFile,
   isKnowledgeColorKey,
@@ -420,7 +421,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
           if (!id) {
             throw new KnowledgeError(
               "KNOWLEDGE_UNKNOWN_COLLECTION",
-              `${where}: no collection "${ref.slice(0, 80)}". ${this.validNamesHint(plannedRecords)} To make a new one, pass it in newCollections with a description.`
+              `${where}: no collection "${headChars(ref, 80)}". ${this.validNamesHint(plannedRecords)} To make a new one, pass it in newCollections with a description.`
             );
           }
           if (!collections.includes(id)) collections.push(id);
@@ -583,7 +584,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
         if (!collection) {
           throw new KnowledgeError(
             "KNOWLEDGE_UNKNOWN_COLLECTION",
-            `No collection "${ref.slice(0, 80)}". ${this.validNamesHint(this.collectionsFile.collections)}`
+            `No collection "${headChars(ref, 80)}". ${this.validNamesHint(this.collectionsFile.collections)}`
           );
         }
         if (!collections.includes(collection.id)) collections.push(collection.id);
@@ -678,11 +679,11 @@ export class KnowledgeStore implements KnowledgeStorePort {
         throw new KnowledgeError("KNOWLEDGE_INVALID", `A merge takes 2 to ${KNOWLEDGE_MERGE_MAX_ENTRIES} entry ids.`);
       }
       const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
-      if (repeated !== undefined) throw new KnowledgeError("KNOWLEDGE_INVALID", `Entry ${repeated.slice(0, 80)} is named twice.`);
+      if (repeated !== undefined) throw new KnowledgeError("KNOWLEDGE_INVALID", `Entry ${headChars(repeated, 80)} is named twice.`);
       if (request.keep !== undefined && !ids.includes(request.keep)) throw new KnowledgeError("KNOWLEDGE_INVALID", "keep must be one of the ids merged.");
       const metas = ids.map((id) => {
         const meta = this.entries.get(id)?.meta;
-        if (!meta) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${id.slice(0, 80)}.`);
+        if (!meta) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${headChars(id, 80)}.`);
         return meta;
       });
       const kept = request.keep !== undefined ? metas[ids.indexOf(request.keep)]! : knowledgeMergeKeep(metas)!;

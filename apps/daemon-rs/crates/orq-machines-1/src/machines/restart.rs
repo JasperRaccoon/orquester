@@ -74,7 +74,7 @@ pub async fn restart_machine<L: RestartLink + ?Sized>(machine: RestartMachine<'_
             let message = if last.is_empty() {
                 format!("The restart command on {name} failed (exit {code}).")
             } else {
-                format!("{name} refused the restart: {}", str16::slice(last, 0, 300))
+                format!("{name} refused the restart: {}", str16::head(last, 300))
             };
             problem(MachineProblemCode::RestartFailed, message, format!("Restart {name} by hand."))
         }

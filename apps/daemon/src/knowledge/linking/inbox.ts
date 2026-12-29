@@ -62,6 +62,7 @@ import { watch as fsWatch } from "node:fs";
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize, type KnowledgeWorkerNextResponse, type KnowledgeWorkerSubmitResponse, type KnowledgeWorkerTask } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { asRecord, isRecord } from "@orquester/config/json";
 import { exists } from "../../path-probes.ts";
 import type { Clock } from "../../workflows/contracts.ts";
@@ -191,7 +192,7 @@ export function pass2AnswerProblem(value: unknown): string | null {
   };
   const named = (item: unknown, index: number): string => {
     const id = item !== null && typeof item === "object" ? (item as Record<string, unknown>).id : undefined;
-    return typeof id === "string" ? `${index + 1} ("${id.slice(0, 80)}")` : String(index + 1);
+    return typeof id === "string" ? `${index + 1} ("${headChars(id, 80)}")` : String(index + 1);
   };
   for (const [index, node] of answer.nodes.entries()) {
     const problem = missing(node, ["type"]);
@@ -488,7 +489,7 @@ export class InboxBroker {
     if (session && task && !task.done && task.envelope && task.instructionsHash !== null && task.leasedTo === session.id) {
       return { kind: "task", task: this.view(session, task, false) };
     }
-    const quoted = `"${taskId.slice(0, 80)}"`;
+    const quoted = `"${headChars(taskId, 80)}"`;
     const yours = session && session.lease !== null && session.lease !== taskId ? ` Your task is ${session.lease}.` : "";
     return { error: `You do not hold task ${quoted}, so it has no parts to read.${yours} Call knowledge_worker_next_task without a taskId for your task.` };
   }
@@ -503,7 +504,7 @@ export class InboxBroker {
       task = this.tasks.get(taskId);
     }
     if (!task || (!task.envelope && !task.done)) {
-      return { accepted: false, error: `There is no task "${taskId.slice(0, 80)}". Call knowledge_worker_next_task for your next task.` };
+      return { accepted: false, error: `There is no task "${headChars(taskId, 80)}". Call knowledge_worker_next_task for your next task.` };
     }
     if (task.done || task.writing) {
       // Answered already (by this chat's earlier call, or another chat's): nothing to redo.

@@ -13,6 +13,7 @@
 import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { BoxConnection, BoxExecOptions } from "../../../boxes/contracts.ts";
 import { BOX_DEVICES_DIR, DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
 import { BOX_TOOLS_LOCK, lockPins, NPM_CI_SCRIPT } from "../../toolchain/npm-tools.ts";
@@ -435,13 +436,12 @@ function abortError(signal: AbortSignal): Error {
 
 /** The last non-empty lines of command output, for an owner-facing message (no secrets reach it). */
 export function outputTail(text: string, lines = 3): string {
-  return text
+  const kept = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(-lines)
-    .join(" · ")
-    .slice(0, 400);
+    .slice(-lines);
+  return headChars(kept.join(" · "), 400);
 }
 
 /**
@@ -481,18 +481,18 @@ export function archiveListingProblem(names: string, verbose: string): string | 
     const name = entries[i]!;
     const line = lines[i]!;
     if (name === "" || /[\u0000-\u001f\u007f]/.test(name)) return "an entry has an unreadable name";
-    if (name.startsWith("/") || name.split("/").includes("..")) return `the entry ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
-    if (throughLink(posix.dirname(name))) return `the entry ${JSON.stringify(name.slice(0, 120))} is inside a link`;
+    if (name.startsWith("/") || name.split("/").includes("..")) return `the entry ${JSON.stringify(headChars(name, 120))} points outside the archive`;
+    if (throughLink(posix.dirname(name))) return `the entry ${JSON.stringify(headChars(name, 120))} is inside a link`;
     const type = line[0];
     if (type === "-" || type === "d") continue;
     const marker = type === "l" ? ` ${name} -> ` : type === "h" ? ` ${name} link to ` : null;
-    if (!marker) return `the entry ${JSON.stringify(name.slice(0, 120))} is not a file, directory or link`;
+    if (!marker) return `the entry ${JSON.stringify(headChars(name, 120))} is not a file, directory or link`;
     const at = line.indexOf(marker);
     if (at < 0) return "its entry list cannot be read";
     const target = line.slice(at + marker.length);
     // A symbolic link resolves from its own directory; a hard link names an entry of the archive.
     const resolved = type === "l" ? (target.startsWith("/") ? target : posix.join(posix.dirname(name), target)) : target;
-    if (target === "" || outside(resolved) || climbsFromName(target) || (type === "h" && throughLink(target))) return `the link ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
+    if (target === "" || outside(resolved) || climbsFromName(target) || (type === "h" && throughLink(target))) return `the link ${JSON.stringify(headChars(name, 120))} points outside the archive`;
   }
   return null;
 }

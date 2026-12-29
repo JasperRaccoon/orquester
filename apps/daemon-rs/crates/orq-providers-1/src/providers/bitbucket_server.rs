@@ -174,7 +174,7 @@ async fn dc_request_once(creds: &ProviderCreds, method: &str, path: &str, body: 
     let status = response.status();
     if !response.ok() {
         let text = response.text().await.unwrap_or_default();
-        let text = str16::slice(&text, 0, 300);
+        let text = str16::head(&text, 300);
         if status == 403 && rt::re!(r"Basic Authentication has been disabled", "i").test(&text) {
             let message = "The instance rejected Basic auth — this is unexpected since Orquester uses Bearer; check for a proxy rewriting the Authorization header.";
             return Err(GitRemoteError::new(502, message, GitRemoteErrorKind::Auth).with_http_status(403).into());
@@ -556,7 +556,7 @@ impl GitProvider for BitbucketServerProvider {
         // login out of it.
         let parse = move |text: &str| {
             if !text.is_empty() && !ssh_failure().test(text) {
-                return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(str16::slice(text, 0, 200).into_owned()) };
+                return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(str16::head(text, 200).to_owned()) };
             }
             let message = ssh_failure_line(text);
             let message = if message.is_empty() { "No response from the SSH endpoint.".to_owned() } else { message };

@@ -379,5 +379,7 @@ fn opening_cut(text: &[u16], max: usize) -> usize {
         }
         next = after;
     }
-    cut.unwrap_or_else(|| space_before(head, max).filter(|space| 2 * space > max).unwrap_or(max))
+    // With no better end, one unit earlier when `max` splits a surrogate pair.
+    let whole = max - usize::from(max > 0 && (0xD800..0xDC00).contains(&head[max - 1]));
+    cut.or_else(|| space_before(head, max).filter(|space| 2 * space > max)).unwrap_or(whole)
 }

@@ -66,7 +66,7 @@ pub async fn resolve_placement(settings: &Rc<BoxSettings>, request: &PlacementRe
 
     let adapter = if let Some(provider_id) = provider_id {
         let Ok(adapter) = settings.adapter(provider_id) else {
-            return Err(invalid(format!("No box provider \"{}\".", str16::slice(provider_id, 0, 64))));
+            return Err(invalid(format!("No box provider \"{}\".", str16::head(provider_id, 64))));
         };
         if !adapter.kinds().contains(&kind) {
             return Err(BoxError::new(400, BoxErrorCode::BoxUnsupported, format!("{} does not rent {kind_label} boxes.", adapter.label())).into());

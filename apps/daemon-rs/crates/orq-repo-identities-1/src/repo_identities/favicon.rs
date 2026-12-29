@@ -88,7 +88,7 @@ const IMAGE_ACCEPT: &str = "image/svg+xml,image/png,image/webp,image/jpeg,image/
 pub fn normalize_favicon_domain(input: &str) -> Result<String> {
     let trimmed = trim(input);
     let refuse = |why: &str| {
-        let shown = if str16::len(trimmed) > 60 { format!("{}...", str16::slice(trimmed, 0, 57)) } else { trimmed.to_owned() };
+        let shown = if str16::len(trimmed) > 60 { format!("{}...", str16::head(trimmed, 57)) } else { trimmed.to_owned() };
         let message =
             if shown.is_empty() { "Enter a website domain, like example.com.".to_owned() } else { format!("Can't use \"{shown}\": {why}.") };
         Err(FaviconError::new(FaviconErrorCode::FaviconBadDomain, message).into())

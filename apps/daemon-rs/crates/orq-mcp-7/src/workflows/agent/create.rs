@@ -209,12 +209,7 @@ pub fn session_title(workflow_name: &str, block_name: &str, configured: Option<&
     if str16::len(&title) <= MAX_TITLE_CHARS {
         return title;
     }
-    let mut cut = MAX_TITLE_CHARS - 1;
-    // Never split a surrogate pair.
-    if str16::char_code_at(&title, cut - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last)) {
-        cut -= 1;
-    }
-    format!("{}…", str16::slice(&title, 0, cut as i64))
+    format!("{}…", str16::head(&title, MAX_TITLE_CHARS - 1))
 }
 
 /// What [`build_create_body`] builds from.

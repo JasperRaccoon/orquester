@@ -1056,7 +1056,7 @@ pub fn byo_pairing_script(input: &ByoPairingScriptInput) -> Result<String> {
     let os_label = if macos { "macOS" } else { "Linux" };
     // Only printed: keep it to plain characters so it can sit in single quotes.
     let name = rt::re!(r"[^\p{L}\p{N} ._()+-]", "gu").replace(&input.name, "");
-    let name = machine_name(rt::str16::slice(&name, 0, 60).into_owned());
+    let name = machine_name(rt::str16::head(&name, 60).to_owned());
     let installed = format!(
         "done: this machine connects to Orquester as \"{name}\". Remove it in Orquester (Settings → Plugins → Ephemeral AI VMs) to uninstall."
     );

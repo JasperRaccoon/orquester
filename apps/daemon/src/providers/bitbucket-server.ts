@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { Agent } from "undici";
 
 import { AccountError } from "../account-error";
@@ -207,7 +208,7 @@ async function dcRequestOnce(
     ...(dispatcher ? ({ dispatcher } as object) : {})
   });
   if (!response.ok) {
-    const text = (await response.text().catch(() => "")).slice(0, 300);
+    const text = headChars(await response.text().catch(() => ""), 300);
     if (response.status === 403 && /Basic Authentication has been disabled/i.test(text)) {
       throw new GitRemoteError(
         502,
@@ -620,7 +621,7 @@ export const bitbucketServerProvider: GitProvider = {
       // is no ssh failure as success rather than matching a login out of it.
       parse: (text) =>
         text && !SSH_FAILURE.test(text)
-          ? { ok: true, login: ctx.login, message: text.slice(0, 200) }
+          ? { ok: true, login: ctx.login, message: headChars(text, 200) }
           : { ok: false, message: sshFailureLine(text) || "No response from the SSH endpoint." }
     };
   },

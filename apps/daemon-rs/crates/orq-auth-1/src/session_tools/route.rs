@@ -170,7 +170,7 @@ async fn call_session_tool(deps: &SessionToolRouteDeps, request: &Request, reply
     // A Knowledge Graph worker chat reads untrusted entry text: whatever its manifest advertised (a fallback, a degraded read), it may call its two
     // worker tools and nothing else.
     if thread.owner_kind.as_deref() == Some(KNOWLEDGE_WORKER_OWNER_KIND) && !KNOWLEDGE_WORKER_TOOLS.contains(&call.name.as_str()) {
-        let message = format!("Session tool {} not found.", str16::slice(&call.name, 0, 100));
+        let message = format!("Session tool {} not found.", str16::head(&call.name, 100));
         return reply.code(200).send_json(&to_safe_tool_error(&ToolError::new("TOOL_NOT_FOUND", message).into()));
     }
     let Some(api) = (deps.api)() else {

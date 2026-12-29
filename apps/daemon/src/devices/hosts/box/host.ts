@@ -46,6 +46,7 @@ import {
   type DeviceSummary,
   type MachineProblem
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
 import { abortable } from "../../../abortable.ts";
@@ -1245,7 +1246,7 @@ export class BoxDeviceHost implements DeviceHost {
     const failed = !response.ok || (parsed !== null && typeof parsed === "object" && (parsed as { ok?: unknown }).ok === false);
     if (failed) {
       const error = parsed && typeof parsed === "object" ? (parsed as { error?: unknown }).error : null;
-      throw new DeviceError("UNAVAILABLE", `The device hub refused ${posix.basename(path)} (HTTP ${response.status}${typeof error === "string" ? `: ${error.slice(0, 300)}` : ""}).`);
+      throw new DeviceError("UNAVAILABLE", `The device hub refused ${posix.basename(path)} (HTTP ${response.status}${typeof error === "string" ? `: ${headChars(error, 300)}` : ""}).`);
     }
   }
 

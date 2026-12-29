@@ -22,6 +22,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { readFile, rename } from "node:fs/promises";
 
 import { AUTH_SESSION_LABEL_MAX, AUTH_TOKEN_PREFIX, isAuthTokenShape, type AuthSessionKind, type AuthSessionSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   createDefaultAuthSessionsFile,
   parseAuthSessionsFile,
@@ -90,7 +91,7 @@ function fingerprintOf(passwordHash: string | undefined): string {
 /** A label as stored: single line, trimmed, capped. */
 export function cleanLabel(value: unknown, fallback: string): string {
   const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
-  return (text || fallback).slice(0, AUTH_SESSION_LABEL_MAX);
+  return headChars(text || fallback, AUTH_SESSION_LABEL_MAX);
 }
 
 /** A short device label from a user agent ("Chrome on macOS"), or a generic one. */

@@ -39,7 +39,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { AgentAdapterId } from "@orquester/api/agent-chat";
+import { headChars, type AgentAdapterId } from "@orquester/api/agent-chat";
 
 import { cancelledResult, errorResult } from "../../session-tools/results.ts";
 import type { SessionToolsManifest } from "../host-protocol.ts";
@@ -616,7 +616,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
 
   const run = async (input: SessionToolsCallInput, grantId: string | undefined): Promise<CallToolResult> => {
     if (!knownNames.has(input.name)) {
-      return errorResult("TOOL_NOT_FOUND", `Session tool ${input.name.slice(0, 100)} not found.`);
+      return errorResult("TOOL_NOT_FOUND", `Session tool ${headChars(input.name, 100)} not found.`);
     }
     const controller = new AbortController();
     const entry: InFlightCall = { threadId: input.threadId, grantId, controller };

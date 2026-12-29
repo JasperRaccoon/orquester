@@ -4,6 +4,7 @@ import {
   KNOWLEDGE_ENTRY_MAX_BYTES,
   KNOWLEDGE_TITLE_MAX
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { KnowledgeError } from "./errors.ts";
 
 export const KNOWLEDGE_KIND_MAX = 40;
@@ -40,17 +41,12 @@ export function checkTitle(title: string, where: string): string {
   return clean;
 }
 
-/** The first `max` UTF-16 units of a longer text, one fewer when the cut would keep half a surrogate pair. */
-export function headUnits(text: string, max: number): string {
-  return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
-}
-
 /** A title from the body's first meaningful line (Markdown markers dropped). */
 export function deriveTitle(body: string): string {
   for (const line of body.split("\n")) {
     const text = oneLine(line.replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)/, "").replace(/[*_`]+/g, ""));
     if (text.length === 0) continue;
-    return text.length > DERIVED_TITLE_MAX ? `${headUnits(text, DERIVED_TITLE_MAX - 1).trimEnd()}…` : text;
+    return text.length > DERIVED_TITLE_MAX ? `${headChars(text, DERIVED_TITLE_MAX - 1).trimEnd()}…` : text;
   }
   return "Untitled";
 }
@@ -76,7 +72,7 @@ export function checkHandle(handle: string | null | undefined, where: string): s
   if (handle === undefined || handle === null) return null;
   const clean = oneLine(handle).replace(/^@+/, "");
   if (clean.length === 0) return null;
-  if (clean.length > KNOWLEDGE_HANDLE_MAX || /\s/.test(clean)) throw invalid(`${where}: "${clean.slice(0, 80)}" is not a handle.`);
+  if (clean.length > KNOWLEDGE_HANDLE_MAX || /\s/.test(clean)) throw invalid(`${where}: "${headChars(clean, 80)}" is not a handle.`);
   return clean;
 }
 
@@ -89,7 +85,7 @@ export function checkUrl(url: string | null | undefined, where: string): string 
   try {
     parsed = new URL(clean);
   } catch {
-    throw invalid(`${where}: "${clean.slice(0, 80)}" is not a URL.`);
+    throw invalid(`${where}: "${headChars(clean, 80)}" is not a URL.`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw invalid(`${where}: only http(s) URLs are kept.`);
   return clean;

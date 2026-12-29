@@ -14,7 +14,7 @@
 // block already knows, IS the one the lost response would have named.
 
 import { renderTemplate, type CreateSessionRequest, type SessionOwner, type SessionSummary, type WorkflowSessionOwner } from "@orquester/api";
-import type { CreateAgentChatSessionFields } from "@orquester/api/agent-chat";
+import { headChars, type CreateAgentChatSessionFields } from "@orquester/api/agent-chat";
 import {
   expectOk,
   findAgent,
@@ -144,11 +144,7 @@ export function renderSessionTitle(
 export function sessionTitle(workflowName: string, blockName: string, configured?: string): string {
   const title = configured?.trim() ? configured.trim() : `${workflowName} · ${blockName}`;
   if (title.length <= MAX_TITLE_CHARS) return title;
-  let cut = MAX_TITLE_CHARS - 1;
-  // Never split a surrogate pair.
-  const last = title.charCodeAt(cut - 1);
-  if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
-  return `${title.slice(0, cut)}…`;
+  return `${headChars(title, MAX_TITLE_CHARS - 1)}…`;
 }
 
 /** The `POST /api/sessions` body. */

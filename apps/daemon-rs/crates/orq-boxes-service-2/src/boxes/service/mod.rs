@@ -153,7 +153,7 @@ pub struct BoxService {
 
 /// One line, cut to [`MAX_PURPOSE_NOTE`].
 fn purpose_note(note: &str) -> String {
-    str16::slice(&str16::one_line(note), 0, MAX_PURPOSE_NOTE as i64).into_owned()
+    str16::head(&str16::one_line(note), MAX_PURPOSE_NOTE).to_owned()
 }
 
 fn id_value(id: Option<String>) -> Value {

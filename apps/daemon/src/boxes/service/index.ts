@@ -23,6 +23,7 @@ import {
   type BoxProviderId,
   type BoxSummary
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredBox } from "@orquester/config";
 
 import type {
@@ -330,7 +331,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
     return rent(placement, {
       purpose: "device-host",
       threadId: null,
-      purposeNote: request.purposeNote.trim().replace(/\s+/g, " ").slice(0, MAX_PURPOSE_NOTE) || null
+      purposeNote: headChars(request.purposeNote.trim().replace(/\s+/g, " "), MAX_PURPOSE_NOTE) || null
     });
   };
 
@@ -355,12 +356,12 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
       // The owner's own machine, lent to the chat until its time limit (the owner approved it on the card).
       const leased = await byo.leaseTemporary(placement.size.id, {
         threadId: request.threadId,
-        purposeNote: note.slice(0, MAX_PURPOSE_NOTE),
+        purposeNote: headChars(note, MAX_PURPOSE_NOTE),
         lifetimeMinutes: placement.lifetimeMinutes
       });
       return shown(leased, "The machine's record cannot be shown.");
     }
-    return rent(placement, { purpose: "temporary", threadId: request.threadId, purposeNote: note.slice(0, MAX_PURPOSE_NOTE) });
+    return rent(placement, { purpose: "temporary", threadId: request.threadId, purposeNote: headChars(note, MAX_PURPOSE_NOTE) });
   };
 
   const createTemporaryBox = async (request: CreateTemporaryBoxRequest): Promise<BoxSummary> => {

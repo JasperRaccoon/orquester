@@ -585,7 +585,7 @@ impl DesktopHost for BoxDesktopHost {
             }
             Err(error) => {
                 let detail = box_stderr(&error).and_then(|stderr| stderr.split('\n').next_back()).map_or_else(|| error.message().to_string(), str::to_owned);
-                Ok(unavailable(Some(&path), format!("voxl does not run in the VM: {}", str16::slice(&detail, 0, 300))))
+                Ok(unavailable(Some(&path), format!("voxl does not run in the VM: {}", str16::head(&detail, 300))))
             }
         }
     }

@@ -450,7 +450,7 @@ async fn read_text(stream: Readable, max: usize) -> Result<String> {
         text.push_str(&String::from_utf8_lossy(&chunk?));
         if str16::len(&text) > max {
             stream.destroy();
-            return Ok(str16::slice(&text, 0, max as i64).into_owned());
+            return Ok(str16::head(&text, max).to_owned());
         }
     }
     Ok(text)

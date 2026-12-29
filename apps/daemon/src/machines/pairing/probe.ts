@@ -12,6 +12,7 @@
  */
 
 import type { MachineProblem, MachineSudoInfo } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { PAIRING_PROBE_PREFIX } from "../../boxes/bootstrap/bootstrap.ts";
 import type { MachineProbeResult } from "../ports.ts";
@@ -162,9 +163,9 @@ export function bootstrapErrorLine(output: string): string | null {
   const lines = output.split(/\r?\n/).filter((line) => line.startsWith("orq-bootstrap: error: "));
   const last = lines.at(-1);
   if (!last) return null;
-  return last
+  const message = last
     .slice("orq-bootstrap: error: ".length)
     .replace(SECRET_LIKE, "[hidden]")
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .slice(0, 200);
+    .replace(/[\u0000-\u001f\u007f]/g, "");
+  return headChars(message, 200);
 }

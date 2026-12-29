@@ -29,6 +29,7 @@ import { basename, dirname, join, posix, relative } from "node:path";
 import { PassThrough, type Duplex } from "node:stream";
 
 import type { BoxFsChangeEvent, DesktopVoxlStatus } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import type { DesktopAudioEncoderProcess, DesktopAudioSpawn } from "../../../desktops/audio.ts";
 import type { DesktopGroupOwner, DesktopHost, DesktopScripts, DesktopWatch } from "../../../desktops/desktop-host.ts";
@@ -319,7 +320,7 @@ export class BoxDesktopHost implements DesktopHost {
     } catch (error) {
       const stderr = (error as { stderr?: unknown }).stderr;
       const detail = typeof stderr === "string" && stderr.trim() ? stderr.trim().split("\n").at(-1)! : (error as Error).message;
-      return { available: false, version: null, path, reason: `voxl does not run in the VM: ${detail.slice(0, 300)}` };
+      return { available: false, version: null, path, reason: `voxl does not run in the VM: ${headChars(detail, 300)}` };
     }
   }
 

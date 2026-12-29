@@ -226,7 +226,7 @@ pub fn pass2_answer_problem(value: &Value) -> Option<String> {
         Some(format!(r#"has no string "{key}""#))
     };
     let named = |item: &Value, index: usize| match item.get("id").and_then(Value::as_str) {
-        Some(id) => format!(r#"{} ("{}")"#, index + 1, str16::slice(id, 0, 80)),
+        Some(id) => format!(r#"{} ("{}")"#, index + 1, str16::head(id, 80)),
         None => (index + 1).to_string(),
     };
     for (index, node) in nodes.iter().enumerate() {
@@ -677,7 +677,7 @@ impl InboxBroker {
         {
             return Ok(KnowledgeWorkerNextResponse::Task { task: self.view(session, &task, shown, false) });
         }
-        let quoted = str16::slice(task_id, 0, 80);
+        let quoted = str16::head(task_id, 80);
         let yours = match session.and_then(|session| session.lease()) {
             Some(lease) if lease != task_id => format!(" Your task is {lease}."),
             _ => String::new(),
@@ -704,7 +704,7 @@ impl InboxBroker {
         let Some(task) = task else {
             return refused(format!(
                 r#"There is no task "{}". Call knowledge_worker_next_task for your next task."#,
-                str16::slice(task_id, 0, 80)
+                str16::head(task_id, 80)
             ));
         };
         // A task without an envelope is one answered before this broker saw it.

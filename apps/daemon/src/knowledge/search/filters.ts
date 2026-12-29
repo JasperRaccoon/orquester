@@ -5,6 +5,7 @@
  */
 
 import { KNOWLEDGE_FILTER_MAX_VALUES, type KnowledgeEntryMeta, type KnowledgeSearchFilters } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { KnowledgeError } from "../store/errors.ts";
 import { oneLine } from "./text.ts";
 
@@ -44,7 +45,7 @@ function list(values: readonly string[] | undefined, what: string, normalize: (v
   for (const raw of values) {
     const value = normalize(raw);
     if (value.length === 0) continue;
-    if (check && !check(value)) throw new KnowledgeError("KNOWLEDGE_INVALID", `"${raw.slice(0, 40)}" is not a valid ${what.replace(/s$/, "")}.`);
+    if (check && !check(value)) throw new KnowledgeError("KNOWLEDGE_INVALID", `"${headChars(raw, 40)}" is not a valid ${what.replace(/s$/, "")}.`);
     out.add(value);
   }
   return out.size > 0 ? out : null;
@@ -55,7 +56,7 @@ function bound(value: string | undefined, what: string): string | null {
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
   if (!ISO_DATE.test(trimmed) || Number.isNaN(Date.parse(trimmed))) {
-    throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} is not an ISO date (YYYY-MM-DD or a date-time): "${trimmed.slice(0, 40)}".`);
+    throw new KnowledgeError("KNOWLEDGE_INVALID", `${what} is not an ISO date (YYYY-MM-DD or a date-time): "${headChars(trimmed, 40)}".`);
   }
   return trimmed;
 }

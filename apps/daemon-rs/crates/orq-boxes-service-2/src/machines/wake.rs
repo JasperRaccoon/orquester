@@ -281,7 +281,7 @@ pub struct MachineWakeDeps {
 }
 
 fn error_text(error: &Error) -> String {
-    str16::slice(error.message(), 0, 300).into_owned()
+    str16::head(error.message(), 300).to_owned()
 }
 /// Wake-on-LAN over the paired machines' links: [`MachineWakePort`].
 pub struct MachineWake {

@@ -126,7 +126,7 @@ const STDERR_TAIL_CHARS: i64 = 2_000;
 /// The box's output buffer for a Chromium process. Its stderr is read as it comes; the buffer only absorbs bursts while the link is
 /// slow (a viewer that falls behind it ends with an error).
 const PROC_BUFFER_BYTES: i64 = 1024 * 1024;
-const PROGRESS_MAX_CHARS: i64 = 200;
+const PROGRESS_MAX_CHARS: usize = 200;
 
 /// A project box whose Browser tab runs Chromium in the box: the Linux kinds.
 fn box_runs_browser(record: &StoredBox) -> bool {
@@ -500,7 +500,7 @@ impl BoxBrowsers {
         let progress = Rc::new(move |line: &str| {
             let text = str16::trim(line);
             if !text.is_empty() && !silenced.aborted() {
-                on_progress(&str16::slice(text, 0, PROGRESS_MAX_CHARS));
+                on_progress(str16::head(text, PROGRESS_MAX_CHARS));
             }
         });
         let connection = match connection.or_else(|| self.deps.hub.get(&box_id)).filter(|connection| connection.connected()) {

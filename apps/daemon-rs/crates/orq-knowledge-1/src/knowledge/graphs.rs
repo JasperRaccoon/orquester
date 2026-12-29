@@ -42,7 +42,6 @@ use orq_config_3::config_pkg::{
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use orq_knowledge_transfer_1::knowledge::store::ids::{new_knowledge_graph_id, new_knowledge_lineage_id};
 use orq_knowledge_transfer_1::knowledge::transfer::graph_file::UnpackedGraphRecord;
 use rt::console::console;
@@ -569,7 +568,7 @@ impl KnowledgeGraphRegistry {
         let path = knowledge_graph_record_path(dir);
         let Some(text) = read_text_or_null(&path).await? else { return Ok(RecordRead::None) };
         let parsed = json::parse(&text).and_then(|raw| parse_knowledge_graph_record(&raw)).and_then(|record| {
-            if record.id == id { Ok(record) } else { Err(Error::new(format!("it names the graph {}", str16::slice(&record.id, 0, 20)))) }
+            if record.id == id { Ok(record) } else { Err(Error::new(format!("it names the graph {}", str16::head(&record.id, 20)))) }
         });
         match parsed {
             Ok(record) if record.deleted_at.is_some() => Ok(RecordRead::Deleted),
@@ -748,7 +747,7 @@ fn free_name(name: &str, taken: &IndexSet<String>) -> String {
     let mut n = 2;
     loop {
         let suffix = format!(" ({n})");
-        let candidate = format!("{}{suffix}", head_units(name, KNOWLEDGE_GRAPH_NAME_MAX - suffix.len()));
+        let candidate = format!("{}{suffix}", str16::head(name, KNOWLEDGE_GRAPH_NAME_MAX - suffix.len()));
         if !taken.contains(&candidate.to_lowercase()) {
             return candidate;
         }

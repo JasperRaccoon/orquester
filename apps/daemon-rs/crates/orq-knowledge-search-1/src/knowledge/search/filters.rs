@@ -43,7 +43,7 @@ fn list(values: Option<&[String]>, what: &str, normalize: fn(&str) -> String, ch
             continue;
         }
         if check.is_some_and(|check| !check(&value)) {
-            return Err(invalid(format!("\"{}\" is not a valid {}.", str16::slice(raw, 0, 40), what.strip_suffix('s').unwrap_or(what))));
+            return Err(invalid(format!("\"{}\" is not a valid {}.", str16::head(raw, 40), what.strip_suffix('s').unwrap_or(what))));
         }
         out.insert(value);
     }
@@ -58,7 +58,7 @@ fn bound(value: Option<&str>, what: &str) -> Result<Option<String>> {
     }
     let iso = re!(r"^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$");
     if !iso.test(trimmed) || date::parse(trimmed).is_nan() {
-        return Err(invalid(format!("{what} is not an ISO date (YYYY-MM-DD or a date-time): \"{}\".", str16::slice(trimmed, 0, 40))));
+        return Err(invalid(format!("{what} is not an ISO date (YYYY-MM-DD or a date-time): \"{}\".", str16::head(trimmed, 40))));
     }
     Ok(Some(trimmed.to_owned()))
 }

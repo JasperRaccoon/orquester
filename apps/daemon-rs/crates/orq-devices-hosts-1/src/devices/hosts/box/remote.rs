@@ -493,7 +493,7 @@ pub fn output_tail(text: &str, lines: Option<usize>) -> String {
         0 => 0,
         lines => kept.len().saturating_sub(lines),
     };
-    str16::slice(&kept[from..].join(" · "), 0, 400).into_owned()
+    str16::head(&kept[from..].join(" · "), 400).to_owned()
 }
 
 /// Why an uploaded archive must not be unpacked, from `bsdtar -tf` (`names`) and `bsdtar -tvf` (`verbose`) of it (bsdtar reads zip,
@@ -536,7 +536,7 @@ pub fn archive_listing_problem(names: &str, verbose: &str) -> Option<String> {
         let mut parts = path.split('/').filter(|part| !matches!(*part, "" | ".")).skip_while(|part| *part == "..");
         parts.any(|part| part == "..")
     };
-    let quoted = |name: &str| json::quote(&str16::slice(name, 0, 120));
+    let quoted = |name: &str| json::quote(str16::head(name, 120));
     for (name, line) in entries.into_iter().zip(lines) {
         if name.is_empty() || rt::re!(r"[\u0000-\u001f\u007f]").test(name) {
             return Some("an entry has an unreadable name".to_owned());

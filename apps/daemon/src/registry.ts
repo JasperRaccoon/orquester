@@ -6,6 +6,7 @@ import type {
   RegistryKind,
   RegistryResponse
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
 import { isRecord } from "@orquester/config/json";
 import { exec, spawn } from "node:child_process";
@@ -317,7 +318,8 @@ export class RegistryService {
     }
     const result = await run(`"${entry.resolvedBin}" ${entry.versionFlag}`);
     if (result.ok) {
-      const version = result.output.split("\n").find((l) => l.trim())?.trim().slice(0, 80);
+      const line = result.output.split("\n").find((l) => l.trim())?.trim();
+      const version = line === undefined ? undefined : headChars(line, 80);
       this.patch(id, { version });
     }
   }
@@ -507,7 +509,7 @@ function parseEnvValue(value: string): string {
 function run(command: string): Promise<RegistryActionResult> {
   return new Promise((resolve) => {
     exec(command, { timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
-      const output = `${stdout ?? ""}${stderr ?? ""}`.slice(0, 64_000);
+      const output = headChars(`${stdout ?? ""}${stderr ?? ""}`, 64_000);
       const exitCode = error && typeof error.code === "number" ? error.code : error ? 1 : 0;
       resolve({ ok: !error, exitCode, output });
     });

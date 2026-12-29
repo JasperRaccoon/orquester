@@ -127,7 +127,7 @@ fn answer(reply: &Reply, result: Result<PluginInfo>) -> Result<Payload> {
 }
 
 fn not_found(reply: &Reply, id: &str) -> Result<Payload> {
-    let message = format!("No built-in plugin \"{}\".", str16::slice(id, 0, 100));
+    let message = format!("No built-in plugin \"{}\".", str16::head(id, 100));
     reply.code(404).send(Payload::Json(json!({ "code": "PLUGIN_NOT_FOUND", "message": message })))
 }
 

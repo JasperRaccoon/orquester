@@ -19,6 +19,7 @@ import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 
 import type { BoxNetWakeParams, BoxNic, MachineOs, MachineProblem, MachineVisibility, WakeMachineResponse } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { StoredMachineWol, StoredWolNic } from "@orquester/config";
 
 import type { BoxConnection } from "../boxes/contracts.ts";
@@ -243,7 +244,7 @@ export interface MachineWakeDeps {
   local?: LocalWakeSender;
 }
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 300);
+const errorText = (error: unknown): string => headChars(error instanceof Error ? error.message : String(error), 300);
 
 export class MachineWake implements MachineWakePort {
   constructor(private readonly deps: MachineWakeDeps) {}

@@ -1,5 +1,6 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { REPO_FAVICON_DOMAIN_MAX, REPO_ICON_MAX_BYTES, type RepoIconStoredType } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { sniffRepoIcon } from "./image-sniff";
 import { checkRequestUrl, guardedGet, hostnameProblem, SafeFetchError, type GuardedGetOptions, type LookupAll } from "./safe-fetch";
 
@@ -49,7 +50,7 @@ const IMAGE_ACCEPT = "image/svg+xml,image/png,image/webp,image/jpeg,image/x-icon
 export function normalizeFaviconDomain(input: string): string {
   const trimmed = typeof input === "string" ? input.trim() : "";
   const refuse = (why: string): never => {
-    const shown = trimmed.length > 60 ? `${trimmed.slice(0, 57)}...` : trimmed;
+    const shown = trimmed.length > 60 ? `${headChars(trimmed, 57)}...` : trimmed;
     throw new FaviconError("FAVICON_BAD_DOMAIN", shown ? `Can't use "${shown}": ${why}.` : `Enter a website domain, like example.com.`);
   };
   if (trimmed.length === 0) return refuse("enter a website domain, like example.com");

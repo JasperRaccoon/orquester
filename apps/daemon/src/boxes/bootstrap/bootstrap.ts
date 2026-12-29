@@ -27,6 +27,7 @@
  * `~/.orq-agent`; Windows `C:\orq\agent`. The executable lands in `<dir>/bin/`.
  */
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { BootstrapInput, BoxBootstrap, BuildBootstrap } from "../contracts.ts";
 import { shQuote } from "../../shell-quote.ts";
 
@@ -919,7 +920,7 @@ export function byoPairingScript(input: ByoPairingScriptInput): string {
   const os = input.kind === "macos" ? "darwin" : "linux";
   const osLabel = input.kind === "macos" ? "macOS" : "Linux";
   // Only printed: keep it to plain characters so it can sit in single quotes.
-  const name = input.name.replace(/[^\p{L}\p{N} ._()+-]/gu, "").slice(0, 60) || "this machine";
+  const name = headChars(input.name.replace(/[^\p{L}\p{N} ._()+-]/gu, ""), 60) || "this machine";
   return [
     posix.header(
       `# Orquester: pair this machine as a bring-your-own ${osLabel} box (Ephemeral AI VMs).

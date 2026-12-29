@@ -275,7 +275,7 @@ const HOST_LOG_ERROR_TAIL_BYTES: i64 = 2048;
 /// Install progress goes out at most this often.
 const PROGRESS_EMIT_MS: i64 = 250;
 /// UTF-16 units.
-const MAX_STATUS_DETAIL: i64 = 300;
+const MAX_STATUS_DETAIL: usize = 300;
 const BOX_UNREACHABLE: &str = "The VM is not connected right now; try again once it is back.";
 
 /// The daemon's desktops: one tmux service session per desktop (`orqsvc-desktop-<id>`) whose `host` window runs
@@ -885,7 +885,7 @@ impl DesktopManager {
         self.emit_updated(desk);
         let (this, installing) = (self.this.clone(), desk.clone());
         let on_progress = move |line: &str| {
-            let detail = str16::slice(str16::trim(line), 0, MAX_STATUS_DETAIL).into_owned();
+            let detail = str16::head(str16::trim(line), MAX_STATUS_DETAIL).to_owned();
             if detail.is_empty() {
                 return;
             }

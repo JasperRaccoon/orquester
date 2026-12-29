@@ -102,7 +102,7 @@ pub struct SshProbe {
 /// The line of a failed `ssh`'s output that says why: its last one, for its warnings and their banner (a changed host key's) come first.
 pub fn ssh_failure_line(text: &str) -> String {
     let line = text.split('\n').map(str16::trim).rfind(|line| !line.is_empty() && !line.starts_with('@'));
-    str16::slice(line.unwrap_or_default(), 0, 200).into_owned()
+    str16::head(line.unwrap_or_default(), 200).to_owned()
 }
 
 /// Options for creating a repo; `owner` is an id from [`GitProvider::list_owners`].

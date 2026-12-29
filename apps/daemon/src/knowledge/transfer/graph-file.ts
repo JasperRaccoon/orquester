@@ -66,6 +66,7 @@ import {
   type KnowledgeGraphPrompts,
   type KnowledgeLinkState
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   KNOWLEDGE_GRAPH_EXPORT_FORMAT,
   KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE,
@@ -111,7 +112,6 @@ import { parseEntryFile, serializeEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
 import { isTempName, readTextOrNull } from "../store/fs.ts";
 import { newKnowledgeCollectionId } from "../store/ids.ts";
-import { headUnits } from "../store/validate.ts";
 import { entryFileNames } from "./baseline.ts";
 import { ZipFileWriter, ZipTooLargeError, askWorker, type ZipItem } from "./zip-writer.ts";
 
@@ -455,7 +455,7 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
   try {
     await extract(options);
     for (const name of await readdir(dir)) {
-      if (!TOP_LEVEL.has(name)) refuse(`it holds "${name.slice(0, 80)}", which is not part of a graph file.`);
+      if (!TOP_LEVEL.has(name)) refuse(`it holds "${headChars(name, 80)}", which is not part of a graph file.`);
     }
     const marker = await readMarker(dir);
     const entries = await checkEntries(join(dir, ENTRIES_DIR));
@@ -577,14 +577,14 @@ async function readMarker(dir: string): Promise<KnowledgeGraphExportMarker> {
 
 /** The record fields, cut to this build's limits (the registry numbers a name that is taken). */
 function graphOf(marker: KnowledgeGraphExportMarker): UnpackedGraphFile["graph"] {
-  let name = headUnits(oneLine(marker.graph.name), KNOWLEDGE_GRAPH_NAME_MAX).trim();
+  let name = headChars(oneLine(marker.graph.name), KNOWLEDGE_GRAPH_NAME_MAX).trim();
   if (name.length === 0 || KNOWLEDGE_GRAPH_ID_PATTERN.test(name)) name = "Imported graph";
   const prompts: KnowledgeGraphPrompts = marker.graph.prompts === KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS ? "original" : "neutral";
   return {
     name,
-    description: headUnits(oneLine(marker.graph.description), KNOWLEDGE_GRAPH_DESCRIPTION_MAX).trim(),
+    description: headChars(oneLine(marker.graph.description), KNOWLEDGE_GRAPH_DESCRIPTION_MAX).trim(),
     // The original prompts take no subject.
-    subject: prompts === "original" ? "" : headUnits(marker.graph.subject.replace(/\r\n?/g, "\n").trim(), KNOWLEDGE_GRAPH_SUBJECT_MAX).trim(),
+    subject: prompts === "original" ? "" : headChars(marker.graph.subject.replace(/\r\n?/g, "\n").trim(), KNOWLEDGE_GRAPH_SUBJECT_MAX).trim(),
     prompts
   };
 }
@@ -599,7 +599,7 @@ async function checkEntries(dir: string): Promise<{ id: string; linkState: Knowl
   const entries: { id: string; linkState: KnowledgeLinkState }[] = [];
   for (const name of names.sort()) {
     const id = name.endsWith(".md") ? name.slice(0, -3) : "";
-    if (!isKnowledgeEntryId(id) || !(await isFile(join(dir, name)))) refuse(`"${ENTRIES_DIR}/${name.slice(0, 80)}" is not an entry.`);
+    if (!isKnowledgeEntryId(id) || !(await isFile(join(dir, name)))) refuse(`"${ENTRIES_DIR}/${headChars(name, 80)}" is not an entry.`);
     try {
       entries.push({ id, linkState: parseEntryFile(await readFile(join(dir, name), "utf8"), id).meta.linkState });
     } catch (error) {

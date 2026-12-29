@@ -48,6 +48,7 @@ import {
   type SessionProfileItemDraft,
   type SessionProfileSettingsDraft
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   SESSION_PROFILE_MANIFEST_VERSION,
   emptySessionProfileDeleted,
@@ -1188,7 +1189,7 @@ export class SessionProfileStore {
     const taken = await this.takenNames();
     for (let n = 1; ; n += 1) {
       const suffix = n === 1 ? " copy" : ` copy ${n}`;
-      const candidate = `${name.slice(0, SESSION_PROFILE_NAME_MAX - suffix.length)}${suffix}`;
+      const candidate = `${headChars(name, SESSION_PROFILE_NAME_MAX - suffix.length)}${suffix}`;
       if (!taken.has(candidate.toLowerCase())) return candidate;
     }
   }
@@ -1436,7 +1437,7 @@ function mergeSettings(record: SessionProfileSettingsRecord, draft: SessionProfi
     // Raw in the record (a newer build's shape is kept); one that is not an object is replaced.
     const hide: Record<string, unknown> = { ...asRecord(record.hideBuiltinSkills) };
     for (const [agent, value] of Object.entries(draft.hideBuiltinSkills)) {
-      if (!isSessionProfileAgentId(agent)) throw errors.invalid(`settings.hideBuiltinSkills names an unknown agent "${agent.slice(0, 40)}".`);
+      if (!isSessionProfileAgentId(agent)) throw errors.invalid(`settings.hideBuiltinSkills names an unknown agent "${headChars(agent, 40)}".`);
       if (value !== undefined) hide[agent] = value;
     }
     next.hideBuiltinSkills = hide;

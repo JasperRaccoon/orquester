@@ -1,4 +1,5 @@
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { AccountError } from "../account-error";
 import { rateGateFor, type RequestMode } from "./rate-gate";
@@ -163,7 +164,7 @@ async function bbRequestOnce(
   }
   if (!res.ok) {
     const fullText = await res.text().catch(() => "");
-    const text = fullText.slice(0, 200);
+    const text = headChars(fullText, 200);
     if (res.status === 429) {
       const wait = retryAfterMs(res.headers.get("retry-after"));
       throw new GitRemoteError(
@@ -443,7 +444,7 @@ export const bitbucketCloudProvider: GitProvider = {
       parse: (text) => {
         const match = /logged in as ([^\s.]+)/i.exec(text);
         return match
-          ? { ok: true, login: match[1], message: text.slice(0, 200) }
+          ? { ok: true, login: match[1], message: headChars(text, 200) }
           : { ok: false, message: sshFailureLine(text) || "No greeting from Bitbucket." };
       }
     };

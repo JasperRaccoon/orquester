@@ -37,12 +37,12 @@
  * keeps them apart.
  */
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { jsonOrUndefined } from "../store/fs.ts";
-import { headUnits } from "../store/validate.ts";
 import {
   conceptLookup,
   conceptMergeRefusal,
@@ -388,7 +388,7 @@ export function conceptExcerpt(body: string, concept: { name: string; aliases: r
   });
   let text = "";
   for (let i = best; i < pieces.length && text.length < CONCEPT_CHECK_EXCERPT_CHARS; i += 1) text = text ? `${text} ${pieces[i]}` : pieces[i]!;
-  return { text: text.length <= CONCEPT_CHECK_EXCERPT_CHARS ? text : `${headUnits(text, CONCEPT_CHECK_EXCERPT_CHARS).trimEnd()} […]`, score: bestScore };
+  return { text: text.length <= CONCEPT_CHECK_EXCERPT_CHARS ? text : `${headChars(text, CONCEPT_CHECK_EXCERPT_CHARS).trimEnd()} […]`, score: bestScore };
 }
 
 /**

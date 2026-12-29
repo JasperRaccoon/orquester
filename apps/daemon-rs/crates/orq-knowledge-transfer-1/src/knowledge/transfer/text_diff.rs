@@ -7,7 +7,6 @@
 //! The diff is Myers' over paragraphs, after the common start and end are set aside. Its work grows with the paragraphs times the edits
 //! between them: past `MAX_EDITS` or `MAX_WORK`, the changed middle is shown as wholly replaced (removed, then added) rather than computed.
 use orq_api_5::api_pkg::{KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS, KnowledgeTextDiff, KnowledgeTextDiffPart};
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use rt::{re, str16};
 use std::collections::HashMap;
 
@@ -184,7 +183,7 @@ fn head_of(text: &str, max: usize) -> String {
     if let Some(space) = head.rfind([' ', '\n', '\t']).filter(|at| *at > 0) {
         return str16::trim_end(&head[..space]).to_owned();
     }
-    head_units(text, max).into_owned()
+    str16::head(text, max).to_owned()
 }
 
 #[cfg(test)]

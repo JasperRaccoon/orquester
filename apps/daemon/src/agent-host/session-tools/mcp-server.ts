@@ -20,7 +20,7 @@ import {
   type CallToolResult,
   type Tool
 } from "@modelcontextprotocol/sdk/types.js";
-import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
+import { headChars, SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
 
 export const SESSION_TOOLS_SERVER_VERSION = "2.0.0";
 
@@ -77,7 +77,7 @@ export function buildSessionToolsMcpServer(
   // unknown keys and answer a refusal in its own words).
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (!source.accepts(request.params.name)) {
-      throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params.name.slice(0, 100)} not found`);
+      throw new McpError(ErrorCode.InvalidParams, `Tool ${headChars(request.params.name, 100)} not found`);
     }
     const callId = callIdFromMeta(request.params._meta);
     return invoke({

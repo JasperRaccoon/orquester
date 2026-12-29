@@ -8,7 +8,6 @@ use orq_api_5::api_pkg::{
 };
 use rt::url::Url;
 use rt::{Result, date, re, str16};
-use std::borrow::Cow;
 
 pub const KNOWLEDGE_KIND_MAX: usize = 40;
 pub const KNOWLEDGE_AUTHOR_MAX: usize = 120;
@@ -48,12 +47,6 @@ pub fn check_title(title: &str, where_: &str) -> Result<String> {
     Ok(clean)
 }
 
-/// The first `max` UTF-16 units of a longer text, one fewer when the cut would keep half a surrogate pair.
-pub fn head_units(text: &str, max: usize) -> Cow<'_, str> {
-    let half = max.checked_sub(1).and_then(|last| str16::char_code_at(text, last)).is_some_and(|unit| (0xd800..=0xdbff).contains(&unit));
-    str16::slice(text, 0, max as i64 - i64::from(half))
-}
-
 /// A title from the body's first meaningful line (Markdown markers dropped).
 pub fn derive_title(body: &str) -> String {
     for line in body.split('\n') {
@@ -63,7 +56,7 @@ pub fn derive_title(body: &str) -> String {
             continue;
         }
         if str16::len(&text) > DERIVED_TITLE_MAX {
-            return format!("{}…", str16::trim_end(&head_units(&text, DERIVED_TITLE_MAX - 1)));
+            return format!("{}…", str16::trim_end(str16::head(&text, DERIVED_TITLE_MAX - 1)));
         }
         return text;
     }
@@ -102,7 +95,7 @@ pub fn check_handle(handle: Option<&str>, where_: &str) -> Result<Option<String>
         return Ok(None);
     }
     if str16::len(clean) > KNOWLEDGE_HANDLE_MAX || clean.contains(str16::is_whitespace) {
-        return Err(invalid(format!("{where_}: \"{}\" is not a handle.", str16::slice(clean, 0, 80))));
+        return Err(invalid(format!("{where_}: \"{}\" is not a handle.", str16::head(clean, 80))));
     }
     Ok(Some(clean.to_owned()))
 }
@@ -117,7 +110,7 @@ pub fn check_url(url: Option<&str>, where_: &str) -> Result<Option<String>> {
         return Err(invalid(format!("{where_}: the URL is too long.")));
     }
     let Ok(parsed) = Url::parse(clean) else {
-        return Err(invalid(format!("{where_}: \"{}\" is not a URL.", str16::slice(clean, 0, 80))));
+        return Err(invalid(format!("{where_}: \"{}\" is not a URL.", str16::head(clean, 80))));
     };
     if !matches!(parsed.protocol(), "http:" | "https:") {
         return Err(invalid(format!("{where_}: only http(s) URLs are kept.")));

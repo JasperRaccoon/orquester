@@ -107,7 +107,7 @@ fn wire(server: &McpServer, source: Rc<dyn SessionToolsListSource>, invoke: Invo
         async move {
             let params = request.params;
             if !source.accepts(&params.name) {
-                return Err(McpError::new(ErrorCode::InvalidParams, format!("Tool {} not found", str16::slice(&params.name, 0, 100))).into());
+                return Err(McpError::new(ErrorCode::InvalidParams, format!("Tool {} not found", str16::head(&params.name, 100))).into());
             }
             let call_id = call_id_from_meta(params._meta.as_ref());
             invoke(SessionToolInvocation {

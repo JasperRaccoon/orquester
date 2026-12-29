@@ -217,5 +217,5 @@ pub fn bootstrap_error_line(output: &str) -> Option<String> {
     // Secrets that must never leave in a message, even from our own script's output.
     let masked = re!(r"tskey-[A-Za-z0-9-]+|obt_[A-Za-z0-9._~+/=-]+|Bearer\s+\S+", "g").replace(last, "[hidden]");
     let line = re!(r"[\u0000-\u001f\u007f]", "g").replace(&masked, "");
-    Some(str16::slice(&line, 0, 200).into_owned())
+    Some(str16::head(&line, 200).to_owned())
 }

@@ -18,6 +18,7 @@
  * {@link DECAY} as much again per passage that showed it, so the excerpts cover more points.
  */
 
+import { headChars } from "@orquester/api/agent-chat";
 import { tokenize, type TextSpan } from "./text.ts";
 
 /** A passage shorter than this joins the next one (headings, short steps). */
@@ -250,5 +251,5 @@ function openingCut(text: string, max: number): number {
   }
   if (cut !== -1) return cut;
   const space = head.lastIndexOf(" ", max);
-  return space > max / 2 ? space : max;
+  return space > max / 2 ? space : headChars(text, max).length;
 }

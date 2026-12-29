@@ -349,7 +349,7 @@ impl RegistryService {
         let result = run(&command).await;
         if result.ok {
             let line = result.output.split('\n').map(str16::trim).find(|line| !line.is_empty());
-            let version = line.map(|line| str16::slice(line, 0, 80).into_owned());
+            let version = line.map(|line| str16::head(line, 80).to_owned());
             self.patch(&id, |entry| entry.version = version);
         }
     }
@@ -511,7 +511,7 @@ fn parse_env_value(value: &str) -> String {
 /// Run a shell command to completion, capturing combined output (capped).
 async fn run(command: &str) -> RegistryActionResult {
     let options = ExecFileOptions { timeout: 10 * 60_000, max_buffer: Some(8 * 1024 * 1024), ..Default::default() };
-    let capped = |stdout: &str, stderr: &str| str16::slice(&format!("{stdout}{stderr}"), 0, 64_000).into_owned();
+    let capped = |stdout: &str, stderr: &str| str16::head(&format!("{stdout}{stderr}"), 64_000).to_owned();
     match process::exec(command, options).await {
         Ok(done) => RegistryActionResult { ok: true, exit_code: 0, output: capped(&done.stdout, &done.stderr) },
         Err(error) => {

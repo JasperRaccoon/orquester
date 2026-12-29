@@ -7,6 +7,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_COLLECTION_NAME_MAX, type KnowledgeGraphUpdateMode } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   emptyKnowledgeConceptMergesFile,
   emptyKnowledgeLinkingState,
@@ -34,7 +35,6 @@ import { mykgSessionPaths } from "../linking/mykg-files.ts";
 import { attributeText, conceptNameKey } from "../search/text.ts";
 import { parseEntryFile, serializeEntryFile, type ParsedEntryFile } from "../store/entry-file.ts";
 import { jsonOrUndefined, readTextOrNull, writeFileAtomic } from "../store/fs.ts";
-import { headUnits } from "../store/validate.ts";
 import { baselineOf, entryFileNames, writeGraphBaseline } from "./baseline.ts";
 import type { KnowledgeGraphUpdatePlan } from "./update-plan.ts";
 
@@ -159,7 +159,7 @@ function freeName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(nameKey(name))) return name;
   for (let n = 2; ; n += 1) {
     const suffix = ` (${n})`;
-    const candidate = `${headUnits(name.trim(), KNOWLEDGE_COLLECTION_NAME_MAX - suffix.length)}${suffix}`;
+    const candidate = `${headChars(name.trim(), KNOWLEDGE_COLLECTION_NAME_MAX - suffix.length)}${suffix}`;
     if (!taken.has(nameKey(candidate))) return candidate;
   }
 }

@@ -936,7 +936,7 @@ impl Host {
     async fn run(self: Rc<Self>, input: SessionToolsCallInput, grant_id: Option<String>) -> CallToolResult {
         let SessionToolsCallInput { thread_id, name, arguments, call_id, signal } = input;
         if !self.known_names.contains(&name) {
-            return error_result("TOOL_NOT_FOUND", &format!("Session tool {} not found.", str16::slice(&name, 0, 100)));
+            return error_result("TOOL_NOT_FOUND", &format!("Session tool {} not found.", str16::head(&name, 100)));
         }
         if signal.as_ref().is_some_and(AbortSignal::aborted) {
             return cancelled_result();

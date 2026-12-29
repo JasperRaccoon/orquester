@@ -204,11 +204,11 @@ impl MachinePairing {
         let port = request.port.or(target.ssh.port.flatten());
         let identity = request.identity_file.clone().or_else(|| target.ssh.identity_file.clone().flatten());
         if let Some(alias) = alias.as_deref().filter(|alias| !alias_pattern().test(alias)) {
-            let message = format!("\"{}\" isn't a usable ~/.ssh/config alias for {machine}.", str16::slice(alias, 0, 80));
+            let message = format!("\"{}\" isn't a usable ~/.ssh/config alias for {machine}.", str16::head(alias, 80));
             return Ok(Err(fail(target, SshResolveFailed, message, "Use the alias's Host name exactly as in ~/.ssh/config.")));
         }
         if let Some(user) = user.as_deref().filter(|user| !user_pattern().test(user)) {
-            let message = format!("\"{}\" isn't a valid user name for {machine}.", str16::slice(user, 0, 80));
+            let message = format!("\"{}\" isn't a valid user name for {machine}.", str16::head(user, 80));
             return Ok(Err(fail(target, SshAuthRefused, message, "Enter the account name you log in to it with.")));
         }
         if let Some(port) = port.filter(|port| !(1..=65_535).contains(port)) {

@@ -42,7 +42,6 @@ use orq_knowledge_search_1::knowledge::search::concept_attribution::ConceptAttri
 use orq_knowledge_search_1::knowledge::search::concept_merge_checks::concept_excerpt;
 use orq_knowledge_search_1::knowledge::search::contradictions::is_survey_entry;
 use orq_knowledge_search_1::knowledge::search::graph::GraphConcept;
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use orq_knowledge_transfer_1::knowledge::search::text::one_line;
 use orq_knowledge_linking_1::knowledge::store::fs::{load_store_file, write_file_atomic};
 use rt::date::Date;
@@ -139,7 +138,7 @@ pub fn concept_summary_input(concept: &ConceptSummaryConcept, entries: &[Concept
     let description = json::non_empty(concept.description.as_deref()).map(one_line).filter(|description| !description.is_empty());
     if let Some(mut description) = description {
         if str16::len(&description) > DESCRIPTION_MAX {
-            description = format!("{} […]", str16::trim_end(&head_units(&description, DESCRIPTION_MAX)));
+            description = format!("{} […]", str16::trim_end(str16::head(&description, DESCRIPTION_MAX)));
         }
         lines.push(format!("Description (may reflect one source only): {description}"));
     }

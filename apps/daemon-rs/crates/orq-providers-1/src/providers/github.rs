@@ -51,7 +51,7 @@ async fn github_fetch(token: Option<&str>, method: &str, path: &str, body: Optio
 /// client error); the rest a 502.
 async fn github_error(response: &Response, method: &str, path: &str) -> GitRemoteError {
     let detail = response.text().await.unwrap_or_default();
-    let detail = str16::slice(&detail, 0, 200);
+    let detail = str16::head(&detail, 200);
     let status = response.status();
     let retry_after = retry_after_ms(response.header("retry-after"), None);
     let remaining = response.header("x-ratelimit-remaining");
@@ -317,7 +317,7 @@ impl GitProvider for GithubProvider {
         // the exit code.
         let parse = |text: &str| {
             match rt::re!(r"Hi ([^!]+)!").exec(text) {
-                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::slice(text, 0, 200).into_owned()) },
+                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::head(text, 200).to_owned()) },
                 None => {
                     let message = ssh_failure_line(text);
                     let message = if message.is_empty() { "No greeting from GitHub.".to_owned() } else { message };

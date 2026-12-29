@@ -1,4 +1,5 @@
 import type { OwnerSummary, RepoSummary } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { AccountError } from "../account-error";
 import { rateGateFor } from "./rate-gate";
@@ -84,7 +85,7 @@ async function githubError(response: Response, method: string, path: string): Pr
       429,
       `GitHub ${method} ${path} → ${response.status}: rate limit exceeded${
         wait !== undefined ? ` (retry in ${Math.ceil(wait / 1000)} s)` : ""
-      }. ${detail.slice(0, 200)}`,
+      }. ${headChars(detail, 200)}`,
       "rate_limited",
       response.status,
       wait
@@ -94,7 +95,7 @@ async function githubError(response: Response, method: string, path: string): Pr
   const hint = unauthorized ? ` (check the token's scopes: ${SCOPES})` : "";
   return new GitRemoteError(
     unauthorized ? 400 : 502,
-    `GitHub ${method} ${path} → ${response.status}${hint}. ${detail.slice(0, 200)}`,
+    `GitHub ${method} ${path} → ${response.status}${hint}. ${headChars(detail, 200)}`,
     unauthorized ? "auth" : response.status === 404 ? "not_found" : "upstream",
     response.status
   );
@@ -409,7 +410,7 @@ export const githubProvider: GitProvider = {
       parse: (text) => {
         const match = /Hi ([^!]+)!/.exec(text);
         return match
-          ? { ok: true, login: match[1], message: text.slice(0, 200) }
+          ? { ok: true, login: match[1], message: headChars(text, 200) }
           : { ok: false, message: sshFailureLine(text) || "No greeting from GitHub." };
       }
     };

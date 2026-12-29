@@ -35,7 +35,6 @@ use indexmap::{IndexMap, IndexSet};
 use orq_config_3::config_pkg::{KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_short_word, is_spaceless, one_line, script_words};
 use rt::events::Subscription;
 use rt::json::{self, Value};
@@ -454,7 +453,7 @@ pub fn concept_excerpt(body: &str, name: &str, aliases: &[String]) -> ConceptExc
         text.push_str(piece);
     }
     if str16::len(&text) > CONCEPT_CHECK_EXCERPT_CHARS {
-        text = format!("{} […]", str16::trim_end(&head_units(&text, CONCEPT_CHECK_EXCERPT_CHARS)));
+        text = format!("{} […]", str16::trim_end(str16::head(&text, CONCEPT_CHECK_EXCERPT_CHARS)));
     }
     ConceptExcerpt { text, score: best_score }
 }

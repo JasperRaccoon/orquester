@@ -3,8 +3,8 @@
  */
 
 import { oneLine } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
-import { headUnits } from "../store/validate.ts";
 
 export { oneLine };
 
@@ -318,7 +318,7 @@ const SNIPPET_MAX = 240;
 
 function cut(text: string, max = SNIPPET_MAX): string {
   if (text.length <= max) return text;
-  const slice = headUnits(text, max - 1);
+  const slice = headChars(text, max - 1);
   const space = slice.lastIndexOf(" ");
   return `${(space > max * 0.6 ? slice.slice(0, space) : slice).trimEnd()}…`;
 }

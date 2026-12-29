@@ -1421,7 +1421,7 @@ impl SessionProfileStore {
         let mut n = 1;
         loop {
             let suffix = if n == 1 { " copy".to_owned() } else { format!(" copy {n}") };
-            let candidate = format!("{}{suffix}", str16::slice(name, 0, (SESSION_PROFILE_NAME_MAX - suffix.len()) as i64));
+            let candidate = format!("{}{suffix}", str16::head(name, SESSION_PROFILE_NAME_MAX - suffix.len()));
             if !taken.contains(&candidate.to_lowercase()) {
                 return Ok(candidate);
             }

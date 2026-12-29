@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 
 import type { FastifyInstance } from "fastify";
 import type { BoxPathMap } from "@orquester/api";
-import type { AgentAdapterId } from "@orquester/api/agent-chat";
+import { headChars, type AgentAdapterId } from "@orquester/api/agent-chat";
 
 import { daemonRoutesForHost, type SessionToolCallRequest } from "../agent-host/host-protocol.ts";
 import { canonicalProject } from "../mcp/addressing.ts";
@@ -133,7 +133,7 @@ export function registerSessionToolsRoute(app: FastifyInstance, deps: SessionToo
     // A Knowledge Graph worker chat reads untrusted entry text: whatever its manifest advertised
     // (a fallback, a degraded read), it may call its two worker tools and nothing else.
     if (thread.ownerKind === KNOWLEDGE_WORKER_OWNER_KIND && !KNOWLEDGE_WORKER_TOOLS.includes(call.name)) {
-      return reply.code(200).send(toSafeToolError(new ToolError("TOOL_NOT_FOUND", `Session tool ${call.name.slice(0, 100)} not found.`)));
+      return reply.code(200).send(toSafeToolError(new ToolError("TOOL_NOT_FOUND", `Session tool ${headChars(call.name, 100)} not found.`)));
     }
     const api = deps.api();
     if (api === null) {

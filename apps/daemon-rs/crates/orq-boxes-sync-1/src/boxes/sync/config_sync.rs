@@ -1923,7 +1923,7 @@ impl BoxConfigSyncService {
             } else if !binary {
                 diff = unified_diff(&rt::buffer::to_utf8(before), &rt::buffer::to_utf8(after), &format!("a{path}"), &format!("b{path}"));
                 if rt::str16::len(&diff) > BOX_CONFIG_DIFF_MAX_CHARS {
-                    diff = rt::str16::slice(&diff, 0, BOX_CONFIG_DIFF_MAX_CHARS as i64).into_owned();
+                    diff = rt::str16::head(&diff, BOX_CONFIG_DIFF_MAX_CHARS).to_owned();
                     truncated = true;
                 }
             }

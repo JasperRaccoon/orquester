@@ -230,7 +230,7 @@ pub async fn run_box_command(fs: &BoxProjectFs, options: BoxCommandOptions) -> R
         closed.resolve(Ok(BoxCommandResult {
             code,
             stdout: output.chunks.borrow().concat().into(),
-            stderr: str16::slice(&output.stderr.borrow(), 0, 8192).into_owned(),
+            stderr: str16::head(&output.stderr.borrow(), 8192).to_owned(),
             overflow: output.overflow.get(),
             timed_out: output.timed_out.get(),
         }));

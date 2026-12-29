@@ -8,7 +8,6 @@ use crate::knowledge::store::entry_file::{ParsedEntryFile, parse_entry_file, ser
 use crate::knowledge::search::text::{attribute_text, concept_name_key};
 use orq_knowledge_linking_1::knowledge::linking::mykg_files::mykg_session_paths;
 use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
-use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{KNOWLEDGE_COLLECTION_NAME_MAX, KnowledgeGraphUpdateMode, KnowledgeLinkState};
 use orq_config_3::config_pkg::{
@@ -206,7 +205,7 @@ fn free_name(name: &str, taken: &HashSet<String>) -> String {
     let mut n = 2;
     while taken.contains(&name_key(&candidate)) {
         let suffix = format!(" ({n})");
-        candidate = format!("{}{suffix}", head_units(str16::trim(name), KNOWLEDGE_COLLECTION_NAME_MAX - suffix.len()));
+        candidate = format!("{}{suffix}", str16::head(str16::trim(name), KNOWLEDGE_COLLECTION_NAME_MAX - suffix.len()));
         n += 1;
     }
     candidate

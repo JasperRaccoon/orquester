@@ -33,6 +33,7 @@ import {
   type RestartMachineResponse,
   type WakeMachineResponse
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 
@@ -93,7 +94,7 @@ function parseUpdate(body: unknown): { visibility?: MachineVisibility; capabilit
     if (!isRecord(body.capabilities)) throw invalid("`capabilities` must be an object.");
     const capabilities: Partial<MachineCapabilities> = {};
     for (const [key, value] of Object.entries(body.capabilities)) {
-      if (!(MACHINE_CAPABILITIES as readonly string[]).includes(key)) throw invalid(`Unknown capability "${key.slice(0, 40)}".`);
+      if (!(MACHINE_CAPABILITIES as readonly string[]).includes(key)) throw invalid(`Unknown capability "${headChars(key, 40)}".`);
       if (typeof value !== "boolean") throw invalid(`\`capabilities.${key}\` must be true or false.`);
       capabilities[key as keyof MachineCapabilities] = value;
     }

@@ -129,7 +129,7 @@ fn parse_update(body: Option<&Value>) -> std::result::Result<UpdateMachineReques
         let mut changed = PartialMachineCapabilities::default();
         for (key, value) in capabilities {
             let Some(capability) = MachineCapability::from_name(key) else {
-                return Err(invalid(format!("Unknown capability \"{}\".", str16::slice(key, 0, 40))));
+                return Err(invalid(format!("Unknown capability \"{}\".", str16::head(key, 40))));
             };
             let Value::Bool(on) = value else { return Err(invalid(format!("`capabilities.{key}` must be true or false."))) };
             changed.set(capability, *on);

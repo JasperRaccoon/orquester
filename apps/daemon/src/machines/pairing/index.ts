@@ -45,6 +45,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
 import type { MachineProblem, MachineSummary, PairMachineOverSshRequest, PairMachineOverSshResponse } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 
 import { WINDOWS_PAIRING_COMMAND } from "../../boxes/bootstrap/bootstrap.ts";
 import type { ByoMachines } from "../../boxes/service/byo.ts";
@@ -159,10 +160,10 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
     const port = request.port ?? target.ssh.port ?? null;
     const identity = request.identityFile ?? target.ssh.identityFile ?? null;
     if (alias !== null && !ALIAS_PATTERN.test(alias)) {
-      return failed(problemOf(target, "ssh-resolve-failed", `"${alias.slice(0, 80)}" isn't a usable ~/.ssh/config alias for ${target.name}.`, "Use the alias's Host name exactly as in ~/.ssh/config."));
+      return failed(problemOf(target, "ssh-resolve-failed", `"${headChars(alias, 80)}" isn't a usable ~/.ssh/config alias for ${target.name}.`, "Use the alias's Host name exactly as in ~/.ssh/config."));
     }
     if (user !== null && !USER_PATTERN.test(user)) {
-      return failed(problemOf(target, "ssh-auth-refused", `"${user.slice(0, 80)}" isn't a valid user name for ${target.name}.`, "Enter the account name you log in to it with."));
+      return failed(problemOf(target, "ssh-auth-refused", `"${headChars(user, 80)}" isn't a valid user name for ${target.name}.`, "Enter the account name you log in to it with."));
     }
     if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65_535)) {
       return failed(problemOf(target, "ssh-unreachable", `${String(port).slice(0, 12)} isn't a valid SSH port for ${target.name}.`, "Use a port from 1 to 65535 (SSH's default is 22)."));

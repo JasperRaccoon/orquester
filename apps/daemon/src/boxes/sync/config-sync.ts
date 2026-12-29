@@ -78,6 +78,7 @@ import {
   type BoxConfigChangesResponse,
   type BoxFsChangeEvent
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import {
   daemonConfigDir,
   sessionProfilePreparedRootDir,
@@ -1556,7 +1557,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
       } else if (!binary) {
         diff = unifiedDiff(before.toString("utf8"), after.toString("utf8"), `a${path}`, `b${path}`);
         if (diff.length > BOX_CONFIG_DIFF_MAX_CHARS) {
-          diff = diff.slice(0, BOX_CONFIG_DIFF_MAX_CHARS);
+          diff = headChars(diff, BOX_CONFIG_DIFF_MAX_CHARS);
           truncated = true;
         }
       }

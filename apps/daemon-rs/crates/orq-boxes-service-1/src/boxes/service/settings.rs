@@ -371,7 +371,7 @@ impl BoxSettings {
         let adapter = BoxProviderId::parse(id).and_then(|id| self.deps.providers.get(&id));
         adapter
             .cloned()
-            .ok_or_else(|| BoxError::new(404, BoxErrorCode::BoxInvalidRequest, format!("No box provider \"{}\".", str16::slice(id, 0, 64))).into())
+            .ok_or_else(|| BoxError::new(404, BoxErrorCode::BoxInvalidRequest, format!("No box provider \"{}\".", str16::head(id, 64))).into())
     }
 
     /// Every provider that rents something.

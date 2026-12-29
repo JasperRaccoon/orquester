@@ -26,6 +26,7 @@ import {
   type KnowledgeSimilarityGraphResponse,
   type KnowledgeVisibility
 } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import type { KnowledgeLinkingPort, KnowledgeSettingsPort } from "./ports.ts";
 import type { KnowledgeConceptMerges } from "./search/concept-merges.ts";
@@ -503,7 +504,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
       const scope = ctx.search.scope(ctx.visibility);
       for (const id of body.ids) {
         const meta = ctx.store.getMeta(id);
-        if (!meta || !entryInScope(meta, scope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${id.slice(0, 80)}.`);
+        if (!meta || !entryInScope(meta, scope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${headChars(id, 80)}.`);
       }
       const outcome = await ctx.store.mergeEntries({ ids: body.ids, keep: body.keep, title: body.title, body: body.body });
       const keptId = outcome.kept.id;

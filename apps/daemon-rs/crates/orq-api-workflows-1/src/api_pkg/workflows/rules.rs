@@ -269,7 +269,7 @@ fn prepare_match(operands: &mut RuleOperands) -> Option<RuleMatchJob> {
     let mut text = rule_text(operands.left.as_ref());
     if str16::len(&text) > RULE_MATCH_MAX_INPUT {
         operands.warnings.push(format!("Rule \"matches\": only the first {} KB of the value were searched", RULE_MATCH_MAX_INPUT / 1024));
-        text = str16::slice(&text, 0, RULE_MATCH_MAX_INPUT as i64).into_owned();
+        text = str16::head(&text, RULE_MATCH_MAX_INPUT).to_owned();
     }
     Some(RuleMatchJob { source: regex.source().to_owned(), flags: regex.flags().to_owned(), text })
 }

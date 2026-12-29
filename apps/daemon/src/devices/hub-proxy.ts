@@ -30,6 +30,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Readable } from "node:stream";
 
+import { headChars } from "@orquester/api/agent-chat";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { WebSocket, type RawData } from "ws";
 
@@ -333,7 +334,7 @@ export function createHubProxy(deps: HubProxyDeps): HubProxy {
           ws.pause();
         }
       });
-      ws.on("close", (code, reason) => closeBoth(upstreamOpen ? closeCodeFor(code) : 1011, upstreamOpen ? reason.toString().slice(0, 120) || "device stream closed" : "device hub unreachable"));
+      ws.on("close", (code, reason) => closeBoth(upstreamOpen ? closeCodeFor(code) : 1011, upstreamOpen ? headChars(reason.toString(), 120) || "device stream closed" : "device hub unreachable"));
       ws.on("unexpected-response", (_req, res) => {
         res.resume();
         closeBoth(1011, `device hub refused (${res.statusCode ?? "?"})`);
