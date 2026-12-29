@@ -118,3 +118,50 @@ it("keeps newer edits when an earlier save's event comes late", async () => {
   await event(at(3, "- [ ] from another client"));
   assert.deepEqual(items(), ["from another client"]);
 });
+
+it("a tab closed during a save and opened again goes on from the newest edit", async () => {
+  const record = { id: "t2", scope: "project", refKey: "/w/p", name: "List", body: "- [ ] a", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+  const saves: Array<{ body: string; answer: () => Promise<void> }> = [];
+  useAppStore.setState({
+    todos: [record] as never,
+    saveTodoBody: useAppStore.getInitialState().saveTodoBody,
+    api: {
+      updateTodo: (_id: string, { body }: { body: string }) =>
+        new Promise((resolve) => {
+          const updatedAt = `2026-01-01T00:00:0${saves.length + 1}.000Z`;
+          saves.push({ body, answer: () => act(async () => resolve({ ...record, body, updatedAt })) });
+        })
+    } as never
+  });
+  const mount = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
+  const open = async () => {
+    root = createRoot(mount);
+    await act(async () => root.render(createElement(TodoView, { todoId: "t2", active: true })));
+  };
+  const close = () => act(async () => root.unmount());
+  const items = () => [...mount.querySelectorAll("textarea")].map((el) => el.value);
+  const addItem = async (text: string) => {
+    const add = mount.querySelector<HTMLInputElement>('input[aria-label="Add a to-do"]')!;
+    await type(add, text);
+    await act(async () => {
+      add.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  };
+
+  await open();
+  await addItem("b");
+  await close();
+  await open();
+  await addItem("c");
+  await close();
+  await open();
+  assert.deepEqual(items(), ["a", "b", "c"]);
+  await addItem("d");
+  await close();
+  assert.equal(saves.length, 1, "the saves stay one at a time");
+  await saves[0]!.answer();
+  assert.deepEqual(saves.map((save) => save.body), ["- [ ] a\n- [ ] b", "- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d"]);
+  await open();
+  await saves[1]!.answer();
+  assert.deepEqual(items(), ["a", "b", "c", "d"]);
+});
