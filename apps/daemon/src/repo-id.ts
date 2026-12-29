@@ -26,7 +26,8 @@ export interface RepoInfo {
  *    become `github.com/o/r`) — sibling clones of one repo share it no matter
  *    where they live on disk (skipped when `normalizeGitUrl` finds the URL ambiguous);
  * 2. the realpathed root of the main checkout (a linked worktree's `gitdir:`
- *    resolves through `<repo>/.git/worktrees/<name>`) — local-only repos;
+ *    resolves through `<repo>/.git/worktrees/<name>`), or the bare repository
+ *    a worktree belongs to — local-only repos;
  * 3. null — not a git checkout, or unreadable: the caller omits the field and
  *    the project groups on its own.
  *
@@ -120,6 +121,12 @@ async function resolveGitLayout(
     ) {
       const root = parts.slice(0, -3).join(sep) || sep;
       return { root, gitDir: join(root, ".git") };
+    }
+    // A worktree of a bare repository (`/srv/app.git`): git names the shared dir, where the config is, in `commondir`.
+    const commonDir = (await readTextOrNull(join(gitDir, "commondir")))?.trim();
+    if (commonDir) {
+      const shared = resolve(gitDir, commonDir);
+      return { root: shared, gitDir: shared };
     }
     return { root: projectDir, gitDir };
   } catch {

@@ -135,6 +135,31 @@ test("detectRepoInfo: a linked worktree resolves to its main repo's config and r
   assert.deepEqual(await detectRepoInfo(worktree), { repoId: await realpath(main), originUrl: null });
 });
 
+test("detectRepoInfo: worktrees of a bare repository share its config and path", async (t) => {
+  const base = await tempDir(t);
+  const bare = join(base, "app.git");
+  const worktrees = ["main", "feature"].map((name) => join(base, name));
+  for (const [index, name] of ["main", "feature"].entries()) {
+    const gitDir = join(bare, "worktrees", name);
+    await mkdir(gitDir, { recursive: true });
+    await writeFile(join(gitDir, "commondir"), "../..\n", "utf8");
+    await mkdir(worktrees[index]);
+    await writeFile(join(worktrees[index], ".git"), `gitdir: ${gitDir}\n`, "utf8");
+  }
+  await writeFile(join(bare, "config"), ORIGIN("git@github.com:me/repo.git"), "utf8");
+  for (const worktree of worktrees) {
+    assert.deepEqual(await detectRepoInfo(worktree), {
+      repoId: "github.com/me/repo",
+      originUrl: "git@github.com:me/repo.git"
+    });
+  }
+
+  await writeFile(join(bare, "config"), "[core]\n\tbare = true\n", "utf8");
+  for (const worktree of worktrees) {
+    assert.deepEqual(await detectRepoInfo(worktree), { repoId: await realpath(bare), originUrl: null });
+  }
+});
+
 test("detectRepoInfo: not a git checkout (or a broken gitfile) is null", async (t) => {
   const dir = await tempDir(t);
   assert.equal(await detectRepoInfo(dir), null);

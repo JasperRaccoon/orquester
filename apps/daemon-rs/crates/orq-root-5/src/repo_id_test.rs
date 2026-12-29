@@ -143,6 +143,26 @@ async fn a_linked_worktree_resolves_to_its_main_repo() {
     assert_eq!(detect_repo_info(&worktree).await, info(&sync::realpath(&main).unwrap(), None));
 }
 
+/// "detectRepoInfo: worktrees of a bare repository share its config and path"
+#[rt::test]
+async fn worktrees_of_a_bare_repository_share_its_config_and_path() {
+    let base = temp_dir("orquester-repo-id-");
+    let bare = base.join("app.git");
+    for name in ["main", "feature"] {
+        base.write(&format!("app.git/worktrees/{name}/commondir"), "../..\n");
+        base.write(&format!("{name}/.git"), format!("gitdir: {bare}/worktrees/{name}\n"));
+    }
+    base.write("app.git/config", origin("git@github.com:me/repo.git"));
+    for name in ["main", "feature"] {
+        assert_eq!(detect_repo_info(&base.join(name)).await, info("github.com/me/repo", Some("git@github.com:me/repo.git")));
+    }
+
+    base.write("app.git/config", "[core]\n\tbare = true\n");
+    for name in ["main", "feature"] {
+        assert_eq!(detect_repo_info(&base.join(name)).await, info(&sync::realpath(&bare).unwrap(), None));
+    }
+}
+
 /// "detectRepoInfo: not a git checkout (or a broken gitfile) is null"
 #[rt::test]
 async fn not_a_git_checkout_or_a_broken_gitfile_is_none() {

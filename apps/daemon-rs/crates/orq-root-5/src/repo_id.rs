@@ -27,8 +27,8 @@ pub struct RemoteRepoFields {
 ///
 /// 1. the `origin` remote URL, normalized (sibling clones share it wherever they live; skipped when [`normalize_git_url`] finds the URL
 ///    ambiguous);
-/// 2. the realpathed root of the main checkout (a linked worktree's `gitdir:` resolves through `<repo>/.git/worktrees/<name>`): local-only
-///    repos;
+/// 2. the realpathed root of the main checkout (a linked worktree's `gitdir:` resolves through `<repo>/.git/worktrees/<name>`), or the bare
+///    repository a worktree belongs to: local-only repos;
 /// 3. `None`: not a git checkout, or unreadable; the project groups on its own.
 ///
 /// Reads `.git`/`config` directly instead of spawning `git`: this runs for every project on every workspace listing.
@@ -89,6 +89,13 @@ async fn resolve_git_layout(project_dir: &str) -> Result<Option<GitLayout>> {
         let root = root.join("/");
         let root = if root.is_empty() { "/".to_owned() } else { root };
         return Ok(Some(GitLayout { git_dir: join(&[&root, ".git"]), root }));
+    }
+    // A worktree of a bare repository (`/srv/app.git`): git names the shared dir, where the config is, in `commondir`.
+    let common_dir = fs::read_file_to_string(&join(&[&git_dir, "commondir"])).await.unwrap_or_default();
+    let common_dir = str16::trim(&common_dir);
+    if !common_dir.is_empty() {
+        let shared = resolve(&[&git_dir, common_dir]);
+        return Ok(Some(GitLayout { root: shared.clone(), git_dir: shared }));
     }
     Ok(Some(GitLayout { root: project_dir.into(), git_dir }))
 }
