@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { androidProbeProblems, boxAndroidCapacity, boxGpuModes, gpuSignature, hostRenderProblem, parseAndroidProbe, usableHostGpu } from "./android-remote.ts";
+import { androidProbeProblems, boxAndroidCapacity, boxGpuModes, FFMPEG_INSTALL_SCRIPT, gpuSignature, hostRenderProblem, parseAndroidProbe, usableHostGpu } from "./android-remote.ts";
 
 const GiB = 1024 ** 3;
 
@@ -97,6 +102,26 @@ describe("an own Linux machine's probe problems", () => {
 
   it("names none for an orq-agent running as root: it needs no kvm group and no linger", () => {
     assert.deepEqual(androidProbeProblems(probe(["user=root", "groups=root", "linger=0"]), "jasper"), []);
+  });
+});
+
+describe("the ffmpeg install", () => {
+  it("ends root's apt-get when it is stopped", async (t) => {
+    const bin = await mkdtemp(join(tmpdir(), "orq-ffmpeg-stubs-"));
+    t.after(() => rm(bin, { recursive: true, force: true }));
+    const stub = (name: string, body: string) => writeFile(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    await symlink("/usr/bin/env", join(bin, "env"));
+    await stub("sudo", 'shift; exec "$@"');
+    await stub("apt-get", "echo started; (/bin/sleep 3; echo survived)");
+    const child = spawn("/bin/sh", ["-c", FFMPEG_INSTALL_SCRIPT], { env: { PATH: bin }, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out === "started\n") child.kill("SIGTERM");
+    });
+    // stdout closes only once nothing the script started holds it.
+    await once(child, "close");
+    assert.equal(out, "started\n");
   });
 });
 

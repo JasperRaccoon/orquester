@@ -360,7 +360,7 @@ impl BoxAndroidHostHooks for BoxAndroidHost {
     /// From the probe: CPUs, free memory, and on an own machine its free disk too (rented runners have room to spare); on a Mac what its
     /// simulators hold too.
     fn capacity_total(&self) -> i64 {
-        let running = self.emulators.borrow().values().filter(|record| !record.golden).count() as i64;
+        let running = self.live().len() as i64;
         let mem_available_bytes = self.mem_available.get();
         if self.mac() {
             let ios = self.own.sibling_load.as_ref().map_or(NO_LOAD, |load| load());
@@ -696,7 +696,7 @@ impl BoxAndroidHost {
             on_line: Some(self.line_reporter("ffmpeg", "Installing ffmpeg")),
             ..Default::default()
         };
-        let result = self.exec("/bin/sh", &["-c", FFMPEG_INSTALL_SCRIPT], options).await?;
+        let result = self.exec("/bin/sh", &["-c", &FFMPEG_INSTALL_SCRIPT], options).await?;
         if result.exit_code != 0 {
             return refuse(Code::PlatformNotReady, format!("Installing ffmpeg on {label} failed: {}", failure_of(&result)));
         }

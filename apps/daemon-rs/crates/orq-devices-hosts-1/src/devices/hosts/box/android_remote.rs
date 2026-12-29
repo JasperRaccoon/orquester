@@ -18,11 +18,13 @@ use orq_devices_1::devices::android::capacity::{CapacityInput, local_capacity};
 use orq_devices_1::devices::android::executor::DeviceExecutor;
 use orq_devices_1::devices::android::readiness::{FfmpegProbe, KvmProbe};
 use orq_devices_2::devices::toolchain::android_sdk::{avd_dir, profile_hash};
+use orq_root_4::boxes::service::toolchain::SUDO_STOP_TRAP;
 use rt::json::{self, Map, Value};
 use rt::path::posix;
 use rt::serde_ext::lenient;
 use rt::{Env, num, str16};
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 /// Where a Linux box of `provider` whose user's home is `home` keeps its device state: the device caches' dir on rented boxes,
 /// `~/.orquester/devices` on an owner's own machine (`byo`).
@@ -366,9 +368,11 @@ pub fn box_base_env(probe: &AndroidBoxProbe) -> Env {
 }
 
 /// Install ffmpeg (Ubuntu/Debian, passwordless sudo: Blacksmith runners). The lists are refreshed only when the first try fails (a
-/// fresh runner's lists are often current). Constant text.
-pub const FFMPEG_INSTALL_SCRIPT: &str = r#"set -eu
-apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "$@"; }
+/// fresh runner's lists are often current). Stopping it stops apt too ([`SUDO_STOP_TRAP`]). Constant text.
+pub static FFMPEG_INSTALL_SCRIPT: LazyLock<String> = LazyLock::new(|| {
+    format!("set -eu\n{SUDO_STOP_TRAP}\n{FFMPEG_INSTALL}")
+});
+const FFMPEG_INSTALL: &str = r#"apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "$@" & wait "$!"; }
 if ! apt install -y -q --no-install-recommends ffmpeg; then
   apt update -q
   apt install -y -q --no-install-recommends ffmpeg

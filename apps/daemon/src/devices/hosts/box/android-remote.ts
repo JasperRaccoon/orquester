@@ -12,9 +12,11 @@
 import { posix } from "node:path";
 
 import { ANDROID_SYSTEM_IMAGE, androidImageAbi, type AndroidAbi, type BoxSizeOffer, type DeviceCapacityBasis, type DeviceProfile, type DevicesSettings, type DeviceScreen, type MachineProblem } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 import { ANDROID_CACHE_SOURCE, ANDROID_GOLDEN_SNAPSHOT, ANDROID_RENTED_GPU_MODES, BOX_DEVICES_DIR, BOX_GOLDEN_MARKER } from "../../../boxes/github/device-cache.ts";
 import { BLACKSMITH_LINUX_IMAGES, BLACKSMITH_LINUX_SIZES, blacksmithRunnerLabel } from "../../../boxes/github/workflow-template.ts";
+import { SUDO_STOP_TRAP } from "../../../boxes/service/toolchain.ts";
 import { avdName, avdScreen, parseIni } from "../../android/avd-config.ts";
 import { localCapacity } from "../../android/capacity.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
@@ -316,10 +318,12 @@ export function boxBaseEnv(probe: Pick<AndroidBoxProbe, "path" | "nodePath" | "j
 
 /**
  * Install ffmpeg (Ubuntu/Debian, passwordless sudo: Blacksmith runners). The lists are refreshed
- * only when the first try fails (a fresh runner's lists are often current). Constant text.
+ * only when the first try fails (a fresh runner's lists are often current). Stopping it stops apt too
+ * ({@link SUDO_STOP_TRAP}). Constant text.
  */
 export const FFMPEG_INSTALL_SCRIPT = `set -eu
-apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "$@"; }
+${SUDO_STOP_TRAP}
+apt() { sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "$@" & wait "$!"; }
 if ! apt install -y -q --no-install-recommends ffmpeg; then
   apt update -q
   apt install -y -q --no-install-recommends ffmpeg
@@ -380,8 +384,7 @@ async function readMarker<T>(x: DeviceExecutor, path: string): Promise<Partial<T
   const text = await x.readText(path);
   if (text === null) return null;
   try {
-    const value: unknown = JSON.parse(text);
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Partial<T>) : null;
+    return asRecord(JSON.parse(text)) as Partial<T> | null;
   } catch {
     return null;
   }
