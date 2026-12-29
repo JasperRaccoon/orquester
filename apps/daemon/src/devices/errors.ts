@@ -5,7 +5,6 @@
  */
 
 import { DEVICE_ERROR_CODES, type DeviceErrorCode } from "@orquester/api";
-export { errorText } from "../error-text.ts";
 
 export type DeviceErrorCodeOrGeneric = DeviceErrorCode | "INVALID_ARGUMENT" | "PERMISSION_DENIED" | "UNAVAILABLE" | "CANCELLED" | "INTERNAL";
 

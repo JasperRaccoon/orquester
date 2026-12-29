@@ -18,11 +18,11 @@ import { StringDecoder } from "node:string_decoder";
 
 import { BOX_DISCONNECTED } from "../../../boxes/client/mux.ts";
 import type { BoxConnection, BoxExecOptions } from "../../../boxes/contracts.ts";
+import { errorText } from "../../../error-text.ts";
 import type { DownloadFn } from "../../toolchain/download.ts";
 import { cap, type ExecFn, type ExecOptions, type ExecResult, KILL_GRACE_MS, splitLines } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import { parseMemAvailable, parseProcNetTcp, parseProcStat, type ProcStat, type TcpRow } from "../../android/procs.ts";
-import { errorText } from "../../errors.ts";
 
 const PROC_READ_MS = 20_000;
 /** Ports the hub may take in a box. */

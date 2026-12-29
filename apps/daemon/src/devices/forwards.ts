@@ -30,8 +30,9 @@ import { DEVICE_METRO_PORT, type DevicePortForward } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import type { DaemonBoxes } from "../boxes/wiring.ts";
+import { errorText } from "../error-text.ts";
 import { KeyedQueue } from "../keyed-queue.ts";
-import { DeviceError, errorText } from "./errors.ts";
+import { DeviceError } from "./errors.ts";
 import type { DeviceCommandResult } from "./host.ts";
 
 /** A machine a device or a project runs on. */

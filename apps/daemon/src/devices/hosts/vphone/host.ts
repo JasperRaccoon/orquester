@@ -40,7 +40,8 @@ import { asRecord } from "@orquester/config/json";
 
 import { abortable } from "../../../abortable.ts";
 import type { BoxConnection, BoxHostForward, BoxProcess } from "../../../boxes/contracts.ts";
-import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
+import { errorText } from "../../../error-text.ts";
+import { DeviceError, isDeviceError } from "../../errors.ts";
 import type {
   DeviceActionOutcome,
   DeviceActionRequest,

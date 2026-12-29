@@ -47,7 +47,8 @@ import {
 } from "@orquester/api";
 import type { DevicePoolCacheState } from "@orquester/config";
 
-import { DeviceError, errorText, isDeviceError } from "./errors.ts";
+import { errorText } from "../error-text.ts";
+import { DeviceError, isDeviceError } from "./errors.ts";
 import type { DeviceHost, DeviceHostFactory, DeviceHostProgress, DeviceHostRegistry, DeviceRentalCaps, DeviceRentalQuote } from "./host.ts";
 import {
   decidePool,

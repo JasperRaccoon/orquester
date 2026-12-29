@@ -72,10 +72,11 @@ import {
 } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
+import { errorText } from "../error-text.ts";
 import { isInside } from "../path-probes.ts";
 import { DeviceActionLog, type DeviceActionDraft } from "./action-log.ts";
 import type { DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
-import { DeviceError, errorText, isDeviceError, releasedWhileBooting } from "./errors.ts";
+import { DeviceError, isDeviceError, releasedWhileBooting } from "./errors.ts";
 import {
   DeviceHostRegistry,
   deviceHostSummary,

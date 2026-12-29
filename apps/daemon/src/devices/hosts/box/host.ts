@@ -51,8 +51,9 @@ import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 import { abortable } from "../../../abortable.ts";
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE } from "../../../boxes/github/device-cache.ts";
+import { errorText } from "../../../error-text.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
-import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
+import { DeviceError, isDeviceError } from "../../errors.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import type {
   AgentDeviceCommand,
