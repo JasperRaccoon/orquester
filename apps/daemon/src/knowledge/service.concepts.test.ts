@@ -104,25 +104,11 @@ test("the merges file applies to the graph linking loads; the status counts the 
   assert.equal(status.conceptMerges, 1);
 });
 
-test("undoing a merge through the routes announces the graph change once and the status follows", async (t) => {
-  const h = await harness(t);
-  const list = (await h.app.inject({ method: "GET", url: knowledgeRoutes.conceptMerges })).json() as KnowledgeConceptMergesResponse;
-  assert.deepEqual(
-    list.merges.map((m) => m.id),
-    ["cm_warmup"]
-  );
-  const before = graphChanges(h.events);
-  const response = await h.app.inject({ method: "DELETE", url: knowledgeRoutes.conceptMerge("cm_warmup") });
-  assert.equal(response.statusCode, 204, response.body);
-  await h.knowledge.settled();
-  assert.equal(graphChanges(h.events) - before, 1);
-  assert.equal(h.knowledge.status().conceptMerges, 0);
-  assert.equal(h.knowledge.status().concepts, 2);
-});
-
 test("an undo publishes the status (the merges count) and exactly one graph change; linking's next status adds none", async (t) => {
   let linking!: KnowledgeLinking;
   const h = await harness(t, (built) => (linking = built));
+  const list = (await h.app.inject({ method: "GET", url: knowledgeRoutes.conceptMerges })).json() as KnowledgeConceptMergesResponse;
+  assert.deepEqual(list.merges.map((m) => m.id), ["cm_warmup"]);
   const before = graphChanges(h.events);
   const statusesBefore = h.events.filter((e) => e.type === KNOWLEDGE_STATUS_EVENT).length;
   assert.equal((await h.app.inject({ method: "DELETE", url: knowledgeRoutes.conceptMerge("cm_warmup") })).statusCode, 204);
@@ -132,6 +118,7 @@ test("an undo publishes the status (the merges count) and exactly one graph chan
   const statuses = h.events.filter((e) => e.type === KNOWLEDGE_STATUS_EVENT).slice(statusesBefore);
   assert.ok(statuses.length > 0, "a status after the undo");
   assert.equal((statuses.at(-1)!.payload as KnowledgeStatus).conceptMerges, 0, "it counts the merge gone");
+  assert.equal((statuses.at(-1)!.payload as KnowledgeStatus).concepts, 2, "and the merged concept back");
   assert.equal(graphChanges(h.events) - before, 1);
   // A linking status change later (a run's progress): the graph the undo announced is not announced again.
   linking.events.emit("status");

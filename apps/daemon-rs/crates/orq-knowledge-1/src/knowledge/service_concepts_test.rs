@@ -63,26 +63,12 @@ async fn the_merges_file_applies_to_the_graph_linking_loads() {
     h.close().await;
 }
 
-/// undoing a merge through the routes announces the graph change once and the status follows
-#[rt::test]
-async fn undoing_a_merge_announces_the_graph_change_once() {
-    let (h, _) = harness().await;
-    let list: KnowledgeConceptMergesResponse = ok(&h.get(knowledge_routes::CONCEPT_MERGES).await);
-    assert_eq!(list.merges.iter().map(|merge| merge.id.as_str()).collect::<Vec<_>>(), ["cm_warmup"]);
-    let before = h.graph_changes();
-    let response = h.delete(knowledge_routes::concept_merge("cm_warmup")).await;
-    assert_eq!(response.status_code, 204, "{}", response.body());
-    h.knowledge.settled().await;
-    assert_eq!(h.graph_changes() - before, 1);
-    let status = h.knowledge.status(None);
-    assert_eq!((status.concept_merges, status.concepts), (Some(0), 2));
-    h.close().await;
-}
-
 /// an undo publishes the status (the merges count) and exactly one graph change; linking's next status adds none
 #[rt::test]
 async fn an_undo_publishes_the_status_and_exactly_one_graph_change() {
     let (h, _) = harness().await;
+    let list: KnowledgeConceptMergesResponse = ok(&h.get(knowledge_routes::CONCEPT_MERGES).await);
+    assert_eq!(list.merges.iter().map(|merge| merge.id.as_str()).collect::<Vec<_>>(), ["cm_warmup"]);
     let (before, statuses_before) = (h.graph_changes(), h.statuses().len());
     assert_eq!(h.delete(knowledge_routes::concept_merge("cm_warmup")).await.status_code, 204);
     h.knowledge.settled().await;
@@ -90,7 +76,7 @@ async fn an_undo_publishes_the_status_and_exactly_one_graph_change() {
     rt::promise::tick().await;
     let statuses = h.statuses().split_off(statuses_before);
     let last = statuses.last().expect("a status after the undo");
-    assert_eq!(last.concept_merges, Some(0), "it counts the merge gone");
+    assert_eq!((last.concept_merges, last.concepts), (Some(0), 2), "it counts the merge gone and the merged concept back");
     assert_eq!(h.graph_changes() - before, 1);
     // A linking status change later (a run's progress): the graph the undo announced is not announced again.
     h.emit_linking_status();

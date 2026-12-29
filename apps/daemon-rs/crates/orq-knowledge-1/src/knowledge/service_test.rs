@@ -63,7 +63,7 @@ impl KnowledgePairChecksPort for Checks {
 pub(super) struct Module {
     start: Option<Start>,
     checks: Rc<Checks>,
-    queued: IndexSet<String>,
+    queued: RefCell<IndexSet<String>>,
     snapshot: KnowledgeLinkingSnapshot,
     rebuild_estimate: KnowledgeRebuildEstimate,
     /// The run whose worker chats are active.
@@ -146,7 +146,7 @@ impl KnowledgeLinking for FakeLinking {
         &self.events
     }
     fn gap_queued(&self) -> IndexSet<String> {
-        self.module.queued.clone()
+        self.module.queued.borrow().clone()
     }
     fn pair_checks(&self) -> Rc<dyn KnowledgePairChecksPort> {
         self.module.checks.clone()
@@ -165,7 +165,7 @@ fn recording_linking(start: Option<Start>) -> Rc<Module> {
     Rc::new(Module {
         start,
         checks: Rc::new(Checks { checks: RefCell::new(vec![check]), ..Checks::default() }),
-        queued: IndexSet::from(["ke_aaaaaaaaaaaa".to_owned()]),
+        queued: RefCell::new(IndexSet::from(["ke_aaaaaaaaaaaa".to_owned()])),
         snapshot: KnowledgeLinkingSnapshot { tokens: TOKENS, ..KnowledgeLinkingSnapshot::default() },
         rebuild_estimate: KnowledgeRebuildEstimate { entries: 7, tasks: 12 },
         worker_run: Some("kr_1"),
@@ -681,6 +681,25 @@ async fn search_reads_linkings_pair_checks_and_queued_gaps() {
     let similar = item["entry"]["similar"].as_array().cloned().unwrap_or_default();
     let contradicts = |entry: &Value| entry["reasons"].as_array().unwrap().iter().any(|reason| reason["kind"] == "contradicts");
     assert!(similar.iter().any(|entry| entry["entry"]["id"] == b && contradicts(entry)), "{similar:?}");
+
+    // The two entries are close and share no concept: a link gap, queued once linking queued both of them.
+    let graph = linking.ports.borrow()[0].graph.clone();
+    load_graph(&graph, &[concept("tactic-3d", "3-day free trial", &a), concept("tactic-14d", "14-day free trial", &b)], &[]).await.unwrap();
+    h.knowledge.settled().await;
+    let gaps = async || {
+        let insights: Value = ok(&h.get(knowledge_routes::INSIGHTS).await);
+        let gaps = insights["gaps"].as_array().unwrap().iter().map(|gap| {
+            let mut pair = [&gap["a"]["id"], &gap["b"]["id"]].map(|id| id.as_str().unwrap().to_owned());
+            pair.sort();
+            (pair, gap["queued"] == true)
+        });
+        gaps.collect::<Vec<_>>()
+    };
+    let pair = [a.clone(), b.clone()];
+    linking.queued.borrow_mut().insert(a);
+    assert_eq!(gaps().await, [(pair.clone(), false)], "one of the two is not enough");
+    linking.queued.borrow_mut().insert(b);
+    assert_eq!(gaps().await, [(pair, true)]);
     h.close().await;
 }
 
@@ -708,6 +727,7 @@ async fn a_linking_module_that_cannot_be_built_or_start_leaves_linking_paused() 
     let (reason, message) = paused(&h.knowledge.linking_status(None));
     assert_eq!(reason, KnowledgePauseReason::Error);
     assert!(message.contains("state.json is unreadable"), "{message}");
+    assert_eq!(failing.logged(), ["build 1", "start 1", "stop 1"], "the module that did not start is stopped");
     h.close().await;
 }
 
@@ -960,9 +980,11 @@ async fn pair_checks_that_change_which_entries_contradict_announce_the_graph_onc
     assert_eq!(h.graph_changes() - before, 0, "nothing contradicted there");
     linking.checks.record(vec![check(&e48, &e72, Contradicts), check(&e72, &daily, Unrelated), check(&e48, &daily, Contradicts)]);
     assert_eq!(h.graph_changes() - before, 1, "a new contradiction");
+    h.knowledge.settled().await;
+    let statuses_before = h.statuses().len();
     linking.checks.record(vec![check(&e48, &e72, Consistent), check(&e72, &daily, Unrelated), check(&e48, &daily, Contradicts)]);
     assert_eq!(h.graph_changes() - before, 2, "the checker overrides the graph's guess");
     h.knowledge.settled().await;
-    assert!(!h.statuses().is_empty());
+    assert_eq!(h.statuses().len(), statuses_before + 1, "the status follows");
     h.close().await;
 }

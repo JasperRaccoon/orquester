@@ -92,9 +92,10 @@ async function harness(t: TestContext, options: { enabled?: boolean; over?: Part
 /** A linking module that records what the service does with it. */
 function recordingLinking(options: { failStart?: boolean } = {}) {
   const log: string[] = [];
-  // What linking hands insights (phase 2 seams): one recorded check, one queued entry.
+  // What linking hands insights: one recorded check, one queued entry.
   const check: KnowledgePairCheck = { a: "ke_aaaaaaaaaaaa", b: "ke_bbbbbbbbbbbb", verdict: "contradicts", note: "48 h vs 72 h", checkedAt: "2026-10-27T10:00:00.000Z" };
   const pairChecks: KnowledgePairChecksPort = { all: () => [check], get: (a, b) => (a === check.a && b === check.b ? check : null), onChange: () => () => {} };
+  const queued = new Set(["ke_aaaaaaaaaaaa"]);
   const ports: Parameters<KnowledgeLinkingFactory>[0][] = [];
   const changes: KnowledgeEntryChange[] = [];
   const factory: KnowledgeLinkingFactory = (given) => {
@@ -110,7 +111,7 @@ function recordingLinking(options: { failStart?: boolean } = {}) {
       status: (): KnowledgeLinkingState => ({ state: "idle" }),
       entriesChanged: (change) => void changes.push(change),
       pairChecks,
-      gapQueued: () => new Set(["ke_aaaaaaaaaaaa"]),
+      gapQueued: () => queued,
       snapshot: () => ({ linking: { state: "idle" }, lastRun: null, recentRuns: [], workers: [], tokens: { week: { in: 1, out: 2 }, total: { in: 3, out: 4 } }, lastError: null }),
       rebuild: async () => undefined,
       rebuildEstimate: async () => ({ entries: 7, tasks: 12 }),
@@ -123,7 +124,7 @@ function recordingLinking(options: { failStart?: boolean } = {}) {
     };
     return linking;
   };
-  return { log, ports, changes, factory, pairChecks, check };
+  return { log, ports, changes, factory, pairChecks, check, queued };
 }
 
 test("with the plugin off nothing opens: no store directory, no embedder, no linking; data routes 409, settings and status answer", async (t) => {
@@ -372,6 +373,18 @@ test("search reads linking's pair checks and queued gaps: a checked contradictio
   const item = await h.inject("GET", knowledgeRoutes.item(a!));
   const similar = ((item.body!.entry as { similar?: { entry: { id: string }; reasons: { kind: string }[] }[] }).similar ?? []);
   assert.ok(similar.some((s) => s.entry.id === b && s.reasons.some((r) => r.kind === "contradicts")), JSON.stringify(similar));
+
+  // The two entries are close and share no concept: a link gap, queued once linking queued both of them.
+  await loadGraph(linking.ports[0]!.graph, [node("tactic-3d", "3-day free trial", [`${a}.md`]), node("tactic-14d", "14-day free trial", [`${b}.md`])]);
+  await h.knowledge.settled();
+  const gaps = async () => {
+    const body = (await h.inject("GET", knowledgeRoutes.insights)).body as { gaps: { a: { id: string }; b: { id: string }; queued: boolean }[] };
+    return body.gaps.map((gap) => [...[gap.a.id, gap.b.id].sort(), gap.queued]);
+  };
+  linking.queued.add(a!);
+  assert.deepEqual(await gaps(), [[a, b, false]], "one of the two is not enough");
+  linking.queued.add(b!);
+  assert.deepEqual(await gaps(), [[a, b, true]]);
 });
 
 test("a linking module that cannot be built, or cannot start, leaves linking paused with the error; the data routes still serve", async (t) => {
@@ -398,6 +411,7 @@ test("a linking module that cannot be built, or cannot start, leaves linking pau
   const started = h.knowledge.linkingStatus();
   assert.equal(started.state === "paused" && started.reason, "error");
   assert.match(started.state === "paused" ? started.message : "", /state\.json is unreadable/);
+  assert.deepEqual(failing.log, ["build 1", "start 1", "stop 1"], "the module that did not start is stopped");
 });
 
 test("worker routes: the worker is the stamped principal only, and must be a worker chat of the run in flight", async (t) => {
@@ -596,8 +610,10 @@ test("pair checks that change which entries contradict announce the graph once; 
   record([check(e48, e72, "contradicts"), check(e72, daily, "unrelated"), check(e48, daily, "contradicts")]);
   assert.equal(graphEvents() - before, 1, "a new contradiction");
   before = graphEvents();
+  await h.knowledge.settled();
+  const statusesBefore = h.statuses().length;
   record([check(e48, e72, "consistent"), check(e72, daily, "unrelated"), check(e48, daily, "contradicts")]);
   assert.equal(graphEvents() - before, 1, "the checker overrides the graph's guess");
   await h.knowledge.settled();
-  assert.ok(h.statuses().length > 0);
+  assert.equal(h.statuses().length, statusesBefore + 1, "the status follows");
 });
