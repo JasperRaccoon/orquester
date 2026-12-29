@@ -110,7 +110,9 @@ impl SessionToolsLogger for Warnings {
     }
 }
 
-/// A client that leaves: during a call, which is aborted and unfiled; within its body, which is logged. And a body too large.
+/// a client that leaves aborts its call
+///
+/// It leaves during a call, which is aborted and unfiled; within its body, which is logged. And a body too large.
 #[rt::test]
 async fn a_client_that_leaves_aborts_its_call() {
     let credentials = Rc::new(SessionToolCredentials::new());
