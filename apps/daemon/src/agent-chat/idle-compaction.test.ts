@@ -6,81 +6,34 @@ import type { SessionSummary } from "@orquester/api";
 import { IDLE_COMPACTION_LEAD_MS, type IdleCompactionCandidate } from "@orquester/api/agent-chat";
 import { agentPrefsSchema } from "@orquester/config";
 
-import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
-import type { Clock } from "../workflows/contracts.ts";
+import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../mcp/testing.ts";
 import { ChatIdleCompaction, type IdleCompactionPrefs } from "./idle-compaction.ts";
 import { sanitizeIdleCompactionCandidate } from "./summary.ts";
+import { FakeClock, type Posted } from "./testing.ts";
 
 const T0 = Date.parse("2026-10-22T12:00:00.000Z");
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/**
- * Manual timers: `advance` runs what came due, in order. Never a real sleep. The service decides
- * asynchronously after a wake, at the clock's time once `advance` returned: advance to a window's
- * start, not past its end.
- */
-class FakeClock implements Clock {
-  t = T0;
-  private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
-  now(): Date {
-    return new Date(this.t);
-  }
-  setTimeout(fn: () => void, ms: number): { cancel(): void } {
-    const timer = { at: this.t + Math.max(0, ms), fn, cancelled: false };
-    this.timers.push(timer);
-    return { cancel: () => void (timer.cancelled = true) };
-  }
-  pending(): number {
-    return this.timers.filter((timer) => !timer.cancelled).length;
-  }
-  nextAt(): number | null {
-    const live = this.timers.filter((timer) => !timer.cancelled).map((timer) => timer.at);
-    return live.length === 0 ? null : Math.min(...live);
-  }
-  advance(ms: number): void {
-    this.t += ms;
-    for (;;) {
-      const due = this.timers.filter((timer) => !timer.cancelled && timer.at <= this.t).sort((a, b) => a.at - b.at)[0];
-      if (!due) return;
-      due.cancelled = true;
-      due.fn();
-    }
-  }
-}
-
 /** The host behind the daemon's compact route, faked: receipts by command id, one compaction each. */
-class FakeHost implements DaemonApi {
-  readonly fsRoot = "/w";
-  readonly workspacesDir = "/w";
-  posts: { path: string; body: Record<string, unknown> }[] = [];
+class FakeHost extends FakeDaemonApi {
+  posts: Posted[] = [];
   /** Compactions the host actually ran (a repeated command id answers its receipt instead). */
   compactions: string[] = [];
   receipts = new Map<string, number>();
-  answer: DaemonResponse | null = null;
-  async request(_method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
+  fixedAnswer: DaemonResponse | null = null;
+  override async request(_method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
     const body = (opts?.body ?? {}) as Record<string, unknown>;
     this.posts.push({ path, body });
-    if (this.answer) return this.answer;
+    if (this.fixedAnswer) return this.fixedAnswer;
     const commandId = String(body.commandId);
     const seen = this.receipts.get(commandId);
     if (seen !== undefined) return { status: 200, body: { seq: seen } };
     this.compactions.push(commandId);
     this.receipts.set(commandId, this.receipts.size + 10);
     return { status: 200, body: { seq: this.receipts.get(commandId) } };
-  }
-  async uploadAttachment(): Promise<{ status: number; value: unknown }> {
-    throw new Error("not used");
-  }
-  subscribe(): () => void {
-    return () => undefined;
-  }
-  async publishHtmlRender(): Promise<never> {
-    throw new Error("not used");
-  }
-  async previewHtmlRender(): Promise<never> {
-    throw new Error("not used");
   }
 }
 
@@ -135,7 +88,7 @@ interface Harness {
 }
 
 function harness(opts: { prefs?: Partial<IdleCompactionPrefs>; clock?: FakeClock; chat?: FakeChat; host?: FakeHost; attach?: boolean } = {}): Harness {
-  const clock = opts.clock ?? new FakeClock();
+  const clock = opts.clock ?? new FakeClock(T0);
   const chat = opts.chat ?? new FakeChat();
   if (!opts.chat) chat.tabs.set("s1", chatTab());
   const host = opts.host ?? new FakeHost();
@@ -317,7 +270,7 @@ test("closing the tab or turning the setting off cancels it", async () => {
 
 test("a restart re-arms from the host's candidate alone; one inside the window fires at once, one past it never", async () => {
   // Before the window: the new process arms the same timer.
-  const clock = new FakeClock();
+  const clock = new FakeClock(T0);
   const host = new FakeHost();
   const first = harness({ clock, host });
   first.service.onCandidate("s1", candidate());
@@ -331,20 +284,20 @@ test("a restart re-arms from the host's candidate alone; one inside the window f
   assert.equal(clock.nextAt(), T0 + HOUR - IDLE_COMPACTION_LEAD_MS);
 
   // Down across the window's start: compacts the moment the first poll reports it.
-  const late = harness({ clock: Object.assign(new FakeClock(), { t: T0 + HOUR - MINUTE }) });
+  const late = harness({ clock: new FakeClock(T0 + HOUR - MINUTE) });
   late.service.onCandidate("s1", candidate());
   await settle(late);
   assert.deepEqual(late.host.compactions, ["idle-compact:s1:t1"]);
 
   // Down past the expiry: the cache is gone, nothing is sent.
-  const gone = harness({ clock: Object.assign(new FakeClock(), { t: T0 + HOUR }) });
+  const gone = harness({ clock: new FakeClock(T0 + HOUR) });
   gone.service.onCandidate("s1", candidate());
   await advance(gone, HOUR);
   assert.equal(gone.host.posts.length, 0);
 });
 
 test("no double compaction: a restart in the window re-posts the same command id, which the host answers from its receipt", async () => {
-  const clock = Object.assign(new FakeClock(), { t: T0 + HOUR - MINUTE });
+  const clock = new FakeClock(T0 + HOUR - MINUTE);
   const host = new FakeHost();
   const first = harness({ clock, host });
   first.service.onCandidate("s1", candidate());
@@ -361,18 +314,18 @@ test("no double compaction: a restart in the window re-posts the same command id
 
 test("an unavailable host is tried again until the window closes; a refusal waits for the chat to change", async () => {
   const h = harness();
-  h.host.answer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  h.host.fixedAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
   h.service.onCandidate("s1", candidate());
   await advance(h, HOUR - IDLE_COMPACTION_LEAD_MS);
   assert.equal(h.host.posts.length, 1);
   await advance(h, 15_000);
   assert.equal(h.host.posts.length, 2);
-  h.host.answer = null;
+  h.host.fixedAnswer = null;
   await advance(h, 15_000);
   assert.deepEqual(h.host.compactions, ["idle-compact:s1:t1"]);
 
   const refused = harness();
-  refused.host.answer = { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "moved on" } } };
+  refused.host.fixedAnswer = { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "moved on" } } };
   refused.service.onCandidate("s1", candidate());
   await advance(refused, HOUR - IDLE_COMPACTION_LEAD_MS);
   await advance(refused, IDLE_COMPACTION_LEAD_MS);

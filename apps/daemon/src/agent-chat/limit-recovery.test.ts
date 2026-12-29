@@ -5,6 +5,7 @@ import type { AgentAccount, UsageResponse } from "@orquester/api";
 import { USAGE_LIMIT_CONTINUE_MESSAGE, USAGE_LIMIT_RESUME_MARGIN_MS, type ThreadUsageLimitNotice } from "@orquester/api/agent-chat";
 import type { AccountCooldown } from "@orquester/config";
 
+import { busEvent } from "../mcp/testing.ts";
 import type { CooldownStore } from "../workflows/contracts.ts";
 import { continueMessage } from "../workflows/agent/prompt.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
@@ -440,7 +441,7 @@ test("a parked turn is interrupted, and the resume waits for it to settle on the
     setImmediate(() => {
       turnsBeforeSettling = h.api.turns().length;
       h.chat.applyFields("s1", { latestTurn: { turnId: "turn-1", state: "interrupted", startedAt: iso(T0), completedAt: iso(T0) }, chatSessionStatus: "ready" });
-      h.api.emit("s1");
+      h.api.emit(busEvent("session.updated", { id: "s1" }));
     });
   };
   await report(h, notice({ parked: true }));

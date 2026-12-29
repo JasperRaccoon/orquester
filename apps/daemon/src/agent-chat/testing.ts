@@ -1,11 +1,13 @@
-// What the busy-switch and limit-recovery tests share: the manual clock, and the daemon's own chat routes, faked.
-
-import type { EventMessage } from "@orquester/api";
+// What the busy-switch, limit-recovery and idle-compaction tests share: the manual clock, and the daemon's own chat routes, faked.
 
 import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../mcp/testing.ts";
 import type { Clock } from "../workflows/contracts.ts";
 
-/** Manual timers: `advance` runs what came due, in order, at once. Never a real sleep. */
+/**
+ * Manual timers: `advance` runs what came due, in order, at once. Never a real sleep. A service that decides
+ * asynchronously after a wake reads the clock once `advance` returned: advance to a window's start, not past its end.
+ */
 export class FakeClock implements Clock {
   private timers: { at: number; fn: () => void; cancelled: boolean }[] = [];
   constructor(public t: number) {}
@@ -19,6 +21,10 @@ export class FakeClock implements Clock {
   }
   pending(): number {
     return this.timers.filter((timer) => !timer.cancelled).length;
+  }
+  nextAt(): number | null {
+    const live = this.timers.filter((timer) => !timer.cancelled).map((timer) => timer.at);
+    return live.length === 0 ? null : Math.min(...live);
   }
   advance(ms: number): void {
     this.t += ms;
@@ -39,13 +45,10 @@ export interface Posted {
 
 /**
  * The daemon's own routes, faked: the head read, the turn / interrupt / account commands (each
- * answered from its receipt when its id was seen before), the bus.
+ * answered from its receipt when its id was seen before).
  */
-export class FakeApi implements DaemonApi {
-  readonly fsRoot = "/w";
-  readonly workspacesDir = "/w";
+export class FakeApi extends FakeDaemonApi {
   posts: Posted[] = [];
-  private readonly listeners = new Set<(event: EventMessage) => void>();
   turnAnswer: DaemonResponse = { status: 200, body: { seq: 7 } };
   /** What the host's live head read adds: laid over the answer. */
   head: Record<string, unknown> = {};
@@ -57,7 +60,7 @@ export class FakeApi implements DaemonApi {
   onInterrupt?: (body: Record<string, unknown>) => void;
   boxesOfChat?: DaemonApi["boxesOfChat"];
 
-  async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
+  override async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
     if (method === "GET" && path.endsWith("/head")) {
       return {
         status: 200,
@@ -92,25 +95,6 @@ export class FakeApi implements DaemonApi {
     }
     if (this.turnAnswer.status < 400) this.receipts.set(commandId, 7);
     return this.turnAnswer;
-  }
-  async uploadAttachment(): Promise<{ status: number; value: unknown }> {
-    return { status: 500, value: null };
-  }
-  subscribe(listener: (event: EventMessage) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-  /** `session.updated` of tab `id`. */
-  emit(id: string): void {
-    for (const listener of [...this.listeners]) {
-      listener({ id: "e", channel: "sessions", type: "session.updated", createdAt: new Date(0).toISOString(), payload: { id } });
-    }
-  }
-  async publishHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  async previewHtmlRender(): Promise<never> {
-    throw new Error("unused");
   }
   /** The bodies posted to `…/<command>`. */
   sent(command: string): Record<string, unknown>[] {

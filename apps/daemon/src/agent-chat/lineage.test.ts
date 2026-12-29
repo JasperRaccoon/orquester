@@ -11,11 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import type { EventMessage, PendingMergeBack, SessionSummary } from "@orquester/api";
+import type { PendingMergeBack, SessionSummary } from "@orquester/api";
 import { mergeBackContext, parseMergeBackMessage, threadHeadOf, type ThreadSnapshotPayload, type Turn } from "@orquester/api/agent-chat";
 
-import type { DaemonApi, DaemonResponse } from "../mcp/daemon-api.ts";
-import { headFromThreadRead } from "../mcp/testing.ts";
+import type { DaemonResponse } from "../mcp/daemon-api.ts";
+import { busEvent, FakeDaemonApi, headFromThreadRead } from "../mcp/testing.ts";
 import { acceptsMessage, LineageError, LineageService } from "./lineage.ts";
 
 const turn = (turnId: string, state: Turn["state"]): Turn => ({
@@ -77,7 +77,6 @@ function fakeWorld() {
   const sessions = new Map<string, SessionSummary>();
   const threads = new Map<string, ThreadSnapshotPayload>();
   const turns: Array<{ sessionId: string; body: Record<string, unknown> }> = [];
-  const listeners = new Set<(event: EventMessage) => void>();
   let turnStatus = 200;
   let turnCode = "HOST_UNAVAILABLE";
   let turnRefusal: { message?: string; detail?: unknown } = {};
@@ -86,47 +85,31 @@ function fakeWorld() {
    * again (orchestration `replayRecordedRejection`); a 503 records nothing.
    */
   const receipts = new Map<string, DaemonResponse>();
-  const api: DaemonApi = {
-    fsRoot: "/",
-    workspacesDir: "/w",
-    async request(method, path, opts): Promise<DaemonResponse> {
-      const read = /^\/api\/sessions\/([^/]+)\/(thread|head)$/.exec(path);
-      if (method === "GET" && read) {
-        const snap = threads.get(decodeURIComponent(read[1]!));
-        const answer: DaemonResponse = snap ? { status: 200, body: { kind: "snapshot", thread: snap } } : { status: 404, body: null };
-        return read[2] === "head" ? headFromThreadRead(answer, opts?.query) : answer;
-      }
-      const post = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
-      if (method === "POST" && post) {
-        const body = opts?.body as Record<string, unknown>;
-        const recorded = receipts.get(body.commandId as string);
-        if (recorded) return recorded;
-        turns.push({ sessionId: decodeURIComponent(post[1]!), body });
-        const answer: DaemonResponse =
-          turnStatus < 400
-            ? { status: 200, body: { seq: 9 } }
-            : {
-                status: turnStatus,
-                body: { error: { code: turnCode, message: turnRefusal.message ?? `refused: ${turnCode}`, ...("detail" in turnRefusal ? { detail: turnRefusal.detail } : {}) } }
-              };
-        if (answer.status !== 503) receipts.set(body.commandId as string, answer);
-        return answer;
-      }
-      return { status: 404, body: null };
-    },
-    async uploadAttachment() {
-      return { status: 503, value: null };
-    },
-    async publishHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "no pages in tests" };
-    },
-    async previewHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "no pages in tests" };
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+  const api = new FakeDaemonApi();
+  api.request = async (method, path, opts): Promise<DaemonResponse> => {
+    const read = /^\/api\/sessions\/([^/]+)\/(thread|head)$/.exec(path);
+    if (method === "GET" && read) {
+      const snap = threads.get(decodeURIComponent(read[1]!));
+      const answer: DaemonResponse = snap ? { status: 200, body: { kind: "snapshot", thread: snap } } : { status: 404, body: null };
+      return read[2] === "head" ? headFromThreadRead(answer, opts?.query) : answer;
     }
+    const post = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
+    if (method === "POST" && post) {
+      const body = opts?.body as Record<string, unknown>;
+      const recorded = receipts.get(body.commandId as string);
+      if (recorded) return recorded;
+      turns.push({ sessionId: decodeURIComponent(post[1]!), body });
+      const answer: DaemonResponse =
+        turnStatus < 400
+          ? { status: 200, body: { seq: 9 } }
+          : {
+              status: turnStatus,
+              body: { error: { code: turnCode, message: turnRefusal.message ?? `refused: ${turnCode}`, ...("detail" in turnRefusal ? { detail: turnRefusal.detail } : {}) } }
+            };
+      if (answer.status !== 503) receipts.set(body.commandId as string, answer);
+      return answer;
+    }
+    return { status: 404, body: null };
   };
   return {
     api,
@@ -148,11 +131,7 @@ function fakeWorld() {
       };
     },
     /** The parent's tab changed: the bus event the summary service raises. */
-    touch(id: string): void {
-      for (const listener of listeners) {
-        listener({ channel: "sessions", type: "updated", payload: { id } } as unknown as EventMessage);
-      }
-    },
+    touch: (id: string): void => api.emit(busEvent("updated", { id })),
     listing: {
       get: (id: string) => sessions.get(id),
       list: () => [...sessions.values()]

@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import type { EventMessage } from "@orquester/api";
 import { parseSessionsConfig } from "@orquester/config";
 
-import type { DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
+import type { DaemonMethod, DaemonRequestOptions, DaemonResponse } from "../mcp/daemon-api.ts";
+import { FakeDaemonApi } from "../mcp/testing.ts";
 import { ManualClock } from "../workflows/testing/fakes.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 import { ChatScheduledPrompts, ScheduledPromptError } from "./scheduled-prompts.ts";
@@ -21,9 +21,7 @@ class PlatformClock extends ManualClock {
 }
 
 /** The daemon's own routes, faked: the head read and the `/turn` command with the host's receipts and `ifIdle`. */
-class FakeApi implements DaemonApi {
-  readonly fsRoot = "/w";
-  readonly workspacesDir = "/w";
+class FakeApi extends FakeDaemonApi {
   turns: Record<string, unknown>[] = [];
   /** Commands the host already took, by id. */
   receipts = new Set<string>();
@@ -31,7 +29,7 @@ class FakeApi implements DaemonApi {
   activeTurn = false;
   turnAnswer: DaemonResponse | null = null;
 
-  async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
+  override async request(method: DaemonMethod, path: string, opts?: DaemonRequestOptions): Promise<DaemonResponse> {
     if (method === "GET" && path.endsWith("/head")) {
       return {
         status: 200,
@@ -50,18 +48,6 @@ class FakeApi implements DaemonApi {
     this.receipts.add(commandId);
     this.turns.push(body);
     return { status: 200, body: { seq: 1 } };
-  }
-  async uploadAttachment(): Promise<{ status: number; value: unknown }> {
-    return { status: 500, value: null };
-  }
-  subscribe(_listener: (event: EventMessage) => void): () => void {
-    return () => undefined;
-  }
-  async publishHtmlRender(): Promise<never> {
-    throw new Error("unused");
-  }
-  async previewHtmlRender(): Promise<never> {
-    throw new Error("unused");
   }
 }
 

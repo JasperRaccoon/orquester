@@ -8,6 +8,7 @@ import {
   type ChatBusySwitchState
 } from "@orquester/api/agent-chat";
 
+import { busEvent } from "../mcp/testing.ts";
 import { ChatSessionManager } from "./chat-sessions.ts";
 import { BUSY_SWITCH_FENCE_MESSAGE, ChatBusySwitch, busySwitchCommandId, busySwitchCommandRefusal } from "./busy-switch.ts";
 import { FakeApi, FakeClock } from "./testing.ts";
@@ -64,7 +65,7 @@ function harness(opts: { refId?: string; fields?: AgentChatSessionSummaryFields;
     if (step !== undefined && step !== lastStep) log.push(`persist:${step}`);
     lastStep = step;
     h.nonce = chat.accountSwitchNonceOf("s1") ?? h.nonce;
-    api.emit(summary.id);
+    api.emit(busEvent("session.updated", { id: summary.id }));
   });
   const h: Harness = {
     nonce: chat.accountSwitchNonceOf("s1") ?? undefined,

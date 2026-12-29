@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 
-import type { EventMessage, SessionSummary } from "@orquester/api";
+import type { SessionSummary } from "@orquester/api";
 import {
   parseThreadMessage,
   replyNoticeText,
@@ -32,8 +32,8 @@ import {
   type Turn
 } from "@orquester/api/agent-chat";
 
-import type { DaemonApi, DaemonResponse } from "../mcp/daemon-api.ts";
-import { headFromThreadRead } from "../mcp/testing.ts";
+import type { DaemonResponse } from "../mcp/daemon-api.ts";
+import { busEvent, FakeDaemonApi, headFromThreadRead } from "../mcp/testing.ts";
 import { DelegateStopCascade } from "./delegates.ts";
 import { LineageService } from "./lineage.ts";
 import { HELD_AFTER_STOP_TEXT, HISTORY_RETRY_MAX_MS, MAX_REDELIVERY_READS, ReplyError, ReplyRouter } from "./replies.ts";
@@ -85,7 +85,6 @@ function fakeHost() {
   const posts: Post[] = [];
   const interrupts: Post[] = [];
   const receipts = new Map<string, DaemonResponse>();
-  const listeners = new Set<(event: EventMessage) => void>();
   let ids = 0;
   /** Called on every accepted `/turn` before it lands (assert what is on disk then). */
   let beforePost: ((post: Post) => void) | null = null;
@@ -150,146 +149,130 @@ function fakeHost() {
         hasPendingUserInput: t.asking || t.questions.length > 0
       } as SessionSummary);
     }
-    for (const listener of listeners) listener({ channel: "sessions", type, payload: { id } } as unknown as EventMessage);
+    api.emit(busEvent(type, { id }));
   };
 
-  const api: DaemonApi = {
-    fsRoot: "/",
-    workspacesDir: "/w",
-    async request(method, path, opts): Promise<DaemonResponse> {
-      const read = /^\/api\/sessions\/([^/]+)\/thread$/.exec(path);
-      if (method === "GET" && read) {
-        const id = decodeURIComponent(read[1]!);
-        if (!sessions.has(id)) return { status: 404, body: null };
-        const after = opts?.query?.after;
-        if (after !== undefined) {
-          const t = thread(id);
-          return { status: 200, body: { kind: "events", seq: t.seq, events: t.events.filter((e) => e.seq > Number(after)) } };
-        }
-        snapshotReads.set(id, (snapshotReads.get(id) ?? 0) + 1);
-        return { status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } };
+  const api = new FakeDaemonApi();
+  api.request = async (method, path, opts): Promise<DaemonResponse> => {
+    const read = /^\/api\/sessions\/([^/]+)\/thread$/.exec(path);
+    if (method === "GET" && read) {
+      const id = decodeURIComponent(read[1]!);
+      if (!sessions.has(id)) return { status: 404, body: null };
+      const after = opts?.query?.after;
+      if (after !== undefined) {
+        const t = thread(id);
+        return { status: 200, body: { kind: "events", seq: t.seq, events: t.events.filter((e) => e.seq > Number(after)) } };
       }
-      const head = /^\/api\/sessions\/([^/]+)\/head$/.exec(path);
-      if (method === "GET" && head) {
-        const id = decodeURIComponent(head[1]!);
-        if (!sessions.has(id)) return { status: 404, body: null };
-        headReads.set(id, (headReads.get(id) ?? 0) + 1);
-        beforeHeadRead?.(id);
-        return headFromThreadRead({ status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } }, opts?.query);
+      snapshotReads.set(id, (snapshotReads.get(id) ?? 0) + 1);
+      return { status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } };
+    }
+    const head = /^\/api\/sessions\/([^/]+)\/head$/.exec(path);
+    if (method === "GET" && head) {
+      const id = decodeURIComponent(head[1]!);
+      if (!sessions.has(id)) return { status: 404, body: null };
+      headReads.set(id, (headReads.get(id) ?? 0) + 1);
+      beforeHeadRead?.(id);
+      return headFromThreadRead({ status: 200, body: { kind: "snapshot", thread: snapshotOf(id) } }, opts?.query);
+    }
+    const history = /^\/api\/sessions\/([^/]+)\/history$/.exec(path);
+    if (method === "GET" && history) {
+      historyReads += 1;
+      const t = thread(decodeURIComponent(history[1]!));
+      if (historyMode.endless) {
+        return { status: 200, body: { threadId: history[1], turns: [], items: [], checkpoints: [], page: { beforeCursor: "more" }, seq: t.seq } };
       }
-      const history = /^\/api\/sessions\/([^/]+)\/history$/.exec(path);
-      if (method === "GET" && history) {
-        historyReads += 1;
-        const t = thread(decodeURIComponent(history[1]!));
-        if (historyMode.endless) {
-          return { status: 200, body: { threadId: history[1], turns: [], items: [], checkpoints: [], page: { beforeCursor: "more" }, seq: t.seq } };
-        }
-        return {
-          status: 200,
-          body: {
-            threadId: history[1],
-            turns: t.archived.map((turn, i) => ({
-              turnId: turn.turnId,
-              ordinal: i + 1,
-              userMessageId: turn.userMessageId ?? null,
-              requestedAt: "t",
-              startedAt: "t",
-              completedAt: turn.completedAt,
-              rewindable: true
-            })),
-            items: t.items,
-            checkpoints: [],
-            page: { beforeCursor: null },
-            seq: t.seq
-          }
-        };
-      }
-      const interruptPath = /^\/api\/sessions\/([^/]+)\/interrupt$/.exec(path);
-      if (method === "POST" && interruptPath) {
-        // The host's interrupt: the running turn settles `interrupted`; a cascade's cause leaves
-        // its `STOP_CASCADED_ACTIVITY_KIND` row on that turn, as the host writes it.
-        const sessionId = decodeURIComponent(interruptPath[1]!);
-        const body = (opts?.body ?? {}) as Record<string, unknown>;
-        interrupts.push({ sessionId, body });
-        const t = thread(sessionId);
-        const turn = active(t);
-        if (turn) {
-          if (body.cause !== undefined) {
-            t.items.push({ kind: "activity", id: `stop-${turn.turnId}`, activityKind: STOP_CASCADED_ACTIVITY_KIND, tone: "info", summary: "Stopped", payload: body.cause, turnId: turn.turnId, createdAt: "t" } as unknown as ThreadItem);
-          }
-          turn.state = "interrupted";
-          turn.completedAt = "t";
-          t.seq += 1;
-          touch(sessionId);
-        }
-        return { status: 200, body: { seq: t.seq } };
-      }
-      const turnPath = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
-      if (method === "POST" && turnPath) {
-        const sessionId = decodeURIComponent(turnPath[1]!);
-        const body = opts?.body as Record<string, unknown>;
-        const commandId = body.commandId as string;
-        const recorded = receipts.get(commandId);
-        if (recorded) return recorded;
-        if (refuseNext) {
-          const refusal = refuseNext;
-          refuseNext = null;
-          if (refusal.status !== 503) receipts.set(commandId, refusal);
-          return refusal;
-        }
-        if (raceOnNextPost.delete(sessionId)) {
-          const raced = thread(sessionId);
-          raced.seq += 1;
-          raced.turns.push({ turnId: "raced-turn", state: "running", turnCount: null, requestedAt: "t", startedAt: "t", completedAt: null, assistantMessageId: null });
-        }
-        const t = thread(sessionId);
-        if (body.ifIdle === true && active(t)) {
-          // The host's precondition: refused, NOT recorded (the same id may land later).
-          return { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "working" } } };
-        }
-        const post = { sessionId, body };
-        beforePost?.(post);
-        posts.push(post);
-        const messageId = `msg-${(ids += 1)}`;
-        const running = active(t);
-        t.seq += 1;
-        t.events.push({ seq: t.seq, type: "thread.message-sent", commandId, payload: { messageId, role: "user", text: body.input, turnId: running?.turnId ?? null } });
-        t.items.push({ kind: "message", id: messageId, role: "user", text: body.input as string, turnId: running?.turnId ?? null, streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
-        if (!running) {
-          t.seq += 1;
-          const turnId = `turn-${ids}`;
-          t.events.push({ seq: t.seq, type: "thread.turn-start-requested", commandId, payload: { turnId: null, messageId, interactionMode: body.interactionMode ?? "default" } });
-          t.turns.push({
-            turnId,
-            state: "running",
-            turnCount: null,
+      return {
+        status: 200,
+        body: {
+          threadId: history[1],
+          turns: t.archived.map((turn, i) => ({
+            turnId: turn.turnId,
+            ordinal: i + 1,
+            userMessageId: turn.userMessageId ?? null,
             requestedAt: "t",
             startedAt: "t",
-            completedAt: null,
-            assistantMessageId: null,
-            userMessageId: messageId,
-            ...(body.causedBy ? { causedBy: body.causedBy as CausedBy } : {})
-          });
+            completedAt: turn.completedAt,
+            rewindable: true
+          })),
+          items: t.items,
+          checkpoints: [],
+          page: { beforeCursor: null },
+          seq: t.seq
         }
-        const answer: DaemonResponse = { status: 200, body: { seq: t.seq } };
-        receipts.set(commandId, answer);
-        return answer;
-      }
-      return { status: 404, body: null };
-    },
-    async uploadAttachment() {
-      return { status: 503, value: null };
-    },
-    async publishHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "none" };
-    },
-    async previewHtmlRender() {
-      return { ok: false, code: "UNAVAILABLE", message: "none" };
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+      };
     }
+    const interruptPath = /^\/api\/sessions\/([^/]+)\/interrupt$/.exec(path);
+    if (method === "POST" && interruptPath) {
+      // The host's interrupt: the running turn settles `interrupted`; a cascade's cause leaves
+      // its `STOP_CASCADED_ACTIVITY_KIND` row on that turn, as the host writes it.
+      const sessionId = decodeURIComponent(interruptPath[1]!);
+      const body = (opts?.body ?? {}) as Record<string, unknown>;
+      interrupts.push({ sessionId, body });
+      const t = thread(sessionId);
+      const turn = active(t);
+      if (turn) {
+        if (body.cause !== undefined) {
+          t.items.push({ kind: "activity", id: `stop-${turn.turnId}`, activityKind: STOP_CASCADED_ACTIVITY_KIND, tone: "info", summary: "Stopped", payload: body.cause, turnId: turn.turnId, createdAt: "t" } as unknown as ThreadItem);
+        }
+        turn.state = "interrupted";
+        turn.completedAt = "t";
+        t.seq += 1;
+        touch(sessionId);
+      }
+      return { status: 200, body: { seq: t.seq } };
+    }
+    const turnPath = /^\/api\/sessions\/([^/]+)\/turn$/.exec(path);
+    if (method === "POST" && turnPath) {
+      const sessionId = decodeURIComponent(turnPath[1]!);
+      const body = opts?.body as Record<string, unknown>;
+      const commandId = body.commandId as string;
+      const recorded = receipts.get(commandId);
+      if (recorded) return recorded;
+      if (refuseNext) {
+        const refusal = refuseNext;
+        refuseNext = null;
+        if (refusal.status !== 503) receipts.set(commandId, refusal);
+        return refusal;
+      }
+      if (raceOnNextPost.delete(sessionId)) {
+        const raced = thread(sessionId);
+        raced.seq += 1;
+        raced.turns.push({ turnId: "raced-turn", state: "running", turnCount: null, requestedAt: "t", startedAt: "t", completedAt: null, assistantMessageId: null });
+      }
+      const t = thread(sessionId);
+      if (body.ifIdle === true && active(t)) {
+        // The host's precondition: refused, NOT recorded (the same id may land later).
+        return { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "working" } } };
+      }
+      const post = { sessionId, body };
+      beforePost?.(post);
+      posts.push(post);
+      const messageId = `msg-${(ids += 1)}`;
+      const running = active(t);
+      t.seq += 1;
+      t.events.push({ seq: t.seq, type: "thread.message-sent", commandId, payload: { messageId, role: "user", text: body.input, turnId: running?.turnId ?? null } });
+      t.items.push({ kind: "message", id: messageId, role: "user", text: body.input as string, turnId: running?.turnId ?? null, streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
+      if (!running) {
+        t.seq += 1;
+        const turnId = `turn-${ids}`;
+        t.events.push({ seq: t.seq, type: "thread.turn-start-requested", commandId, payload: { turnId: null, messageId, interactionMode: body.interactionMode ?? "default" } });
+        t.turns.push({
+          turnId,
+          state: "running",
+          turnCount: null,
+          requestedAt: "t",
+          startedAt: "t",
+          completedAt: null,
+          assistantMessageId: null,
+          userMessageId: messageId,
+          ...(body.causedBy ? { causedBy: body.causedBy as CausedBy } : {})
+        });
+      }
+      const answer: DaemonResponse = { status: 200, body: { seq: t.seq } };
+      receipts.set(commandId, answer);
+      return answer;
+    }
+    return { status: 404, body: null };
   };
 
   return {
@@ -380,9 +363,7 @@ function fakeHost() {
   };
 
   function emitPending(id: string, requestId: string, title: string, open: boolean): void {
-    for (const listener of listeners) {
-      listener({ channel: "sessions", type: "agentChat.pending", payload: { id, requestId, kind: "question", title, open } } as unknown as EventMessage);
-    }
+    api.emit(busEvent("agentChat.pending", { id, requestId, kind: "question", title, open }));
   }
 }
 
