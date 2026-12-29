@@ -87,6 +87,8 @@ Keep comments that state an invariant, a reason or a protocol fact, shortened wh
 - `*.testing.ts`, fakes and harnesses are ordinary modules (other crates' tests use them).
 - A test that only checks a TypeScript/Node artefact (tsx loading, type-level checks, the module graph) is listed in the crate's `NOT_PORTED.md` with the reason. Nothing else may be skipped, `#[ignore]`d, weakened or deleted. If a test shows
   the port is wrong, fix the port.
+- The one exception is macOS (`.github/workflows/mac.yml`): a test that needs `/proc`, lets this machine play a Linux box, or meets a limit of macOS or of its CI machines carries
+  `#[cfg_attr(target_os = "macos", ignore = "<that reason>")]`. It runs on Linux.
 - Tests never touch the live daemon, its appdir (`/var/lib/orquester/daemon`, `~/.claude`, …), its tmux socket, ports or the network: temp dirs only.
 
 ## Rules of work
