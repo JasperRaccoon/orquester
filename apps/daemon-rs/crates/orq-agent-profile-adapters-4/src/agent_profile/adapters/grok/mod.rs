@@ -1881,12 +1881,12 @@ impl GrokProfileAdapter {
         write_command(&self.commands_dir(), draft, &self.markdown_options(false)).await?;
         remove_profile_path(&command.file, &self.write_options()).await?;
         self.invalidate();
+        // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+        let fresh = self.read_config().await;
         if was_off {
-            // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
-            let fresh = self.read_config().await;
             fresh.require_readable()?;
-            self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name)?]).await?;
         }
+        self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name)?]).await?;
         Ok(mutated(ProfileItemKind::Command, &name, Vec::new()))
     }
 

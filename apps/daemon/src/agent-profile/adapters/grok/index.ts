@@ -1900,12 +1900,10 @@ export class GrokProfileAdapter implements ProfileAdapter {
     );
     await removeProfilePath(ref.file, { backups: this.backups, agent: AGENT });
     this.invalidate();
-    if (wasOff) {
-      // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
-      const fresh = { config: await this.readConfig() };
-      this.requireConfig(fresh);
-      await this.writeConfig(fresh, [renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name)]);
-    }
+    // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+    const fresh = { config: await this.readConfig() };
+    if (wasOff) this.requireConfig(fresh);
+    await this.writeConfig(fresh, [renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name)]);
     return { itemIds: [itemId("command", document.name)], notes: [] };
   }
 

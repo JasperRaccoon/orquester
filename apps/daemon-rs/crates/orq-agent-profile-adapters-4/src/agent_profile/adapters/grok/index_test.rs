@@ -650,6 +650,9 @@ async fn deleting_or_renaming_an_off_item_keeps_what_was_turned_off_during_inspe
     fx.turn("command:my-cmd", false).await;
     let skill = fx.item("skill:own-skill").await;
     let command = fx.item("command:my-cmd").await;
+    let document = |name: &str| json!({ "kind": "command", "document": { "name": name, "frontmatter": {}, "body": "Do it\n" } });
+    fx.create(document("on-cmd"), Fail).await;
+    let on_command = fx.item("command:on-cmd").await;
     // A write drops the cached inspect, so the delete runs one.
     fx.turn("skill:agents/shared-skill", false).await;
 
@@ -658,9 +661,13 @@ async fn deleting_or_renaming_an_off_item_keeps_what_was_turned_off_during_inspe
     assert_eq!(fx.doc().await["skills"]["disabled"], json!(["my-cmd", "shared-skill", "by-hand"]));
 
     fx.off_during_inspect.set(Some("by-hand-2"));
-    let renamed = json!({ "kind": "command", "document": { "name": "my-command", "frontmatter": {}, "body": "Do it\n" } });
-    fx.try_update(&command, renamed).await.unwrap();
+    fx.try_update(&command, document("my-command")).await.unwrap();
     assert_eq!(fx.doc().await["skills"]["disabled"], json!(["shared-skill", "by-hand-2", "by-hand", "my-command"]));
+
+    // The renamed command itself is turned off meanwhile: it stays off under its new name.
+    fx.off_during_inspect.set(Some("on-cmd"));
+    fx.try_update(&on_command, document("off-cmd")).await.unwrap();
+    assert_eq!(fx.doc().await["skills"]["disabled"], json!(["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]));
 }
 
 /// hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused

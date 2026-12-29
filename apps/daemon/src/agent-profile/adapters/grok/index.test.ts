@@ -536,6 +536,8 @@ test("deleting or renaming an off skill or command keeps what was turned off whi
   }
   const skill = await item(fx, "skill:own-skill");
   const command = await item(fx, "command:my-cmd");
+  await fx.adapter.create({ kind: "command", document: { name: "on-cmd", frontmatter: {}, body: "Do it\n" } }, { onConflict: "fail" });
+  const onCommand = await item(fx, "command:on-cmd");
   // A write drops the cached inspect, so the delete runs one.
   await fx.adapter.setEnabled("skill:agents/shared-skill", (await item(fx, "skill:agents/shared-skill")).revision, false);
   const turnOff = (name: string) => (text: string) => text.replace('"shared-skill"', `"shared-skill", "${name}"`);
@@ -548,6 +550,11 @@ test("deleting or renaming an off skill or command keeps what was turned off whi
   fx.editDuringInspect = turnOff("by-hand-2");
   await fx.adapter.update("command:my-cmd", command.revision, { kind: "command", document: { name: "my-command", frontmatter: {}, body: "Do it\n" } });
   assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command"]);
+
+  // The renamed command itself is turned off meanwhile: it stays off under its new name.
+  fx.editDuringInspect = turnOff("on-cmd");
+  await fx.adapter.update("command:on-cmd", onCommand.revision, { kind: "command", document: { name: "off-cmd", frontmatter: {}, body: "Do it\n" } });
+  assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command", "off-cmd"]);
 });
 
 test("hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused", async (t) => {
