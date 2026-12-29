@@ -54,9 +54,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.12.0
         version: 1.29.0(zod@3.25.76)
-      '@opencode-ai/sdk':
-        specifier: ^1.18.31
-        version: 1.18.31
       '@orquester/api':
         specifier: workspace:*
         version: link:../../packages/api
@@ -72,9 +69,6 @@ importers:
       better-sqlite3:
         specifier: ^12.0.0
         version: 12.11.1
-      croner:
-        specifier: ^10.0.1
-        version: 10.0.1
       fastify:
         specifier: ^4.28.1
         version: 4.29.1
@@ -124,9 +118,6 @@ importers:
         specifier: ^3.25.2
         version: 3.25.2(zod@3.25.76)
     devDependencies:
-      '@types/bcryptjs':
-        specifier: ^3.0.0
-        version: 3.0.0
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0
@@ -255,9 +246,6 @@ importers:
         specifier: ^6.4.6
         version: 6.4.6(@types/node@22.19.21)(jiti@2.7.0)(sass@1.51.0)(tsx@4.22.4)(yaml@2.9.1)
     devDependencies:
-      '@types/jsdom':
-        specifier: ^21.1.7
-        version: 21.1.7
       '@types/node':
         specifier: ^22.19.21
         version: 22.19.21
@@ -267,9 +255,6 @@ importers:
       '@types/react-dom':
         specifier: ^18.3.5
         version: 18.3.7(@types/react@18.3.31)
-      jsdom:
-        specifier: ^26.1.0
-        version: 26.1.0
       tsx:
         specifier: ^4.22.4
         version: 4.22.4
@@ -321,9 +306,6 @@ importers:
         specifier: workspace:*
         version: link:../api
     devDependencies:
-      '@types/node':
-        specifier: ^22
-        version: 22.19.21
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -1557,9 +1539,6 @@ packages:
   '@novnc/novnc@1.7.0':
     resolution: {integrity: sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==}
 
-  '@opencode-ai/sdk@1.18.31':
-    resolution: {integrity: sha512-Raouthf8Lhe9edjvYeeSK7SgvdoU6bBjH9qV3f70dHoa6h+z0X2TMz/e22/wKp/StlFUZ4kIRpYYxFnY8/k01w==}
-
   '@peculiar/asn1-schema@2.8.0':
     resolution: {integrity: sha512-7YT0U/ze0tF2QOBbE15gKZwy5tvgGyLRiRHLzhlbOpf7BT032oBSd0haZqXn5W6l26WLlu3dyxzjM+2638/z2Q==}
 
@@ -2129,10 +2108,6 @@ packages:
 
   '@types/babel__traverse@7.28.0':
     resolution: {integrity: sha512-8PvcXf70gTDZBgt9ptxJ8elBeBjcLOAcOtoO/mPJjtji1+CdGbHgm77om1GrsPxsiE+uXIpNSK64UYaIwQXd4Q==}
-
-  '@types/bcryptjs@3.0.0':
-    resolution: {integrity: sha512-WRZOuCuaz8UcZZE4R5HXTco2goQSI2XxjGY3hbM/xDvwmqFWd4ivooImsMx65OKM6CtNKbnZ5YL+YwAwK7c1dg==}
-    deprecated: This is a stub types definition. bcryptjs provides its own type definitions, so you do not need this installed.
 
   '@types/better-sqlite3@9.6.0':
     resolution: {integrity: sha512-ZEEwBSgMu7GYJOynoagg5X9JbxfL6dTJDsgViJIqh67jV44kyOr9RXfmFjLK5rzC4MWssP06t9hu/JwGDnUbCg==}
@@ -6793,10 +6768,6 @@ snapshots:
 
   '@novnc/novnc@1.7.0': {}
 
-  '@opencode-ai/sdk@1.18.31':
-    dependencies:
-      cross-spawn: 7.0.6
-
   '@peculiar/asn1-schema@2.8.0':
     dependencies:
       '@peculiar/utils': 2.0.3
@@ -7323,10 +7294,6 @@ snapshots:
   '@types/babel__traverse@7.28.0':
     dependencies:
       '@babel/types': 7.29.7
-
-  '@types/bcryptjs@3.0.0':
-    dependencies:
-      bcryptjs: 3.0.3
 
   '@types/better-sqlite3@9.6.0':
     dependencies:

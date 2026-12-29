@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { mock } from "node:test";
 
 if (process.env.TZ !== "Europe/Berlin") throw new Error("run with TZ=Europe/Berlin");
-const { Cron, CronPattern } = await import(createRequire(path.resolve(import.meta.dirname, "../../../../../daemon/package.json")).resolve("croner"));
+const { Cron, CronPattern } = await import(createRequire(path.resolve(import.meta.dirname, "../../../../../../packages/api/package.json")).resolve("croner"));
 // "Now" is at noon; tests/golden.rs starts its clock there too.
 mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 25, 12, 0, 0) });
 
