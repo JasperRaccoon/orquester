@@ -15,6 +15,7 @@ import {
 import type { AsyncBuffer } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
 import type { FsParquetResponse, ParquetColumn } from "@orquester/api";
+import { excerpt } from "./error-text.ts";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
@@ -285,7 +286,7 @@ function serializeCell(value: unknown): unknown {
   // NaN/±Infinity are legal DOUBLE values but not legal JSON — send as strings.
   if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
   if (typeof value === "boolean") return value;
-  if (typeof value === "string") return capString(value);
+  if (typeof value === "string") return excerpt(value, CELL_MAX_CHARS);
   if (typeof value === "bigint") {
     return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)
       ? Number(value)
@@ -299,16 +300,14 @@ function serializeCell(value: unknown): unknown {
     return `0x${hex}${value.length > BYTES_PREVIEW ? "…" : ""}`;
   }
   try {
-    return capString(
+    return excerpt(
       JSON.stringify(value, (_k, v: unknown) =>
         typeof v === "bigint" ? v.toString() : v instanceof Uint8Array ? `0x…(${v.length}B)` : v
-      )
+      ),
+      CELL_MAX_CHARS
     );
   } catch {
-    return capString(String(value));
+    return excerpt(String(value), CELL_MAX_CHARS);
   }
 }
 
-function capString(s: string): string {
-  return s.length > CELL_MAX_CHARS ? `${s.slice(0, CELL_MAX_CHARS)}…` : s;
-}

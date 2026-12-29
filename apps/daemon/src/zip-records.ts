@@ -1,6 +1,7 @@
 /** One entry's records in a `.zip`, for the in-memory writer (`session-profiles/files.ts`) and the one on disk (`knowledge/transfer/zip-writer.ts`). */
 
 import { crc32 } from "node:zlib";
+import { excerpt } from "./error-text.ts";
 
 /** The DOS date and time every entry carries. */
 export interface ZipStamp {
@@ -24,7 +25,7 @@ export function dosDateTime(when: Date): ZipStamp {
  */
 export function zipEntryRecords(name: string, data: Buffer, deflated: Buffer, offset: number, stamp: ZipStamp, mode = 0o644): { record: Buffer; central: Buffer } {
   const nameBytes = Buffer.from(name, "utf8");
-  if (nameBytes.length > 0xffff) throw new Error(`"${name.slice(0, 80)}…" is too long a name for a zip.`);
+  if (nameBytes.length > 0xffff) throw new Error(`"${excerpt(name, 80)}" is too long a name for a zip.`);
   const stored = deflated.length >= data.length;
   const body = stored ? data : deflated;
   const method = stored ? 0 : 8;

@@ -711,7 +711,8 @@ export function sessionProfileAccountKey(accountId: string | null | undefined): 
 /** `segment` when it is safe as ONE path segment (letters, digits, `_`, `-`, `.` inside; ≤ 128); otherwise throws. */
 export function assertSessionProfileSegment(segment: string): string {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(segment) || segment.includes("..")) {
-    throw new Error(`"${segment.slice(0, 40)}" is not a valid Agent Profiles path segment.`);
+    // Never half a surrogate pair at the cut.
+    throw new Error(`"${segment.slice(0, 40).replace(/[\uD800-\uDBFF]$/, "")}" is not a valid Agent Profiles path segment.`);
   }
   return segment;
 }

@@ -19,7 +19,7 @@ const DEFAULT_LIMIT: i64 = 200;
 const MAX_LIMIT: i64 = 1000;
 /// Sorting materializes one full column + an index permutation: cap the rows.
 const MAX_SORT_ROWS: i64 = 2_000_000;
-const CELL_MAX_CHARS: i64 = 500;
+const CELL_MAX_CHARS: usize = 500;
 const BYTES_PREVIEW: usize = 32;
 
 /// Bad request (unknown sort column, too many rows to sort) → HTTP 400.
@@ -299,7 +299,7 @@ fn serialize_cell(value: &Value) -> json::Value {
         Value::Number(n) if n.is_finite() => json::number(*n),
         Value::Number(n) => num::to_string(*n).into(),
         Value::Bool(b) => (*b).into(),
-        Value::String(s) => cap_string(s),
+        Value::String(s) => str16::excerpt(s, CELL_MAX_CHARS).into(),
         Value::BigInt(n) => match i64::try_from(*n) {
             Ok(n) if (num::MIN_SAFE_INTEGER..=num::MAX_SAFE_INTEGER).contains(&n) => n.into(),
             _ => n.to_string().into(),
@@ -315,13 +315,9 @@ fn serialize_cell(value: &Value) -> json::Value {
                 Value::Bytes(bytes) => Some(Value::string(format!("0x…({}B)", bytes.len()))),
                 _ => None,
             });
-            cap_string(&text.ok().flatten().unwrap_or_else(|| value.to_js_string()))
+            str16::excerpt(&text.ok().flatten().unwrap_or_else(|| value.to_js_string()), CELL_MAX_CHARS).into()
         }
     }
-}
-
-fn cap_string(s: &str) -> json::Value {
-    if str16::len(s) as i64 > CELL_MAX_CHARS { format!("{}…", str16::slice(s, 0, CELL_MAX_CHARS)).into() } else { s.into() }
 }
 
 #[cfg(test)]

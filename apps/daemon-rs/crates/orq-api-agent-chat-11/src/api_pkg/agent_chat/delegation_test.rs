@@ -94,6 +94,8 @@ fn reads_a_view_off_the_wire_field_wise() {
         Some(DelegateView { model: None, preview: None })
     );
     assert_eq!(parse_delegate_view(&json!("nope")), None);
+    let long = parse_delegate_view(&json!({ "model": format!("{}😀", "m".repeat(199)) })).unwrap();
+    assert_eq!(long.model, Some("m".repeat(199)), "never half a character");
 }
 
 // --- the stop cascade's cause ---

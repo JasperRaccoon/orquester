@@ -66,6 +66,7 @@ describe("a delegated child's preview", () => {
     });
     assert.deepEqual(parseDelegateView({ model: 7, preview: { kind: "other", text: "x", at: "t" } }), { model: null, preview: null });
     assert.equal(parseDelegateView("nope"), undefined);
+    assert.equal(parseDelegateView({ model: `${"m".repeat(199)}😀` })?.model, "m".repeat(199), "never half a character");
   });
 });
 

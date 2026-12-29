@@ -124,7 +124,7 @@ pub fn parse_delegate_view(value: &Value) -> Option<DelegateView> {
     let record = value.as_object()?;
     let model = record.get("model").and_then(Value::as_str).map(str16::trim).filter(|model| !model.is_empty());
     Some(DelegateView {
-        model: model.map(|model| str16::slice(model, 0, 200).into_owned()),
+        model: model.map(|model| model[..str16::byte_index(model, 200)].to_owned()),
         preview: record.get("preview").and_then(parse_delegate_preview),
     })
 }

@@ -99,7 +99,7 @@ export interface DelegateView {
 export function parseDelegateView(value: unknown): DelegateView | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const model = typeof record.model === "string" && record.model.trim().length > 0 ? record.model.trim().slice(0, 200) : null;
+  const model = typeof record.model === "string" && record.model.trim().length > 0 ? headChars(record.model.trim(), 200) : null;
   return { model, preview: parseDelegatePreview(record.preview) ?? null };
 }
 

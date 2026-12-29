@@ -682,7 +682,7 @@ pub fn session_profile_account_key(account_id: Option<&str>) -> rt::Result<Strin
 /// `segment` when it is safe as ONE path segment (letters, digits, `_`, `-`, `.` inside; ≤ 128); otherwise throws.
 pub fn assert_session_profile_segment(segment: &str) -> rt::Result<String> {
     if !re!(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$").test(segment) || segment.contains("..") {
-        return Err(Error::new(format!("\"{}\" is not a valid Agent Profiles path segment.", str16::slice(segment, 0, 40))));
+        return Err(Error::new(format!("\"{}\" is not a valid Agent Profiles path segment.", &segment[..str16::byte_index(segment, 40)])));
     }
     Ok(segment.to_owned())
 }

@@ -1331,9 +1331,9 @@ fn combine(parts: &[&str]) -> Option<String> {
 }
 
 /// What a failed exec says: its stderr, cut at `max` characters, else the error's message.
-pub fn err_text(error: &Error, max: i64) -> String {
+pub fn err_text(error: &Error, max: usize) -> String {
     match error.prop("stderr").and_then(Value::as_str) {
-        Some(stderr) if !stderr.is_empty() => str16::slice(stderr, 0, max).into_owned(),
+        Some(stderr) if !stderr.is_empty() => stderr[..str16::byte_index(stderr, max)].to_owned(),
         _ => error.message().to_owned(),
     }
 }

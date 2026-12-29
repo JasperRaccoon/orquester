@@ -46,7 +46,7 @@ pub struct ZipEntryRecords {
 /// `data` deflated (stored instead when not smaller). A regular file with the permission bits of `mode`.
 pub fn zip_entry_records(name: &str, data: &[u8], deflated: &[u8], offset: i64, stamp: ZipStamp, mode: i64) -> Result<ZipEntryRecords> {
     let Ok(name_length) = u16::try_from(name.len()) else {
-        return Err(Error::new(format!("\"{}…\" is too long a name for a zip.", str16::slice(name, 0, 80))));
+        return Err(Error::new(format!("\"{}\" is too long a name for a zip.", str16::excerpt(name, 80))));
     };
     let stored = deflated.len() >= data.len();
     let body = if stored { data } else { deflated };

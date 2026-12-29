@@ -13,6 +13,7 @@ import type {
   GitWorkingDiffResponse
 } from "@orquester/api";
 import { GIT_WORKING_DIFF_DEFAULT_MAX_BYTES, GIT_WORKING_DIFF_MAX_BYTES } from "@orquester/api";
+import { headChars } from "@orquester/api/agent-chat";
 import { execFile } from "node:child_process";
 import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1391,7 +1392,7 @@ function combine(...parts: string[]): string | undefined {
 /** What a failed exec says: its stderr, cut at `max` characters, else the error's message. */
 export function errText(error: unknown, max = 200): string {
   if (error && typeof error === "object" && "stderr" in error && (error as { stderr?: string }).stderr) {
-    return String((error as { stderr?: string }).stderr).slice(0, max);
+    return headChars(String((error as { stderr?: string }).stderr), max);
   }
   return error instanceof Error ? error.message : "unknown error";
 }

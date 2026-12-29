@@ -1,7 +1,14 @@
-//! Not in the TS suite: a sorted window over a footer with an impossible row count.
+//! Port of apps/daemon/src/parquet.test.ts, and a sorted window over a footer with an impossible row count.
 use super::*;
 
 const GROUPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../parquet-js/tests/golden/files/groups.parquet");
+
+/// a long cell is never cut inside a character
+#[test]
+fn a_long_cell_is_never_cut_inside_a_character() {
+    let cell = serialize_cell(&Value::string(format!("{}😀b", "a".repeat(499))));
+    assert_eq!(cell, json::Value::from(format!("{}…", "a".repeat(499))));
+}
 
 #[rt::test]
 async fn a_row_group_with_an_impossible_row_count_does_not_break_the_other_groups() -> Result<()> {
