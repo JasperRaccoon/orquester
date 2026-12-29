@@ -16,7 +16,7 @@ use orq_adapters_1::agent_host::adapters::profile_manifest::ProfileLaunchError;
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
-use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens};
+use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens, write_executable, write_login_shell};
 use orq_agent_host_index_1::agent_host::index::testing::test_logger;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -43,10 +43,6 @@ use std::rc::Rc;
 fn read_toml(dir: &str) -> Value {
     let text = fs::read_file_to_string(&join(&[dir, "config.toml"])).unwrap();
     toml_patch::parse(text).unwrap().to_json().unwrap().into()
-}
-fn write_script(path: &str, text: &str) {
-    fs::write_file(path, text).unwrap();
-    fs::chmod(path, 0o755).unwrap();
 }
 fn path_env() -> String {
     rt::env::get("PATH").unwrap_or_default()
@@ -200,7 +196,7 @@ async fn runs_the_real_inspect_path() {
     let setup = setup().await;
     let bin = setup.root.join("grok");
     let (node, fake) = (json::stringify(&node_path()), json::stringify(&fixture_path("agent-isolation/testing/fake-grok-inspect.mjs")));
-    write_script(&bin, &format!("#!/bin/sh\nexec {node} {fake} \"$@\"\n"));
+    write_executable(&bin, &format!("#!/bin/sh\nexec {node} {fake} \"$@\"\n"));
     prepare_grok_profile_spawn(setup.input(&bin, None)).await.unwrap();
     // The fake reports $GROK_HOME and its cwd as plugin names: both the home.
     assert_eq!(setup.plugins(), json!({"disabled": [setup.prepared_dir]}));
@@ -210,15 +206,13 @@ async fn runs_the_real_inspect_path() {
 #[rt::test]
 async fn a_box_threads_inspect_runs_the_boxs_grok_in_the_box() {
     let setup = setup().await;
-    // The box's own `grok` in `~/.local/bin` (its login PATH has none, nor does this machine's).
+    // The box's own `grok` in `~/.local/bin` (its login PATH has none).
     let box_home = setup.root.join("box-home");
-    fs::mkdir(&join(&[&box_home, ".local", "bin"]), MkdirOptions::RECURSIVE).unwrap();
-    let shell = join(&[&box_home, "sh"]);
-    write_script(&shell, "#!/bin/sh\nprintf \"%s\" \"/usr/bin:/bin\"\n");
+    let shell = write_login_shell(&box_home);
     let box_grok = join(&[&box_home, ".local", "bin", "grok"]);
     let script = |code: i64| {
         let report = r#"{"plugins":[{"name":"in-box"},{"name":"%s"},{"name":"%s"},{"name":"toolbox"}]}"#;
-        write_script(&box_grok, &format!("#!/bin/sh\nprintf '{report}' \"$GROK_HOME\" \"$(pwd)\"\nexit {code}\n"));
+        write_executable(&box_grok, &format!("#!/bin/sh\nprintf '{report}' \"$GROK_HOME\" \"$(pwd)\"\nexit {code}\n"));
     };
     script(0);
     let connection = local_box_connection(LocalBoxConnectionOptions {
@@ -326,7 +320,7 @@ struct Rig {
 async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
     let (record, bin) = (join(&[root, "spawn-record"]), join(&[root, "grok-wrapper"]));
     let quoted = |text: &str| json::stringify(&text);
-    write_script(
+    write_executable(
         &bin,
         &[
             "#!/bin/sh".to_owned(),

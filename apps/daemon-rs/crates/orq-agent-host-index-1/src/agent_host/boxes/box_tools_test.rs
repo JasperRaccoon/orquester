@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-tools.test.ts
-use super::testing::{recording_sync, recording_tokens};
+use super::testing::{hide_host_bin_dirs, recording_sync, recording_tokens};
 use crate::agent_host::index::testing::test_logger;
 use orq_agent_host_boxes_1::agent_host::boxes::{
     AgentHostBoxes, AgentHostBoxesOptions, BoxConnector, BoxLaunch, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes,
@@ -89,11 +89,9 @@ fn box_without_npm(mise_error: Option<&str>) -> NpmlessBox {
     connection.exec.replace(Rc::new(move |exe: BoxExecOptions| {
         let mut env = exe.env.clone().unwrap_or_default();
         env.insert("HOME".into(), box_home.clone());
-        if let Some(path) = env.get_mut("PATH") {
-            *path = path.split(':').filter(|dir| *dir != "/usr/local/bin").collect::<Vec<_>>().join(":");
-        }
         exec(BoxExecOptions { env: Some(env), ..exe })
     }));
+    hide_host_bin_dirs(&connection);
     NpmlessBox { connection: connection.clone(), local: connection, log, path: format!("{stubs}:{shims}"), target: home.join(".npm-global/bin/codex"), home }
 }
 

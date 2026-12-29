@@ -7,6 +7,7 @@ use orq_adapter_codex_7::agent_host::adapters::codex::testing::{
     FakeContext, MockCodexServer, MockConfig, MockReceived, write_mock_codex_server,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{AgentAdapter, ResolveBin, StartSessionInput};
+use orq_agent_host_index_1::agent_host::boxes::testing::write_executable;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::fs::{RmOptions, sync};
 use rt::{Env, Result};
@@ -72,8 +73,7 @@ pub fn methods(server: &MockCodexServer) -> Vec<String> {
 
 /// An executable shell script beside the mock.
 pub fn write_script(path: &str, body: &str) {
-    sync::write_file(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    sync::chmod(path, 0o755).unwrap();
+    write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 /// A test's teardown list, run last first.

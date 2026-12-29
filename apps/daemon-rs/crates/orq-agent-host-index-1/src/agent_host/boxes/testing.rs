@@ -9,6 +9,7 @@
 //! - [`rooted_reads_box_connection`]: the box's file reads see a temp root: the box's own files, apart from this machine's same paths (a box
 //!   project's host directory is an empty stub).
 //! - [`recording_tokens`] / [`recording_sync`]: the broker and the sync seams, recording.
+//! - [`write_login_shell`] / [`hide_host_bin_dirs`]: a box where this machine's agent CLIs are out of reach.
 //! - [`write_replay_peer`]: a stdio peer that answers each request with the frames a recorded provider fixture shows after that request
 //!   (`apps/daemon/test/fixtures/<provider>/`), so a box launch test is tied to observed frames.
 use async_trait::async_trait;
@@ -25,7 +26,7 @@ use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionO
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, sync};
-use rt::process::{SIGKILL, SIGTERM, Signal};
+use rt::process::{SIGKILL, SIGTERM, Signal, SpawnSyncOptions, node_path, spawn_sync};
 use rt::promise::tick;
 use rt::stream::{Bytes, Duplex, PassThrough, Readable, Writable};
 use rt::{Deferred, Error, Promise, Result, json};
@@ -708,6 +709,48 @@ pub fn recording_sync() -> Rc<RecordingSync> {
     Rc::new(RecordingSync::default())
 }
 
+// This machine's CLIs, out of the box's reach
+
+/// Writes an executable through another process: a child forked by a parallel test would briefly hold our own write descriptor, and running the
+/// file then fails with ETXTBSY.
+#[track_caller]
+pub fn write_executable(path: &str, text: &str) {
+    let options = SpawnSyncOptions { input: Some(text.as_bytes().to_vec()), ..Default::default() };
+    let written = spawn_sync("/bin/sh", &["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh", path], options).unwrap();
+    assert_eq!(written.status, Some(0), "{path} was not written");
+}
+
+/// What the stand-in CLIs and install commands of the box tests run.
+const LOGIN_TOOLS: [&str; 4] = ["sh", "env", "mkdir", "chmod"];
+
+/// A login shell (`<home>/sh`) that reports a PATH of the few tools above and Node.js, never a system bin dir (this machine may have an agent CLI
+/// there), and an empty `~/.local/bin`. The shell's path.
+#[track_caller]
+pub fn write_login_shell(home: &str) -> String {
+    let tools = rt::path::join(&[home, "login-tools"]);
+    sync::mkdir(&tools, MkdirOptions::RECURSIVE).unwrap();
+    sync::mkdir(&rt::path::join(&[home, ".local", "bin"]), MkdirOptions::RECURSIVE).unwrap();
+    sync::symlink(&node_path(), &format!("{tools}/node")).unwrap();
+    for tool in LOGIN_TOOLS {
+        let found = ["/bin", "/usr/bin"].map(|dir| format!("{dir}/{tool}")).into_iter().find(|file| sync::exists(file));
+        sync::symlink(&found.unwrap_or_else(|| panic!("no {tool} on this machine")), &format!("{tools}/{tool}")).unwrap();
+    }
+    let shell = rt::path::join(&[home, "sh"]);
+    write_executable(&shell, &format!("#!/bin/sh\nprintf \"%s\" \"{tools}\"\n"));
+    shell
+}
+
+/// Takes the system bin dirs a launch looks in beside the login PATH off every command's PATH, for a box that must have no CLI.
+pub fn hide_host_bin_dirs(connection: &LocalBoxConnection) {
+    let exec = connection.exec.borrow().clone();
+    connection.exec.replace(Rc::new(move |mut options: BoxExecOptions| {
+        if let Some(path) = options.env.as_mut().and_then(|env| env.get_mut("PATH")) {
+            *path = path.split(':').filter(|dir| !["/usr/local/bin", "/opt/homebrew/bin"].contains(dir)).collect::<Vec<_>>().join(":");
+        }
+        exec(options)
+    }));
+}
+
 // A fixture replay peer
 
 /// What a replay peer does beyond its fixture.
@@ -813,7 +856,6 @@ pub fn write_replay_peer(fixture: &str, extras: ReplayPeerExtras) -> Result<Repl
     let config = Config { fixture, log_path: &log_path, extras };
     sync::write_file(&rt::path::join(&[&dir, "config.json"]), json::stringify(&config))?;
     let bin = rt::path::join(&[&dir, "peer.mjs"]);
-    sync::write_file(&bin, REPLAY_PEER_SOURCE)?;
-    sync::chmod(&bin, 0o755)?;
+    write_executable(&bin, REPLAY_PEER_SOURCE);
     Ok(ReplayPeer { bin, log_path, dir })
 }

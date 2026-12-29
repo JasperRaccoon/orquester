@@ -21,7 +21,7 @@ use orq_agent_host_boxes_1::agent_host::boxes::{
     BoxTurnEnd, BoxTurnStart, create_agent_host_boxes,
 };
 use orq_agent_host_index_1::agent_host::boxes::testing::{
-    RecordedSyncCall, RecordingSync, reattachable_box_connection, recording_sync, recording_tokens, redirected_box_connection,
+    RecordedSyncCall, RecordingSync, hide_host_bin_dirs, reattachable_box_connection, recording_sync, recording_tokens, redirected_box_connection,
     rooted_reads_box_connection,
 };
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{
@@ -236,6 +236,7 @@ async fn a_launch_whose_sync_loses_the_link_runs_again() {
 async fn a_cli_missing_in_the_box_is_installed_on_first_use() {
     let home = box_home(&[]);
     let connection = box_connection(&home);
+    hide_host_bin_dirs(&connection);
     let make = |install_command: &str| {
         boxes_on(&home.join("appdir"), connection.clone(), plain_tokens(), recording_sync(), |options| {
             options.install_commands = Some(IndexMap::from([(AgentAdapterId::Codex, install_command.to_owned())]));
