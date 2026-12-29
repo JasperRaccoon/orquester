@@ -1,7 +1,7 @@
 //! Programs run on real node:http (`tests/oracle/http-programs.mjs`) and here: the same log, line by line.
 use crate::client::{ClientRequest, RequestOptions, request};
 use crate::common::{HeaderValue, HeadersInit, HttpHeaders, latin1};
-use crate::incoming::IncomingMessage;
+use crate::incoming::{IncomingInit, IncomingMessage};
 use crate::outgoing::OutgoingMessage;
 use crate::server::{Server, ServerOptions, ServerResponse};
 use crate::socket::Socket;
@@ -9,7 +9,7 @@ use futures::StreamExt;
 use rt_core::promise::tick;
 use rt_core::runtime::run_test;
 use rt_core::{Error, Result};
-use rt_fs::stream::{Bytes, Duplex, DuplexOptions};
+use rt_fs::stream::{Bytes, Duplex, DuplexOptions, Readable, ReadableOptions};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -480,4 +480,64 @@ fn programs_log_what_node_logs() {
         }
     }
     assert_eq!(wrong, 0, "of {}", all.len());
+}
+
+/// Serves `sent` on a connection, which the client closes before the answers end when `gone`; whether the connection is
+/// freed once nobody holds an exchange.
+async fn freed_after(sent: &str, gone: bool) -> bool {
+    let exchanges: Rc<RefCell<Vec<(IncomingMessage, ServerResponse)>>> = Rc::default();
+    let all = exchanges.clone();
+    let server = Server::new(ServerOptions::default());
+    server.on_request(move |req, res| {
+        let held = res.clone();
+        req.on_error(move |_| drop(held.clone()));
+        res.write("first");
+        all.borrow_mut().push((req.clone(), res.clone()));
+    });
+    let (far, near) = Duplex::pair();
+    far.on_error(|_| {});
+    let connection = server.emit_connection(near).downgrade();
+    far.resume();
+    far.write(sent.to_string());
+    settle().await;
+    if gone {
+        far.destroy_with(Error::new("gone"));
+        settle().await;
+    }
+    let all = exchanges.take();
+    assert_eq!(all.len(), sent.matches("GET").count());
+    all.iter().for_each(|(_, res)| res.end());
+    settle().await;
+    far.end();
+    drop(all);
+    settle().await;
+    connection.upgrade().is_none()
+}
+
+#[test]
+fn a_connection_is_freed_with_its_responses() {
+    run_test(false, async {
+        let get = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+        assert!(freed_after(get, false).await, "answered");
+        assert!(freed_after(get, true).await, "the client left");
+        assert!(freed_after(&get.repeat(2), true).await, "the client left with a request in the queue");
+    });
+}
+
+#[test]
+fn a_response_in_memory_is_freed() {
+    run_test(false, async {
+        let req = IncomingMessage::from_readable(Readable::new(ReadableOptions::new().read(|_, _| {})), IncomingInit::default());
+        let res = ServerResponse::in_memory(&req, |_| {});
+        // Its body is never read, so the request never closes and keeps its listeners.
+        let held = res.clone();
+        req.on_error(move |_| drop(held.clone()));
+        let connection = res.socket().unwrap().downgrade();
+        res.end_with("answer");
+        settle().await;
+        assert!(res.closed());
+        drop((req, res));
+        settle().await;
+        assert!(connection.upgrade().is_none());
+    });
 }
