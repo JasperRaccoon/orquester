@@ -8,7 +8,7 @@ import type { KnowledgePairCheck, KnowledgeVectorThresholds } from "../ports.ts"
 import { KnowledgeError } from "../store/errors.ts";
 import { KnowledgeGraph } from "./graph.ts";
 import { KnowledgeSearch } from "./search.ts";
-import { FakeEmbedder, FakeEmbedderSource, FakeStore, edge, loadGraph, node, silentLogger } from "./test-fakes.ts";
+import { FakeEmbedder, FakeEmbedderSource, FakeStore, edge, loadGraph, node, recordId, silentLogger } from "./test-fakes.ts";
 
 const SEO = "kc_seoseoseos";
 const SAAS = "kc_saassaassa";
@@ -163,7 +163,7 @@ test("semantic candidates are selected within the live collection scope, includi
   store.collection(SAAS, "SaaS");
   // More than CANDIDATES hidden entries beat the visible entry by vector similarity. The
   // visible multi-chunk match must still be returned.
-  const hidden = Array.from({ length: 128 }, (_, i) => `ke_${i.toString(32).padStart(12, "0")}`);
+  const hidden = Array.from({ length: 128 }, (_, i) => recordId("ke_", i, 12));
   for (const id of hidden) store.put(id, "ranking chatgpt", [SAAS], {}, true);
   const visible = "ke_visibleentry";
   // The final chunks contain only semantic matches; earlier chunks include filler. Keep

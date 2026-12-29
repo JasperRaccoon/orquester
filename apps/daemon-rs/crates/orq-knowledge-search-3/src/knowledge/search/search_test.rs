@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/search.test.ts
 use super::*;
 use crate::knowledge::search::test_fakes::{FakeEmbedder, FakeEmbedderOptions, FakeEmbedderSource, FakeStore, edge, load_graph, node, silent_logger};
-use crate::knowledge::search::test_kit::{files, graph_over, only, sorted, strings};
+use crate::knowledge::search::test_kit::{files, graph_over, only, record_id, sorted, strings};
 use orq_api_5::api_pkg::{KnowledgeConceptRef, KnowledgeFacetCount, KnowledgeRelatedReason};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheck, KnowledgePairCheckVerdict};
 use orq_knowledge_search_1::knowledge::search::graph::ConceptMergeOverlay;
@@ -320,7 +320,7 @@ async fn semantic_candidates_within_the_live_scope() {
     store.collection(SEO, "SEO");
     store.collection(SAAS, "SaaS");
     // More than CANDIDATES hidden entries beat the visible entry by vector similarity. The visible multi-chunk match must still be returned.
-    let hidden: Vec<String> = (0..128).map(|i| format!("ke_{:0>12}", num::to_string_radix(f64::from(i), 32))).collect();
+    let hidden: Vec<String> = (0..128).map(|i| record_id("ke_", i, 12)).collect();
     for id in &hidden {
         store.put(id, "ranking chatgpt", &[SAAS], |_| {}, true);
     }
