@@ -1,9 +1,9 @@
 //! `ort.InferenceSession` and the Node backend behind it (`inference_session_wrap.cc`).
-use crate::api::{self, Handle, Ort, Owned, c_string};
+use crate::api::{self, Handle, Ort, Owned};
 use crate::tensor::{Tensor, TensorData, type_id, type_name};
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use rt_core::{Error, Result, blocking};
+use rt_core::{Error, Result, blocking, c_string};
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;

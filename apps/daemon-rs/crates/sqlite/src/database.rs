@@ -3,11 +3,11 @@ use crate::backup::BackupHandle;
 use crate::error::last_error;
 use crate::statement::Statement;
 use crate::{Row, Value};
-use rt_core::{Error, Result};
+use rt_core::{Error, Result, c_string};
 use rusqlite::ffi;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::{c_char, c_int};
 use std::path::Path;
 use std::ptr;
 use std::rc::{Rc, Weak};
@@ -103,11 +103,6 @@ pub(crate) fn directory_exists(filename: &str) -> bool {
         Some(dir) => dir.exists(),
         None => true,
     }
-}
-
-/// As a C API reads a JavaScript string: up to its first NUL.
-pub(crate) fn c_string(s: &str) -> CString {
-    CString::new(s.split('\0').next().unwrap_or("")).unwrap_or_default()
 }
 
 /// Opens a connection and reports extended result codes on it.

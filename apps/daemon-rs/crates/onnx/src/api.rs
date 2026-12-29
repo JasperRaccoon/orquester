@@ -1,7 +1,7 @@
 //! ONNX Runtime's C API (`onnxruntime_c_api.h`, API version 30), out of the shared library the
 //! `onnxruntime-node` package ships.
 use rt_core::{Error, Result, npm};
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Mutex, PoisonError};
@@ -136,11 +136,6 @@ impl Drop for Owned {
 unsafe impl Send for Owned {}
 // SAFETY: only sessions are shared, and `OrtSession` may be used from several threads at once.
 unsafe impl Sync for Owned {}
-
-pub(crate) fn c_string(s: &str) -> CString {
-    // C++ passes `c_str()`, which ends at the first NUL.
-    CString::new(s.split('\0').next().unwrap_or_default()).unwrap_or_default()
-}
 
 /// The shared library `create` loads: `ORQUESTER_ONNXRUNTIME_LIB`, or the one in the installed
 /// `onnxruntime-node` package. Fails with `MODULE_NOT_FOUND` when this platform has none.

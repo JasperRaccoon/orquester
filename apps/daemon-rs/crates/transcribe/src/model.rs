@@ -2,11 +2,11 @@
 use crate::compute::Lock;
 use crate::errors::error;
 use crate::ffi::{self, init, optional, string, strings};
-use crate::native::{NativeModel, NativeSession, c_string, initialize, out_pointer};
+use crate::native::{NativeModel, NativeSession, initialize, out_pointer};
 use crate::session::Session;
 use crate::types::*;
 use crate::vad::VadSession;
-use rt_core::{Result, blocking};
+use rt_core::{Result, blocking, c_string};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;

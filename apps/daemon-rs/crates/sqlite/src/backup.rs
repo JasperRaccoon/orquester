@@ -1,8 +1,8 @@
 //! `db.backup()`: SQLite's online backup, a slice at a time so the event loop keeps running.
 use crate::Database;
-use crate::database::{c_string, directory_exists, js_trim, open_handle};
+use crate::database::{directory_exists, js_trim, open_handle};
 use crate::error::{code_error, last_error};
-use rt_core::{Error, Result};
+use rt_core::{Error, Result, c_string};
 use rusqlite::ffi;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;

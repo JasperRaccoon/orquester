@@ -1,6 +1,6 @@
 //! What node-pty's `pty.cc` does: the fork, the resize and the wait for the exit.
 use crate::IExitEvent;
-use rt_core::{Error, Result};
+use rt_core::{Error, Result, c_string};
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::ptr;
@@ -14,11 +14,6 @@ pub(crate) struct Forked {
 const FORK_FAILED: &str = "posix_spawnp failed.";
 #[cfg(not(target_os = "macos"))]
 const FORK_FAILED: &str = "forkpty(3) failed.";
-
-/// A C API reads a string up to its first NUL.
-fn c_string(s: &str) -> CString {
-    CString::new(s.split('\0').next().unwrap_or("")).unwrap_or_default()
-}
 
 /// Pointers to `strings`, ending in a null one.
 fn pointers(strings: &[CString]) -> Vec<*const c_char> {
