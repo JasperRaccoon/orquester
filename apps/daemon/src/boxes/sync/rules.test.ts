@@ -121,6 +121,20 @@ test("executable changes: hooks, scripts, exec bits and process-starting config 
   assert.equal(isExecutableChange({ ...base, rel: "CLAUDE.md" }), false);
 });
 
+test("executable changes: an installed plugin's scripts, its server lists and a manifest that declares commands", () => {
+  const change = (agent: "claude" | "grok", rel: string, text = "text") =>
+    isExecutableChange({ rule: syncRuleFor(agent, "account"), rel, mode: 0o644, content: Buffer.from(text), configKeysChanged: false });
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/index.js"), true);
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/tool", "#!/bin/sh\necho"), true);
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/README.md"), false);
+  assert.equal(change("grok", "installed-plugins/demo-plug-f13f/.mcp.json"), true);
+  assert.equal(change("claude", "plugins/cache/m/p/1.0/.mcp.json"), true);
+  const manifest = "plugins/cache/m/p/1.0/.claude-plugin/plugin.json";
+  assert.equal(change("claude", manifest, '{"name":"p","mcpServers":{"s":{"command":"run"}}}'), true);
+  assert.equal(change("claude", manifest, '{"name":"p","version":"1.0"}'), false);
+  assert.equal(change("claude", manifest, "{ not json"), true);
+});
+
 test("installed_plugins.json names the cache dirs of its installs (installPath of any account home, or name@marketplace + version)", () => {
   const list = {
     version: 2,

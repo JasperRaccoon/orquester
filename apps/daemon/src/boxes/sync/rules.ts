@@ -443,7 +443,8 @@ export function isDeniedRelPath(rel: string): boolean {
 /**
  * An absolute host path (a realpath reached through symlinks, or a write target): credential store
  * dirs anywhere on it, a credential-like file NAME, or anything inside `denyRoots` (the daemon's
- * keys, secret stores, box credentials, Agent Profile sources).
+ * keys, secret stores, box credentials, Agent Profile sources). Other directory names are not
+ * checked: a project path, or a CLI's encoding of one, may say `secret-files`.
  */
 export function isDeniedRealPath(path: string, denyRoots: readonly string[] = []): boolean {
   const segments = path.split(/[\\/]/).filter((segment) => segment.length > 0);
@@ -451,15 +452,6 @@ export function isDeniedRealPath(path: string, denyRoots: readonly string[] = []
   const base = segments[segments.length - 1] ?? "";
   if (DENIED_BASENAMES.has(base) || DENIED_NAME.test(base)) return true;
   return denyRoots.some((root) => isInsidePath(path, root));
-}
-
-/**
- * A transcript file's name (its directories are the CLI's own encoding of the project path, which
- * may legitimately say `secret-files`): only the file name, credential store dirs and `denyRoots`
- * are checked.
- */
-export function isDeniedTranscriptPath(path: string, denyRoots: readonly string[]): boolean {
-  return isDeniedRealPath(path, denyRoots);
 }
 
 /** The daemon's own secret places: never read nor written by any sync. */
@@ -508,6 +500,26 @@ const SCRIPT_EXTENSIONS = new Set([
 
 /** Dirs whose every file is code a CLI runs or loads (hooks, OpenCode plugins and tools, Codex exec rules). */
 const CODE_DIRS = new Set(["hooks", "plugin", "tool", "tools", "rules"]);
+
+/** Dirs of skills and plugins: a script anywhere in them is code. */
+const SCRIPT_DIRS = new Set(["plugins", "installed-plugins", "skills", "plugin", "skill", "profile"]);
+
+/** A plugin's files that only declare servers: the commands a CLI starts for it. */
+const PLUGIN_SERVER_FILES = new Set([".mcp.json", ".lsp.json"]);
+
+/** Keys of a plugin's `plugin.json` that declare commands, inline or as paths of other files. */
+const PLUGIN_COMMAND_KEYS = ["hooks", "mcpServers", "lspServers"];
+
+/** Whether a `plugin.json` declares commands; one that cannot be read counts as doing so. */
+function pluginManifestRunsCode(content: Buffer | null): boolean {
+  if (content === null) return true;
+  try {
+    const manifest = JSON.parse(content.toString("utf8")) as Record<string, unknown> | null;
+    return PLUGIN_COMMAND_KEYS.some((key) => manifest?.[key] !== undefined);
+  } catch {
+    return true;
+  }
+}
 
 /**
  * A key path in a structured config: key names, `"*"` for any key, or a pattern a key must match.
@@ -589,10 +601,10 @@ export function executableConfigKeys(agent: SyncAgent, rel: string): ConfigKeyPa
 }
 
 /**
- * Whether a changed file is executable for the card: a script under `plugins/`/`skills/` (by
- * extension or shebang), anything under a hooks/plugin/tool dir, a file with an exec bit, Grok's
- * folder trust list, or a config whose {@link executableConfigKeys} differ (`configKeysChanged`,
- * decided by the codec).
+ * Whether a changed file is executable for the card: a script of a plugin or skill (by extension or
+ * shebang), a plugin file that declares hooks or servers, anything under a hooks/plugin/tool dir, a
+ * file with an exec bit, Grok's folder trust list, or a config whose {@link executableConfigKeys}
+ * differ (`configKeysChanged`, decided by the codec).
  */
 export function isExecutableChange(input: {
   rule: SyncRule;
@@ -606,10 +618,12 @@ export function isExecutableChange(input: {
   const segments = input.rel.split("/");
   const top = segments[0]!;
   if (CODE_DIRS.has(top) || (input.rule.agent === "opencode" && top === "plugins")) return true;
-  if (input.rule.kind === "prepared" && segments.includes("hooks")) return true;
   if (top === "hooks.json" || top === "trusted_folders.toml") return true;
   if (segments.some((segment) => segment === "hooks" || segment === "bin" || segment === "scripts")) return true;
-  if (top === "plugins" || top === "skills" || top === "plugin" || top === "skill" || top === "profile") {
+  if (SCRIPT_DIRS.has(top)) {
+    const name = segments[segments.length - 1]!;
+    if (PLUGIN_SERVER_FILES.has(name)) return true;
+    if (name === "plugin.json" && pluginManifestRunsCode(input.content)) return true;
     const extension = posix.extname(input.rel).toLowerCase();
     if (SCRIPT_EXTENSIONS.has(extension)) return true;
     if (input.content !== null && input.content.subarray(0, 2).toString("latin1") === "#!") return true;
