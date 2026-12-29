@@ -6,7 +6,7 @@
  * in the store, tells the panel (`publishSaved`) and closes.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 
 import type { ProfileItemDetail, ProfileItemKind } from "@orquester/api";
 
@@ -14,11 +14,10 @@ import type { AgentProfileEditorRequest } from "../editor-bridge";
 import { EditorEnvContext, useEditorEnv, type EditorEnv } from "./env";
 import { EditorFrame } from "./EditorFrame";
 import { EditorShell } from "./EditorShell";
-import { isAbort, profileError } from "./errors";
-import { Banner, DetailList, Hint, SmallButton } from "./fields";
+import { DetailList, Hint } from "./fields";
 import { HookEditor } from "./HookEditor";
-import { FormLoading } from "./ImportSources";
 import { InstructionsEditor } from "./InstructionsEditor";
+import { ItemLoader } from "./ItemLoader";
 import { agentLabel, kindTitle } from "./layout.logic";
 import { MarkdownCreateEditor, MarkdownEditEditor } from "./MarkdownEditor";
 import { MarketplaceEditor } from "./MarketplaceEditor";
@@ -87,52 +86,10 @@ const CreateEditor: React.FC<{ kind: ProfileItemKind }> = ({ kind }) => {
   }
 };
 
-type DetailLoad =
-  | { status: "loading" }
-  | { status: "error"; message: string; code: string | null }
-  | { status: "loaded"; detail: ProfileItemDetail; seq: number };
-
-/** Edit: read the item's editable detail first, then open its kind's editor on it. */
 const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   const { agent, api } = useEditorEnv();
-  const [load, setLoad] = useState<DetailLoad>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoad({ status: "loading" });
-    api.getAgentProfileItem(agent, itemId, controller.signal).then(
-      (detail) => setLoad({ status: "loaded", detail, seq: attempt }),
-      (error) => {
-        if (controller.signal.aborted || isAbort(error)) return;
-        const info = profileError(error);
-        setLoad({ status: "error", message: info.message, code: info.code });
-      }
-    );
-    return () => controller.abort();
-  }, [api, agent, itemId, attempt]);
-
-  // "Changed on disk" → Reload: read it again and start the form over from the disk.
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
-
-  if (load.status !== "loaded") {
-    return (
-      <EditorShell title="Edit" primary={null} cancelLabel="Close">
-        {load.status === "loading" ? (
-          <FormLoading label="Reading the item" />
-        ) : (
-          <Banner
-            tone="error"
-            title={load.code === "ITEM_NOT_FOUND" ? "It is gone" : "Couldn't read it"}
-            actions={load.code === "ITEM_NOT_FOUND" ? undefined : <SmallButton onClick={reload}>Retry</SmallButton>}
-          >
-            {load.message}
-          </Banner>
-        )}
-      </EditorShell>
-    );
-  }
-  return <DetailEditor key={load.seq} detail={load.detail} onReload={reload} />;
+  const read = useCallback((signal: AbortSignal) => api.getAgentProfileItem(agent, itemId, signal), [api, agent, itemId]);
+  return <ItemLoader read={read}>{(detail, reload) => <DetailEditor detail={detail} onReload={reload} />}</ItemLoader>;
 };
 
 const DetailEditor: React.FC<{ detail: ProfileItemDetail; onReload: () => void }> = ({ detail, onReload }) => {

@@ -64,7 +64,8 @@ import {
   validateHookForm,
   type HookForm
 } from "../agent-profile/editor/hook.logic";
-import { FormLoading, TextLoading } from "../agent-profile/editor/ImportSources";
+import { TextLoading } from "../agent-profile/editor/ImportSources";
+import { ItemLoader } from "../agent-profile/editor/ItemLoader";
 import { MarkdownWriteView } from "../agent-profile/editor/MarkdownEditor";
 import { useEditorDialog } from "../agent-profile/editor/use-editor-dialog";
 import {
@@ -286,72 +287,36 @@ const CreateBody: React.FC<{ kind: Exclude<SessionProfileItemKind, "plugin"> }> 
   }
 };
 
-type DetailLoad =
-  | { status: "loading" }
-  | { status: "error"; message: string; code: string | null }
-  | { status: "loaded"; detail: SessionProfileItemDetail; revision: string; seq: number };
-
 const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   const { api } = useEditorEnv();
   const { profileId, profileName } = useSessionEditor();
-  const [load, setLoad] = useState<DetailLoad>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoad({ status: "loading" });
-    api.getSessionProfileItem(profileId, itemId, controller.signal).then(
-      (raw) => {
-        const detail = sanitizeSessionProfileItemDetail(raw);
-        const revision = currentRevision(profileId);
-        if (detail === null || revision === null) {
-          setLoad({ status: "error", message: "The item could not be read.", code: null });
-          return;
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const detail = sanitizeSessionProfileItemDetail(await api.getSessionProfileItem(profileId, itemId, signal));
+      const revision = currentRevision(profileId);
+      if (detail === null || revision === null) throw new Error("The item could not be read.");
+      return { detail, revision };
+    },
+    [api, profileId, itemId]
+  );
+  return (
+    // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
+    <ItemLoader read={read} subtitle={profileName}>
+      {({ detail, revision }, reload) => {
+        const base: ItemSaveBase = { revision, item: detail.item };
+        switch (detail.kind) {
+          case "mcp":
+            return <McpBody base={base} detail={detail} onReload={reload} />;
+          case "hook":
+            return <HookBody base={base} detail={detail} onReload={reload} />;
+          case "plugin":
+            return <PluginDetails detail={detail} />;
+          default:
+            return <MarkdownBody kind={detail.kind} base={base} detail={detail} onReload={reload} />;
         }
-        setLoad({ status: "loaded", detail, revision, seq: attempt });
-      },
-      (error) => {
-        if (controller.signal.aborted || isAbort(error)) return;
-        const info = profileError(error);
-        setLoad({ status: "error", message: info.message, code: info.code });
-      }
-    );
-    return () => controller.abort();
-  }, [api, profileId, itemId, attempt]);
-
-  // "Changed" → Reload: read it again (the store reloaded the profile) and start over.
-  const reload = useCallback(() => setAttempt((n) => n + 1), []);
-
-  if (load.status !== "loaded") {
-    return (
-      // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
-      <EditorShell title="Edit" subtitle={profileName} primary={null} cancelLabel="Close">
-        {load.status === "loading" ? (
-          <FormLoading label="Reading the item" />
-        ) : (
-          <Banner
-            tone="error"
-            title={load.code === "ITEM_NOT_FOUND" ? "It is gone" : "Couldn't read it"}
-            actions={load.code === "ITEM_NOT_FOUND" ? undefined : <SmallButton onClick={reload}>Retry</SmallButton>}
-          >
-            {load.message}
-          </Banner>
-        )}
-      </EditorShell>
-    );
-  }
-  const { detail, revision } = load;
-  const base: ItemSaveBase = { revision, item: detail.item };
-  switch (detail.kind) {
-    case "mcp":
-      return <McpBody key={load.seq} base={base} detail={detail} onReload={reload} />;
-    case "hook":
-      return <HookBody key={load.seq} base={base} detail={detail} onReload={reload} />;
-    case "plugin":
-      return <PluginDetails detail={detail} />;
-    default:
-      return <MarkdownBody key={load.seq} kind={detail.kind} base={base} detail={detail} onReload={reload} />;
-  }
+      }}
+    </ItemLoader>
+  );
 };
 
 /** The env with the form's agent: the forms read their rules from it. */
