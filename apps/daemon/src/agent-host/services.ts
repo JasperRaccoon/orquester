@@ -118,7 +118,7 @@ export interface ForeignThreadRead {
 /**
  * The thread store owns `<appdir>/daemon/agent/`.
  *
- * Two invariants it must keep, both:
+ * Two invariants it must keep:
  * - `seq` is **per thread** and monotonic. There is no global ordering to wait
  *   on, because subscriptions are per thread anyway.
  * - the receipt is written **in the same step** that appends the events, so a
@@ -276,7 +276,7 @@ export interface ThreadStore {
 }
 
 // ---------------------------------------------------------------------------
-// Ingestion (ingestion rules, batching)
+// Ingestion
 // ---------------------------------------------------------------------------
 
 /**
