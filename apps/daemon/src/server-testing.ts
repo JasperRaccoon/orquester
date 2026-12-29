@@ -1,7 +1,7 @@
 /**
  * Route tests: the daemon's `createServer` over the services a test hands it, driven through
  * `inject`. Its paths and file sandbox are `root`, a password is configured and its log is dropped;
- * the remote mode asks for auth (`auth/testing.ts` has a session and its bearer).
+ * the remote mode asks for auth (`auth/testing.ts` has a session and its bearer). `web`: the web apps it serves.
  */
 
 import { join } from "node:path";
@@ -10,12 +10,13 @@ import { createServer } from "./index.js";
 
 type CreateServerArgs = Parameters<typeof createServer>;
 
-export function testServer(root: string, services: Record<string, unknown>, mode: "local" | "remote"): ReturnType<typeof createServer> {
+export function testServer(root: string, services: Record<string, unknown>, mode: "local" | "remote", web: Pick<NonNullable<CreateServerArgs[5]>, "serveWeb" | "webFallback"> = {}): ReturnType<typeof createServer> {
   const config = createDefaultDaemonConfig({ env: {} });
   config.transports.http.username = "admin";
   // Only a session token authenticates; the hash just turns remote auth on.
   config.transports.http.passwordHash = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
   const resolved = {
+    baseDir: root,
     daemonDir: root,
     configPath: join(root, "daemon.json"),
     appConfigFile: join(root, "app.json"),
@@ -30,6 +31,6 @@ export function testServer(root: string, services: Record<string, unknown>, mode
     createDefaultClientConfig(join(root, "daemon.sock")),
     { write() {} },
     services as unknown as CreateServerArgs[4],
-    { mode }
+    { mode, ...web }
   );
 }

@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify,{ type FastifyInstance,type FastifyRequest } from "fastify";
-import { createDefaultClientConfig,createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { chatSummary } from "./fixtures.ts";
 import { FakeDaemonApi } from "./testing.ts";
 import { registerMcp,type McpDeps } from "./server.ts";
@@ -313,19 +312,10 @@ test("POST /mcp answers 406 unless Accept lists both application/json and text/e
 
 // --- The daemon's own mount (index.ts), driven through `inject` only: nothing listens. ---
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-// authorizeCredential sha256-compares the stored hash string with the credential's hash half, so any string works.
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 
 function daemonApp(mode: "local" | "remote", services: Record<string, unknown>): FastifyInstance {
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const root = "/nonexistent-orquester-mcp-test";
-  const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
-  const app = createServer(config, resolved, createDefaultClientConfig(`${root}/daemon.sock`), { write() {} }, { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4], { mode });
+  const app = testServer("/nonexistent-orquester-mcp-test", { authSessions: AUTH_SESSIONS, ...services }, mode);
   app.addHook("preHandler", markConsumed);
   return app;
 }

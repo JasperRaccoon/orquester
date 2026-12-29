@@ -7,34 +7,17 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ORQUESTER_PROTOCOL_VERSION, ORQUESTER_SERVICE } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { testAuthSessions } from "./auth/testing.ts";
-import { createServer } from "./index.ts";
-
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
+import { testServer } from "./server-testing.ts";
 
 /** The remote transport of a daemon whose directories are all `root`, serving the web app in `serveWeb`. */
 function server(root: string, authSessions: Awaited<ReturnType<typeof testAuthSessions>>["authSessions"], serveWeb?: string) {
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root, appConfigFile: join(root, "app.json") } as unknown as CreateServerArgs[1];
-  return createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
-    { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions } as unknown as CreateServerArgs[4],
-    { mode: "remote", serveWeb }
-  );
+  return testServer(root, { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions }, "remote", { serveWeb });
 }
 
 test("health is public and identifies the service; info carries the build to signed-in clients", async (t) => {

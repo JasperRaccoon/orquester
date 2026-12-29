@@ -5,19 +5,14 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.ts";
+import { testServer } from "./server-testing.ts";
 import { SubagentCacheTtlController } from "./subagent-cache-ttl.ts";
 import { testAuthSessions } from "./auth/testing.ts";
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 const NOW = Date.parse("2026-10-11T00:00:00Z");
 
@@ -30,18 +25,7 @@ test("the status route answers for the stored mode, to authenticated clients onl
     now: () => NOW,
     requests: () => null
   });
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const resolved = { daemonDir: root, baseDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root, appConfigFile } as unknown as CreateServerArgs[1];
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig(`${root}/daemon.sock`),
-    createWriteStream("/dev/null"),
-    { subagentCacheTtl, authSessions: AUTH_SESSIONS } as unknown as CreateServerArgs[4],
-    { mode: "remote" }
-  );
+  const app = testServer(root, { subagentCacheTtl, authSessions: AUTH_SESSIONS }, "remote");
   const get = (headers?: Record<string, string>) =>
     app.inject({ method: "GET", url: "/api/usage/subagent-cache-ttl", headers });
   try {

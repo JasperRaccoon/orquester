@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +6,7 @@ import test, { type TestContext } from "node:test";
 import Fastify, { type InjectOptions, type LightMyRequestResponse } from "fastify";
 import { secretFilesRoutes, type SecretVaultResponse, type SecretVaultsResponse } from "@orquester/api";
 import { PRINCIPAL_TOKEN_HEADER } from "@orquester/api/agent-chat";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { mintPrincipalToken } from "../mcp/principal.ts";
 import { registerSecretFilesRoutes } from "./routes.ts";
 import { REPO, WS, makeHarness, root, type Harness } from "./test-fakes.ts";
@@ -195,23 +193,10 @@ test("the daemon serves the routes on both transports with one service; the remo
   const { a, b } = await seed(h);
   await h.service.setup({ workspace: WS, repoKey: REPO, files: [{ path: ".env", source: { projectPath: a } }], excluded: [] });
   const dir = await mkdtemp(join(tmpdir(), "orquester-secret-files-server-"));
-  type Args = Parameters<typeof createServer>;
-  const passwordHash = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
   const { authSessions, bearer } = await testAuthSessions();
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = "admin";
-  config.transports.http.passwordHash = passwordHash;
-  const build = (options: Args[5]) =>
-    createServer(
-      config,
-      { daemonDir: dir, workspacesDir: dir, fsRoot: dir } as unknown as Args[1],
-      createDefaultClientConfig(join(dir, "daemon.sock")),
-      createWriteStream("/dev/null"),
-      { secretFiles: h.service, authSessions } as unknown as Args[4],
-      options
-    );
-  const local = build({ mode: "local" });
-  const remote = build({ mode: "remote" });
+  const services = { secretFiles: h.service, authSessions };
+  const local = testServer(dir, services, "local");
+  const remote = testServer(dir, services, "remote");
   t.after(async () => {
     await local.close();
     await remote.close();

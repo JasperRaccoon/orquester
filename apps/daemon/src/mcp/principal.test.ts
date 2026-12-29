@@ -10,10 +10,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import Fastify, { type FastifyInstance } from "fastify";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { PRINCIPAL_TOKEN_HEADER, PRINCIPAL_TOKEN_INVALID, type CallerPrincipal } from "@orquester/api/agent-chat";
 
-import { createServer } from "../index.ts";
+import { testServer } from "../server-testing.ts";
 import { InjectDaemonApi } from "./daemon-api.ts";
 import { chatSummary } from "./fixtures.ts";
 import {
@@ -112,18 +111,10 @@ test("the external credential id names the identity, never the secret, and is st
 
 // --- Both apps, through the daemon's own createServer (inject only: nothing listens) ---
 
-type CreateServerArgs = Parameters<typeof createServer>;
-const USERNAME = "admin";
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, bearer: BEARER } = await testAuthSessions();
 
 function daemonApp(mode: "local" | "remote", services: Record<string, unknown>): { app: FastifyInstance; principals: { url: string; principal: CallerPrincipal }[] } {
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-  const root = "/nonexistent-orquester-principal-test";
-  const resolved = { daemonDir: root, workspacesDir: root, workspacesMetaFile: `${root}/workspaces.json`, fsRoot: root } as unknown as CreateServerArgs[1];
-  const app = createServer(config, resolved, createDefaultClientConfig(`${root}/daemon.sock`), { write() {} }, { authSessions: AUTH_SESSIONS, ...services } as unknown as CreateServerArgs[4], { mode });
+  const app = testServer("/nonexistent-orquester-principal-test", { authSessions: AUTH_SESSIONS, ...services }, mode);
   const principals: { url: string; principal: CallerPrincipal }[] = [];
   app.addHook("preHandler", async (request) => {
     principals.push({ url: request.url, principal: request.principal });
@@ -175,7 +166,7 @@ test("the external /mcp acts as external {credentialId} on every daemon call; th
     assert.equal(res.statusCode, 200, res.body);
     assert.equal(JSON.parse(res.body).result.isError, undefined, res.body);
     await app.inject({ method: "GET", url: "/api/sessions", headers: { authorization: BEARER } });
-    const external = { kind: "external", credentialId: externalCredentialId(USERNAME) };
+    const external = { kind: "external", credentialId: externalCredentialId("admin") };
     assert.deepEqual(principals[0], { url: "/mcp", principal: { kind: "user" } });
     const inner = principals.slice(1, -1);
     assert.ok(inner.length > 0 && inner.every((entry) => JSON.stringify(entry.principal) === JSON.stringify(external)), JSON.stringify(inner));

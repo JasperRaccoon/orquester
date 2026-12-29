@@ -1,11 +1,9 @@
 import { strict as assert } from "node:assert";
 import { once } from "node:events";
-import { createWriteStream } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket, WebSocketServer } from "ws";
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-import { createServer } from "./index.js";
+import { testServer } from "./server-testing.ts";
 import { testAuthSessions } from "./auth/testing.ts";
 
 // Route-level coverage for the two DevTools proxies. The pure
@@ -14,22 +12,16 @@ import { testAuthSessions } from "./auth/testing.ts";
 // pre-handshake client-message queue, and the loopback Host rewrite. A fake
 // `ws` upstream stands in for Chromium so no real browser launches.
 
-const USERNAME = "admin";
-// Only a session token authenticates (auth/sessions.ts); the hash just turns
-// remote auth on — any non-empty string works as a fixture.
-const PASSWORD_HASH = "$2a$12$0123456789012345678901uFAKEfakeFAKEfakeFAKEfa";
 const { authSessions: AUTH_SESSIONS, token: CREDENTIAL } = await testAuthSessions();
 const BROWSER_ID = "tab-abc";
 const TARGET_ID = "TARGET-1";
-
-type CreateServerArgs = Parameters<typeof createServer>;
 
 interface Harness {
   upstream: WebSocketServer;
   upstreamPort: number;
   devtoolsPortCalls: number;
   listen: () => Promise<number>;
-  inject: ReturnType<typeof createServer>["inject"];
+  inject: ReturnType<typeof testServer>["inject"];
   close: () => Promise<void>;
 }
 
@@ -41,18 +33,7 @@ async function makeHarness(mode: "local" | "remote"): Promise<Harness> {
   await new Promise<void>((resolvePromise) => upstream.once("listening", resolvePromise));
   const upstreamPort = (upstream.address() as AddressInfo).port;
 
-  const config = createDefaultDaemonConfig({ env: {} });
-  config.transports.http.username = USERNAME;
-  config.transports.http.passwordHash = PASSWORD_HASH;
-
   const harness: Partial<Harness> = { devtoolsPortCalls: 0, upstream, upstreamPort };
-
-  const resolved = {
-    daemonDir: "/tmp",
-    workspacesDir: "/tmp",
-    workspacesMetaFile: "/tmp/workspaces.json",
-    fsRoot: "/tmp"
-  } as unknown as CreateServerArgs[1];
 
   const services = {
     authSessions: AUTH_SESSIONS,
@@ -63,16 +44,9 @@ async function makeHarness(mode: "local" | "remote"): Promise<Harness> {
       },
       devtoolsEndpoint: async () => ({ port: upstreamPort, targetId: TARGET_ID })
     }
-  } as unknown as CreateServerArgs[4];
+  };
 
-  const app = createServer(
-    config,
-    resolved,
-    createDefaultClientConfig("/tmp/daemon.sock"),
-    createWriteStream("/dev/null"),
-    services,
-    { mode }
-  );
+  const app = testServer("/tmp", services, mode);
 
   harness.inject = app.inject.bind(app);
   harness.listen = async () => {
