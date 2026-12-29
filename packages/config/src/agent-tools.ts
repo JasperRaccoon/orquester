@@ -3,7 +3,8 @@
 //
 //   <appdir>/daemon/agent-tools.json   (`agentToolsFile`, index.ts)
 //
-// This module imports only zod: the path helper lives in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper lives in
+// index.ts, which re-exports this file.
 //
 // Every chat tool is on in every chat: this build reads only `grants`. Older builds also kept
 // toolset switches here (`revision`, `enabled`, `toolsets.defaults` / `toolsets.threads`,

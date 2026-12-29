@@ -2,7 +2,8 @@
 //
 //   <appdir>/daemon/auth-second-factor.json   (`authSecondFactorPath`, index.ts)
 //
-// This module imports only zod: the path helper lives in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper lives in
+// index.ts, which re-exports this file.
 //
 // `totp` present → the factor is on. `totp.secret` is the RFC 4648 base32 authenticator secret
 // (the one value in the file that authenticates; the file is 0600), `lastUsedStep` the latest

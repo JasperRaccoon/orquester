@@ -5,7 +5,8 @@
 //   <appdir>/daemon/workflow-secrets.json   0600 secret values (names only ever leave the daemon)
 //   <appdir>/daemon/workflow-runs/<runId>/  run.json, events.ndjson, nodes/<nodeId>/<attempt>/…
 //
-// This module imports only zod: the path helpers live in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helpers live in
+// index.ts, which re-exports this file.
 //
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`** — the
 // saved-prompts rule: an older build passes a new field through, but would serve and rewrite a

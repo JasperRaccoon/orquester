@@ -3,7 +3,8 @@
 // shares one identity per repo. Image icons are files in `repoIconsDir` (index.ts), named by
 // the record's `file`.
 //
-// This module imports only zod: the path helpers live in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helpers live in
+// index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), the `parseSavedPromptsConfig` pattern: every object is `passthrough`, so
 // a field a newer build added survives this build's rewrite; a record this build cannot read (a

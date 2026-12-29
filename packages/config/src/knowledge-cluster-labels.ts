@@ -4,8 +4,8 @@
 // of them) and the label. A record is reused for a cluster whose members are mostly the same, so a
 // label stays put as entries are added.
 //
-// This module imports only zod: the path helper (`knowledgeClusterLabelsPath`) lives in index.ts,
-// which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeClusterLabelsPath`) lives in index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), as `pair-checks.json`: records are `passthrough`; a record this build cannot
 // read is kept verbatim and written back; unknown top-level keys too. A file of a newer version is

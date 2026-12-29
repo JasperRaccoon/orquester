@@ -5,8 +5,8 @@
 // summary is written again only when its entries change), the entries the writer was shown
 // (`inputs`), the neutral text and each entry's own position.
 //
-// This module imports only zod: the path helper (`knowledgeConceptSummariesPath`) lives in index.ts,
-// which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeConceptSummariesPath`) lives in index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), as `cluster-labels.json`: records are `passthrough`; a record this build
 // cannot read is kept verbatim and written back; unknown top-level keys too. A file of a newer

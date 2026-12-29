@@ -7,8 +7,8 @@
 // author rather than the graph (`attributed`), the question it answers (`name`), the neutral text
 // and each entry's own position.
 //
-// This module imports only zod: the path helper (`knowledgeConceptFamiliesPath`) lives in index.ts,
-// which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeConceptFamiliesPath`) lives in index.ts, which re-exports this file.
 //
 // Tolerance (AGENTS.md), as `concept-summaries.json`: records are `passthrough`; a record this build
 // cannot read is kept verbatim and written back; unknown top-level keys too. A file of a newer

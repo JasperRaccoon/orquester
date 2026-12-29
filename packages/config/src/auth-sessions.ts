@@ -2,7 +2,8 @@
 //
 //   <appdir>/daemon/auth-sessions.json   (`authSessionsPath`, index.ts)
 //
-// This module imports only zod: the path helper lives in index.ts, which re-exports this file.
+// This module imports only zod (and this package's own helpers): the path helper lives in
+// index.ts, which re-exports this file.
 //
 // A record holds the SHA-256 digest of its bearer token, never the token. `device` records come
 // from a password login and expire after an idle window (`expiresAt` slides with use); `api`

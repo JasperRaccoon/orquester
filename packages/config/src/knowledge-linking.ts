@@ -3,9 +3,10 @@
 // run in flight (persisted BEFORE its child is spawned, so a restart
 // re-runs it), recent run results, token totals and the last error.
 //
-// This module imports only zod: the path helper (`knowledgeStatePath`) lives in index.ts, which
-// re-exports this file. `@orquester/config` does not depend on `@orquester/api`, so the run and
-// worker records MIRROR `KnowledgeRunSummary` / `KnowledgeWorkerView` there; keep them in step.
+// This module imports only zod (and this package's own helpers): the path helper
+// (`knowledgeStatePath`) lives in index.ts, which re-exports this file. `@orquester/config` does
+// not depend on `@orquester/api`, so the run and worker records MIRROR `KnowledgeRunSummary` /
+// `KnowledgeWorkerView` there; keep them in step.
 //
 // Tolerance (AGENTS.md): every object is `passthrough`, so a field a newer build added survives this
 // build's rewrite; every field reads with a default (`.catch`), so a bad value costs that field, never

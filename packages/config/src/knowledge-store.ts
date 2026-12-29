@@ -5,9 +5,9 @@
 // - `entries/<entryId>.md` — one file per entry, its YAML frontmatter validated by
 //   `knowledgeEntryFrontmatterSchema` (the daemon parses the YAML; this package has no YAML dep).
 //
-// This module imports only zod. `@orquester/config` does not depend on `@orquester/api`, so the
-// id formats and the colour palette are MIRRORED from `packages/api/src/knowledge.ts`; keep them in
-// step.
+// This module imports only zod (and this package's own helpers). `@orquester/config` does not
+// depend on `@orquester/api`, so the id formats and the colour palette are MIRRORED from
+// `packages/api/src/knowledge.ts`; keep them in step.
 //
 // Tolerance (AGENTS.md), the `parseSecretVaultsConfig` pattern: every object is `passthrough`, so a
 // field a newer build added survives this build's rewrite; a collection this build cannot read (a
