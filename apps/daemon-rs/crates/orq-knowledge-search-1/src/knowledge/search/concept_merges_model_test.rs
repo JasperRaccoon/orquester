@@ -7,8 +7,9 @@ use super::{
     plan_concept_merges,
 };
 use crate::knowledge::search::concept_vectors::{ConceptText, concept_embedding_text, dot};
+use crate::knowledge::search::fake_vector_index::{model_dir, pinned};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL;
-use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder, OnnxEmbedderOptions, OnnxSentenceEmbedder};
+use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder};
 use std::rc::Rc;
 
 /// Same thing, two names: merged.
@@ -47,17 +48,7 @@ const DIFFERENT: &[(&str, &str, &str, ConceptMergeRefusal)] = &[
 #[ignore = "needs ORQUESTER_KG_MODEL_DIR"]
 async fn calibration_on_the_pinned_model() {
     assert_eq!(concept_thresholds_for(&EMBEDDING_MODEL.id), Some(E5_SMALL_CONCEPT_THRESHOLDS));
-    let model_dir = std::env::var("ORQUESTER_KG_MODEL_DIR").expect("ORQUESTER_KG_MODEL_DIR is set");
-    let embedder = OnnxSentenceEmbedder::new(OnnxEmbedderOptions {
-        model_dir,
-        model_id: EMBEDDING_MODEL.id.clone(),
-        dimensions: EMBEDDING_MODEL.dimensions as usize,
-        max_tokens: Some(EMBEDDING_MODEL.max_tokens),
-        query_prefix: Some(EMBEDDING_MODEL.query_prefix.clone()),
-        passage_prefix: Some(EMBEDDING_MODEL.passage_prefix.clone()),
-        thresholds: Some(EMBEDDING_MODEL.thresholds),
-        ..OnnxEmbedderOptions::default()
-    });
+    let embedder = pinned(model_dir());
     let mut concepts: Vec<PlanConcept> = Vec::new();
     // The index of the concept added.
     let mut add = |r#type: &str, name: &str| {

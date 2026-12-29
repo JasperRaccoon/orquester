@@ -2,9 +2,10 @@
 use orq_api_5::api_pkg::{KnowledgeConceptDetail, KnowledgeEntryMeta, KnowledgeVisibility};
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeRoundTask;
 use orq_knowledge_search_1::knowledge::search::concept_attribution::ConceptAttribution;
-use orq_knowledge_search_1::knowledge::search::graph::{KnowledgeGraph, KnowledgeGraphOptions};
+use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityStore;
 use orq_knowledge_search_3::knowledge::search::search::{KnowledgeSearch, KnowledgeSearchOptions, KnowledgeSearchStore};
+pub(crate) use orq_knowledge_search_3::knowledge::search::test_fakes::graph_over;
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeEmbedderSource, FakeStore, node, silent_logger};
 use rt::date::Date;
 use rt::json::{self, Value};
@@ -61,9 +62,6 @@ pub(crate) fn attribution(entry_id: &str, person_id: &str, basis: &str) -> Conce
     ConceptAttribution { entry_id: entry_id.into(), person_id: person_id.into(), basis: vec![basis.into()] }
 }
 
-pub(crate) fn graph_over(store: &Rc<FakeStore>) -> Rc<KnowledgeGraph> {
-    KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) })
-}
 /// The summaries' `meta`, `body` and `now` options over a store.
 pub(crate) type MetaOf = Rc<dyn Fn(&str) -> Option<Rc<KnowledgeEntryMeta>>>;
 pub(crate) type BodyOf = Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<Option<String>>>>;

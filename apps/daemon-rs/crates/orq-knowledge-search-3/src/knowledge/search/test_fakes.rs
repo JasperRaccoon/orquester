@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{KnowledgeCollection, KnowledgeColor, KnowledgeEntry, KnowledgeEntryMeta};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChange, KnowledgeEntryChangeKind, KnowledgeVectorThresholds};
-use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
+use orq_knowledge_search_1::knowledge::search::graph::{KnowledgeGraph, KnowledgeGraphOptions};
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityStore;
 use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource};
 use orq_knowledge_transfer_1::knowledge::store::normalize::knowledge_content_hash;
@@ -16,6 +16,11 @@ use rt::{Error, LocalBoxFuture, Result, date, fs, os, path, re, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// A graph over the store's entries.
+pub fn graph_over(store: &Rc<FakeStore>) -> Rc<KnowledgeGraph> {
+    KnowledgeGraph::new(KnowledgeGraphOptions { entries: store.lookup(), logger: Some(silent_logger()) })
+}
 
 /// Supply graph fixtures through the same JSONL boundary as myKG.
 pub async fn load_graph(graph: &KnowledgeGraph, nodes: &[Value], edges: &[Value]) -> Result<()> {
