@@ -4297,6 +4297,7 @@ test("the user's own answers are never withdrawn — and the server's echo adds 
     type: "question.rejected",
     properties: { sessionID: session.sessionId, requestID: "que_1" }
   });
+  await drainedWith(harness, session.sessionId, "after the echo");
   await session.stop({ reason: "test", hostInitiated: true });
   const approval = closingsOf(harness, "per_1");
   assert.equal(approval.length, 1);

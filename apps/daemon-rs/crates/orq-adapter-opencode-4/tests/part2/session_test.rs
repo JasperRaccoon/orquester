@@ -2718,6 +2718,7 @@ async fn own_answers_are_never_withdrawn() {
     session.respond_to_user_input("que_1", Map::new()).await.unwrap();
     harness.fake.push(frame("permission.replied", &session_id, json!({ "requestID": "per_1", "reply": "reject" })));
     harness.fake.push(frame("question.rejected", &session_id, json!({ "requestID": "que_1" })));
+    harness.drained_with(&session_id, "after the echo").await;
     stop(&session, "test").await;
     let approval = closings_of(&harness, "per_1");
     assert_eq!(approval.len(), 1);
