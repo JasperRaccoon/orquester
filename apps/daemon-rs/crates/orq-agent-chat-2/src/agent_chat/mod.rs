@@ -8,4 +8,5 @@ pub mod profile_launch_route;
 pub mod secret_requests;
 pub mod supervisor;
 pub mod tool_approvals;
+pub mod tool_approvals_testing;
 pub mod waits;

@@ -1005,6 +1005,7 @@
    "apps/daemon/src/zip.ts"
   ],
   "tests": [
+   "apps/daemon/src/archive.test.ts",
    "apps/daemon/src/browser-pick.test.ts",
    "apps/daemon/src/browsers-close-for-project.test.ts",
    "apps/daemon/src/browsers-subscribe.test.ts",
@@ -2297,6 +2298,7 @@
    "apps/daemon/src/plugins/routes.ts",
    "apps/daemon/src/plugins/session-env.ts",
    "apps/daemon/src/plugins/ts-rust/updater.ts",
+   "apps/daemon/src/slot-gate.ts",
    "apps/daemon/src/workflows/sandbox/env.ts",
    "apps/daemon/src/workflows/sandbox/proc.ts",
    "apps/daemon/src/workflows/sandbox/sandbox.ts"

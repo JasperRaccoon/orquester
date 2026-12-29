@@ -1138,6 +1138,7 @@ apps/daemon/src/plugins/plugins-service.ts	orq-html-preview-1	src/plugins/plugin
 apps/daemon/src/plugins/routes.ts	orq-html-preview-1	src/plugins/routes.rs
 apps/daemon/src/plugins/session-env.ts	orq-html-preview-1	src/plugins/session_env.rs
 apps/daemon/src/plugins/ts-rust/updater.ts	orq-html-preview-1	src/plugins/ts_rust/updater.rs
+apps/daemon/src/slot-gate.ts	orq-html-preview-1	src/slot_gate.rs
 apps/daemon/src/workflows/sandbox/env.ts	orq-html-preview-1	src/workflows/sandbox/env.rs
 apps/daemon/src/workflows/sandbox/proc.ts	orq-html-preview-1	src/workflows/sandbox/proc.rs
 apps/daemon/src/workflows/sandbox/sandbox.ts	orq-html-preview-1	src/workflows/sandbox/sandbox.rs
