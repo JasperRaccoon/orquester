@@ -23,8 +23,12 @@ let release = "";
 let files = "";
 let server;
 let runs = [];
-/** How the next downloads are answered (an HTTP status each) before the files are. */
+/** How the next downloads are answered before the files are: an HTTP status, "cut" (half of the file), null (the file). */
 let answers = [];
+/** The HTTP statuses of the next questions about the workflow's runs, before they are answered. */
+let refusals = [];
+/** The path of every request, in order. */
+let requests = [];
 /** Called after each question about the workflow's runs, once it is answered. */
 let asked = () => {};
 
@@ -80,20 +84,35 @@ beforeEach(async () => {
   commit("deploy/install-rust.sh", "RUST_VERSION=1\n");
   runs = [];
   answers = [];
+  refusals = [];
+  requests = [];
   asked = () => {};
   server = createServer((request, response) => {
     const url = new URL(request.url, "http://x");
+    requests.push(url.pathname);
     if (url.pathname === "/api/actions/workflows/daemon.yml/runs") {
+      if (refusals.length > 0) {
+        response.statusCode = refusals.shift();
+        response.end();
+        return;
+      }
       const mine = runs.filter((entry) => entry.head_sha === url.searchParams.get("head_sha"));
       response.end(JSON.stringify({ workflow_runs: mine }), () => asked());
       return;
     }
-    if (answers.length > 0) {
-      response.statusCode = answers.shift();
+    const path = join(files, url.pathname.replace("/files/", ""));
+    const answer = answers.shift() ?? null;
+    if (answer === "cut") {
+      const whole = readFileSync(path);
+      response.setHeader("content-length", whole.length);
+      response.write(whole.subarray(0, whole.length / 2), () => request.socket.destroy());
+      return;
+    }
+    if (answer !== null) {
+      response.statusCode = answer;
       response.end();
       return;
     }
-    const path = join(files, url.pathname.replace("/files/", ""));
     if (!existsSync(path)) response.statusCode = 404;
     response.end(existsSync(path) ? readFileSync(path) : "");
   });
@@ -157,6 +176,36 @@ test("a download question GitHub does not answer ends neither the wait nor the l
   assert.equal(code, 0, out);
   assert.match(out, /still building this version/);
   assert.deepEqual(left(), ["orquester-daemon"]);
+});
+
+test("a first question or a download GitHub does not answer is made again", async () => {
+  await publish();
+  const [json, zst] = ["json", "zst"].map((type) => `/files/${readdirSync(files).find((file) => file.endsWith(type))}`);
+  const runsAsked = "/api/actions/workflows/daemon.yml/runs";
+  answers = [502, 404, null, 503, "cut"];
+  refusals = [429, 500];
+  const { code, out } = await run(["install", release]);
+  assert.equal(code, 0, out);
+  assert.deepEqual(requests, [json, json, runsAsked, runsAsked, runsAsked, json, zst, zst, zst]);
+  assert.deepEqual(left(), ["orquester-daemon"]);
+});
+
+test("a request GitHub never answers is given up, and one it refuses is not made again", async () => {
+  await publish();
+  answers = Array(20).fill(503);
+  const unanswered = await run(["install", release]);
+  assert.equal(unanswered.code, 1);
+  assert.match(unanswered.out, /answered 503/);
+  assert.equal(requests.length, 4);
+  for (const [refused, why] of [[[403], /answered 403/], [[null, 404], /its file is missing/]]) {
+    answers = [...refused];
+    requests = [];
+    const { code, out } = await run(["install", release]);
+    assert.equal(code, 1);
+    assert.match(out, why);
+    assert.equal(requests.length, refused.length);
+  }
+  assert.deepEqual(left(), []);
 });
 
 test("a build that failed, or that takes too long, is not waited for", async () => {
