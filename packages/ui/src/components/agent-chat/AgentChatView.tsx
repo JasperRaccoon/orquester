@@ -21,6 +21,7 @@ import {
 import { autoCompactOf } from "../../lib/agent-chat/auto-compact";
 import { isGoalHeldForUpdate } from "../../lib/agent-chat/goal.logic";
 import { ApiError, apiErrorText } from "../../lib/api-client";
+import { errorText } from "../../lib/error-text";
 import { useApi } from "../../context/orquester-context";
 import { Modal, ModalCloseButton } from "../ui";
 import {
@@ -169,12 +170,6 @@ const NO_APPROVALS: never[] = [];
 const goneWatches = new GoneWatches();
 const NO_REQUEST_IDS: readonly string[] = [];
 const NO_REWIND_TARGETS: readonly RewindTarget[] = [];
-
-/** A fork's or a merge's refusal, in the daemon's words where it gave some. */
-function lineageErrorText(error: unknown): string {
-  if (error instanceof ApiError) return error.serverMessage ?? `the daemon answered ${error.status}.`;
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** Every row callback is a no-op while the paint hold is in effect. */
 const noop = (): void => {};
@@ -835,7 +830,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
           }
         })
         .catch((error: unknown) => {
-          setLineageNotice({ tone: "error", text: `Could not fork: ${lineageErrorText(error)}` });
+          setLineageNotice({ tone: "error", text: `Could not fork: ${errorText(error)}` });
         })
         .finally(() => {
           forkInFlight.current = false;
@@ -859,7 +854,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
               : `Queued: “${parentTitle}” is busy, and gets it once it is idle.`
         });
       } catch (error) {
-        setLineageNotice({ tone: "error", text: `Could not merge back: ${lineageErrorText(error)}` });
+        setLineageNotice({ tone: "error", text: `Could not merge back: ${errorText(error)}` });
         throw error;
       }
     },
@@ -874,7 +869,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       } catch (error) {
         setLineageNotice({
           tone: "error",
-          text: `Could not ${action === "deliver" ? "deliver" : "discard"} the message. ${lineageErrorText(error)}`
+          text: `Could not ${action === "deliver" ? "deliver" : "discard"} the message. ${errorText(error)}`
         });
         throw error;
       }
@@ -1763,7 +1758,6 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         previewFor={continuePreviewFor}
         moreOlder={historyHasOlder}
         onSubmit={continueIn}
-        errorText={lineageErrorText}
       />
     </div>
   );

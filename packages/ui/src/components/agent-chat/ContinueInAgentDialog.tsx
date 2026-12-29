@@ -10,6 +10,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { cn } from "../../lib/cn";
+import { errorText } from "../../lib/error-text";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
 import { buildChatAccountOptions, chatAccountSwitchSupported } from "../../lib/agent-chat/account-switch";
@@ -98,8 +99,6 @@ export interface ContinueInAgentDialogProps {
   moreOlder: boolean;
   /** Fork with these target fields; rejects with the daemon's refusal (said in the dialog). */
   onSubmit: (fields: Pick<ForkSessionRequest, "refId" | "accountId" | "modelSelection">) => Promise<void>;
-  /** A refusal's words, as the view says them elsewhere. */
-  errorText: (error: unknown) => string;
 }
 
 /**
@@ -123,8 +122,7 @@ function ContinueInAgentPanel({
   pointLabel,
   previewFor,
   moreOlder,
-  onSubmit,
-  errorText
+  onSubmit
 }: ContinueInAgentDialogProps): React.ReactElement {
   const registry = useAppStore((state) => state.registry);
   const agentAccounts = useAppStore((state) => state.agentAccounts);
