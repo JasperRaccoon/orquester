@@ -570,9 +570,9 @@ export class HtmlPreviewBrowser {
   /**
    * Starts Chromium with the sandbox, and once more without it where it
    * cannot start (as `../browsers.ts`). Every launch tries the sandbox first:
-   * a Chromium that merely died as it started looks just the same. Each Chromium goes to `started` the
-   * moment it is spawned, so a stop kills even one still starting; a failed
-   * attempt's has exited before this goes on.
+   * a Chromium that merely died as it started looks just the same. Each
+   * Chromium goes to `started` the moment it is spawned, so a stop kills even
+   * one still starting; a failed attempt's has exited before this goes on.
    */
   private async launch(
     executable: string,
