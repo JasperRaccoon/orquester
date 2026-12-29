@@ -18,8 +18,7 @@ use crate::agent_host::boxes::launch_info::{parse_host_thread_box, string_list, 
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_agent_host_support_1::agent_host::host_protocol::{
-    CreateHostThreadRequest, ForkHostThreadRequest, HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadServerPool, SetThreadIdentityRequest,
-    ThreadLaunchProfileResponse,
+    HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadServerPool, SetThreadIdentityRequest, ThreadLaunchProfileResponse,
 };
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::serde_ext::is_false;
@@ -137,16 +136,6 @@ impl From<&HostThreadCreateFields> for LaunchConfigRequest {
             server_pool: request.server_pool.clone(),
             box_: request.box_.as_ref().map(rt::json::to_value),
         }
-    }
-}
-impl From<&CreateHostThreadRequest> for LaunchConfigRequest {
-    fn from(request: &CreateHostThreadRequest) -> Self {
-        (&request.fields).into()
-    }
-}
-impl From<&ForkHostThreadRequest> for LaunchConfigRequest {
-    fn from(request: &ForkHostThreadRequest) -> Self {
-        (&request.fields).into()
     }
 }
 impl From<&SetThreadIdentityRequest> for LaunchConfigRequest {

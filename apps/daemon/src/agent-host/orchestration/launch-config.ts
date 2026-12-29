@@ -29,7 +29,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../host-protocol.ts";
-import { parseHostThreadBox } from "../boxes/launch-info.ts";
+import { isRecord, parseHostThreadBox, stringList, stringRecord } from "../boxes/launch-info.ts";
 
 export interface ThreadLaunchConfig {
   /** Layered over the adapter's own extras; the daemon's values win. */
@@ -74,10 +74,6 @@ export interface LaunchConfigStore {
   remove(threadId: string): Promise<void>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Field-wise validation with a fallback, never raw `JSON.parse` output reaching
  * typed code (AGENTS.md): this file outlives the build that wrote it, so
@@ -89,25 +85,10 @@ function parseThreadLaunchConfig(value: unknown): ThreadLaunchConfig | null {
     return null;
   }
   const config: ThreadLaunchConfig = {};
-  if (isRecord(value.launchEnv)) {
-    const env: Record<string, string> = {};
-    for (const [key, entry] of Object.entries(value.launchEnv)) {
-      if (key.length > 0 && typeof entry === "string") {
-        env[key] = entry;
-      }
-    }
-    if (Object.keys(env).length > 0) {
-      config.launchEnv = env;
-    }
-  }
-  if (Array.isArray(value.unsetEnv)) {
-    const names = value.unsetEnv.filter(
-      (name): name is string => typeof name === "string" && name.length > 0
-    );
-    if (names.length > 0) {
-      config.unsetEnv = names;
-    }
-  }
+  const launchEnv = stringRecord(value.launchEnv);
+  if (Object.keys(launchEnv).length > 0) config.launchEnv = launchEnv;
+  const unsetEnv = stringList(value.unsetEnv);
+  if (unsetEnv.length > 0) config.unsetEnv = unsetEnv;
   if (typeof value.homePath === "string" && value.homePath.length > 0) {
     config.homePath = value.homePath;
   }
@@ -176,25 +157,10 @@ function parseServerPool(value: unknown): HostThreadServerPool | undefined {
     return undefined;
   }
   const pool: HostThreadServerPool = { key: value.key };
-  if (isRecord(value.env)) {
-    const env: Record<string, string> = {};
-    for (const [key, entry] of Object.entries(value.env)) {
-      if (key.length > 0 && typeof entry === "string") {
-        env[key] = entry;
-      }
-    }
-    if (Object.keys(env).length > 0) {
-      pool.env = env;
-    }
-  }
-  if (Array.isArray(value.unsetEnv)) {
-    const names = value.unsetEnv.filter(
-      (name): name is string => typeof name === "string" && name.length > 0
-    );
-    if (names.length > 0) {
-      pool.unsetEnv = names;
-    }
-  }
+  const env = stringRecord(value.env);
+  if (Object.keys(env).length > 0) pool.env = env;
+  const unsetEnv = stringList(value.unsetEnv);
+  if (unsetEnv.length > 0) pool.unsetEnv = unsetEnv;
   return pool;
 }
 
