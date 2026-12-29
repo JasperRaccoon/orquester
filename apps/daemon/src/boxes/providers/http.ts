@@ -167,6 +167,11 @@ export async function providerRequest<T = unknown>(
   throw lastError;
 }
 
+/** `DELETE` one resource; a 404 is fine: it is gone already. */
+export async function providerDelete(provider: string, url: string, headers: Record<string, string>, options: ProviderCallOptions): Promise<void> {
+  await providerRequest(provider, { method: "DELETE", url, headers, okStatuses: [404] }, options);
+}
+
 /** `ProviderHttpError` with a 401/403: the credentials are wrong or lack permission. */
 export function isAuthError(error: unknown): boolean {
   return error instanceof ProviderHttpError && (error.status === 401 || error.status === 403);

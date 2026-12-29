@@ -38,7 +38,7 @@ use orq_boxes_1::boxes::contracts::{
 };
 use orq_boxes_providers_1::boxes::providers::gpu_common::{entries, iso_time, object, present, shown};
 use orq_boxes_providers_1::boxes::providers::http::{
-    ProviderHttpError, ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_request,
+    ProviderHttpError, ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_delete, provider_request,
 };
 use orq_boxes_providers_1::boxes::providers::price_tables::{
     SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR, eur_to_usd, round_usd,
@@ -361,14 +361,8 @@ async fn delete_block_volume(
     options: &ProviderCallOptions,
 ) -> Result<()> {
     loop {
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: block_volume_url(zone, volume_id),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        let Err(error) = provider_request(PROVIDER, request, options).await else { return Ok(()) };
+        let deleted = provider_delete(PROVIDER, block_volume_url(zone, volume_id), headers(credentials)?, options).await;
+        let Err(error) = deleted else { return Ok(()) };
         // A volume still `in_use` (the detach trails the server's deletion) is refused; wait for it.
         let in_use = error.downcast_ref::<ProviderHttpError>().is_some_and(|error| matches!(error.status, 400 | 409 | 412));
         if !in_use || rt::time::now_ms() >= deadline {
@@ -418,14 +412,7 @@ async fn destroy_server(
                 continue;
             }
             if server["state"] == "stopped" {
-                let request = ProviderRequest {
-                    method: Some(ProviderMethod::Delete),
-                    url: server_url(zone, server_id, ""),
-                    headers: headers(credentials)?,
-                    ok_statuses: vec![404],
-                    ..Default::default()
-                };
-                provider_request(PROVIDER, request, options).await?;
+                provider_delete(PROVIDER, server_url(zone, server_id, ""), headers(credentials)?, options).await?;
                 requested = true;
                 continue;
             }

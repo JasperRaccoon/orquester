@@ -16,7 +16,7 @@
 use super::gpu_common::{
     GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, shown, sort_by_price, str, text_or_null, validate_with,
 };
-use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request};
+use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request};
 use async_trait::async_trait;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -342,15 +342,7 @@ impl BoxProviderAdapter for RunpodAdapter {
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         // DELETE terminates the pod and its container disk; no volumes are attached. 404 = already gone.
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/pods/{}", encode_uri_component(pod_id(ref_)?)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
-        Ok(())
+        provider_delete(PROVIDER, format!("{API}/pods/{}", encode_uri_component(pod_id(ref_)?)), headers(credentials)?, options).await
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {

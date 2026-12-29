@@ -19,8 +19,8 @@
 //! - GPU Droplets boot DO's AI/ML-ready image (drivers and CUDA preinstalled);
 //!   its slug depends on the plan (single NVIDIA GPU, 8 NVIDIA GPUs, AMD), so
 //!   the offered image is a virtual id resolved per size at create.
-use super::gpu_common::{iso_time, object, present, shown};
-use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::round_usd;
 use super::vm_common::{
     BOX_TAG_KEY, assert_kind, finite, is_gpu_kind, is_managed_name, items, managed_box_id, mb_to_gb, number, read, ref_string, require_credential,
@@ -199,15 +199,7 @@ fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
 }
 
 async fn delete_ssh_key(credentials: &ProviderCredentials, key_id: &str, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/account/keys/{}", encode_uri_component(key_id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/account/keys/{}", encode_uri_component(key_id)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -428,26 +420,14 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The Droplet no longer exists in DigitalOcean".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The Droplet no longer exists in DigitalOcean")),
             status => status,
         }
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         let droplet_id = ref_string(PROVIDER, ref_, "dropletId")?;
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/droplets/{}", encode_uri_component(&droplet_id)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
+        provider_delete(PROVIDER, format!("{API}/droplets/{}", encode_uri_component(&droplet_id)), headers(credentials)?, options).await?;
         // The key only matters at create; it can go whether or not the Droplet is fully deleted yet.
         if let Some(key_id) = ref_.get("sshKeyId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
             return delete_ssh_key(credentials, key_id, options).await;

@@ -30,7 +30,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { gpuSizeLabel, hourly, isNotFound, num, requireCredential, str, validateWith } from "./gpu-common.ts";
-import { boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
 import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
 
 const PROVIDER = "TensorDock";
@@ -277,11 +277,7 @@ export const tensordockAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     // Deleting the VM deletes its disk; nothing else is created. 404 = already gone.
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/instances/${encodeURIComponent(instanceId(ref))}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/instances/${encodeURIComponent(instanceId(ref))}`, headers(credentials), options);
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {

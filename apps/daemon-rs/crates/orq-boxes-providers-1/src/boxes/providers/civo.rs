@@ -20,7 +20,7 @@
 //! - Disk image ids differ per region, so offers name images by their name
 //!   (`ubuntu-noble`…) and create resolves the id in the chosen region.
 //! - Errors come as `{ code, reason, details? }`; the reason is the message.
-use super::gpu_common::{iso_time, object, present, shown};
+use super::gpu_common::{gone, iso_time, object, present, shown};
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
 use super::price_tables::{CIVO_INSTANCE_HOURLY_USD, CivoInstanceFamily, round_usd};
 use super::vm_common::{
@@ -401,12 +401,7 @@ impl BoxProviderAdapter for CivoAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_instance_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Civo".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_instance_not_found(&error) => Ok(gone("The instance no longer exists in Civo")),
             status => status,
         }
     }

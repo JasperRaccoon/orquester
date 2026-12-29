@@ -39,7 +39,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { ProviderHttpError, providerRequest } from "./http.ts";
+import { ProviderHttpError, providerDelete, providerRequest } from "./http.ts";
 import {
   FLY_INCLUDED_RAM_GB_PER_VCPU,
   FLY_REGION_PRICE_MULTIPLIERS,
@@ -239,11 +239,7 @@ async function appMachines(credentials: ProviderCredentials, app: string, option
 }
 
 async function deleteApp(credentials: ProviderCredentials, app: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${appPath(app)}?force=true`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${appPath(app)}?force=true`, headers(credentials), options);
 }
 
 function gone(detail: string): ProviderInstanceStatus {

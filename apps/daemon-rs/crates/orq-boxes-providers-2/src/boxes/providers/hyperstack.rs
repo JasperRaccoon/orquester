@@ -28,7 +28,7 @@ use orq_boxes_providers_1::boxes::providers::gpu_common::{
 };
 use orq_boxes_providers_1::boxes::providers::gpu_price_tables::table_hourly_usd;
 use orq_boxes_providers_1::boxes::providers::http::{
-    ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request,
+    ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request,
 };
 use rt::abort::AbortSignal;
 use rt::json::{get, get_str, non_empty};
@@ -182,27 +182,11 @@ async fn keypair_id_by_name(credentials: &ProviderCredentials, name: &str, optio
 }
 
 async fn delete_keypair(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/core/keypair/{}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/core/keypair/{}", rt::num::to_string(id)), headers(credentials)?, options).await
 }
 
 async fn delete_vm(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/core/virtual-machines/{}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/core/virtual-machines/{}", rt::num::to_string(id)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {

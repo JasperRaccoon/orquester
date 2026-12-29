@@ -30,8 +30,8 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, present, shown};
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, is_not_found, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{gone, iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::{
     FLY_INCLUDED_RAM_GB_PER_VCPU, FLY_REGION_PRICE_MULTIPLIERS, FLY_USD_PER_RAM_GB_SECOND, FLY_USD_PER_VCPU_SECOND, FlyCpuKind, round_usd,
 };
@@ -178,19 +178,7 @@ async fn app_machines(credentials: &ProviderCredentials, app: &str, options: &Pr
 }
 
 async fn delete_app(credentials: &ProviderCredentials, app: &str, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{}?force=true", app_path(app)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
-}
-
-fn gone(detail: impl Into<String>) -> ProviderInstanceStatus {
-    ProviderInstanceStatus { state: ProviderInstanceState::Gone, detail: Some(detail.into()), public_ip: None, hourly_usd: None }
+    provider_delete(PROVIDER, format!("{}?force=true", app_path(app)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -413,7 +401,7 @@ impl BoxProviderAdapter for FlyAdapter {
                 }
                 None => app_machines(credentials, &app, options).await?.into_iter().next(),
             };
-            let Some(machine) = machine.filter(truthy) else { return Ok(gone(format!("The Fly app {app} has no Machine"))) };
+            let Some(machine) = machine.filter(truthy) else { return Ok(gone(&format!("The Fly app {app} has no Machine"))) };
             let reported = machine.get("state");
             let state = map_state(reported);
             Ok(ProviderInstanceStatus {

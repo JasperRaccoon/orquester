@@ -29,7 +29,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { gpuSizeLabel, hourly, isNotFound, isoTime, num, requireCredential, str, validateWith } from "./gpu-common.ts";
-import { boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "RunPod";
 const API = "https://api.runpod.io/v2";
@@ -273,11 +273,7 @@ export const runpodAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     // DELETE terminates the pod and its container disk; no volumes are attached. 404 = already gone.
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/pods/${encodeURIComponent(podId(ref))}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/pods/${encodeURIComponent(podId(ref))}`, headers(credentials), options);
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {

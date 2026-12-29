@@ -14,7 +14,7 @@ use super::gpu_common::{
     GpuSizeLabelExtras, bearer, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present, shown,
     sort_by_price, str, text_or_null, validate_with,
 };
-use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request};
+use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_delete, provider_request};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
@@ -131,15 +131,7 @@ async fn get_instance(credentials: &ProviderCredentials, uuid: &str, options: &P
 }
 
 async fn delete_ssh_key(credentials: &ProviderCredentials, id: f64, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/ssh-keys/{}", rt::num::to_string(id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/ssh-keys/{}", rt::num::to_string(id)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {

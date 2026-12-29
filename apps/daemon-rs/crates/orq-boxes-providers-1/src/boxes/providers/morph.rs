@@ -20,8 +20,8 @@
 //!   text — bootstrap token included — is visible in the box's own process
 //!   list for the few milliseconds the writer runs; the token is single-use.
 //!   The script deletes its file as soon as it starts (`self_deleting_script`).
-use super::gpu_common::{iso_time, object, present, self_deleting_script, shown};
-use super::http::{ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, self_deleting_script, shown};
+use super::http::{ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_delete, provider_request};
 use super::price_tables::{MORPH_MCU_DISK_GB, MORPH_MCU_RAM_GB, MORPH_USD_PER_MCU, round_usd};
 use super::vm_common::{
     BOX_TAG_KEY, ProviderInputError, assert_kind, base64, base_size_id, is_managed_name, items, managed_box_id, read, ref_string, require_credential,
@@ -195,15 +195,7 @@ pub fn bootstrap_command(posix_script: &str) -> Vec<String> {
 }
 
 async fn delete_instance(credentials: &ProviderCredentials, instance_id: &str, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/instance/{}", encode_uri_component(instance_id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/instance/{}", encode_uri_component(instance_id)), headers(credentials)?, options).await
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -388,12 +380,7 @@ impl BoxProviderAdapter for MorphAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Morph Cloud".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The instance no longer exists in Morph Cloud")),
             status => status,
         }
     }

@@ -36,7 +36,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime, selfDeletingScript } from "./gpu-common.ts";
-import { providerRequest } from "./http.ts";
+import { providerDelete, providerRequest } from "./http.ts";
 import { MORPH_MCU_DISK_GB, MORPH_MCU_RAM_GB, MORPH_USD_PER_MCU, roundUsd } from "./price-tables.ts";
 import {
   abortableDelay,
@@ -212,11 +212,7 @@ export function bootstrapCommand(posixScript: string): string[] {
 }
 
 async function deleteInstance(credentials: ProviderCredentials, instanceId: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/instance/${encodeURIComponent(instanceId)}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/instance/${encodeURIComponent(instanceId)}`, headers(credentials), options);
 }
 
 export const morphAdapter: BoxProviderAdapter = {

@@ -24,7 +24,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerRequest } from "./http.ts";
+import { providerDelete, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd } from "./price-tables.ts";
 import {
   assertKind,
@@ -311,11 +311,7 @@ export const hetznerAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     const serverId = refString(PROVIDER, ref, "serverId");
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/servers/${encodeURIComponent(serverId)}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/servers/${encodeURIComponent(serverId)}`, headers(credentials), options);
   },
 
   async listManaged(credentials, options): Promise<ProviderManagedInstance[]> {

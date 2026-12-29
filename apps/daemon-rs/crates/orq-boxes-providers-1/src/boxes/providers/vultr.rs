@@ -12,8 +12,8 @@
 //!   "boot" startup script once at first boot (`C:\image\firstboot.cmd`, as
 //!   Administrator); the script created for the box is a cmd/PowerShell
 //!   polyglot that runs `powershell_script`, and is deleted with the box.
-use super::gpu_common::{iso_time, object, present, shown};
-use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::{VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH, monthly_to_hourly, round_usd};
 use super::vm_common::{
     BOX_TAG_KEY, assert_kind, base64, box_id_from_tags, is_managed_name, is_windows_kind, items, managed_box_id, mb_to_gb, number, read, ref_string,
@@ -171,15 +171,7 @@ pub fn vultr_windows_boot_script(bootstrap: &BoxBootstrap) -> String {
 }
 
 async fn delete_startup_script(credentials: &ProviderCredentials, script_id: &str, options: &ProviderCallOptions) -> Result<()> {
-    let request = ProviderRequest {
-        method: Some(ProviderMethod::Delete),
-        url: format!("{API}/startup-scripts/{}", encode_uri_component(script_id)),
-        headers: headers(credentials)?,
-        ok_statuses: vec![404],
-        ..Default::default()
-    };
-    provider_request(PROVIDER, request, options).await?;
-    Ok(())
+    provider_delete(PROVIDER, format!("{API}/startup-scripts/{}", encode_uri_component(script_id)), headers(credentials)?, options).await
 }
 
 async fn resolve_os_id(credentials: &ProviderCredentials, request: &ProviderCreateRequest, options: &ProviderCallOptions) -> Result<Option<Value>> {
@@ -412,26 +404,14 @@ impl BoxProviderAdapter for VultrAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Vultr".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The instance no longer exists in Vultr")),
             status => status,
         }
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         let instance_id = ref_string(PROVIDER, ref_, "instanceId")?;
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/instances/{}", encode_uri_component(&instance_id)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
+        provider_delete(PROVIDER, format!("{API}/instances/{}", encode_uri_component(&instance_id)), headers(credentials)?, options).await?;
         if let Some(script_id) = ref_.get("startupScriptId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
             delete_startup_script(credentials, script_id, options).await?;
         }

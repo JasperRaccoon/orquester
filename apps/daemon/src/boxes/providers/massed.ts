@@ -25,7 +25,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { detachedStartCommand, gpuSizeLabel, hourly, isNotFound, isoTime, num, requireCredential, str, validateWith } from "./gpu-common.ts";
-import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { ProviderHttpError, boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "Massed Compute";
 const API = "https://vm.massedcompute.com/api/v1";
@@ -125,11 +125,7 @@ async function getInstance(credentials: ProviderCredentials, uuid: string, optio
 }
 
 async function deleteSshKey(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/ssh-keys/${id}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/ssh-keys/${id}`, headers(credentials), options);
 }
 
 export const massedAdapter: BoxProviderAdapter = {

@@ -30,7 +30,7 @@ import type {
 } from "../contracts.ts";
 import { gpuSizeLabel, hourly, isNotFound, isoTime, num, pollUntil, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
-import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
+import { ProviderHttpError, boxIdFromInstanceName, providerDelete, providerRequest } from "./http.ts";
 
 const PROVIDER = "Hyperstack";
 const API = "https://infrahub-api.nexgencloud.com/v1";
@@ -191,11 +191,7 @@ async function keypairIdByName(credentials: ProviderCredentials, name: string, o
 }
 
 async function deleteKeypair(credentials: ProviderCredentials, id: number, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/core/keypair/${id}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/core/keypair/${id}`, headers(credentials), options);
 }
 
 export const hyperstackAdapter: BoxProviderAdapter = {
@@ -352,11 +348,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
   async destroy(credentials, ref, options): Promise<void> {
     const id = vmId(ref);
     const remove = (): Promise<unknown> =>
-      providerRequest(
-        PROVIDER,
-        { method: "DELETE", url: `${API}/core/virtual-machines/${id}`, headers: headers(credentials), okStatuses: [404] },
-        options
-      );
+      providerDelete(PROVIDER, `${API}/core/virtual-machines/${id}`, headers(credentials), options);
     try {
       await remove();
     } catch (error) {

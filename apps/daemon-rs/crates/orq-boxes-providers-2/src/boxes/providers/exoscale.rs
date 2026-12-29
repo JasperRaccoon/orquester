@@ -27,7 +27,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{gone, iso_time, object, present, shown};
 use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::round_usd;
 use orq_boxes_providers_1::boxes::providers::vm_common::{
@@ -547,12 +547,7 @@ impl BoxProviderAdapter for ExoscaleAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The instance no longer exists in Exoscale".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The instance no longer exists in Exoscale")),
             status => status,
         }
     }

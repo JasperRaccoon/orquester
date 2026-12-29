@@ -35,7 +35,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerRequest } from "./http.ts";
+import { providerDelete, providerRequest } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
   assertKind,
@@ -230,11 +230,7 @@ function tagsFor(request: ProviderCreateRequest): string[] {
 }
 
 async function deleteSshKey(credentials: ProviderCredentials, keyId: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/account/keys/${encodeURIComponent(keyId)}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/account/keys/${encodeURIComponent(keyId)}`, headers(credentials), options);
 }
 
 export const digitaloceanAdapter: BoxProviderAdapter = {
@@ -384,11 +380,7 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     const dropletId = refString(PROVIDER, ref, "dropletId");
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/droplets/${encodeURIComponent(dropletId)}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/droplets/${encodeURIComponent(dropletId)}`, headers(credentials), options);
     // The key only matters at create; it can go whether or not the Droplet is fully deleted yet.
     if (typeof ref.sshKeyId === "string" && ref.sshKeyId.length > 0) {
       await deleteSshKey(credentials, ref.sshKeyId, options);

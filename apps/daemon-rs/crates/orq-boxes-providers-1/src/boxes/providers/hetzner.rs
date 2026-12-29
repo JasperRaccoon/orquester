@@ -8,8 +8,8 @@
 //! - Marker: the `orquester-box=<boxId>` label; `label_selector` lists them.
 //! - Bootstrap: cloud-init `user_data`. The primary IPs a create allocates are
 //!   `auto_delete`, so deleting the server releases them too.
-use super::gpu_common::{iso_time, object, present, shown};
-use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_request};
+use super::gpu_common::{gone, iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_delete, provider_request};
 use super::price_tables::{eur_to_usd, round_usd};
 use super::vm_common::{
     BOX_TAG_KEY, RegionalSizeBase, assert_kind, base_size_id, finite, items, managed_box_id, number, offers_by_regional_price, read, ref_string,
@@ -322,27 +322,14 @@ impl BoxProviderAdapter for HetznerAdapter {
             })
         };
         match read_status.await {
-            Err(error) if is_not_found(&error) => Ok(ProviderInstanceStatus {
-                state: ProviderInstanceState::Gone,
-                detail: Some("The server no longer exists in Hetzner Cloud".into()),
-                public_ip: None,
-                hourly_usd: None,
-            }),
+            Err(error) if is_not_found(&error) => Ok(gone("The server no longer exists in Hetzner Cloud")),
             status => status,
         }
     }
 
     async fn destroy(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, options: &ProviderCallOptions) -> Result<()> {
         let server_id = ref_string(PROVIDER, ref_, "serverId")?;
-        let request = ProviderRequest {
-            method: Some(ProviderMethod::Delete),
-            url: format!("{API}/servers/{}", encode_uri_component(&server_id)),
-            headers: headers(credentials)?,
-            ok_statuses: vec![404],
-            ..Default::default()
-        };
-        provider_request(PROVIDER, request, options).await?;
-        Ok(())
+        provider_delete(PROVIDER, format!("{API}/servers/{}", encode_uri_component(&server_id)), headers(credentials)?, options).await
     }
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {

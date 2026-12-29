@@ -42,7 +42,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { ProviderHttpError, providerRequest } from "./http.ts";
+import { ProviderHttpError, providerDelete, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd, SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR } from "./price-tables.ts";
 import {
   abortableDelay,
@@ -382,16 +382,7 @@ async function deleteBlockVolume(
 ): Promise<void> {
   for (;;) {
     try {
-      await providerRequest(
-        PROVIDER,
-        {
-          method: "DELETE",
-          url: blockVolumeUrl(zone, volumeId),
-          headers: headers(credentials),
-          okStatuses: [404]
-        },
-        options
-      );
+      await providerDelete(PROVIDER, blockVolumeUrl(zone, volumeId), headers(credentials), options);
       return;
     } catch (error) {
       // A volume still `in_use` (the detach trails the server's deletion) is refused; wait for it.
@@ -447,16 +438,7 @@ async function destroyServer(
         continue;
       }
       if (server.state === "stopped") {
-        await providerRequest(
-          PROVIDER,
-          {
-            method: "DELETE",
-            url: zoneUrl(zone, `/servers/${encodeURIComponent(serverId)}`),
-            headers: headers(credentials),
-            okStatuses: [404]
-          },
-          options
-        );
+        await providerDelete(PROVIDER, zoneUrl(zone, `/servers/${encodeURIComponent(serverId)}`), headers(credentials), options);
         requested = true;
         continue;
       }

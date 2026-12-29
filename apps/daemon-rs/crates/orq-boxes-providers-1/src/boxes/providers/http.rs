@@ -198,6 +198,13 @@ pub async fn provider_request(provider: &str, request: ProviderRequest, options:
     }
 }
 
+/// `DELETE` one resource; a 404 is fine: it is gone already.
+pub async fn provider_delete(provider: &str, url: String, headers: IndexMap<String, String>, options: &ProviderCallOptions) -> Result<()> {
+    let request = ProviderRequest { method: Some(ProviderMethod::Delete), url, headers, ok_statuses: vec![404], ..Default::default() };
+    provider_request(provider, request, options).await?;
+    Ok(())
+}
+
 /// [`ProviderHttpError`] with a 401/403: the credentials are wrong or lack permission.
 pub fn is_auth_error(error: &Error) -> bool {
     error.downcast_ref::<ProviderHttpError>().is_some_and(|error| error.status == 401 || error.status == 403)

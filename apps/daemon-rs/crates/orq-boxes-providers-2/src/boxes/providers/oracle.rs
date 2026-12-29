@@ -40,7 +40,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, shown};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{gone, iso_time, object, shown};
 use orq_boxes_providers_1::boxes::providers::http::{
     ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, abortable_delay, is_not_found, provider_request,
 };
@@ -987,14 +987,7 @@ impl BoxProviderAdapter for OracleAdapter {
                 let listed = instances.into_iter().find(|candidate| candidate["id"] == instance_id.as_str());
                 match listed.filter(|listed| map_state(listed.get("lifecycleState")) != ProviderInstanceState::Gone) {
                     Some(listed) => listed,
-                    None => {
-                        return Ok(ProviderInstanceStatus {
-                            state: ProviderInstanceState::Gone,
-                            detail: Some("The instance no longer exists in Oracle Cloud".into()),
-                            public_ip: None,
-                            hourly_usd: None,
-                        });
-                    }
+                    None => return Ok(gone("The instance no longer exists in Oracle Cloud")),
                 }
             }
         };

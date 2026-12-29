@@ -28,7 +28,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { isoTime } from "./gpu-common.ts";
-import { providerRequest } from "./http.ts";
+import { providerDelete, providerRequest } from "./http.ts";
 import { monthlyToHourly, roundUsd, VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH } from "./price-tables.ts";
 import {
   assertKind,
@@ -180,11 +180,7 @@ export function vultrWindowsBootScript(bootstrap: BoxBootstrap): string {
 }
 
 async function deleteStartupScript(credentials: ProviderCredentials, scriptId: string, options: ProviderCallOptions): Promise<void> {
-  await providerRequest(
-    PROVIDER,
-    { method: "DELETE", url: `${API}/startup-scripts/${encodeURIComponent(scriptId)}`, headers: headers(credentials), okStatuses: [404] },
-    options
-  );
+  await providerDelete(PROVIDER, `${API}/startup-scripts/${encodeURIComponent(scriptId)}`, headers(credentials), options);
 }
 
 async function resolveOsId(credentials: ProviderCredentials, request: ProviderCreateRequest, options: ProviderCallOptions): Promise<number> {
@@ -344,11 +340,7 @@ export const vultrAdapter: BoxProviderAdapter = {
 
   async destroy(credentials, ref, options): Promise<void> {
     const instanceId = refString(PROVIDER, ref, "instanceId");
-    await providerRequest(
-      PROVIDER,
-      { method: "DELETE", url: `${API}/instances/${encodeURIComponent(instanceId)}`, headers: headers(credentials), okStatuses: [404] },
-      options
-    );
+    await providerDelete(PROVIDER, `${API}/instances/${encodeURIComponent(instanceId)}`, headers(credentials), options);
     const scriptId = ref.startupScriptId;
     if (typeof scriptId === "string" && scriptId.length > 0) await deleteStartupScript(credentials, scriptId, options);
   },
