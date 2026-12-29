@@ -46,7 +46,7 @@ test("unknown fields, sections and unparseable records survive a rewrite", async
         // A newer build's record this one cannot parse (no `name`, unknown shape).
         bbbbbbbbbbbb: { id: "bbbbbbbbbbbb", state: "hibernating", weird: true }
       },
-      providers: { hetzner: { status: "connected", futureSetting: "x" } }
+      connection: { mode: "tailscale", futureSetting: "x" }
     })
   );
   const store = new BoxStore({ baseDir: base, logger: quiet });
@@ -58,7 +58,7 @@ test("unknown fields, sections and unparseable records survive a rewrite", async
   assert.deepEqual([...store.ids()].sort(), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
 
   await store.update("aaaaaaaaaaaa", (next) => void (next.state = "destroyed"));
-  await store.updateProviderSettings("hetzner", (settings) => void (settings.error = null));
+  await store.updateConnection((settings) => void (settings.publicUrl = null));
   await store.insert(record("cccccccccccc"));
 
   const written = JSON.parse(await readFile(file, "utf8"));
@@ -67,7 +67,7 @@ test("unknown fields, sections and unparseable records survive a rewrite", async
   assert.deepEqual(written.boxes.aaaaaaaaaaaa.futureField, [1, 2]);
   assert.equal(written.boxes.aaaaaaaaaaaa.state, "destroyed");
   assert.deepEqual(written.boxes.bbbbbbbbbbbb, { id: "bbbbbbbbbbbb", state: "hibernating", weird: true });
-  assert.equal(written.providers.hetzner.futureSetting, "x");
+  assert.deepEqual(written.connection, { mode: "tailscale", futureSetting: "x", publicUrl: null });
   assert.ok(written.boxes.cccccccccccc, "the new record is written");
   // An unparseable record is never rewritten or removed through this build.
   assert.equal(await store.update("bbbbbbbbbbbb", (next) => void (next.state = "ready")), undefined);
@@ -162,7 +162,6 @@ test("a boxes.json that cannot be read blocks every change", async (t) => {
   await mkdir(boxesStorePath(base), { recursive: true });
   const store = new BoxStore({ baseDir: base, logger: quiet });
   await store.load();
-  assert.ok(store.blockedReason);
   await assert.rejects(store.insert(record("eeeeeeeeeeee")), (error: unknown) => error instanceof BoxError && error.status === 503);
   assert.ok((await stat(boxesStorePath(base))).isDirectory(), "left as it was");
 });

@@ -34,7 +34,6 @@ import {
   BOXES_STORE_VERSION,
   blacksmithSettingsSchema,
   boxConnectionSettingsSchema,
-  boxProviderSettingsSchema,
   boxesStorePath,
   boxSecretsPath,
   storedBoxSchema,
@@ -59,7 +58,6 @@ export interface BoxRecordStore {
 
 export type BoxConnectionSettingsRecord = z.infer<typeof boxConnectionSettingsSchema>;
 export type BlacksmithSettingsRecord = z.infer<typeof blacksmithSettingsSchema>;
-export type BoxProviderSettingsRecord = z.infer<typeof boxProviderSettingsSchema>;
 
 export interface TailscaleSecrets {
   apiToken?: string;
@@ -199,11 +197,6 @@ export class BoxStore implements BoxRecordStore {
     return Number.isFinite(at) && at > this.now() ? at : null;
   }
 
-  /** Why changes to boxes.json are refused this run, if they are. */
-  get blockedReason(): string | null {
-    return this.boxes.blocked ?? this.secrets.blocked;
-  }
-
   // ---- records ---------------------------------------------------------------------------------
 
   list(): StoredBox[] {
@@ -278,22 +271,13 @@ export class BoxStore implements BoxRecordStore {
     return this.section(this.boxes.data.blacksmith, blacksmithSettingsSchema) ?? {};
   }
 
-  providerSettings(providerId: string): BoxProviderSettingsRecord {
-    const providers = this.boxes.data.providers;
-    return (isObject(providers) ? this.section(providers[providerId], boxProviderSettingsSchema) : null) ?? {};
-  }
-
   async updateConnection(mutate: (settings: BoxConnectionSettingsRecord) => void): Promise<void> {
-    await this.changeSection(this.boxes, (data) => data, "connection", boxConnectionSettingsSchema, mutate);
+    await this.changeSection("connection", boxConnectionSettingsSchema, mutate);
   }
 
-  async updateBlacksmith(mutate: (settings: BlacksmithSettingsRecord) => void): Promise<void> {
-    await this.changeSection(this.boxes, (data) => data, "blacksmith", blacksmithSettingsSchema, mutate);
-  }
-
-  /** `mutate` returning null removes the provider's settings record. */
-  async updateProviderSettings(providerId: string, mutate: (settings: BoxProviderSettingsRecord) => void | null): Promise<void> {
-    await this.changeSection(this.boxes, (data) => objectField(data, "providers"), providerId, boxProviderSettingsSchema, mutate);
+  /** `mutate` returning null removes the setup. */
+  async updateBlacksmith(mutate: (settings: BlacksmithSettingsRecord) => void | null): Promise<void> {
+    await this.changeSection("blacksmith", blacksmithSettingsSchema, mutate);
   }
 
   // ---- secrets (box-secrets.json) --------------------------------------------------------------
@@ -374,24 +358,17 @@ export class BoxStore implements BoxRecordStore {
     return parsed.success ? parsed.data : null;
   }
 
-  private async changeSection<T extends z.ZodTypeAny>(
-    file: FileState,
-    parentOf: (data: JsonObject) => JsonObject,
-    key: string,
-    schema: T,
-    mutate: (settings: z.infer<T>) => void | null
-  ): Promise<void> {
-    await this.change(file, (data) => {
-      const parent = parentOf(data);
-      const current = parent[key] === undefined ? {} : parent[key];
+  private async changeSection<T extends z.ZodTypeAny>(key: string, schema: T, mutate: (settings: z.infer<T>) => void | null): Promise<void> {
+    await this.change(this.boxes, (data) => {
+      const current = data[key] === undefined ? {} : data[key];
       const parsed = schema.safeParse(current);
       // A section this build cannot read is never written over.
-      if (!parsed.success) throw new BoxError(500, "BOXES_UNAVAILABLE", `${file.label} has a malformed "${key}" section; refusing to overwrite it.`);
+      if (!parsed.success) throw new BoxError(500, "BOXES_UNAVAILABLE", `${this.boxes.label} has a malformed "${key}" section; refusing to overwrite it.`);
       const value = parsed.data;
       if (mutate(value) === null) {
-        delete parent[key];
+        delete data[key];
       } else {
-        parent[key] = schema.parse(value);
+        data[key] = schema.parse(value);
       }
       return true;
     });

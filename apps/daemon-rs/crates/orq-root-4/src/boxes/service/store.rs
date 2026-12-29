@@ -28,8 +28,8 @@ use super::errors::{BoxError, BoxServiceErrorCode::BoxesUnavailable};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::BoxErrorCode;
 use orq_config_3::config_pkg::{
-    BLACKSMITH_SETTINGS_SCHEMA, BOX_CONNECTION_SETTINGS_SCHEMA, BOX_INSTALLATION_ID_PATTERN, BOX_PROVIDER_SETTINGS_SCHEMA, BOX_SECRETS_VERSION,
-    BOXES_STORE_VERSION, BlacksmithSettings, BoxConnectionSettings, BoxProviderSettings, STORED_BOX_SCHEMA, StoredBox, box_secrets_path, boxes_store_path,
+    BLACKSMITH_SETTINGS_SCHEMA, BOX_CONNECTION_SETTINGS_SCHEMA, BOX_INSTALLATION_ID_PATTERN, BOX_SECRETS_VERSION,
+    BOXES_STORE_VERSION, BlacksmithSettings, BoxConnectionSettings, STORED_BOX_SCHEMA, StoredBox, box_secrets_path, boxes_store_path,
 };
 use rt::console::Logger;
 use rt::events::Emitter;
@@ -61,7 +61,6 @@ pub trait BoxRecordStore {
 
 pub type BoxConnectionSettingsRecord = BoxConnectionSettings;
 pub type BlacksmithSettingsRecord = BlacksmithSettings;
-pub type BoxProviderSettingsRecord = BoxProviderSettings;
 
 /// What a settings mutation answers: TS returns nothing, or `null` to remove the section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,12 +235,6 @@ impl BoxStore {
         at.filter(|at| *at > (self.now)())
     }
 
-    /// Why changes are refused this run, if they are.
-    pub fn blocked_reason(&self) -> Option<String> {
-        let boxes = self.boxes.blocked.borrow().clone();
-        boxes.or_else(|| self.secrets.blocked.borrow().clone())
-    }
-
     // Records
 
     /// Every record this build can parse, in file order.
@@ -335,29 +328,14 @@ impl BoxStore {
         section(self.boxes.data.borrow().get("blacksmith"), &BLACKSMITH_SETTINGS_SCHEMA).unwrap_or_default()
     }
 
-    /// A provider's settings; empty when absent or unreadable.
-    pub fn provider_settings(&self, provider_id: &str) -> BoxProviderSettingsRecord {
-        let data = self.boxes.data.borrow();
-        section(data.get("providers").and_then(|providers| providers.get(provider_id)), &BOX_PROVIDER_SETTINGS_SCHEMA).unwrap_or_default()
-    }
-
     /// Change the connection settings.
     pub async fn update_connection(&self, mutate: impl FnOnce(&mut BoxConnectionSettingsRecord) -> Result<SectionChange> + 'static) -> Result<()> {
-        self.change_section(None, "connection", &BOX_CONNECTION_SETTINGS_SCHEMA, mutate).await
+        self.change_section("connection", &BOX_CONNECTION_SETTINGS_SCHEMA, mutate).await
     }
 
-    /// Change the Blacksmith settings.
+    /// Change the Blacksmith settings; [`SectionChange::Remove`] removes the setup.
     pub async fn update_blacksmith(&self, mutate: impl FnOnce(&mut BlacksmithSettingsRecord) -> Result<SectionChange> + 'static) -> Result<()> {
-        self.change_section(None, "blacksmith", &BLACKSMITH_SETTINGS_SCHEMA, mutate).await
-    }
-
-    /// Change a provider's settings; [`SectionChange::Remove`] removes its record.
-    pub async fn update_provider_settings(
-        &self,
-        provider_id: &str,
-        mutate: impl FnOnce(&mut BoxProviderSettingsRecord) -> Result<SectionChange> + 'static,
-    ) -> Result<()> {
-        self.change_section(Some("providers"), provider_id, &BOX_PROVIDER_SETTINGS_SCHEMA, mutate).await
+        self.change_section("blacksmith", &BLACKSMITH_SETTINGS_SCHEMA, mutate).await
     }
 
     // Secrets (box-secrets.json)
@@ -445,33 +423,26 @@ impl BoxStore {
 
     // Internals
 
-    /// `parent`: the map of the file's data the section is in, the data itself when `None`.
     async fn change_section<T: Serialize + DeserializeOwned>(
         &self,
-        parent: Option<&'static str>,
-        key: &str,
+        key: &'static str,
         schema: &'static Schema,
         mutate: impl FnOnce(&mut T) -> Result<SectionChange> + 'static,
     ) -> Result<()> {
-        let key = key.to_owned();
         self.change(StoreFile::Boxes, move |data| {
-            let parent = match parent {
-                Some(name) => object_field(data, name),
-                None => data,
-            };
             let empty = json!({});
             // A section this build cannot read is never written over.
-            let Ok(mut value) = schema.safe_parse_as::<T>(parent.get(&key).unwrap_or(&empty)) else {
+            let Ok(mut value) = schema.safe_parse_as::<T>(data.get(key).unwrap_or(&empty)) else {
                 let message = format!("boxes.json has a malformed \"{key}\" section; refusing to overwrite it.");
                 return Err(BoxError::new(500, BoxesUnavailable, message).into());
             };
             match mutate(&mut value)? {
                 SectionChange::Remove => {
-                    json::delete(parent, &key);
+                    json::delete(data, key);
                 }
                 SectionChange::Keep => {
                     let value = schema.parse(&json::to_value(&value))?;
-                    parent.insert(key, value);
+                    data.insert(key.into(), value);
                 }
             }
             Ok(true)
@@ -537,15 +508,10 @@ impl BoxStore {
             }
         };
         let detail = match json::parse(&text) {
+            Ok(data) if !valid(&data) => "not a valid store",
             Ok(Value::Object(data)) => {
-                let data = Value::Object(data);
-                if valid(&data)
-                    && let Value::Object(data) = data
-                {
-                    *file.data.borrow_mut() = data;
-                    return None;
-                }
-                "not a valid store"
+                *file.data.borrow_mut() = data;
+                return None;
             }
             Ok(_) => "not a valid store",
             Err(_) => "not JSON",
