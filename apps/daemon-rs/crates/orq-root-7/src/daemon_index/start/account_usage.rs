@@ -54,10 +54,13 @@ impl AccountUsage {
     }
 
     fn codex_source(&self, home: Option<&str>) -> UsageSource {
+        let accounts = self.agent_accounts.clone();
         create_codex_source(CodexSourceOptions {
             userhome: self.userhome.clone(),
             now: Rc::new(now_ms),
             codex_home: home.map(str::to_owned),
+            // Every managed home links its sessions/ to the System one.
+            shared_sessions: Some(Rc::new(move || accounts.list().accounts.iter().any(|account| account.agent == AgentAccountAgent::Codex))),
             logger: Some(console::console()),
         })
     }

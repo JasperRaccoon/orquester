@@ -84,6 +84,22 @@ fn a_week_only_primary_is_the_weekly_window() {
     assert_eq!(minutes(&by_reset), (None, None));
 }
 
+/// Two windows without a stated length, both near their reset: the secondary is the weekly one. A length stated on one of them decides
+/// instead.
+#[test]
+fn two_codex_windows_near_their_reset_keep_both_slots() {
+    let last_hours = |primary: Value, secondary: Value| {
+        let limits = json!({
+            "primary": { "used_percent": 20, "window_minutes": primary, "resets_at": seconds(FUTURE) },
+            "secondary": { "used_percent": 95, "window_minutes": secondary, "resets_at": seconds(FUTURE) + 3 * 3600 }
+        });
+        percents(&parse_codex_usage(&limits, now()).unwrap())
+    };
+    assert_eq!(last_hours(Value::Null, Value::Null), (Some(20.0), Some(95.0)));
+    assert_eq!(last_hours(json!(300), Value::Null), (Some(20.0), Some(95.0)));
+    assert_eq!(last_hours(Value::Null, json!(300)), (Some(95.0), Some(20.0)));
+}
+
 /// Codex stale window (resets_at already past) is nulled
 #[test]
 fn a_codex_window_already_reset_is_dropped() {
@@ -103,9 +119,9 @@ fn the_last_token_count_is_the_one() {
     };
     let message = json!({ "type": "event_msg", "payload": { "type": "agent_message", "text": "hi" } }).to_string();
     let (first, last) = (count(1), count(9));
-    let limits = find_last_codex_token_count(&[&first, &message, &last, ""]).unwrap();
+    let limits = find_last_codex_token_count(&[&first, &message, &last, ""]).unwrap().rate_limits;
     assert_eq!(limits["primary"]["used_percent"], 9);
-    assert_eq!(find_last_codex_token_count(&["", "not json"]), None);
+    assert!(find_last_codex_token_count(&["", "not json"]).is_none());
 }
 
 /// Grok billing: one weekly credit-pool window; session always null

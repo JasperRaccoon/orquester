@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/usage-sources.ts
 use crate::agent_account_identity::{claude_login_status, decode_jwt_payload, parse_codex_identity, parse_grok_identity};
 use crate::usage_parse::{
-    CLAUDE_SESSION_WINDOW_MINUTES, CLAUDE_WEEKLY_WINDOW_MINUTES, ClaudeCreds, claude_plan_label, current_scoped_windows, current_session_window,
+    CLAUDE_SESSION_WINDOW_MINUTES, CLAUDE_WEEKLY_WINDOW_MINUTES, ClaudeCreds, CodexTokenCount, claude_plan_label, current_scoped_windows, current_session_window,
     current_window, find_last_codex_token_count, parse_claude_usage, parse_codex_usage, parse_codex_wham_usage, parse_grok_billing,
 };
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::{CLAUDE_SESSION_WINDOW_ID, CLAUDE_WEEKLY_WINDOW_ID};
@@ -38,6 +38,9 @@ pub async fn read_usage_prefs(app_config_file: &str) -> UsagePrefs {
     read.await.unwrap_or_else(|_| UsagePrefs { enabled: true, agents: Default::default(), chip: UsageChip::Busiest })
 }
 
+/// Agents and accounts are read one after the other: a hung request must not hold up the others' readings.
+const USAGE_REQUEST_TIMEOUT_MS: i64 = 15_000;
+
 /// Backoff from a 429, honoring Retry-After (seconds) with a floor.
 fn retry_after_ms(res: &Response, floor_ms: i64) -> f64 {
     let floor_ms = floor_ms as f64;
@@ -60,7 +63,7 @@ const CLAUDE_USAGE_MIN_INTERVAL_MS: i64 = 5 * 60_000;
 /// A live reading (off a model response) this recent makes a poll pointless.
 const CLAUDE_LIVE_FRESH_MS: i64 = 5 * 60_000;
 /// A reading older than this is served greyed.
-const CLAUDE_USAGE_STALE_AFTER_MS: i64 = 15 * 60_000;
+const USAGE_STALE_AFTER_MS: i64 = 15 * 60_000;
 /// A `Retry-After` longer than this is not believed.
 const CLAUDE_MAX_RETRY_AFTER_MS: i64 = 24 * 60 * 60_000;
 
@@ -182,7 +185,7 @@ impl ClaudeUsageSource {
                 }));
             };
             let as_of_ms = good.as_of.as_deref().map_or(f64::NAN, date::parse);
-            let old = !as_of_ms.is_finite() || now as f64 - as_of_ms > CLAUDE_USAGE_STALE_AFTER_MS as f64;
+            let old = !as_of_ms.is_finite() || now as f64 - as_of_ms > USAGE_STALE_AFTER_MS as f64;
             let stale = record.failed || expired || old;
             let last_known = || UsageLastKnown {
                 session: good.session.clone(),
@@ -232,8 +235,7 @@ impl ClaudeUsageSource {
                     ("Accept", "application/json".into()),
                 ]
                 .into(),
-                // A hung request must not hold up every other account's reading.
-                signal: Some(AbortSignal::timeout(15_000)),
+                signal: Some(AbortSignal::timeout(USAGE_REQUEST_TIMEOUT_MS)),
                 ..Default::default()
             };
             let res = rt::fetch(CLAUDE_USAGE_URL, init).await?;
@@ -408,9 +410,12 @@ impl GrokSource {
         let auth_file = json::non_empty(self.opts.auth_file.as_deref()).map_or_else(|| join(&[&self.opts.grok_home, "auth.json"]), str::to_owned);
         let cred = from_grok_auth_json(&auth_file).await?; // genuinely not linked/logged in
 
-        let signed_in = || match &self.state.borrow().last_good {
-            Some(good) => AgentUsage { stale: true, session: None, weekly: current_window(good.weekly.as_ref(), (self.opts.now)()), ..good.clone() },
-            None => with_grok_account_label(updating("grok"), cred.email.as_deref()),
+        let signed_in = || {
+            let last_known = match &self.state.borrow().last_good {
+                Some(good) => AgentUsage { stale: true, session: None, weekly: current_window(good.weekly.as_ref(), (self.opts.now)()), ..good.clone() },
+                None => updating("grok"),
+            };
+            with_grok_account_label(last_known, cred.email.as_deref())
         };
 
         let now = (self.opts.now)();
@@ -443,7 +448,7 @@ impl GrokSource {
             if let Some((_, resolved)) = resolved {
                 user_id = Some(resolved);
             } else {
-                let ures = rt::fetch(GROK_USER_URL, RequestInit { headers: grok_headers(cred, None), ..Default::default() }).await?;
+                let ures = rt::fetch(GROK_USER_URL, asking(grok_headers(cred, None))).await?;
                 if ures.ok() {
                     let u = ures.json().await?;
                     if let Some(id) = json::get_str(&u, &["userId"]).filter(|id| !id.is_empty()) {
@@ -453,7 +458,7 @@ impl GrokSource {
                 }
             }
         }
-        let res = rt::fetch(GROK_BILLING_URL, RequestInit { headers: grok_headers(cred, user_id.as_deref()), ..Default::default() }).await?;
+        let res = rt::fetch(GROK_BILLING_URL, asking(grok_headers(cred, user_id.as_deref()))).await?;
         if res.status() == 429 {
             self.state.borrow_mut().backoff_until = now as f64 + retry_after_ms(&res, 5 * 60_000);
             self.warn("usage: grok billing endpoint rate-limited (429); backing off");
@@ -467,9 +472,8 @@ impl GrokSource {
         if !agent.available {
             return Ok(None); // 200 but unparseable: still linked, no number yet
         }
-        let agent = with_grok_account_label(agent, cred.email.as_deref());
         self.state.borrow_mut().last_good = Some(agent.clone());
-        Ok(Some(agent))
+        Ok(Some(with_grok_account_label(agent, cred.email.as_deref())))
     }
 
     fn warn(&self, line: &str) {
@@ -477,6 +481,11 @@ impl GrokSource {
             logger.warn(line);
         }
     }
+}
+
+/// A GET with these headers and the usage requests' time limit.
+fn asking(headers: HeadersInit) -> RequestInit {
+    RequestInit { headers, signal: Some(AbortSignal::timeout(USAGE_REQUEST_TIMEOUT_MS)), ..Default::default() }
 }
 
 fn grok_headers(cred: &GrokCredential, user_id: Option<&str>) -> HeadersInit {
@@ -511,9 +520,9 @@ async fn rollouts_newest_first(sessions_dir: &str) -> Vec<String> {
     files.into_iter().map(|(full, _)| full).collect()
 }
 
-/// Read newest complete JSONL lines first, without loading a long rollout's history. Keep an unfinished line as bytes until its start
+/// The newest token count of a rollout, dated by the file's mtime when its line has no time. Read newest complete JSONL lines first, without loading a long rollout's history. Keep an unfinished line as bytes until its start
 /// is found, so chunk boundaries cannot split UTF-8 or turn part of a large JSON record into another record.
-async fn last_codex_rate_limits(path: &str) -> Result<Option<Value>> {
+async fn last_codex_rate_limits(path: &str) -> Result<Option<CodexTokenCount>> {
     let file = fs::open(path, "r").await?;
     let found = scan_codex_rate_limits(&file).await;
     // As in a `finally`: a failing close hides the read's own error.
@@ -521,8 +530,9 @@ async fn last_codex_rate_limits(path: &str) -> Result<Option<Value>> {
     found
 }
 
-async fn scan_codex_rate_limits(file: &FileHandle) -> Result<Option<Value>> {
-    let mut position = file.stat().await?.size;
+async fn scan_codex_rate_limits(file: &FileHandle) -> Result<Option<CodexTokenCount>> {
+    let stat = file.stat().await?;
+    let mut position = stat.size;
     // Pieces of the line crossing a chunk boundary, newest piece first. Join once when complete; repeatedly prepending a giant line
     // would be quadratic.
     let mut pending: Vec<Vec<u8>> = Vec::new();
@@ -547,8 +557,9 @@ async fn scan_codex_rate_limits(file: &FileHandle) -> Result<Option<Value>> {
         let mut complete = chunk[split..].to_vec();
         pending.iter().rev().for_each(|piece| complete.extend(piece));
         let text = rt::buffer::to_utf8(&complete);
-        if let Some(limits) = find_last_codex_token_count(&text.split('\n').collect::<Vec<_>>()) {
-            return Ok(Some(limits));
+        if let Some(found) = find_last_codex_token_count(&text.split('\n').collect::<Vec<_>>()) {
+            let at = if found.at.is_finite() { found.at } else { stat.mtime_ms() };
+            return Ok(Some(CodexTokenCount { at, ..found }));
         }
         pending.clear();
         if split > 0 {
@@ -559,27 +570,19 @@ async fn scan_codex_rate_limits(file: &FileHandle) -> Result<Option<Value>> {
     Ok(None)
 }
 
-/// Fallback usage reader: scrape the newest Codex rollout log for a token_count.
-async fn codex_log_scrape(codex_home: &str, now: &Rc<dyn Fn() -> i64>) -> Result<Option<AgentUsage>> {
-    let mut signed_in = false;
-    // No auth.json: fall through and try the logs.
-    if let Ok(auth) = read_json(&join(&[codex_home, "auth.json"])).await {
-        if json::truthy_opt(auth.get("OPENAI_API_KEY")) || json::get_str(&auth, &["auth_mode"]) == Some("apikey") {
-            return Ok(None); // no subscription quota
-        }
-        signed_in = json::truthy(&auth); // chatgpt / oauth login
-    }
+/// The newest reading in a Codex home's rollout logs, dated when it was logged; `None` when there is none.
+async fn newest_codex_log_reading(codex_home: &str, now: i64) -> Result<Option<AgentUsage>> {
     // A brand-new session writes its rollout file BEFORE the first token_count event, so the newest-by-mtime file may carry no usage
     // yet. Scan recent files newest-first and use the first that has a real reading.
     for file in rollouts_newest_first(&join(&[codex_home, "sessions"])).await.iter().take(8) {
-        let Ok(Some(rate_limits)) = last_codex_rate_limits(file).await else { continue };
-        let agent = parse_codex_usage(&rate_limits, now())?;
+        let Ok(Some(logged)) = last_codex_rate_limits(file).await else { continue };
+        let agent = parse_codex_usage(&logged.rate_limits, now)?;
         if agent.available {
-            return Ok(Some(AgentUsage { as_of: Some(date::iso(now())), ..agent }));
+            let at = (logged.at as i64).min(now);
+            return Ok(Some(AgentUsage { stale: now - at > USAGE_STALE_AFTER_MS, as_of: Some(date::iso(at)), ..agent }));
         }
     }
-    // Signed in but no usable reading yet: present + updating (not "not logged in").
-    Ok(signed_in.then(|| updating("codex")))
+    Ok(None)
 }
 
 /// The options of [`should_hide_system_usage`]. A home that is `None` or empty is the agent's own default one.
@@ -661,6 +664,9 @@ pub struct CodexSourceOptions {
     pub now: Rc<dyn Fn() -> i64>,
     /// `$CODEX_HOME`, else `<userhome>/.codex`, when `None` or empty.
     pub codex_home: Option<String>,
+    /// True while other accounts' sessions are logged in this home's `sessions/` too. A rollout does not say whose quota it reports,
+    /// so none is read then.
+    pub shared_sessions: Option<Rc<dyn Fn() -> bool>>,
     pub logger: Option<Rc<dyn Logger>>,
 }
 
@@ -683,43 +689,54 @@ struct CodexSource {
     backoff_until: Cell<f64>,
 }
 impl CodexSource {
-    async fn scrape_fallback(&self) -> Result<Option<AgentUsage>> {
-        codex_log_scrape(&self.codex_home, &self.opts.now).await
-    }
-
-    fn signed_in(&self) -> AgentUsage {
-        match &*self.last_good.borrow() {
-            Some(good) => AgentUsage { stale: true, ..good.clone() },
-            None => updating("codex"),
+    async fn from_logs(&self, now: i64) -> Result<Option<AgentUsage>> {
+        if self.opts.shared_sessions.as_ref().is_some_and(|shared| shared()) {
+            return Ok(None);
         }
+        newest_codex_log_reading(&self.codex_home, now).await
     }
 
-    async fn scrape_or_signed_in(&self) -> Result<Option<AgentUsage>> {
-        Ok(Some(self.scrape_fallback().await?.unwrap_or_else(|| self.signed_in())))
+    /// The newer of the logs' reading and the endpoint's last answer.
+    async fn last_known(&self, api_key: bool, now: i64) -> Result<AgentUsage> {
+        let logged = if api_key { None } else { self.from_logs(now).await? };
+        let last_good = self.last_good.borrow().clone();
+        if let Some(logged) = logged
+            && logged.as_of > last_good.as_ref().and_then(|good| good.as_of.clone())
+        {
+            return Ok(logged);
+        }
+        let Some(good) = last_good else { return Ok(updating("codex")) };
+        let current = |window: &Option<UsageWindow>| current_window(window.as_ref(), now);
+        Ok(AgentUsage { stale: true, session: current(&good.session), weekly: current(&good.weekly), ..good })
     }
 
     async fn read(&self) -> Result<Option<AgentUsage>> {
+        let now = (self.opts.now)();
         // auth.json missing/unreadable: still try the rollout logs (a session may have logged token_count events even without a usable
         // oauth token here).
-        let Ok(auth) = read_json(&self.auth_file).await else { return self.scrape_fallback().await };
+        let Ok(auth) = read_json(&self.auth_file).await else { return self.from_logs(now).await };
+        let api_key = json::truthy_opt(auth.get("OPENAI_API_KEY")) || json::get_str(&auth, &["auth_mode"]) == Some("apikey");
         let Some(access_token) = json::get_str(&auth, &["tokens", "access_token"]).filter(|t| !t.is_empty()) else {
-            return self.scrape_fallback().await;
+            if api_key {
+                return Ok(None); // no subscription quota
+            }
+            // Signed in but no usable reading yet: present + updating (not "not logged in").
+            return Ok(self.from_logs(now).await?.or_else(|| json::truthy(&auth).then(|| updating("codex"))));
         };
-        let now = (self.opts.now)();
-        if (now as f64) < self.backoff_until.get() {
-            return self.scrape_or_signed_in().await;
-        }
-
-        match self.ask(access_token, json::get_str(&auth, &["tokens", "account_id"]), now).await {
-            Ok(reading) => Ok(reading),
-            Err(err) => {
-                self.warn(&format!("usage: codex fetch failed: {err}"));
-                self.backoff_until.set((now + 60_000) as f64);
-                self.scrape_or_signed_in().await
+        if (now as f64) >= self.backoff_until.get() {
+            match self.ask(access_token, json::get_str(&auth, &["tokens", "account_id"]), now).await {
+                Ok(Some(agent)) => return Ok(Some(agent)),
+                Ok(None) => {}
+                Err(err) => {
+                    self.warn(&format!("usage: codex fetch failed: {err}"));
+                    self.backoff_until.set((now + 60_000) as f64);
+                }
             }
         }
+        self.last_known(api_key, now).await.map(Some)
     }
 
+    /// The endpoint's reading; `None` when it gave none.
     async fn ask(&self, access_token: &str, account_id: Option<&str>, now: i64) -> Result<Option<AgentUsage>> {
         let mut headers = vec![
             ("Authorization", format!("Bearer {access_token}")),
@@ -731,22 +748,22 @@ impl CodexSource {
         if let Some(account_id) = account_id.filter(|id| !id.is_empty()) {
             headers.push(("ChatGPT-Account-Id", account_id.to_owned()));
         }
-        let res = rt::fetch(CODEX_USAGE_URL, RequestInit { headers: headers.into(), ..Default::default() }).await?;
+        let res = rt::fetch(CODEX_USAGE_URL, asking(headers.into())).await?;
         if res.status() == 429 {
             self.backoff_until.set(now as f64 + retry_after_ms(&res, 5 * 60_000));
             self.warn("usage: codex usage endpoint rate-limited (429); backing off");
-            return self.scrape_or_signed_in().await;
+            return Ok(None);
         }
         if !res.ok() {
             self.backoff_until.set((now + 60_000) as f64);
-            return self.scrape_or_signed_in().await;
+            return Ok(None);
         }
         let agent = parse_codex_wham_usage(&res.json().await?, now)?;
-        if agent.available {
-            *self.last_good.borrow_mut() = Some(agent.clone());
-            return Ok(Some(agent));
+        if !agent.available {
+            return Ok(None);
         }
-        self.scrape_or_signed_in().await
+        *self.last_good.borrow_mut() = Some(agent.clone());
+        Ok(Some(agent))
     }
 
     fn warn(&self, line: &str) {

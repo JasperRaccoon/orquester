@@ -70,6 +70,22 @@ assert.equal(weekByReset.session, null);
 assert.equal(weekByReset.weekly?.percent, 40);
 assert.equal(weekByReset.weekly?.windowMinutes, undefined);
 
+// Two windows without a stated length, both near their reset: the secondary is the weekly one.
+// A length stated on one of them decides instead.
+const lastHours = (primaryMinutes?: number, secondaryMinutes?: number) => {
+  const { session, weekly } = parseCodexUsage(
+    {
+      primary: { used_percent: 20, window_minutes: primaryMinutes, resets_at: futureSec },
+      secondary: { used_percent: 95, window_minutes: secondaryMinutes, resets_at: futureSec + 3 * 3600 }
+    },
+    NOW
+  );
+  return [session?.percent, weekly?.percent];
+};
+assert.deepEqual(lastHours(), [20, 95]);
+assert.deepEqual(lastHours(300), [20, 95]);
+assert.deepEqual(lastHours(undefined, 300), [95, 20]);
+
 // Codex stale window (resets_at already past) → nulled.
 const codexStale = parseCodexUsage(
   { primary: { used_percent: 3, resets_at: futureSec }, secondary: { used_percent: 37, resets_at: pastSec } },
@@ -86,7 +102,7 @@ const lines = [
   ""
 ];
 const rl = findLastCodexTokenCount(lines) as any;
-assert.equal(rl.primary.used_percent, 9);
+assert.equal(rl.rateLimits.primary.used_percent, 9);
 assert.equal(findLastCodexTokenCount(["", "not json"]), null);
 
 // Grok billing: one weekly credit-pool window; session always null.

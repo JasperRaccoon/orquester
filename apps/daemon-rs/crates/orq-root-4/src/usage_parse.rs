@@ -194,15 +194,20 @@ fn codex_slot_for(win: &UsageWindow, limit_seconds: Option<f64>, now: i64) -> Co
     CodexSlot::Session
 }
 
-/// Slot raw Codex windows into (session, weekly) by duration, not primary/secondary.
+/// Slot raw Codex windows into (session, weekly) by duration. Primary/secondary only decides when both look like the 5h window: a weekly
+/// one does too in its last hours, when its length is not stated.
 fn assign_codex_windows(windows: [(Option<UsageWindow>, Option<f64>); 2], now: i64) -> (Option<UsageWindow>, Option<UsageWindow>) {
+    let primary_stated = windows[0].1.is_some();
     let mut session = None;
     let mut weekly = None;
     for (win, limit_seconds) in windows {
         let Some(win) = win else { continue };
         match codex_slot_for(&win, limit_seconds, now) {
-            CodexSlot::Session => session = Some(win),
             CodexSlot::Weekly => weekly = Some(win),
+            CodexSlot::Session if session.is_none() => session = Some(win),
+            CodexSlot::Session if limit_seconds.is_none() => weekly = Some(win),
+            CodexSlot::Session if primary_stated => session = Some(win),
+            CodexSlot::Session => weekly = session.replace(win),
         }
     }
     (session, weekly)
@@ -287,8 +292,16 @@ pub fn parse_grok_billing(json: &Value, now: i64) -> AgentUsage {
     }
 }
 
-/// Scan rollout JSONL lines from the end for the last token_count event's rate_limits.
-pub fn find_last_codex_token_count(lines: &[&str]) -> Option<Value> {
+/// A rollout's token count.
+#[derive(Clone, Debug)]
+pub struct CodexTokenCount {
+    pub rate_limits: Value,
+    /// When it was logged (ms epoch, NaN when the line does not say).
+    pub at: f64,
+}
+
+/// Scan rollout JSONL lines from the end for the last token_count event's rate_limits, and when it was logged.
+pub fn find_last_codex_token_count(lines: &[&str]) -> Option<CodexTokenCount> {
     for line in lines.iter().rev() {
         let line = str16::trim(line);
         if line.is_empty() {
@@ -297,8 +310,9 @@ pub fn find_last_codex_token_count(lines: &[&str]) -> Option<Value> {
         let Ok(obj) = json::parse(line) else { continue };
         if json::get_str(&obj, &["type"]) == Some("event_msg") && json::get_str(&obj, &["payload", "type"]) == Some("token_count") {
             let rate_limits = json::get(&obj, &["payload", "rate_limits"]);
-            if json::truthy_opt(rate_limits) {
-                return rate_limits.cloned();
+            if let Some(rate_limits) = rate_limits.filter(|limits| json::truthy(limits)) {
+                let at = json::get_str(&obj, &["timestamp"]).map_or(f64::NAN, date::parse);
+                return Some(CodexTokenCount { rate_limits: rate_limits.clone(), at });
             }
         }
     }
