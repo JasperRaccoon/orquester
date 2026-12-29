@@ -2434,7 +2434,6 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     attempt?: number;
     /** The input carries data someone else wrote: the child frames it in its prompts. */
     untrusted?: boolean;
-    secretTexts?: Record<string, string>;
   }): Promise<{ runId: string; wait: Promise<RunResult> }> => {
     const depth = input.depth + 1;
     if (depth > limits.maxSubWorkflowDepth) {
