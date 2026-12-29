@@ -217,7 +217,7 @@ const forkSessionTool = defineTool({
     }
     // A chat's fork is its own child: the route keeps the flag only from the forked chat's own agent.
     if (caller !== null) body.agentCreated = true;
-    const result = await createInTurn(api, summary.projectPath, caller, async () => {
+    const result = await createInTurn(ctx, summary.projectPath, caller, async () => {
       // The chats opened since the first check count too.
       await assertRoomInProject(api, await listSessions(api), summary.projectPath);
       return forkWithProfile(api, target, body, profile === undefined ? (summary.profileId ?? null) : profile);

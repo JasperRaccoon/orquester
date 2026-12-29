@@ -522,6 +522,36 @@ test("create_session and fork_session called at once: each counts the chats the 
   assert.deepEqual(refusals(last), ["SESSION_BUSY", "SESSION_BUSY"]);
 });
 
+test("create_session and fork_session cancelled while they wait their turn open nothing", async () => {
+  const r = rig();
+  createRoutes(r.api, r.sessions);
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    return { open, opened };
+  };
+  const [sent, answer] = [gate(), gate()];
+  const request = r.api.request.bind(r.api);
+  r.api.request = async (method, path, opts) => {
+    if (method === "POST" && path === "/api/sessions") {
+      sent.open();
+      await answer.opened;
+    }
+    return request(method, path, opts);
+  };
+  const opening = r.call("create_session", { prompt: "x", reply: "none" });
+  await sent.opened;
+  const abort = new AbortController();
+  const waiting = [r.call("create_session", { prompt: "y" }, {}, abort.signal), r.call("fork_session", {}, {}, abort.signal)];
+  // As far as they get before their turn.
+  for (let i = 0; i < 200; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  abort.abort();
+  answer.open();
+  assert.equal((await opening).isError, undefined);
+  assert.deepEqual((await Promise.all(waiting)).map(code), ["CANCELLED", "CANCELLED"]);
+  assert.deepEqual([posted(r.api, "/api/sessions").length, posted(r.api, agentChatRoutes.fork("me")).length], [1, 0]);
+});
+
 test("create_session in another workspace: a boundary card showing the prompt; workflow-owned callers are denied; an inherited account gone falls back", async () => {
   const r = rig();
   createRoutes(r.api, r.sessions);

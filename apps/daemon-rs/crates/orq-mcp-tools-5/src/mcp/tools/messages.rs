@@ -97,9 +97,9 @@ fn open_requests(snap: &ThreadSnapshotPayload) -> Option<(String, Map<String, Va
     Some((open, detail))
 }
 
-/// The send preconditions the GUI applies, and the snapshot they were checked on. An open request holds back every message
-/// but a `/goal` the host runs itself (`host_goal`): that one starts no turn, so it
-/// cannot steer the agent past the request, and pausing or clearing the goal is what a user may want most while an approval waits.
+/// The send_message precondition, and the snapshot it was checked on. An open request holds back every message (in the GUI one sent
+/// over an approval redirects the agent) but a `/goal` the host runs itself (`host_goal`): that one starts no turn, so it cannot steer
+/// the agent past the request, and pausing or clearing the goal is what a user may want most while an approval waits.
 async fn ready_to_send(api: &dyn DaemonApi, summary: &SessionSummary, host_goal: bool) -> Result<ThreadSnapshotPayload> {
     let snap = read_thread(api, &summary.id).await?;
     if host_goal {
@@ -1349,14 +1349,14 @@ impl Drop for CreateTurn {
 }
 
 /// `create` (the caps check and the create itself) once every earlier one of the same project or calling chat is over: calls made at
-/// once would each count the open tabs before the others' are there, and all pass the cap.
+/// once would each count the open tabs before the others' are there, and all pass the cap. A call cancelled by then creates nothing.
 pub async fn create_in_turn<T>(
-    api: &dyn DaemonApi,
+    ctx: &CallContext,
     project_path: &str,
     caller: Option<&ThreadCaller>,
     create: impl Future<Output = Result<T>>,
 ) -> Result<T> {
-    let project = canonical_project(api, project_path).await.map_or_else(|| project_path.to_owned(), |project| project.canonical);
+    let project = canonical_project(&*ctx.api, project_path).await.map_or_else(|| project_path.to_owned(), |project| project.canonical);
     let lines: Vec<String> = std::iter::once(project).chain(caller.map(|caller| format!("chat:{}", caller.thread_id))).collect();
     let over = Deferred::new();
     let earlier: Vec<Promise<()>> =
@@ -1364,6 +1364,9 @@ pub async fn create_in_turn<T>(
     let _turn = CreateTurn { lines, over };
     for earlier in earlier {
         earlier.await;
+    }
+    if ctx.signal.aborted() {
+        return Err(ToolError::new("CANCELLED", "The call was cancelled.").into());
     }
     create.await
 }
@@ -1629,7 +1632,7 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
         }
         post_create(api, body, chat, profile.as_ref()).await
     };
-    let summary = create_in_turn(api, &project_path, None, create).await?;
+    let summary = create_in_turn(ctx, &project_path, None, create).await?;
     let mut created = Map::new();
     set(&mut created, "sessionId", &summary.id);
     set(&mut created, "accountId", account_got(&summary, &account));
@@ -1802,7 +1805,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
         room_for_child(ctx, caller, &project_path).await?;
         post_create(api, body, chat, profile.as_ref()).await
     };
-    let summary = create_in_turn(api, &project_path, Some(caller), create).await?;
+    let summary = create_in_turn(ctx, &project_path, Some(caller), create).await?;
     let relation = if args.delegate { ThreadToolRelation::Delegate } else { ThreadToolRelation::Opened };
     let mut created = Map::new();
     set(&mut created, "sessionId", &summary.id);

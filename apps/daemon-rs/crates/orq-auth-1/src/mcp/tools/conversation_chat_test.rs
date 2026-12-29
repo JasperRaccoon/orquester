@@ -915,6 +915,42 @@ async fn creates_at_once_keep_the_caps() {
     assert_eq!(refusals(futures::future::join_all(last).await), ["SESSION_BUSY", "SESSION_BUSY"]);
 }
 
+/// create_session and fork_session cancelled while they wait their turn open nothing
+#[rt::test]
+async fn cancelled_creates_open_nothing() {
+    let r = World::new().await.rig();
+    r.create_routes();
+    let (sent, answer) = (Deferred::new(), Deferred::new());
+    let (weak, told, answered) = (Rc::downgrade(&r.api), sent.clone(), answer.promise());
+    r.api.overrides.borrow_mut().request = Some(Rc::new(move |method, path, opts| {
+        let (api, told, answered) = (weak.upgrade().unwrap(), told.clone(), answered.clone());
+        Box::pin(async move {
+            if method == DaemonMethod::Post && path == "/api/sessions" {
+                told.resolve(());
+                answered.await;
+            }
+            api.default_request(method, &path, opts).await
+        })
+    }));
+    let opening = r.call("create_session", json!({ "prompt": "x", "reply": "none" }));
+    sent.promise().await;
+    let controller = AbortController::new();
+    let waiting = [
+        r.call_until("create_session", json!({ "prompt": "y" }), controller.signal()),
+        r.call_until("fork_session", json!({}), controller.signal()),
+    ];
+    // As far as they get before their turn.
+    after_microtasks(200).await;
+    controller.abort();
+    answer.resolve(());
+    ok(&opening.await);
+    for result in futures::future::join_all(waiting).await {
+        refused(&result, "CANCELLED");
+    }
+    let posted = |path: &str| r.api.calls.borrow().iter().filter(|call| call.method == DaemonMethod::Post && call.path == path).count();
+    assert_eq!((posted("/api/sessions"), posted(&agent_chat_routes::fork("me"))), (1, 0));
+}
+
 /// create_session in another workspace: a boundary card showing the prompt; workflow-owned callers are denied; an inherited account gone falls back
 #[rt::test]
 async fn create_session_in_another_workspace() {

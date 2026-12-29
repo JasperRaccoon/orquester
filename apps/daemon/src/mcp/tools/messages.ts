@@ -60,10 +60,10 @@ const GOAL_ANSWER_BYTES = 8_192;
 const GOAL_NO_ANSWER_HINT = "No answer came: the command changed nothing (the goal was already so), or the host is still on it. session.chat.goal is the goal as it stands; read_transcript shows an answer that lands later.";
 
 /**
- * The send preconditions the GUI applies, and the snapshot they were checked on. An open request holds back
- * every message but a `/goal` the host runs itself (`hostGoal`):
- * that one starts no turn, so it cannot steer the agent past the request — and pausing or clearing the goal is what a
- * user may want most while an approval waits.
+ * The send_message precondition, and the snapshot it was checked on. An open request holds back every message (in the
+ * GUI one sent over an approval redirects the agent) but a `/goal` the host runs itself (`hostGoal`): that one starts
+ * no turn, so it cannot steer the agent past the request — and pausing or clearing the goal is what a user may want
+ * most while an approval waits.
  */
 async function readyToSend(api: DaemonApi, summary: SessionSummary, opts: { hostGoal?: boolean } = {}): Promise<ThreadSnapshotPayload> {
   const snap = await readThread(api, summary.id);
@@ -838,12 +838,16 @@ const creating = new Map<string, Promise<unknown>>();
 
 /**
  * `create` — the caps check and the create itself — once every earlier one of the same project or calling chat is
- * over: calls made at once would each count the open tabs before the others' are there, and all pass the cap.
+ * over: calls made at once would each count the open tabs before the others' are there, and all pass the cap. A call
+ * cancelled by then creates nothing.
  */
-export async function createInTurn<T>(api: ScopeContext["api"], projectPath: string, caller: ThreadCaller | null, create: () => Promise<T>): Promise<T> {
+export async function createInTurn<T>({ api, signal }: Pick<CallContext, "api" | "signal">, projectPath: string, caller: ThreadCaller | null, create: () => Promise<T>): Promise<T> {
   const project = (await canonicalProject(api, projectPath))?.canonical ?? projectPath;
   const lines = caller === null ? [project] : [project, `chat:${caller.threadId}`];
-  const running = Promise.allSettled(lines.map((line) => creating.get(line))).then(create);
+  const running = Promise.allSettled(lines.map((line) => creating.get(line))).then(() => {
+    if (signal.aborted) throw new ToolError("CANCELLED", "The call was cancelled.");
+    return create();
+  });
   for (const line of lines) creating.set(line, running);
   try {
     return await running;
@@ -1005,7 +1009,7 @@ async function createExternal(args: CreateArgs, ctx: CallContext): Promise<Recor
     ...(resume ? { resume: { home: resume.home, conversationId: resume.id } } : {})
   };
   const body: CreateSessionRequest = { kind: "agent-chat", refId, projectPath, cwd, title: args.title ?? (resume?.title || agent.name), ...(account.accountId ? { accountId: account.accountId } : {}), chat };
-  const summary = await createInTurn(api, projectPath, null, async () => {
+  const summary = await createInTurn(ctx, projectPath, null, async () => {
     const running = (await listSessions(api, projectPath)).filter((s) => s.status === "running").length;
     if (running >= MAX_RUNNING_SESSIONS_PER_PROJECT) throw new ToolError("SESSION_BUSY", `${running} sessions are open in this project (limit ${MAX_RUNNING_SESSIONS_PER_PROJECT}); close some first.`);
     return postCreate(api, body, profile);
@@ -1112,7 +1116,7 @@ async function createFromChat(args: CreateArgs, ctx: CallContext, caller: Thread
   };
   const title = args.title ?? (resume?.title || (delegate && args.prompt !== undefined ? delegateTitle(args.prompt) : agent.name));
   const body: CreateSessionRequest = { kind: "agent-chat", refId, projectPath, cwd, title, ...(account.accountId ? { accountId: account.accountId } : {}), chat };
-  const summary = await createInTurn(api, projectPath, caller, async () => {
+  const summary = await createInTurn(ctx, projectPath, caller, async () => {
     // The chats opened since the first check count too.
     await roomForChild(ctx, caller, projectPath);
     return postCreate(api, body, profile);

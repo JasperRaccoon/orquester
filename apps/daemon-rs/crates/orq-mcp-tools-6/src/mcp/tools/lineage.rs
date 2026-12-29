@@ -315,7 +315,7 @@ async fn run_fork_session(args: ForkArgs, ctx: CallContext) -> Result<Map<String
         assert_room_in_project(api, &list_sessions(api, None).await?, &summary.project_path).await?;
         fork_with_profile(api, &target, &body, &profile).await
     };
-    let Forked { session, rest } = create_in_turn(api, &summary.project_path, caller, fork).await?;
+    let Forked { session, rest } = create_in_turn(&ctx, &summary.project_path, caller, fork).await?;
     let lineage = rest.get("lineage");
     let mut result = Map::new();
     if caller.is_some() {
