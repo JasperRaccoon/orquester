@@ -31,13 +31,13 @@
  * the Global `config.toml` (`inputs`).
  */
 
-import { chmod, copyFile, mkdir, readFile, symlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "@decimalturn/toml-patch";
 import { daemonConfigDir } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 import { SESSION_TOOLS_SERVER_NAME } from "@orquester/api/agent-chat";
-import { prepareGrokManagedHooks } from "../../agent-hooks.ts";
+import { prepareGrokManagedHooks, readTextOrNull } from "../../agent-hooks.ts";
 import { copyEntry } from "../../agent-profile/infra/tree.ts";
 import { readJsonObject } from "../../agent-isolation/claude-names.ts";
 import { grokSkillIgnoreList, renderGrokProfileConfigToml } from "../../agent-isolation/grok.ts";
@@ -85,13 +85,8 @@ function grokMcpTable(server: ResolvedMcpServer): Doc {
 
 /** The Global `config.toml`, parsed; `{}` when there is none. Throws when it does not parse. */
 async function readGlobalConfig(path: string): Promise<Doc> {
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error;
-  }
+  const text = await readTextOrNull(path);
+  if (text === null) return {};
   try {
     const parsed: unknown = parseToml(text);
     return isRecord(parsed) ? parsed : {};

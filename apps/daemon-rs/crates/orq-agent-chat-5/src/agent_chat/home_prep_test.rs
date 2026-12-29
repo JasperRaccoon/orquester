@@ -2,6 +2,7 @@
 //!
 //! The write lands on the user's own credential-bearing `~/.claude.json`, so mode, symlinks and other keys must survive it.
 use super::*;
+use rt::fs;
 use rt::testing::{read_json, temp_dir};
 use serde_json::json;
 use std::cell::RefCell;

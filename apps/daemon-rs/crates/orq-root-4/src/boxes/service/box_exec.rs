@@ -5,6 +5,7 @@
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt};
 use orq_config_3::config_pkg::box_setup_log_path;
+use orq_root_1::agent_hooks::read_text_or_null;
 use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_3::workflows::git_remote::redact_url_userinfo;
 use rt::abort::AbortSignal;
@@ -187,13 +188,8 @@ impl BoxSetupLog {
     /// The box's log with every line queued so far; empty when there is none.
     pub async fn read(&self, box_id: &str) -> Result<String> {
         let file = self.path(box_id);
-        let read = self.queue.run(box_id, async move {
-            match fs::read_file_to_string(&file).await {
-                Err(error) if error.code() == Some("ENOENT") => Ok(String::new()),
-                read => read,
-            }
-        });
-        read.await
+        let read = self.queue.run(box_id, async move { read_text_or_null(&file).await });
+        Ok(read.await?.unwrap_or_default())
     }
 
     /// Every line queued so far is written (or failed).

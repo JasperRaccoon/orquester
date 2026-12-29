@@ -10,9 +10,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { readTextOrNull } from "../../agent-hooks.ts";
 import { delay, isProcessAlive } from "../android/procs.ts";
 
 const queues = new Map<string, Promise<unknown>>();
@@ -27,10 +28,7 @@ export type LockOwner = { state: "free" } | { state: "held" } | { state: "stale"
 export async function inspectLock(path: string): Promise<LockOwner> {
   const info = await stat(path).catch(() => null);
   if (!info) return { state: "free" };
-  const pid = await readFile(join(path, "pid"), "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
+  const pid = (await readTextOrNull(join(path, "pid"))) ?? "";
   const owner = Number(pid.trim());
   if (Number.isInteger(owner) && owner > 0) {
     // Our own pid: a crashed earlier run of this pid (this process queues its own takers first).

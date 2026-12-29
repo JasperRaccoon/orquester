@@ -10,7 +10,7 @@
 use orq_config_3::config_pkg::{
     KnowledgeLinkingStateRead, KnowledgeLinkingStateRecord, empty_knowledge_linking_state, read_knowledge_linking_state, serialize_knowledge_linking_state,
 };
-use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
+use orq_knowledge_linking_1::knowledge::store::fs::{read_text_or_null, write_file_atomic};
 use rt::date::Date;
 use rt::fs::MkdirOptions;
 use rt::{Promise, Result, fs, json, path, re};
@@ -60,10 +60,7 @@ impl LinkingStateFile {
     /// The state on disk, empty when there is no file. Fails when there is one and reading it fails: linking on an empty state would write over it.
     pub async fn load(&self) -> Result<KnowledgeLinkingStateRecord> {
         self.newer.set(None);
-        let text = match fs::read_file_to_string(&self.path).await {
-            Err(error) if error.code() == Some("ENOENT") => return Ok(empty_knowledge_linking_state()),
-            read => read?,
-        };
+        let Some(text) = read_text_or_null(&self.path).await? else { return Ok(empty_knowledge_linking_state()) };
         Ok(match json::parse(&text).and_then(|value| read_knowledge_linking_state(&value)) {
             Ok(read) => {
                 if let KnowledgeLinkingStateRead::Newer { version, intact, .. } = &read {

@@ -25,7 +25,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import { recordOrUndefined as asRecord } from "@orquester/config/json";
 import { AccountError } from "./account-error";
-import { writeFileAtomic } from "./agent-hooks";
+import { readTextOrNull, writeFileAtomic } from "./agent-hooks";
 import { ensureKnownHosts } from "./known-hosts";
 import { providerFor } from "./providers";
 import {
@@ -1372,15 +1372,8 @@ export class AccountsService {
 
   /** gh's logins by host. A file that is not one is an error (without its text: it holds tokens), never overwritten. */
   private async readGhHosts(): Promise<Record<string, unknown>> {
-    let raw: string;
-    try {
-      raw = await readFile(this.ghHostsPath(), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return {};
-      }
-      throw error;
-    }
+    const raw = await readTextOrNull(this.ghHostsPath());
+    if (raw === null) return {};
     let hosts: Record<string, unknown> | undefined;
     try {
       hosts = asRecord(parseYaml(raw, { logLevel: "error" }) ?? {});

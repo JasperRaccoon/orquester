@@ -9,9 +9,9 @@
 //! Grok settings belong in the adapter's per-launch overlay; managed homes may symlink the system config. Leave configured MCP servers intact so
 //! chat and terminal launches have the same tools.
 
-use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use rt::json::Value;
-use rt::{Error, fs, json, str16};
+use rt::{Error, json, str16};
 use serde_json::Map;
 
 /// Only `warn` is used.
@@ -32,9 +32,8 @@ pub async fn mark_claude_project_trusted(claude_config_file: &str, project_dir: 
         }
     };
     let failed = |error: Error| warn(format!("could not mark {project_dir} trusted in {claude_config_file} {error:?}"));
-    let raw = match fs::read_file_to_string(claude_config_file).await {
-        Ok(raw) => raw,
-        Err(error) if error.code() == Some("ENOENT") => String::new(),
+    let raw = match read_text_or_null(claude_config_file).await {
+        Ok(raw) => raw.unwrap_or_default(),
         // What cannot be read must not be replaced.
         Err(error) => {
             failed(error);

@@ -6,6 +6,7 @@
 //! and the rename) and stale only after [`EMPTY_LOCK_STALE_MS`]. A takeover renames the stale dir aside and removes it only if it
 //! is still the same dir it judged (same inode), so it never removes a lock another daemon just took.
 use crate::devices::android::procs::{delay, is_process_alive};
+use orq_root_1::agent_hooks::read_text_or_null;
 use rt::abort::AbortSignal;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;
@@ -32,10 +33,7 @@ pub enum LockOwner {
 /// be read.
 pub async fn inspect_lock(path: &str) -> rt::Result<LockOwner> {
     let Ok(info) = fs::stat(path).await else { return Ok(LockOwner::Free) };
-    let owner = match fs::read_file_to_string(&join(&[path, "pid"])).await {
-        Err(error) if error.code() == Some("ENOENT") => String::new(),
-        read => read?,
-    };
+    let owner = read_text_or_null(&join(&[path, "pid"])).await?.unwrap_or_default();
     let owner = num::number(str16::trim(&owner));
     if num::is_integer(owner) && owner > 0.0 {
         let owner = owner as i64;

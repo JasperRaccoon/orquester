@@ -12,8 +12,7 @@
  * terminal launches have the same tools.
  */
 
-import { readFile } from "node:fs/promises";
-import { writeFileAtomic } from "../agent-hooks.ts";
+import { readTextOrNull, writeFileAtomic } from "../agent-hooks.ts";
 
 export interface HomePrepLogger {
   warn?: (...args: unknown[]) => void;
@@ -38,7 +37,8 @@ export async function markClaudeProjectTrusted(
   logger?: HomePrepLogger
 ): Promise<boolean> {
   try {
-    const config = parseClaudeConfig(await readIfPresent(claudeConfigFile));
+    // A read failure throws: what cannot be read must not be replaced.
+    const config = parseClaudeConfig((await readTextOrNull(claudeConfigFile)) ?? "");
     if (config === null) {
       // The parser's own error quotes the file, which may hold credentials.
       logger?.warn?.(`could not mark ${projectDir} trusted: ${claudeConfigFile} is not a JSON object, so it was left as it is`);
@@ -52,16 +52,6 @@ export async function markClaudeProjectTrusted(
   } catch (error) {
     logger?.warn?.(`could not mark ${projectDir} trusted in ${claudeConfigFile}`, error);
     return false;
-  }
-}
-
-/** The file's text, `""` when there is none. Any other read failure throws: what cannot be read must not be replaced. */
-async function readIfPresent(path: string): Promise<string> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-    throw error;
   }
 }
 

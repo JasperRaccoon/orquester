@@ -10,7 +10,7 @@ use orq_providers_1::providers::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, GitProvider, GitRemoteError, GitRemoteErrorKind, ParsedRepo, ProviderCreds,
     ProviderIdentity, PullRequestInfo, ReleaseInfo, UrlContext, build_credential_file_line,
 };
-use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, read_text_or_null, write_file_atomic};
 use orq_root_1::shell_quote::sh_quote;
 use orq_root_3::workflows::git_remote::{
     DEFAULT_CLONE_TIMEOUT_MS, LsRemoteResult, clone_args, clone_ref_problem, is_full_sha, is_missing_remote_ref, may_be_abbreviated_sha, parse_ls_remote,
@@ -1233,10 +1233,7 @@ impl AccountsService {
     }
     /// gh's logins by host. A file that is not one is an error (without its text: it holds tokens), never overwritten.
     async fn read_gh_hosts(&self) -> Result<JsonMap> {
-        let raw = match fs::read_file_to_string(&self.gh_hosts_path()).await {
-            Err(error) if error.code() == Some("ENOENT") => return Ok(JsonMap::new()),
-            raw => raw?,
-        };
+        let Some(raw) = read_text_or_null(&self.gh_hosts_path()).await? else { return Ok(JsonMap::new()) };
         match yaml_js::parse(&raw, &yaml_js::Options { log_level: yaml_js::LogLevel::Error, ..Default::default() }).map(|hosts| hosts.to_json()) {
             Ok(Value::Object(hosts)) => Ok(hosts),
             Ok(Value::Null) => Ok(JsonMap::new()),

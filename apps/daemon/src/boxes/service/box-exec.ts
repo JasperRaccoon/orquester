@@ -3,13 +3,14 @@
  * line to the setup log, and the setup log itself (`boxSetupLogPath`, plain text, no secrets).
  */
 
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Readable } from "node:stream";
 
 import { boxSetupLogPath } from "@orquester/config";
 
+import { readTextOrNull } from "../../agent-hooks.ts";
 import { KeyedQueue } from "../../keyed-queue.ts";
 import type { BoxConnection, BoxExecOptions } from "../contracts.ts";
 import { redactUrlUserinfo } from "../../workflows/git-remote/index.ts";
@@ -134,14 +135,7 @@ export class BoxSetupLog {
   }
 
   read(boxId: string): Promise<string> {
-    return this.queue.run(boxId, async () => {
-      try {
-        return await readFile(this.path(boxId), "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
-        throw error;
-      }
-    });
+    return this.queue.run(boxId, async () => (await readTextOrNull(this.path(boxId))) ?? "");
   }
 
   async flush(): Promise<void> {

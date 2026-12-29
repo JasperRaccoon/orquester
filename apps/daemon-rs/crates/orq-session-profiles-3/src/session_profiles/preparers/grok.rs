@@ -37,7 +37,7 @@ use orq_agent_profile_infra_1::agent_profile::infra::tree::{CopyEntryOptions, Sy
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::SESSION_TOOLS_SERVER_NAME;
 use orq_config_3::config_pkg::daemon_config_dir;
-use orq_root_1::agent_hooks::prepare_grok_managed_hooks;
+use orq_root_1::agent_hooks::{prepare_grok_managed_hooks, read_text_or_null};
 use orq_root_3::session_profiles::resolve::ResolvedMcpServer;
 use orq_session_profiles_1::session_profiles::manifest::grok::{GrokPreparedPlugin, GrokPreparedPluginRef, GrokPreparedSection};
 use rt::fs::{self, MkdirOptions};
@@ -95,11 +95,7 @@ fn grok_mcp_table(server: &ResolvedMcpServer) -> TomlTable {
 
 /// The Global `config.toml`, parsed; empty when there is none. Fails when it does not parse.
 async fn read_global_config(path: &str) -> rt::Result<TomlTable> {
-    let text = match fs::read_file_to_string(path).await {
-        Ok(text) => text,
-        Err(error) if error.code() == Some("ENOENT") => return Ok(TomlTable::new()),
-        Err(error) => return Err(error),
-    };
+    let Some(text) = read_text_or_null(path).await? else { return Ok(TomlTable::new()) };
     toml_patch::parse(&text).map_err(|error| Error::new(format!("The Global Grok config ({path}) does not parse: {}", error.message())))
 }
 
