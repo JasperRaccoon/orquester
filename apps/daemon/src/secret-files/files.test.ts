@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 import { SECRET_FILE_MAX_BYTES } from "@orquester/api";
 
+import { write } from "../fs-testing.ts";
 import {
   CloneFileError,
   compareContents,
@@ -50,9 +51,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 async function put(root: string, rel: string, content: string | Uint8Array = "X=1\n"): Promise<void> {
-  const abs = join(root, rel);
-  await mkdir(join(abs, ".."), { recursive: true });
-  await writeFile(abs, content);
+  await write(join(root, rel), content);
 }
 
 async function rejectsWith(promise: Promise<unknown>, check: (error: CloneFileError) => void): Promise<void> {

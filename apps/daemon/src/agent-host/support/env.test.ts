@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 
 import { pluginsConfigPath, tsRustPreloadPath } from "@orquester/config";
 
+import { write } from "../../fs-testing.ts";
 import { buildProviderEnv, providerNodePreload } from "./env.ts";
 
 const base = {
@@ -138,12 +139,10 @@ test("providerNodePreload: only an existing preload with tsc-rs turned on", asyn
     JSON.stringify({ version: 1, plugins: { "ts-rust": record, other: { kept: true } } });
 
   assert.equal(providerNodePreload(appdir), undefined, "nothing on disk");
-  await mkdir(dirname(pluginsConfigPath(appdir)), { recursive: true });
-  await writeFile(pluginsConfigPath(appdir), state({ enabled: true }));
+  await write(pluginsConfigPath(appdir), state({ enabled: true }));
   assert.equal(providerNodePreload(appdir), undefined, "enabled, but no preload file yet");
 
-  await mkdir(dirname(preload), { recursive: true });
-  await writeFile(preload, "// preload\n");
+  await write(preload, "// preload\n");
   assert.equal(providerNodePreload(appdir), preload);
 
   await writeFile(pluginsConfigPath(appdir), state({}));

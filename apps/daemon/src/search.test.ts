@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { FsSearchResponse } from "@orquester/api";
 import { onPath } from "./archive.ts";
+import { write } from "./fs-testing.ts";
 import { searchProjectFiles as searchWithInstalledTools, listProjectFiles, FsSearchError } from "./search.ts";
 
 // Each module owns its normal executable-discovery cache. The fallback module
@@ -51,12 +52,6 @@ const rgAvailable = onPath("rg");
 const gitAvailable = onPath("git");
 const isWin = process.platform === "win32";
 
-async function write(rel: string, content: string): Promise<void> {
-  const abs = join(fsRoot, rel);
-  await mkdir(join(abs, ".."), { recursive: true });
-  await writeFile(abs, content);
-}
-
 before(async () => {
   gitOnlyPath = await mkdtemp(join(tmpdir(), "orq-gitonly-"));
   const gitBinary = (process.env.PATH ?? "")
@@ -71,35 +66,35 @@ before(async () => {
   await writeFile(outsideFile, "cat secret cat\n");
 
   // ascii multi-match file: several `cat` hits, some as whole words, some not.
-  await write("src/ascii.txt", "cat category scatter\nmy_cat and cat again\nno match here\n");
+  await write(join(fsRoot, "src/ascii.txt"), "cat category scatter\nmy_cat and cat again\nno match here\n");
   // unicode: İstanbul (İ lowercases to two UTF-16 units), straße/STRASSE, CJK line.
-  await write("src/unicode.txt", "prefix İstanbul city\nstraße lane\nSTRASSE road\n日本語 cat\n");
+  await write(join(fsRoot, "src/unicode.txt"), "prefix İstanbul city\nstraße lane\nSTRASSE road\n日本語 cat\n");
   // İ alone: `İ` folds to "i̇" (i + combining dot), so a folded needle "i" ends INSIDE
   // the expansion — the fold end-boundary map must snap the end to the code point end.
-  await write("uni/istanbul.txt", "İstanbul\n");
+  await write(join(fsRoot, "uni/istanbul.txt"), "İstanbul\n");
   // CRLF file: matcher must strip the trailing \r from the reported line text.
-  await write("src/crlf.txt", "alpha cat\r\nbeta cat\r\n");
+  await write(join(fsRoot, "src/crlf.txt"), "alpha cat\r\nbeta cat\r\n");
   // long line (>300 chars) with the match near the very end.
-  await write("src/long.txt", `${"x".repeat(320)}NEEDLE tail\n`);
+  await write(join(fsRoot, "src/long.txt"), `${"x".repeat(320)}NEEDLE tail\n`);
   // binary file: an embedded NUL in the first 8 KiB must skip the whole file.
-  await write("bin/binary.bin", "cat\x00cat\x00cat");
+  await write(join(fsRoot, "bin/binary.bin"), "cat\x00cat\x00cat");
   // file just over 1 MiB: skipped by the size cap even though it contains the query.
-  await write("big/huge.txt", `cat here\n${"a".repeat(1024 * 1024 + 16)}`);
+  await write(join(fsRoot, "big/huge.txt"), `cat here\n${"a".repeat(1024 * 1024 + 16)}`);
   // vendored trees that must never be searched.
-  await write("node_modules/dep/index.js", "cat in node_modules\n");
-  await write(".git/config", "cat in git\n");
+  await write(join(fsRoot, "node_modules/dep/index.js"), "cat in node_modules\n");
+  await write(join(fsRoot, ".git/config"), "cat in git\n");
   // mixed-case sibling names in one dir: byte order (Banana < Zebra < apple < cherry)
   // differs from localeCompare order (apple < Banana < cherry < Zebra), so a small cap
   // picks a DIFFERENT member set unless both engines walk in the same (byte) order.
-  await write("mixed/apple.txt", "cat one\n");
-  await write("mixed/Banana.txt", "cat two\n");
-  await write("mixed/cherry.txt", "cat three\n");
-  await write("mixed/Zebra.txt", "cat four\n");
+  await write(join(fsRoot, "mixed/apple.txt"), "cat one\n");
+  await write(join(fsRoot, "mixed/Banana.txt"), "cat two\n");
+  await write(join(fsRoot, "mixed/cherry.txt"), "cat three\n");
+  await write(join(fsRoot, "mixed/Zebra.txt"), "cat four\n");
   // glob-filtering fixtures.
-  await write("keep.ts", "cat typescript\n");
-  await write("keep.js", "cat javascript\n");
-  await write("keep.md", "cat markdown\n");
-  await write("dist/generated.ts", "cat generated\n");
+  await write(join(fsRoot, "keep.ts"), "cat typescript\n");
+  await write(join(fsRoot, "keep.js"), "cat javascript\n");
+  await write(join(fsRoot, "keep.md"), "cat markdown\n");
+  await write(join(fsRoot, "dist/generated.ts"), "cat generated\n");
 
   // symlink inside the tree pointing OUT of the sandbox root.
   if (!isWin) {
@@ -344,8 +339,7 @@ test("node: a symlink cycle (self -> .) is not followed and terminates fast", { 
   // cap) if followed. Skipping all symlinks means the tree is walked exactly once.
   const dir = await mkdtemp(join(tmpdir(), "orq-cycle-"));
   try {
-    await mkdir(join(dir, "docs"), { recursive: true });
-    await writeFile(join(dir, "docs", "a.txt"), "needle here\n");
+    await write(join(dir, "docs", "a.txt"), "needle here\n");
     await symlink(".", join(dir, "self"));
 
     const list = await listProjectFiles(dir);
@@ -363,8 +357,7 @@ test("node: a symlink cycle (self -> .) is not followed and terminates fast", { 
 test("rg: skips symlink cycles and duplicate directory links", { skip: !rgAvailable || isWin }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-symparity-"));
   try {
-    await mkdir(join(dir, "docs"), { recursive: true });
-    await writeFile(join(dir, "docs", "a.txt"), "needle here\n");
+    await write(join(dir, "docs", "a.txt"), "needle here\n");
     await symlink(".", join(dir, "self"));
     await symlink(join(dir, "docs"), join(dir, "docs-link"));
 
@@ -384,10 +377,7 @@ test("node: near-cap results select the fixed path-order prefix; rg keeps the bu
   const dir = await mkdtemp(join(tmpdir(), "orq-determ-"));
   try {
     for (let i = 0; i < 40; i += 1) {
-      const rel = join(`d${String(i).padStart(2, "0")}`, `f${i}.txt`);
-      const abs = join(dir, rel);
-      await mkdir(join(abs, ".."), { recursive: true });
-      await writeFile(abs, "alpha marker beta\nmarker again\n"); // 2 matches per file
+      await write(join(dir, `d${String(i).padStart(2, "0")}`, `f${i}.txt`), "alpha marker beta\nmarker again\n"); // 2 matches per file
     }
     const expected = [
       ["d00/f0.txt", 2], ["d01/f1.txt", 2], ["d02/f2.txt", 2], ["d03/f3.txt", 2],
@@ -535,17 +525,13 @@ test("rg: a glob the node parser accepts but rg rejects is INVALID_GLOB carrying
 async function makeGitFixture(): Promise<{ dir: string; outside: string }> {
   const dir = await mkdtemp(join(tmpdir(), "orq-gitignore-"));
   const outside = await mkdtemp(join(tmpdir(), "orq-gitignore-out-"));
-  const put = async (rel: string, content: string) => {
-    await mkdir(join(dir, rel, ".."), { recursive: true });
-    await writeFile(join(dir, rel), content);
-  };
-  await put(".gitignore", "ignored.txt\nbuild/\n");
-  await put("kept.txt", "needle kept\n");
-  await put("sub/deep.txt", "needle deep\n");
-  await put("ignored.txt", "needle ignored\n");
-  await put("build/out.txt", "needle build\n");
-  await put("node_modules/dep/index.txt", "needle vendored\n");
-  await put("swapped/a.txt", "needle swapped\n");
+  await write(join(dir, ".gitignore"), "ignored.txt\nbuild/\n");
+  await write(join(dir, "kept.txt"), "needle kept\n");
+  await write(join(dir, "sub/deep.txt"), "needle deep\n");
+  await write(join(dir, "ignored.txt"), "needle ignored\n");
+  await write(join(dir, "build/out.txt"), "needle build\n");
+  await write(join(dir, "node_modules/dep/index.txt"), "needle vendored\n");
+  await write(join(dir, "swapped/a.txt"), "needle swapped\n");
   await writeFile(join(outside, "a.txt"), "needle outside\n");
   execFileSync("git", ["init", "-q"], { cwd: dir });
   execFileSync("git", ["add", "-A"], { cwd: dir });
@@ -623,8 +609,7 @@ test("both engines: a capped listing keeps the shallowest files", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-listcap-"));
   try {
     for (const rel of ["z-top.txt", "a/b/c/deep1.txt", "a/b/c/deep2.txt", "mid/m.txt", "b-top.txt", "a/b/two.txt"]) {
-      await mkdir(join(dir, rel, ".."), { recursive: true });
-      await writeFile(join(dir, rel), "x\n");
+      await write(join(dir, rel), "x\n");
     }
     for (const engine of engineList()) {
       const res = await listFiles(dir, { engine, maxFiles: 3 });
