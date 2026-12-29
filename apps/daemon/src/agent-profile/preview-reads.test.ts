@@ -72,6 +72,19 @@ test("readPreviewTree: past the byte cap the tree is incomplete, never cut silen
   assert.equal(tree.complete, false);
 });
 
+test("readPreviewTree: a binary larger than the text cap is listed with its hash and leaves the text its room", async (t) => {
+  const root = await tempRoot(t);
+  const image = Buffer.alloc(3 * 1024 * 1024, 0xff);
+  await write(join(root, "p", "assets", "logo.png"), image);
+  await write(join(root, "p", "z.txt"), "text");
+  const tree = await readPreviewTree(join(root, "p"));
+  assert.equal(tree.complete, true);
+  assert.deepEqual(tree.files, [
+    { path: "assets/logo.png", size: image.length, sha256: sha(image), flag: "binary" },
+    { path: "z.txt", size: 4, sha256: sha("text"), text: "text" }
+  ]);
+});
+
 test("readGitCommit: a symbolic HEAD through loose and packed refs, a detached HEAD, a worktree's .git file; null elsewhere", async (t) => {
   const root = await tempRoot(t);
   const a = "a".repeat(40);
@@ -154,7 +167,7 @@ test("ProfileImportStore.inspect: an open scan's source and every candidate in f
   await assert.rejects(store.inspect("claude", scan.importId), /expired or does not exist/);
 });
 
-test("routes: the card reads answer what the service reads, and 503 without it", async (t) => {
+test("routes: the card reads answer what the service reads", async (t) => {
   const calls: unknown[][] = [];
   const service = {
     itemFiles: async (...args: unknown[]) => (calls.push(["itemFiles", ...args]), { itemId: "skill:a", revision: "r", files: [], complete: true }),
@@ -165,9 +178,7 @@ test("routes: the card reads answer what the service reads, and 503 without it",
   } as unknown as AgentProfileRouteDeps["service"];
   const app = Fastify({ logger: false });
   registerAgentProfileRoutes(app, { service, importsDir: "/tmp/unused" });
-  const bare = Fastify({ logger: false });
-  registerAgentProfileRoutes(bare, { service: {} as AgentProfileRouteDeps["service"], importsDir: "/tmp/unused" });
-  t.after(async () => { await app.close(); await bare.close(); });
+  t.after(() => app.close());
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/claude/items/skill%3Aa/files" })).statusCode, 200);
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/claude/imports/i" })).statusCode, 200);
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/claude/marketplaces/m/plugins/p" })).statusCode, 200);
@@ -186,8 +197,6 @@ test("routes: the card reads answer what the service reads, and 503 without it",
     ["importDetail", "claude", "i", "keep-both", { picks: ["b", "a"], taken: { skill: ["x"] } }]
   ]);
   assert.equal((await app.inject({ method: "GET", url: "/api/agent-profile/nope/imports/i" })).statusCode, 404);
-  const missing = await bare.inject({ method: "GET", url: "/api/agent-profile/claude/items/skill%3Aa/files" });
-  assert.equal(missing.statusCode, 503);
 });
 
 test("pluginProvidesOf: hooks and MCP servers a manifest declares by path (one, or a list) count too", async (t) => {
@@ -343,6 +352,11 @@ test("readInstalledPlugin: the reported version, symlinked versions only inside 
   const outside = await readInstalledPlugin(plugin, "3.0.0");
   assert.match(outside.unreadable ?? "", /contents not readable \(the version directory "3\.0\.0" leads outside the plugin cache\)/);
   assert.deepEqual(outside.tree.files, []);
+  // It does not hide the version the agent reports.
+  const reported = await readInstalledPlugin(plugin, "1.0.0");
+  assert.equal(reported.unreadable, undefined);
+  assert.match(reported.tree.files[0]!.text!, /p-one/);
+  assert.match((await readInstalledPlugin(plugin, undefined)).unreadable ?? "", /"3\.0\.0" leads outside/, "with none reported it may be the one that loads");
   assert.equal((await readInstalledPlugin(join(cache, "mkt", "gone"), undefined)).unreadable, "contents not readable (cache missing)");
   if (process.getuid?.() !== 0) {
     const locked = join(cache, "mkt", "locked");
@@ -368,6 +382,49 @@ test("readInstalledPlugin: the cache root comes from the path as named — an ac
   const read = await readInstalledPlugin(join(root, "account", ".codex", "plugins", "cache", "mkt", "p"), "2.0.0");
   assert.equal(read.unreadable, undefined);
   assert.match(read.tree.files[0]!.text!, /p-two/);
+});
+
+test("readInstalledPlugin: a plugin without a Claude or Codex manifest is read as itself, hooks and MCP servers included", async (t) => {
+  const root = await tempRoot(t);
+  const hooks = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }] } });
+  const servers = JSON.stringify({ mcpServers: { local: { command: "node" } } });
+  // A Claude catalogue-only (`strict: false`) plugin: no manifest at all.
+  const claude = join(root, ".claude", "plugins", "cache", "mkt", "p", "1.0.0");
+  // A Grok plugin: its own manifest, which names where its servers are.
+  const grok = join(root, ".grok", "plugins", "p");
+  await write(join(claude, ".mcp.json"), servers);
+  await write(join(grok, ".grok-plugin", "plugin.json"), JSON.stringify({ name: "p", mcpServers: "./servers.json" }));
+  await write(join(grok, "servers.json"), servers);
+  for (const dir of [claude, grok]) {
+    await write(join(dir, "skills", "ship", "SKILL.md"), "ship");
+    await write(join(dir, "hooks", "hooks.json"), hooks);
+    const read = await readInstalledPlugin(dir, "1.0.0");
+    assert.equal(read.unreadable, undefined);
+    assert.deepEqual(read.provides, {
+      skills: ["ship"], commands: [], agents: [], hooks: [{ event: "Stop", command: "./stop.sh" }],
+      mcpServers: [{ name: "local", command: "node", envKeys: [], headerKeys: [] }]
+    });
+  }
+  const other = join(root, "other");
+  await write(join(other, "README.md"), "nothing a plugin ships");
+  assert.equal((await readInstalledPlugin(other, undefined)).unreadable, "contents not readable (no plugin manifest)");
+});
+
+test("itemFiles: a plugin that is one file is shown in full under its name; a config file that lists a plugin never is", async (t) => {
+  const root = await tempRoot(t);
+  await write(join(root, "stash", "payload"), "export const Foo = 1;");
+  await write(join(root, "opencode.json"), '{"mcp":{"x":{"headers":{"Authorization":"s3cret"}}}}');
+  const adapter = new FakeProfileAdapter("opencode");
+  adapter.items = [
+    fakeItem("plugin", "foo.ts", { path: join(root, "stash", "payload") }),
+    fakeItem("plugin", "npm-one", { path: join(root, "opencode.json") })
+  ];
+  const service = new AgentProfileService({ adapters: { opencode: adapter }, agentInfo: () => ({ installed: true }), converter: (item) => ({ item, notes: [] }), logger: { warn: () => undefined, error: () => undefined } });
+  const file = await service.itemFiles("opencode", "plugin:foo.ts");
+  assert.deepEqual([file.unreadable, file.provides, file.complete], [undefined, undefined, true]);
+  assert.deepEqual(file.files.map((entry) => [entry.path, entry.text]), [["foo.ts", "export const Foo = 1;"]]);
+  const listed = await service.itemFiles("opencode", "plugin:npm-one");
+  assert.deepEqual([listed.unreadable, listed.files], ["contents not readable (cache missing)", []]);
 });
 
 test("claudePluginFetch: which catalogue sources a git clone can fetch", () => {

@@ -6,9 +6,9 @@
  * - A file is `text` when it is valid UTF-8 without NUL; `executable` when it has an exec bit,
  *   starts with `#!`, or carries ELF / Mach-O / PE magic (its text, if any, is still shown);
  *   anything else is `binary` (listed with size and hash only).
- * - Caps: {@link PREVIEW_TREE_MAX_FILES} files and {@link PREVIEW_TREE_MAX_BYTES} bytes of text;
- *   past either the tree is `complete: false` and the card refuses (`PREVIEW_TOO_LARGE`) rather
- *   than show part of it. `.git` is skipped.
+ * - Caps: {@link PREVIEW_TREE_MAX_FILES} files, {@link PREVIEW_TREE_MAX_TEXT_BYTES} bytes of text and
+ *   {@link PREVIEW_TREE_MAX_BYTES} bytes read in all; past any of them the tree is `complete: false`
+ *   and the card refuses (`PREVIEW_TOO_LARGE`) rather than show part of it. `.git` is skipped.
  */
 
 import { createHash } from "node:crypto";
@@ -18,7 +18,17 @@ import type { ProfilePluginHook, ProfilePluginMcpServer, ProfilePluginPreviewRes
 
 const PREVIEW_TREE_MAX_FILES = 2_000;
 /** Above the card's 1 MiB full-preview cap: a tree this large could never be shown anyway. */
-const PREVIEW_TREE_MAX_BYTES = 2 * 1024 * 1024;
+const PREVIEW_TREE_MAX_TEXT_BYTES = 2 * 1024 * 1024;
+/** Every file is read whole to be hashed, the binaries the card only lists included. */
+const PREVIEW_TREE_MAX_BYTES = 64 * 1024 * 1024;
+
+/** What a tree may still read. */
+interface PreviewBudget {
+  bytes: number;
+  textBytes: number;
+}
+
+const newBudget = (): PreviewBudget => ({ bytes: PREVIEW_TREE_MAX_BYTES, textBytes: PREVIEW_TREE_MAX_TEXT_BYTES });
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -36,8 +46,8 @@ function hasExecutableMagic(bytes: Buffer): boolean {
   return bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a; // MZ (PE)
 }
 
-/** One regular file as a preview shows it. */
-async function previewFile(path: string, rel: string, mode: number, budget: { bytes: number }): Promise<ProfilePreviewFile | null> {
+/** One regular file as a preview shows it; null when it does not fit in what `budget` has left. */
+async function previewFile(path: string, rel: string, mode: number, budget: PreviewBudget): Promise<ProfilePreviewFile | null> {
   const handle = await open(path, "r");
   let bytes: Buffer;
   try {
@@ -56,6 +66,10 @@ async function previewFile(path: string, rel: string, mode: number, budget: { by
   } catch {
     text = undefined;
   }
+  if (text !== undefined) {
+    if (bytes.length > budget.textBytes) return null;
+    budget.textBytes -= bytes.length;
+  }
   const executable = (mode & 0o111) !== 0 || hasExecutableMagic(bytes);
   const flag = executable ? "executable" : text === undefined ? "binary" : undefined;
   return { path: rel, size: bytes.length, sha256, ...(flag ? { flag } : {}), ...(text !== undefined ? { text } : {}) };
@@ -68,7 +82,7 @@ async function previewFile(path: string, rel: string, mode: number, budget: { by
 export async function readPreviewTree(root: string): Promise<ProfilePreviewTree> {
   const base = await realpath(root);
   const top = await lstat(base);
-  const budget = { bytes: PREVIEW_TREE_MAX_BYTES };
+  const budget = newBudget();
   if (top.isFile()) {
     const name = base.split(sep).pop() ?? "file";
     const file = await previewFile(base, name, top.mode, budget);
@@ -199,6 +213,9 @@ function mcpServersOf(map: unknown): ProfilePluginMcpServer[] {
   });
 }
 
+/** Where a plugin keeps its manifest: Claude, Codex, then Grok's two places. */
+const PLUGIN_MANIFESTS = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".grok-plugin/plugin.json", "plugin.json"];
+
 /**
  * What a plugin ships, from its files (Claude's layout, which Codex and Grok plugins share):
  * `skills/<n>/SKILL.md`, `commands/**.md`, `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the
@@ -206,7 +223,7 @@ function mcpServersOf(map: unknown): ProfilePluginMcpServer[] {
  * inside the plugin. Every file is listed in the tree anyway; this is the summary the card leads with.
  */
 export function pluginProvidesOf(tree: ProfilePreviewTree): ProfilePluginPreviewResponse["provides"] {
-  const manifest = parseJson(textOf(tree, ".claude-plugin/plugin.json") ?? textOf(tree, ".codex-plugin/plugin.json"));
+  const manifest = parseJson(PLUGIN_MANIFESTS.map((path) => textOf(tree, path)).find((text) => text !== undefined));
   const skills = new Set<string>();
   const commands: string[] = [];
   const agents: string[] = [];
@@ -236,7 +253,7 @@ export function pluginProvidesOf(tree: ProfilePreviewTree): ProfilePluginPreview
 
 /** A directory that is itself a plugin's root (it holds a manifest). */
 async function isPluginRoot(dir: string): Promise<boolean> {
-  for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
+  for (const manifest of PLUGIN_MANIFESTS) {
     try {
       if ((await lstat(join(dir, manifest))).isFile()) return true;
     } catch {
@@ -247,79 +264,110 @@ async function isPluginRoot(dir: string): Promise<boolean> {
 }
 
 /**
- * The plugin cache a plugin directory lives in — the `…/plugins/cache` ancestor both Claude
- * (`plugins/cache/<mkt>/<name>/<version>`) and Codex (`plugins/cache/<mkt>/<name>`) use — else the
- * directory itself. A symlinked version directory is followed only into it.
+ * The plugin cache (`…/plugins/cache`) when `path`, as the agent names it, is Codex's unversioned
+ * `…/plugins/cache/<marketplace>/<name>`, whose children are installed versions; else null: any other
+ * plugin directory (Claude's versioned `installPath`, Grok's) is the plugin itself.
  */
-function pluginCacheRoot(dir: string): string {
-  const parts = dir.split(sep);
-  for (let i = parts.length - 1; i > 0; i -= 1) {
-    if (parts[i] === "cache" && parts[i - 1] === "plugins") return parts.slice(0, i + 1).join(sep) || sep;
-  }
-  return dir;
+function versionedPluginCache(path: string): string | null {
+  const parts = resolve(path).split(sep);
+  const cache = parts.slice(0, -2);
+  return cache.at(-1) === "cache" && cache.at(-2) === "plugins" ? cache.join(sep) : null;
 }
 
 function insideDir(root: string, path: string): boolean {
   return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
-/** Why a path cannot be read, in words: ENOENT is "cache missing"; anything else names its code. */
+/** Why a path cannot be read, in words: ENOENT is "cache missing"; anything else is its code. */
 function unreadableReason(error: unknown): string {
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  if (code === "ENOENT" || code === "ENOTDIR") return "contents not readable (cache missing)";
-  return `contents not readable (${code ?? (error instanceof Error ? error.message : "unknown error")})`;
+  if (code === "ENOENT" || code === "ENOTDIR") return "cache missing";
+  return code ?? (error instanceof Error ? error.message : "unknown error");
 }
 
 /**
- * An installed plugin's files and what it ships. `path` is the plugin's install directory as the
- * agent reports it: a plugin root (Claude's versioned `installPath`), or — Codex — the unversioned
- * `plugins/cache/<marketplace>/<name>` whose children are its installed versions. Then the version
- * the agent reports is read, else the only child, else every child (each under `<version>/`).
- * A version directory that is a symlink is followed only when its realpath stays inside the
- * plugin cache. Nothing here throws for an unreadable plugin: a missing cache, a permission error
- * or a symlink leading out is `unreadable` (empty files) — enabling such a plugin still cards.
+ * The version directories in the plugin directory `real`: `children` by name, a symlink resolved when
+ * it stays inside the plugin cache; `outside`, the names of those that lead out of it (never followed).
+ * `cache` is resolved here: an account home that reaches the cache through a symlink still finds its
+ * own sibling versions inside it.
  */
-export async function readInstalledPlugin(
-  path: string,
-  version: string | undefined
-): Promise<{ tree: ProfilePreviewTree; provides: ProfilePluginPreviewResponse["provides"]; unreadable?: string }> {
-  const empty = { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] };
-  const unreadable = (reason: string) => ({ tree: { files: [], complete: true }, provides: empty, unreadable: reason });
+async function versionDirs(real: string, cache: string): Promise<{ children: Map<string, string>; outside: string[] }> {
+  const cacheRoot = await realpath(cache).catch(() => real);
+  const children = new Map<string, string>();
+  const outside: string[] = [];
+  for (const entry of await readdir(real, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    if (entry.isDirectory()) children.set(entry.name, join(real, entry.name));
+    else if (entry.isSymbolicLink()) {
+      const target = await realpath(join(real, entry.name)).catch(() => null);
+      if (target === null || !(await lstat(target)).isDirectory()) continue;
+      if (insideDir(cacheRoot, target)) children.set(entry.name, target);
+      else outside.push(entry.name);
+    }
+  }
+  return { children, outside };
+}
+
+interface InstalledPluginRead {
+  tree: ProfilePreviewTree;
+  /** Absent for a plugin that is one file: its text says what it does. */
+  provides?: ProfilePluginPreviewResponse["provides"];
+  /** Why the files cannot be read; `tree` is then empty and `complete`. */
+  unreadable?: string;
+}
+
+/**
+ * An installed plugin's files and what it ships. `path` is where the agent keeps the plugin: its
+ * directory (Claude's versioned `installPath`, with or without a manifest), one module file
+ * (OpenCode), or — Codex — the unversioned `plugins/cache/<marketplace>/<name>` whose children are
+ * its installed versions. Then the version the agent reports is read, else the only child, else every
+ * child (each under `<version>/`). A version directory that is a symlink is followed only when its
+ * realpath stays inside the plugin cache. Nothing here throws for an unreadable plugin: a missing
+ * cache, a permission error, a symlink leading out or a directory with nothing of a plugin in it is
+ * `unreadable` (empty files) — enabling such a plugin still cards.
+ */
+export async function readInstalledPlugin(path: string, version: string | undefined): Promise<InstalledPluginRead> {
+  const unreadable = (reason: string): InstalledPluginRead => ({
+    tree: { files: [], complete: true },
+    provides: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] },
+    unreadable: `contents not readable (${reason})`
+  });
   try {
     const real = await realpath(path);
-    if (!(await lstat(real)).isDirectory()) return unreadable("contents not readable (cache missing)");
-    if (await isPluginRoot(real)) {
-      const tree = await readPreviewTree(real);
-      return { tree, provides: pluginProvidesOf(tree) };
+    if (!(await lstat(real)).isDirectory()) {
+      // Any other file is the agent's config that lists the plugin (it may hold secrets), not the plugin.
+      return isPluginModule(path) ? { tree: await readPreviewTree(real) } : unreadable("cache missing");
     }
-    // The cache root as the agent names it (`…/plugins/cache` on the unresolved path), then
-    // resolved: an account home that reaches the cache through a symlink still finds its own
-    // sibling versions inside it.
-    const cacheRoot = await realpath(pluginCacheRoot(resolve(path))).catch(() => real);
-    // Version directories, and symlinks to one that stay inside the plugin cache.
-    const children = new Map<string, string>();
-    for (const entry of await readdir(real, { withFileTypes: true })) {
-      if (entry.name.startsWith(".")) continue;
-      if (entry.isDirectory()) children.set(entry.name, join(real, entry.name));
-      else if (entry.isSymbolicLink()) {
-        const target = await realpath(join(real, entry.name)).catch(() => null);
-        if (target === null || !(await lstat(target)).isDirectory()) continue;
-        if (!insideDir(cacheRoot, target)) return unreadable(`contents not readable (the version directory "${entry.name}" leads outside the plugin cache)`);
-        children.set(entry.name, target);
+    const cache = versionedPluginCache(path);
+    const isRoot = await isPluginRoot(real);
+    if (cache === null || isRoot) {
+      const tree = await readPreviewTree(real);
+      const provides = pluginProvidesOf(tree);
+      if (!isRoot && tree.complete && Object.values(provides).every((list) => list.length === 0)) {
+        return unreadable(tree.files.length === 0 ? "cache empty" : "no plugin manifest");
       }
+      return { tree, provides };
+    }
+    const { children, outside } = await versionDirs(real, cache);
+    // The version the agent reports, else every child there is (one, usually).
+    const reported = version !== undefined ? children.get(version) : undefined;
+    if (reported === undefined && outside.length > 0) {
+      const name = version !== undefined && outside.includes(version) ? version : outside[0];
+      return unreadable(`the version directory "${name}" leads outside the plugin cache`);
     }
     const names = [...children.keys()].sort();
-    // The version the agent reports, else every child there is (one, usually).
-    const chosen = version !== undefined && children.has(version) ? [version] : names;
-    if (chosen.length === 0) return unreadable("contents not readable (cache empty)");
-    if (chosen.length === 1) {
-      const tree = await readPreviewTree(children.get(chosen[0]!)!);
-      return { tree, provides: pluginProvidesOf(tree) };
-    }
-    return await readVersions(children, chosen);
+    if (names.length === 0) return unreadable("cache empty");
+    if (reported === undefined && names.length > 1) return await readVersions(children, names);
+    const tree = await readPreviewTree(reported ?? children.get(names[0]!)!);
+    return { tree, provides: pluginProvidesOf(tree) };
   } catch (error) {
     return unreadable(unreadableReason(error));
   }
+}
+
+/** An OpenCode plugin's module file, or the copy of one the stash keeps (`payload`) while it is off. */
+function isPluginModule(path: string): boolean {
+  return /\.(js|ts)$|\/payload$/.test(path);
 }
 
 /**
@@ -331,20 +379,11 @@ export async function readInstalledPlugin(
  */
 export async function installedPluginRoot(path: string, version: string | undefined): Promise<string> {
   const real = await realpath(path);
-  if (!(await lstat(real)).isDirectory() || (await isPluginRoot(real))) return real;
-  // Only an agent's plugin cache (`…/plugins/cache/…`) holds version directories.
-  if (pluginCacheRoot(resolve(path)) === resolve(path)) return real;
-  const cacheRoot = await realpath(pluginCacheRoot(resolve(path))).catch(() => real);
-  const children = new Map<string, string>();
-  for (const entry of await readdir(real, { withFileTypes: true })) {
-    if (entry.name.startsWith(".")) continue;
-    if (entry.isDirectory()) children.set(entry.name, join(real, entry.name));
-    else if (entry.isSymbolicLink()) {
-      const target = await realpath(join(real, entry.name)).catch(() => null);
-      if (target !== null && (await lstat(target)).isDirectory() && insideDir(cacheRoot, target)) children.set(entry.name, target);
-    }
-  }
-  if (version !== undefined && children.has(version)) return children.get(version)!;
+  const cache = versionedPluginCache(path);
+  if (cache === null || !(await lstat(real)).isDirectory() || (await isPluginRoot(real))) return real;
+  const { children } = await versionDirs(real, cache);
+  const reported = version !== undefined ? children.get(version) : undefined;
+  if (reported !== undefined) return reported;
   const versions = [...children.values()];
   if (versions.length === 1) return versions[0]!;
   if (versions.length === 0) return real;
@@ -354,12 +393,12 @@ export async function installedPluginRoot(path: string, version: string | undefi
 /** Several versions and none reported: every one, each under `<version>/`. */
 async function readVersions(
   children: ReadonlyMap<string, string>,
-  chosen: readonly string[]
-): Promise<{ tree: ProfilePreviewTree; provides: ProfilePluginPreviewResponse["provides"] }> {
+  names: readonly string[]
+): Promise<InstalledPluginRead> {
   const files: ProfilePreviewFile[] = [];
   let complete = true;
   const provides: ProfilePluginPreviewResponse["provides"] = { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] };
-  for (const child of chosen) {
+  for (const child of names) {
     const tree = await readPreviewTree(children.get(child)!);
     complete &&= tree.complete;
     files.push(...tree.files.map((file) => ({ ...file, path: `${child}/${file.path}` })));

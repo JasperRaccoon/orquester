@@ -1114,7 +1114,7 @@ pub struct ProfileItemFilesResponse {
     /// After what the item is: the key order the daemon answers in.
     #[serde(flatten)]
     pub tree: ProfilePreviewTree,
-    /// An installed plugin: what it ships (as [`ProfilePluginPreviewResponse::provides`]).
+    /// An installed plugin: what it ships (as [`ProfilePluginPreviewResponse::provides`]); absent when the plugin is one file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provides: Option<ProfilePluginProvides>,
     /// An installed plugin whose files cannot be read (its cache is missing or empty): why. `files` is then empty.

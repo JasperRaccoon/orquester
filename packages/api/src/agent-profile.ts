@@ -715,7 +715,7 @@ export interface ProfilePreviewTree {
 export interface ProfileItemFilesResponse extends ProfilePreviewTree {
   itemId: string;
   revision: string;
-  /** An installed plugin: what it ships (as {@link ProfilePluginPreviewResponse.provides}). */
+  /** An installed plugin: what it ships (as {@link ProfilePluginPreviewResponse.provides}); absent when the plugin is one file. */
   provides?: ProfilePluginPreviewResponse["provides"];
   /** An installed plugin whose files cannot be read (its cache is missing or empty): why. `files` is then empty. */
   unreadable?: string;

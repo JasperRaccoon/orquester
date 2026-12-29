@@ -6,8 +6,9 @@
 //! - Symlinks inside a tree are never followed: listed with their target text, flagged.
 //! - A file is `text` when it is valid UTF-8 without NUL; `executable` when it has an exec bit, starts with `#!`, or carries ELF / Mach-O /
 //!   PE magic (its text, if any, is still shown); anything else is `binary` (listed with size and hash only).
-//! - Caps: [`PREVIEW_TREE_MAX_FILES`] files and [`PREVIEW_TREE_MAX_BYTES`] bytes of text; past either the tree is `complete: false` and the
-//!   card refuses (`PREVIEW_TOO_LARGE`) rather than show part of it. `.git` is skipped.
+//! - Caps: [`PREVIEW_TREE_MAX_FILES`] files, [`PREVIEW_TREE_MAX_TEXT_BYTES`] bytes of text and [`PREVIEW_TREE_MAX_BYTES`] bytes read in
+//!   all; past any of them the tree is `complete: false` and the card refuses (`PREVIEW_TOO_LARGE`) rather than show part of it. `.git` is
+//!   skipped.
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::agent_profile::{
     ProfilePluginHook, ProfilePluginMcpServer, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewFileFlag, ProfilePreviewTree,
@@ -20,7 +21,18 @@ use rt::{intl, sort, str16};
 
 const PREVIEW_TREE_MAX_FILES: usize = 2_000;
 /// Above the card's 1 MiB full-preview cap: a tree this large could never be shown anyway.
-const PREVIEW_TREE_MAX_BYTES: i64 = 2 * 1024 * 1024;
+const PREVIEW_TREE_MAX_TEXT_BYTES: i64 = 2 * 1024 * 1024;
+/// Every file is read whole to be hashed, the binaries the card only lists included.
+const PREVIEW_TREE_MAX_BYTES: i64 = 64 * 1024 * 1024;
+
+/// What a tree may still read.
+struct PreviewBudget {
+    bytes: i64,
+    text_bytes: i64,
+}
+impl PreviewBudget {
+    const NEW: Self = Self { bytes: PREVIEW_TREE_MAX_BYTES, text_bytes: PREVIEW_TREE_MAX_TEXT_BYTES };
+}
 
 fn has_executable_magic(bytes: &[u8]) -> bool {
     const MACH_O: [[u8; 4]; 5] =
@@ -28,11 +40,11 @@ fn has_executable_magic(bytes: &[u8]) -> bool {
     bytes.starts_with(b"#!") || bytes.starts_with(b"\x7fELF") || MACH_O.iter().any(|magic| bytes.starts_with(magic)) || bytes.starts_with(b"MZ")
 }
 
-/// One regular file as a preview shows it; `None` when it is larger than what `budget` has left.
-async fn preview_file(path: &str, rel: &str, mode: i64, budget: &mut i64) -> rt::Result<Option<ProfilePreviewFile>> {
+/// One regular file as a preview shows it; `None` when it does not fit in what `budget` has left.
+async fn preview_file(path: &str, rel: &str, mode: i64, budget: &mut PreviewBudget) -> rt::Result<Option<ProfilePreviewFile>> {
     let handle = open(path, "r").await?;
     let read = async {
-        if handle.stat().await?.size > *budget {
+        if handle.stat().await?.size > budget.bytes {
             return Ok(None);
         }
         handle.read_file().await.map(Some)
@@ -41,12 +53,18 @@ async fn preview_file(path: &str, rel: &str, mode: i64, budget: &mut i64) -> rt:
     handle.close().await?;
     let Some(bytes) = read? else { return Ok(None) };
     let size = bytes.len() as i64;
-    *budget -= size;
+    budget.bytes -= size;
     let sha256 = sha256_hex(&bytes);
     let executable = (mode & 0o111) != 0 || has_executable_magic(&bytes);
     // `TextDecoder` drops a leading BOM.
     let text = String::from_utf8(bytes).ok().filter(|text| !text.contains('\0'));
     let text = text.map(|text| text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text));
+    if text.is_some() {
+        if size > budget.text_bytes {
+            return Ok(None);
+        }
+        budget.text_bytes -= size;
+    }
     let flag = match () {
         () if executable => Some(ProfilePreviewFileFlag::Executable),
         () if text.is_none() => Some(ProfilePreviewFileFlag::Binary),
@@ -60,7 +78,7 @@ async fn preview_file(path: &str, rel: &str, mode: i64, budget: &mut i64) -> rt:
 pub async fn read_preview_tree(root: &str) -> rt::Result<ProfilePreviewTree> {
     let base = realpath(root).await?;
     let top = lstat(&base).await?;
-    let mut budget = PREVIEW_TREE_MAX_BYTES;
+    let mut budget = PreviewBudget::NEW;
     if top.is_file() {
         let name = base.rsplit('/').next().unwrap_or("file");
         let file = preview_file(&base, name, top.mode, &mut budget).await?;
@@ -223,11 +241,14 @@ fn declared(tree: &ProfilePreviewTree, value: Option<&Value>, default_path: &str
     docs
 }
 
+/// Where a plugin keeps its manifest: Claude, Codex, then Grok's two places.
+const PLUGIN_MANIFESTS: [&str; 4] = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".grok-plugin/plugin.json", "plugin.json"];
+
 /// What a plugin ships, from its files (Claude's layout, which Codex and Grok plugins share): `skills/<n>/SKILL.md`, `commands/**.md`,
 /// `agents/*.md`, `hooks/hooks.json`, `.mcp.json`, and the manifest's `hooks` / `mcpServers`: inline objects, or path strings (one or a
 /// list) naming files inside the plugin. Every file is listed in the tree anyway; this is the summary the card leads with.
 pub fn plugin_provides_of(tree: &ProfilePreviewTree) -> ProfilePluginProvides {
-    let manifest = parse_json(text_of(tree, ".claude-plugin/plugin.json").or_else(|| text_of(tree, ".codex-plugin/plugin.json")));
+    let manifest = parse_json(PLUGIN_MANIFESTS.iter().find_map(|path| text_of(tree, path)));
     let mut skills: IndexSet<&str> = IndexSet::new();
     let (mut commands, mut agents) = (Vec::new(), Vec::new());
     let stem = |path: &str, folder: &str| str16::slice(path, folder.len() as i64, -3).into_owned();
@@ -257,7 +278,7 @@ pub fn plugin_provides_of(tree: &ProfilePreviewTree) -> ProfilePluginProvides {
 
 /// A directory that is itself a plugin's root (it holds a manifest).
 async fn is_plugin_root(dir: &str) -> bool {
-    for manifest in [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"] {
+    for manifest in PLUGIN_MANIFESTS {
         // An error: not this layout.
         if lstat(&join(&[dir, manifest])).await.is_ok_and(|st| st.is_file()) {
             return true;
@@ -266,25 +287,24 @@ async fn is_plugin_root(dir: &str) -> bool {
     false
 }
 
-/// The plugin cache a plugin directory lives in: the `…/plugins/cache` ancestor both Claude (`plugins/cache/<mkt>/<name>/<version>`) and
-/// Codex (`plugins/cache/<mkt>/<name>`) use, else the directory itself. A symlinked version directory is followed only into it.
-fn plugin_cache_root(dir: &str) -> String {
-    let parts: Vec<&str> = dir.split('/').collect();
-    match parts.windows(2).rposition(|pair| pair == ["plugins", "cache"]) {
-        Some(i) => parts.iter().take(i + 2).copied().collect::<Vec<_>>().join("/"),
-        None => dir.to_owned(),
-    }
+/// The plugin cache (`…/plugins/cache`) when `path`, as the agent names it, is Codex's unversioned `…/plugins/cache/<marketplace>/<name>`,
+/// whose children are installed versions; else `None`: any other plugin directory (Claude's versioned `installPath`, Grok's) is the plugin
+/// itself.
+fn versioned_plugin_cache(path: &str) -> Option<String> {
+    let dir = resolve(&[path]);
+    let cache = dir.rsplitn(3, '/').nth(2)?;
+    cache.ends_with("/plugins/cache").then(|| cache.to_owned())
 }
 
 fn inside_dir(root: &str, path: &str) -> bool {
     path == root || if root.ends_with('/') { path.starts_with(root) } else { path.starts_with(&format!("{root}/")) }
 }
 
-/// Why a path cannot be read, in words: ENOENT is "cache missing"; anything else names its code.
+/// Why a path cannot be read, in words: ENOENT is "cache missing"; anything else is its code.
 fn unreadable_reason(error: &rt::Error) -> String {
     match error.code() {
-        Some("ENOENT" | "ENOTDIR") => "contents not readable (cache missing)".to_owned(),
-        code => format!("contents not readable ({})", code.unwrap_or(error.message())),
+        Some("ENOENT" | "ENOTDIR") => "cache missing".to_owned(),
+        code => code.unwrap_or(error.message()).to_owned(),
     }
 }
 
@@ -292,72 +312,103 @@ fn unreadable_reason(error: &rt::Error) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledPluginRead {
     pub tree: ProfilePreviewTree,
-    pub provides: ProfilePluginProvides,
+    /// `None` for a plugin that is one file: its text says what it does.
+    pub provides: Option<ProfilePluginProvides>,
     /// Why the files cannot be read; `tree` is then empty and `complete`.
     pub unreadable: Option<String>,
 }
 impl InstalledPluginRead {
     fn of(tree: ProfilePreviewTree) -> Self {
-        Self { provides: plugin_provides_of(&tree), tree, unreadable: None }
+        Self { provides: Some(plugin_provides_of(&tree)), tree, unreadable: None }
     }
-    fn unreadable(reason: impl Into<String>) -> Self {
+    fn unreadable(reason: &str) -> Self {
         let tree = ProfilePreviewTree { files: Vec::new(), complete: true };
-        Self { tree, provides: ProfilePluginProvides::default(), unreadable: Some(reason.into()) }
+        Self { tree, provides: Some(ProfilePluginProvides::default()), unreadable: Some(format!("contents not readable ({reason})")) }
     }
 }
 
-/// An installed plugin's files and what it ships. `path` is the plugin's install directory as the agent reports it: a plugin root (Claude's
-/// versioned `installPath`), or (Codex) the unversioned `plugins/cache/<marketplace>/<name>` whose children are its installed versions. Then
-/// the version the agent reports is read, else the only child, else every child (each under `<version>/`). A version directory that is a
-/// symlink is followed only when its realpath stays inside the plugin cache. An unreadable plugin is never an error: a missing cache, a
-/// permission error or a symlink leading out is `unreadable` (empty files), and enabling such a plugin still cards.
-pub async fn read_installed_plugin(path: &str, version: Option<&str>) -> InstalledPluginRead {
-    try_read_installed_plugin(path, version).await.unwrap_or_else(|error| InstalledPluginRead::unreadable(unreadable_reason(&error)))
+/// What [`version_dirs`] returns.
+struct VersionDirs {
+    /// By name; a symlink that stays inside the plugin cache is resolved.
+    children: IndexMap<String, String>,
+    /// The names of the symlinks that lead out of the plugin cache: never followed.
+    outside: Vec<String>,
 }
 
-async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Result<InstalledPluginRead> {
-    let real = realpath(path).await?;
-    if !lstat(&real).await?.is_directory() {
-        return Ok(InstalledPluginRead::unreadable("contents not readable (cache missing)"));
-    }
-    if is_plugin_root(&real).await {
-        return Ok(InstalledPluginRead::of(read_preview_tree(&real).await?));
-    }
-    // The cache root as the agent names it (`…/plugins/cache` on the unresolved path), then resolved: an account home that reaches the cache
-    // through a symlink still finds its own sibling versions inside it.
-    let cache_root = realpath(&plugin_cache_root(&resolve(&[path]))).await.unwrap_or_else(|_| real.clone());
-    // Version directories, and symlinks to one that stay inside the plugin cache.
-    let mut children: IndexMap<String, String> = IndexMap::new();
-    for entry in readdir_types(&real).await? {
+/// The version directories in the plugin directory `real`. `cache` is resolved here: an account home that reaches the cache through a
+/// symlink still finds its own sibling versions inside it.
+async fn version_dirs(real: &str, cache: &str) -> rt::Result<VersionDirs> {
+    let cache_root = realpath(cache).await.unwrap_or_else(|_| real.to_owned());
+    let mut dirs = VersionDirs { children: IndexMap::new(), outside: Vec::new() };
+    for entry in readdir_types(real).await? {
         if entry.name.starts_with('.') {
             continue;
         }
-        let child = join(&[&real, &entry.name]);
+        let child = join(&[real, &entry.name]);
         if entry.is_directory() {
-            children.insert(entry.name, child);
+            dirs.children.insert(entry.name, child);
         } else if entry.is_symbolic_link() {
             let Ok(target) = realpath(&child).await else { continue };
             if !lstat(&target).await?.is_directory() {
                 continue;
             }
-            if !inside_dir(&cache_root, &target) {
-                let reason = format!("contents not readable (the version directory \"{}\" leads outside the plugin cache)", entry.name);
-                return Ok(InstalledPluginRead::unreadable(reason));
+            if inside_dir(&cache_root, &target) {
+                dirs.children.insert(entry.name, target);
+            } else {
+                dirs.outside.push(entry.name);
             }
-            children.insert(entry.name, target);
         }
     }
+    Ok(dirs)
+}
+
+/// An installed plugin's files and what it ships. `path` is where the agent keeps the plugin: its directory (Claude's versioned
+/// `installPath`, with or without a manifest), one module file (OpenCode), or (Codex) the unversioned `plugins/cache/<marketplace>/<name>`
+/// whose children are its installed versions. Then the version the agent reports is read, else the only child, else every child (each under
+/// `<version>/`). A version directory that is a symlink is followed only when its realpath stays inside the plugin cache. An unreadable
+/// plugin is never an error: a missing cache, a permission error, a symlink leading out or a directory with nothing of a plugin in it is
+/// `unreadable` (empty files), and enabling such a plugin still cards.
+pub async fn read_installed_plugin(path: &str, version: Option<&str>) -> InstalledPluginRead {
+    try_read_installed_plugin(path, version).await.unwrap_or_else(|error| InstalledPluginRead::unreadable(&unreadable_reason(&error)))
+}
+
+async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Result<InstalledPluginRead> {
+    let real = realpath(path).await?;
+    if !lstat(&real).await?.is_directory() {
+        // Any other file is the agent's config that lists the plugin (it may hold secrets), not the plugin.
+        if !is_plugin_module(path) {
+            return Ok(InstalledPluginRead::unreadable("cache missing"));
+        }
+        return Ok(InstalledPluginRead { tree: read_preview_tree(&real).await?, provides: None, unreadable: None });
+    }
+    let is_root = is_plugin_root(&real).await;
+    let Some(cache) = versioned_plugin_cache(path).filter(|_| !is_root) else {
+        let read = InstalledPluginRead::of(read_preview_tree(&real).await?);
+        if !is_root && read.tree.complete && read.provides == Some(ProfilePluginProvides::default()) {
+            return Ok(InstalledPluginRead::unreadable(if read.tree.files.is_empty() { "cache empty" } else { "no plugin manifest" }));
+        }
+        return Ok(read);
+    };
+    let VersionDirs { children, outside } = version_dirs(&real, &cache).await?;
     // The version the agent reports, else every child there is (one, usually).
-    let mut chosen: Vec<(&str, &str)> = children.iter().map(|(name, dir)| (name.as_str(), dir.as_str())).collect();
-    sort::sort_by(&mut chosen, |a, b| str16::compare(a.0, b.0));
-    if let Some((name, dir)) = version.and_then(|version| children.get_key_value(version)) {
-        chosen = vec![(name, dir)];
+    if let Some(dir) = version.and_then(|version| children.get(version)) {
+        return Ok(InstalledPluginRead::of(read_preview_tree(dir).await?));
     }
-    match chosen.as_slice() {
-        [] => Ok(InstalledPluginRead::unreadable("contents not readable (cache empty)")),
+    if let Some(name) = outside.iter().find(|name| version == Some(name.as_str())).or(outside.first()) {
+        return Ok(InstalledPluginRead::unreadable(&format!("the version directory \"{name}\" leads outside the plugin cache")));
+    }
+    let mut versions: Vec<(&str, &str)> = children.iter().map(|(name, dir)| (name.as_str(), dir.as_str())).collect();
+    sort::sort_by(&mut versions, |a, b| str16::compare(a.0, b.0));
+    match versions.as_slice() {
+        [] => Ok(InstalledPluginRead::unreadable("cache empty")),
         [(_, dir)] => Ok(InstalledPluginRead::of(read_preview_tree(dir).await?)),
-        _ => read_versions(&chosen).await,
+        _ => read_versions(&versions).await,
     }
+}
+
+/// An OpenCode plugin's module file, or the copy of one the stash keeps (`payload`) while it is off.
+fn is_plugin_module(path: &str) -> bool {
+    [".js", ".ts", "/payload"].iter().any(|end| path.ends_with(end))
 }
 
 /// The ONE directory holding an installed plugin's files (Agent Profiles copy it into a profile): `path` itself when it is a plugin root or
@@ -366,31 +417,11 @@ async fn try_read_installed_plugin(path: &str, version: Option<&str>) -> rt::Res
 /// no single directory.
 pub async fn installed_plugin_root(path: &str, version: Option<&str>) -> rt::Result<String> {
     let real = realpath(path).await?;
+    let Some(cache) = versioned_plugin_cache(path) else { return Ok(real) };
     if !lstat(&real).await?.is_directory() || is_plugin_root(&real).await {
         return Ok(real);
     }
-    // Only an agent's plugin cache (`…/plugins/cache/…`) holds version directories.
-    let named = resolve(&[path]);
-    let named_cache = plugin_cache_root(&named);
-    if named_cache == named {
-        return Ok(real);
-    }
-    let cache_root = realpath(&named_cache).await.unwrap_or_else(|_| real.clone());
-    let mut children: IndexMap<String, String> = IndexMap::new();
-    for entry in readdir_types(&real).await? {
-        if entry.name.starts_with('.') {
-            continue;
-        }
-        let child = join(&[&real, &entry.name]);
-        if entry.is_directory() {
-            children.insert(entry.name, child);
-        } else if entry.is_symbolic_link() {
-            let Ok(target) = realpath(&child).await else { continue };
-            if lstat(&target).await?.is_directory() && inside_dir(&cache_root, &target) {
-                children.insert(entry.name, target);
-            }
-        }
-    }
+    let VersionDirs { children, .. } = version_dirs(&real, &cache).await?;
     if let Some(dir) = version.and_then(|version| children.get(version)) {
         return Ok(dir.clone());
     }
@@ -401,15 +432,15 @@ pub async fn installed_plugin_root(path: &str, version: Option<&str>) -> rt::Res
     }
 }
 
-/// Several versions and none reported: every one, each under `<version>/`. `chosen`: names and directories.
-async fn read_versions(chosen: &[(&str, &str)]) -> rt::Result<InstalledPluginRead> {
+/// Several versions and none reported: every one, each under `<version>/`. `versions`: names and directories.
+async fn read_versions(versions: &[(&str, &str)]) -> rt::Result<InstalledPluginRead> {
     fn add<T: PartialEq>(all: &mut Vec<T>, own: Vec<T>) {
         let new: Vec<T> = own.into_iter().filter(|item| !all.contains(item)).collect();
         all.extend(new);
     }
     let mut tree = ProfilePreviewTree { files: Vec::new(), complete: true };
     let mut provides = ProfilePluginProvides::default();
-    for (child, dir) in chosen {
+    for (child, dir) in versions {
         let own_tree = read_preview_tree(dir).await?;
         let own = plugin_provides_of(&own_tree);
         tree.complete &= own_tree.complete;
@@ -421,7 +452,7 @@ async fn read_versions(chosen: &[(&str, &str)]) -> rt::Result<InstalledPluginRea
         // Each distinct definition is kept: two versions may run different command lines under one name.
         add(&mut provides.mcp_servers, own.mcp_servers);
     }
-    Ok(InstalledPluginRead { tree, provides, unreadable: None })
+    Ok(InstalledPluginRead { tree, provides: Some(provides), unreadable: None })
 }
 
 #[cfg(test)]
