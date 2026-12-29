@@ -6,8 +6,6 @@
 //! Fixture 10 is the primary source because it captures the whole shape the projection cares about in one file: a prompt, its answer, a trailing
 //! unanswered prompt, the fork of that history under **new** ids, and an empty fork. Fixtures 3 and 6 add the two part kinds fixture 10 has no
 //! example of: a completed tool call (and a prompt answered by two assistant messages) and an aborted one with reasoning.
-//!
-//! Nothing here is hand-written: every message body is read out of the capture.
 use crate::{of_type, read, read_fixture, rows, types};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::history::{ProjectHistoryContext, project_open_code_history};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeClientOptions};

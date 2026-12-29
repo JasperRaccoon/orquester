@@ -10,8 +10,6 @@
  * fork. Fixtures 3 and 6 add the two part kinds fixture 10 has no example of —
  * a completed tool call (and a prompt answered by two assistant messages) and
  * an aborted one with reasoning.
- *
- * Nothing here is hand-written: every message body is read out of the capture.
  */
 
 import assert from "node:assert/strict";

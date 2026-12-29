@@ -10,8 +10,7 @@
  * through one path.
  *
  * **Pure and synchronous.** No HTTP, no clock, no ids beyond the ones the
- * caller supplies, which is what lets `history.test.ts` drive it straight from
- * the committed capture.
+ * caller supplies.
  *
  * Three things it deliberately does NOT do:
  * - **No usage.** Every replayed turn carries
@@ -30,7 +29,6 @@ import type {
   CanonicalItemType,
   RuntimeEvent,
   RuntimeEventBase,
-  RuntimeEventRawSource,
   RuntimeItemStatus,
   ThreadSnapshot,
   TurnTokenUsage
@@ -41,17 +39,6 @@ import { stripForkHandoff } from "../../orchestration/fork.ts";
 import { isHostRestartPrompt } from "../../orchestration/pending-wake.ts";
 import { toToolLifecycleItemType } from "./normalize.ts";
 import { isRecord, type OpenCodeMessageInfo, type OpenCodePart } from "./protocol.ts";
-
-/**
- * The `raw.source` every replayed event carries, so a consumer can tell a
- * reconstructed row from one this host actually observed.
- *
- * Taken from the shared `HISTORICAL_RAW_SOURCE` rather than spelled
- * again here: the host tests that literal to decide what must not raise
- * attention, fire a push or move a live turn, so a second spelling would
- * silently make every replayed row look live.
- */
-const OPENCODE_HISTORY_SOURCE: RuntimeEventRawSource = HISTORICAL_RAW_SOURCE;
 
 /** Replayed turns produce no usable per-turn usage — see the module header. */
 const UNAVAILABLE_USAGE: TurnTokenUsage = {
@@ -149,7 +136,7 @@ export function projectOpenCodeHistory(
       turnId: turn.id,
       ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
       providerRefs: { providerTurnId: turn.id },
-      raw: { source: OPENCODE_HISTORY_SOURCE, payload: input.payload }
+      raw: { source: HISTORICAL_RAW_SOURCE, payload: input.payload }
     });
 
     events.push({

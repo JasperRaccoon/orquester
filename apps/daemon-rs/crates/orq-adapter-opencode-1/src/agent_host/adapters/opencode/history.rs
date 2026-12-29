@@ -38,11 +38,6 @@ pub struct ProjectHistoryContext {
     pub now_iso: Rc<dyn Fn() -> String>,
 }
 
-/// The `raw.source` every replayed event carries, so a consumer can tell a reconstructed row from one this host actually observed. The
-/// shared [`RuntimeEventRawSource::Historical`]: the host tests that literal to decide what must not raise attention, fire a push
-/// or move a live turn, so a second spelling would silently make every replayed row look live.
-const OPENCODE_HISTORY_SOURCE: RuntimeEventRawSource = RuntimeEventRawSource::Historical;
-
 fn is_message_info(value: &&Value) -> bool {
     get_str(value, &["id"]).is_some() && matches!(role_of(value), Some("user" | "assistant"))
 }
@@ -103,7 +98,7 @@ pub fn project_open_code_history(snapshot: &ThreadSnapshot, ctx: &ProjectHistory
             item_id: item_id.map(str::to_owned),
             provider_refs: Some(ProviderRefs { provider_turn_id: Some(turn.id.clone()), ..Default::default() }),
             raw: Some(RuntimeEventRaw {
-                source: OPENCODE_HISTORY_SOURCE,
+                source: RuntimeEventRawSource::Historical,
                 method: None,
                 message_type: None,
                 payload: payload.cloned().unwrap_or_default(),
