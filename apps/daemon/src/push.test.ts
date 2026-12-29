@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { Agent } from "node:https";
+import type { LookupFunction } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -24,8 +25,10 @@ async function rig(t: TestContext, onNotification?: (event: PushNotificationEven
   const dir = await mkdtemp(join(tmpdir(), "orq-push-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const sent: Record<string, unknown>[] = [];
-  t.mock.method(webpush, "sendNotification", async (_sub: unknown, payload: string, options: { agent?: unknown }) => {
+  t.mock.method(webpush, "sendNotification", async (sub: { endpoint: string }, payload: string, options: { agent?: unknown }) => {
     assert.ok(options.agent instanceof Agent, "the connection is pinned to the checked addresses");
+    const { lookup } = options.agent.options as { lookup?: LookupFunction };
+    lookup!(new URL(sub.endpoint).hostname, {}, (_error, address) => assert.equal(address, "8.8.8.8"));
     sent.push(JSON.parse(payload) as Record<string, unknown>);
     return { statusCode: 201, body: "", headers: {} };
   });
