@@ -67,7 +67,7 @@ interface FakeBox {
   /** Runs right after a host session starts. */
   onHostStarted: (() => void) | null;
   onSignal: ((signal: { pgid: number; signal: string; owner?: DesktopGroupOwner }) => void | Promise<void>) | null;
-  /** Runs before the box tmux is listed (a slow listing). */
+  /** Runs before the box tmux is listed (a slow or failing listing). */
   beforeList: (() => Promise<void>) | null;
   /** Runs once a reconcile has read a desktop's files (their directory listing comes last). */
   afterRead: (() => void) | null;
@@ -444,6 +444,22 @@ test("a restart while the reconnect reconcile reads the VM: a later host crash i
   await atomicWrite(join(appdir, "box-home", ".orquester", "desktops", id, "host.exit"), "1\n");
   const crashed = await until(manager, id, (d) => d.status === "stopped");
   assert.match(crashed.error ?? "", /The desktop host exited/);
+});
+
+test("a host crash after a reconnect reconcile that could not read the VM is still seen", async (t) => {
+  const { appdir, box, manager } = await setup(t);
+  const { id } = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
+  box.setConnected(false);
+  box.beforeList = async () => {
+    box.beforeList = null;
+    throw new Error("the listing timed out");
+  };
+  const resumed = new Promise<DesktopSummary>((resolve) => manager.once("updated", resolve));
+  box.setConnected(true);
+  assert.equal((await resumed).status, "running");
+  box.sessions.clear();
+  await atomicWrite(join(appdir, "box-home", ".orquester", "desktops", id, "host.exit"), "1\n");
+  await until(manager, id, (d) => d.status === "stopped");
 });
 
 test("a VM that restarted while out of reach: its running desktop ends stopped, saying so, and no reused pid is signalled", async (t) => {

@@ -69,8 +69,8 @@ struct FakeBox {
     /// Runs once, right after a host session starts.
     on_host_started: RefCell<Option<Box<dyn FnOnce()>>>,
     on_signal: RefCell<Option<Rc<dyn Fn(i64) -> LocalBoxFuture<'static, ()>>>>,
-    /// Runs once, before the box tmux is listed (a slow listing).
-    before_list: RefCell<Option<LocalBoxFuture<'static, ()>>>,
+    /// Runs once, before the box tmux is listed (a slow or failing listing).
+    before_list: RefCell<Option<LocalBoxFuture<'static, Result<()>>>>,
     /// Resolved once a reconcile has read a desktop's files (their directory listing comes last).
     after_read: RefCell<Option<Deferred<()>>>,
 }
@@ -125,6 +125,7 @@ impl FakeBox {
         self.before_list.replace(Some(Box::pin(async move {
             listing.resolve(());
             released.await;
+            Ok(())
         })));
         (listed, release)
     }
@@ -176,7 +177,7 @@ impl DesktopTmux for FakeBox {
     async fn list_service_sessions(&self, _prefix: &str) -> Result<Vec<String>> {
         let before = self.before_list.take();
         if let Some(before) = before {
-            before.await;
+            before.await?;
         }
         Ok(self.sessions.borrow().iter().cloned().collect())
     }
@@ -594,6 +595,22 @@ async fn a_host_crash_after_a_restart_during_the_reconcile_is_seen() {
     atomic_write(&format!("{}/host.exit", s.r#box.dir_of(&id)), "1\n").await.unwrap();
     let crashed = until(&s.manager, &id, is_stopped).await;
     assert!(error_of(&crashed).contains("The desktop host exited"), "{crashed:?}");
+    s.manager.shutdown().await;
+}
+
+/// a host crash after a reconnect reconcile that could not read the VM is still seen
+#[rt::test]
+async fn a_host_crash_after_an_unread_reconcile_is_seen() {
+    let s = Setup::new().await;
+    let id = s.create().await.id;
+    s.r#box.set_connected(false);
+    s.r#box.before_list.replace(Some(Box::pin(async { Err(Error::new("the listing timed out")) })));
+    let resumed = next(&s.manager.events.updated);
+    s.r#box.set_connected(true);
+    assert_eq!(resumed.await.status, DesktopStatus::Running);
+    s.r#box.sessions.borrow_mut().clear();
+    atomic_write(&format!("{}/host.exit", s.r#box.dir_of(&id)), "1\n").await.unwrap();
+    until(&s.manager, &id, is_stopped).await;
     s.manager.shutdown().await;
 }
 

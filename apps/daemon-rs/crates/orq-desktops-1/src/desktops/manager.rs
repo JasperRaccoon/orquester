@@ -1608,12 +1608,18 @@ impl DesktopManager {
 
     /// The host exited on its own (Xvnc crash, host killed): "Host exit". boxes: not while the VM's reconnect reconcile is due: a box watch
     /// checks again as soon as the link is back, and a `host.exit` its trap wrote while the VM shut down is that reconcile's to report (the VM
-    /// restarted).
+    /// restarted). One that could not read the VM is still due, so it runs again.
     async fn on_host_exit(self: Rc<Self>, desk: Rc<Runtime>, generation: i64) {
         let (this, ended) = (self.clone(), desk.clone());
         let handled = self.enqueue(&desk, async move {
             let desk = ended;
-            if generation != desk.generation.get() || !this.is_current(&desk) || desk.status.get() != DesktopStatus::Running || desk.reconcile_pending.get() {
+            if generation != desk.generation.get() || !this.is_current(&desk) || desk.status.get() != DesktopStatus::Running {
+                return Ok(());
+            }
+            if desk.reconcile_pending.get() {
+                if let Some(box_id) = desk.box_id().filter(|_| this.connected_host_of(&desk).is_some()) {
+                    this.box_changed(&box_id);
+                }
                 return Ok(());
             }
             let id = desk.id();

@@ -1275,11 +1275,16 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
    * The host exited on its own (Xvnc crash, host killed): "Host exit".
    * boxes: not while the VM's reconnect reconcile is due — a box watch checks
    * again as soon as the link is back, and a `host.exit` its trap wrote while
-   * the VM shut down is that reconcile's to report (the VM restarted).
+   * the VM shut down is that reconcile's to report (the VM restarted). One that
+   * could not read the VM is still due, so it runs again.
    */
   private async onHostExit(rt: Runtime, generation: number): Promise<void> {
     await this.enqueue(rt, async () => {
-      if (generation !== rt.generation || !this.isCurrent(rt) || rt.status !== "running" || rt.reconcilePending) return;
+      if (generation !== rt.generation || !this.isCurrent(rt) || rt.status !== "running") return;
+      if (rt.reconcilePending) {
+        if (rt.record.box && this.hostOf(rt)?.connected) this.boxChanged(rt.record.box.id);
+        return;
+      }
       rt.generation += 1;
       this.unwatch(rt);
       this.stopTracker(rt);
