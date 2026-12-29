@@ -210,11 +210,9 @@ export class McpAppSnapshotStore {
   private readonly stored = new Map<string, string>();
 
   async store(
-    context: Pick<AdapterContext, "storeAttachment" | "resolveAttachmentPath">,
+    context: Required<Pick<AdapterContext, "storeAttachment" | "resolveAttachmentPath">>,
     input: { threadId: string; server: string; resourceUri: string; name: string; html: string }
   ): Promise<string> {
-    const store = context.storeAttachment;
-    if (store === undefined) throw new Error("no attachment store");
     const hash = createHash("sha256").update(input.html, "utf8").digest("hex");
     const key = [input.threadId, input.server, input.resourceUri, hash].join("\u0000");
     const known = this.stored.get(key);
@@ -229,7 +227,7 @@ export class McpAppSnapshotStore {
       }
       this.stored.delete(key);
     }
-    const attachmentId = await store(input.threadId, { name: input.name, mimeType: "text/html", bytes: input.html });
+    const attachmentId = await context.storeAttachment(input.threadId, { name: input.name, mimeType: "text/html", bytes: input.html });
     this.remember(key, attachmentId);
     return attachmentId;
   }

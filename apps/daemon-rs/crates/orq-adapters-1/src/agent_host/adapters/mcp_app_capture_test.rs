@@ -282,7 +282,8 @@ async fn stores_an_unchanged_document_once() {
             let id = format!("{thread_id}-snap-{}", next.get());
             kept.borrow_mut().insert(id.clone());
             Ok(id)
-        }),
+        })
+        .unwrap(),
         resolve_attachment_path: Rc::new(move |_, id| {
             let path = if resolvable.borrow().contains(id) { Ok(format!("/a/{id}")) } else { Err(Error::new("gone")) };
             Box::pin(async move { path })
