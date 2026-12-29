@@ -26,9 +26,8 @@ export const DEFAULT_KILL_GRACE_MS = 2_000;
 /**
  * The nice value every provider child runs at, and so every build, test run
  * and tool command it starts. The host and the daemon stay at the default, so
- * they keep answering while agent workloads saturate the box (owner incident
- * 2026-10-07: a load of ~180 on 12 CPUs starved the host past its health
- * probes and it was restarted under every live turn).
+ * they keep answering while agent workloads saturate the box: a host
+ * starved past its health probes is restarted under every live turn.
  */
 const PROVIDER_CHILD_NICENESS = 10;
 
@@ -153,6 +152,9 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
   child.once("error", (error: Error) => {
     finish({ kind: "spawn-error", code: null, signal: null, error });
   });
+  // A child that is gone breaks the pipe under a write still in flight; without a listener that
+  // EPIPE would end the host. The exit is reported through `exited`.
+  child.stdin.on("error", () => undefined);
   // Ended while the host lives: its watcher goes without signalling anything.
   child.once("exit", () => releaseLifeline(child.stdio[3]));
   child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {

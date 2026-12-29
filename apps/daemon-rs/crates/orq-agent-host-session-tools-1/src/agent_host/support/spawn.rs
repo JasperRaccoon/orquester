@@ -26,8 +26,8 @@ use std::sync::LazyLock;
 pub const DEFAULT_KILL_GRACE_MS: i64 = 2_000;
 
 /// The nice value every provider child runs at, and so every build, test run and tool command it starts. The host and the
-/// daemon stay at the default, so they keep answering while agent workloads saturate the box (owner incident 2026-10-07: a load
-/// of ~180 on 12 CPUs starved the host past its health probes and it was restarted under every live turn).
+/// daemon stay at the default, so they keep answering while agent workloads saturate the box: a host starved
+/// past its health probes is restarted under every live turn.
 const PROVIDER_CHILD_NICENESS: i64 = 10;
 
 /// `nice(1)`, where the platform has one. It sets the value before it execs the provider, so every thread the provider later
@@ -211,6 +211,8 @@ pub fn spawn_provider_child(options: SpawnProviderChildOptions) -> Result<Rc<Pro
     child.once_error(move |error| {
         finish.resolve(ChildExitReason::SpawnError { error: error.clone() });
     });
+    // A child that is gone breaks the pipe under a write still in flight. The exit is reported through `exited`.
+    child.stdin().on_error(|_| {});
     // Ended while the host lives: its watcher goes without signalling anything.
     let pipe = child.stdio.get(3).cloned().flatten();
     child.once_exit(move |_, _| release_lifeline(pipe.as_deref()));

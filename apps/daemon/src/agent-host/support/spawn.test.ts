@@ -35,6 +35,16 @@ test("stderr is piped, not discarded", async () => {
   assert.equal(Buffer.concat(chunks).toString("utf8"), "boom\n");
 });
 
+test("a write the child no longer reads is not an uncaught error", async () => {
+  const proc = child("require('fs').closeSync(0); process.stdout.write('up'); setInterval(() => {}, 1000)");
+  const closed = new Promise<void>((resolve) => proc.stdin.once("close", () => resolve()));
+  await new Promise<void>((resolve) => proc.stdout.once("data", () => resolve()));
+  proc.stdin.write("{}\n");
+  await closed;
+  assert.match(String(proc.stdin.errored), /EPIPE|ECONNRESET/);
+  await proc.kill();
+});
+
 test("the child runs at a lower CPU priority than the host", { skip: process.platform === "win32" }, async () => {
   const proc = child("process.stdout.write(String(require('node:os').getPriority()))");
   const chunks: Buffer[] = [];
