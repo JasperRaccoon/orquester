@@ -321,24 +321,24 @@ describe("claude normaliser — fixture replay", () => {
 });
 
 describe("claude normaliser — the unknown-frame contract", () => {
-    const systemInit = (model: string): SDKMessage =>
-      ({
-        type: "system",
-        subtype: "init",
-        model,
-        permissionMode: "default",
-        uuid: "u",
-        session_id: "s",
-        tools: [],
-        mcp_servers: [],
-        slash_commands: [],
-        skills: [],
-        plugins: [],
-        apiKeySource: "none",
-        claude_code_version: "2.1.210",
-        cwd: "/tmp",
-        output_style: "default"
-      }) as unknown as SDKMessage;
+  const systemInit = (model: string): SDKMessage =>
+    ({
+      type: "system",
+      subtype: "init",
+      model,
+      permissionMode: "default",
+      uuid: "u",
+      session_id: "s",
+      tools: [],
+      mcp_servers: [],
+      slash_commands: [],
+      skills: [],
+      plugins: [],
+      apiKeySource: "none",
+      claude_code_version: "2.1.210",
+      cwd: "/tmp",
+      output_style: "default"
+    }) as unknown as SDKMessage;
 
   it("surfaces an unknown top-level message as a warning, never silently", () => {
     const { normalizer } = feedable();
