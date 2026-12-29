@@ -37,6 +37,7 @@ import {
   type SendTurnInput,
   type SendTurnResult
 } from "../../adapter.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { OpenCodeHttpError, isOpenCodeNotFound, type OpenCodeClient } from "./http.ts";
@@ -104,7 +105,7 @@ import {
   type OpenCodePromptAdmission,
   type OpenCodeSessionState
 } from "./state.ts";
-import { Mutex, backoffMs, deferred, delay, forEachLimited } from "./util.ts";
+import { Mutex, backoffMs, delay, forEachLimited } from "./util.ts";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -274,9 +275,9 @@ export class OpenCodeThreadSession {
   private record: ProviderSession;
   private readonly promptLock = new Mutex();
   private readonly pumpAbort = new AbortController();
-  private readonly firstConnection = deferred<void>();
+  private readonly firstConnection = createDeferred();
   /** Resolves once `doStop` runs, so shared-promise listeners can detach. */
-  private readonly closed$ = deferred<void>();
+  private readonly closed$ = createDeferred();
   private readonly ancestryAttempts = new Map<string, number>();
   /** The interrupts under way (`asInterrupt`), each settling when it ends. */
   private readonly interruptFlights = new Set<Promise<void>>();
@@ -568,29 +569,8 @@ export class OpenCodeThreadSession {
 
   // -- event plumbing -----------------------------------------------------
 
-  private base(input: {
-    turnId?: string | undefined;
-    /** The frame that triggered this, kept for correlation. */
-    raw?: unknown;
-  }): RuntimeEventBase {
-    return {
-      eventId: this.deps.ctx.ids.eventId(),
-      threadId: this.state.threadId,
-      createdAt: this.deps.ctx.clock.nowIso(),
-      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-      providerRefs: { providerTurnId: this.state.openCodeSessionId },
-      ...(input.raw === undefined
-        ? {}
-        : {
-            raw: {
-              source: "opencode.sdk.event" as const,
-              ...(isRecord(input.raw) && typeof input.raw.type === "string"
-                ? { messageType: input.raw.type }
-                : {}),
-              payload: input.raw
-            }
-          })
-    };
+  private base(input: Parameters<NormalizerEmitter["base"]>[0]): RuntimeEventBase {
+    return new NormalizerEmitter(this.state, this.normalizeContext()).base(input);
   }
 
   private emit(event: RuntimeEvent): void {
@@ -624,7 +604,7 @@ export class OpenCodeThreadSession {
    * first step, withdrawing the parked cards, comes before it.
    */
   private async asInterrupt<T>(work: () => Promise<T>): Promise<T> {
-    const flight = deferred<void>();
+    const flight = createDeferred();
     this.interruptFlights.add(flight.promise);
     this.interruptsBegun += 1;
     this.state.interrupting = true;
@@ -2033,7 +2013,7 @@ export class OpenCodeThreadSession {
       ...(input.variant !== undefined ? { variant: input.variant } : {}),
       parts: input.parts
     };
-    const receipt = deferred<void>();
+    const receipt = createDeferred();
     const watcher = setInterval(() => {
       if (input.admission.messageObserved) {
         receipt.resolve();

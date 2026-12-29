@@ -264,7 +264,7 @@ fn is_abort_error(error: Option<&Value>) -> bool {
     error.and_then(|error| get_str(error, &["name"])) == Some("MessageAbortedError")
 }
 
-fn iso_from_epoch_ms(value: Option<f64>) -> Option<String> {
+pub(crate) fn iso_from_epoch_ms(value: Option<f64>) -> Option<String> {
     Date::new(value?).to_json()
 }
 

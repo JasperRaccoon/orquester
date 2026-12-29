@@ -15,7 +15,7 @@
 //! - **No requests.** An approval answered days ago is not actionable, and replaying `request.opened` would re-open a card nothing can
 //!   resolve.
 //! - **No deltas.** History is complete text; it arrives as finished `item.completed` rows rather than a stream of `content.delta`.
-use super::normalize::to_tool_lifecycle_item_type;
+use super::normalize::{iso_from_epoch_ms, to_tool_lifecycle_item_type};
 use indexmap::{IndexMap, IndexSet};
 use orq_adapters_1::agent_host::adapters::attachment_lines::strip_attachment_path_lines;
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::strip_fork_handoff;
@@ -25,7 +25,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeEventRawSource, RuntimeItemStatus, RuntimeTurnState, ThreadSnapshot, TurnCompletedPayload, TurnStartedPayload, TurnTokenUsage,
     TurnTokenUsageStatus,
 };
-use rt::date::Date;
 use rt::json::get_str;
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -50,20 +49,18 @@ fn is_part(value: &&Value) -> bool {
     get_str(value, &["type"]).is_some() && get_str(value, &["messageID"]).is_some()
 }
 
-fn iso_from_epoch_ms(value: Option<&Value>) -> Option<String> {
-    Date::new(value?.as_f64()?).to_json()
-}
-
 /// The best timestamp a message carries: when it completed, else when created.
 fn message_time(info: &Value) -> Option<String> {
     let time = info.get("time")?;
-    iso_from_epoch_ms(time.get("completed")).or_else(|| iso_from_epoch_ms(time.get("created")))
+    let at = |key| iso_from_epoch_ms(time.get(key)?.as_f64());
+    at("completed").or_else(|| at("created"))
 }
 
 fn part_time(part: &Value) -> Option<String> {
     let of = |holder: &Value| Some(holder.get("time")?.as_object()?.clone());
     let time = of(part).or_else(|| of(part.get("state")?))?;
-    iso_from_epoch_ms(time.get("end")).or_else(|| iso_from_epoch_ms(time.get("start")))
+    let at = |key| iso_from_epoch_ms(time.get(key)?.as_f64());
+    at("end").or_else(|| at("start"))
 }
 
 /// [`ThreadSnapshot`] → the events a live turn would have produced.

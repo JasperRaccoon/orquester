@@ -11,6 +11,7 @@ import { claudeProjectMcpServers } from "../../agent-isolation/claude-names.ts";
 import { localBoxConnection } from "../../boxes/testing.ts";
 import type { AdapterContext, AdapterLogger } from "../adapter.ts";
 import type { HostThreadBox } from "../host-protocol.ts";
+import { createDeferred } from "../orchestration/runtime-seams.ts";
 import { claudeBoxCredentials } from "../../boxes/broker/credentials.ts";
 import { isBoxLoginRefusal, prepareClaudeBoxSession } from "../adapters/claude/box-launch.ts";
 import { createFakeContext } from "../adapters/codex/testing.ts";
@@ -740,15 +741,10 @@ test("a turn's start is marked in the daemon in turn order per thread, and a fai
   const logger: AdapterLogger = { ...quiet, warn: (message: string) => void warnings.push(message) };
   const boxes = createAgentHostBoxes({ appdir: "/nonexistent", connector: null, tokens: recordingTokens({ accessToken: "t", expiresAt: null }), sync, logger });
   const box = launchBox(localBoxConnection());
-  const deferred = (): { promise: Promise<void>; resolve: () => void } => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => (resolve = done));
-    return { promise, resolve };
-  };
-  const endReached = deferred();
-  const endGate = deferred();
-  const otherThreadMarked = deferred();
-  const secondStart = deferred();
+  const endReached = createDeferred();
+  const endGate = createDeferred();
+  const otherThreadMarked = createDeferred();
+  const secondStart = createDeferred();
   const original = { turnStarted: sync.turnStarted, turnEnded: sync.turnEnded };
   let starts = 0;
   sync.turnStarted = async (boxId, threadId) => {

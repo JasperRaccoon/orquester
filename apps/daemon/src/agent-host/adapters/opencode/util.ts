@@ -1,17 +1,6 @@
 /** Promise utilities for the OpenCode runtime. */
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T | PromiseLike<T>) => void;
-}
-
-export function deferred<T = void>(): Deferred<T> {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 
 /** One-permit semaphore, FIFO. The prompt path takes it; so do compact and rollback. */
 export class Mutex {
@@ -27,7 +16,7 @@ export class Mutex {
   async run<T>(work: () => Promise<T>): Promise<T> {
     this.pending += 1;
     const previous = this.tail;
-    const gate = deferred<void>();
+    const gate = createDeferred();
     this.tail = gate.promise;
     try {
       await previous;

@@ -24,9 +24,10 @@ use orq_adapter_codex_3::agent_host::adapters::opencode::state::{
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeHttpError, OpenCodeRequestOptions, is_open_code_not_found};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::normalize::{
-    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerEmitter, NormalizerSignal, OpenCodeHeldRequest, OpenCodeHeldRequestType,
-    REWIND_LEFT_BEHIND_REASON, close_child_work_left_behind, close_live_child_agents, emit_terminal_permission, emit_terminal_question,
-    end_interruption_if_new_run, has_live_child_agents, normalize_open_code_event, open_held_request, open_permission_card, settle_child_survival,
+    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerEmitter, NormalizerEventBase, NormalizerSignal, OpenCodeHeldRequest,
+    OpenCodeHeldRequestType, REWIND_LEFT_BEHIND_REASON, close_child_work_left_behind, close_live_child_agents, emit_terminal_permission,
+    emit_terminal_question, end_interruption_if_new_run, has_live_child_agents, normalize_open_code_event, open_held_request, open_permission_card,
+    settle_child_survival,
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::{
     CreateSessionBody, ForkBody, OpenCodeMessageWithParts, OpenCodePartInput, PromptAsyncBody, PromptAsyncModel, SessionCommandBody, SummarizeBody,
@@ -46,8 +47,8 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
 };
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderRefs, ProviderSession, ProviderSessionStatus, ProviderThreadTurnSnapshot,
-    RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw, RuntimeEventRawSource, RuntimeMode,
+    ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderSession, ProviderSessionStatus, ProviderThreadTurnSnapshot,
+    RuntimeErrorClass, RuntimeErrorPayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeMode,
     RuntimeSessionExitKind, RuntimeSessionState, RuntimeTurnState, RuntimeWarningPayload, SessionExitedPayload, SessionStartedPayload,
     SessionStateChangedPayload, ThreadSnapshot, ThreadStartedPayload, TurnAbortedPayload, TurnCompletedPayload, TurnStartedPayload,
 };
@@ -534,22 +535,7 @@ impl OpenCodeThreadSession {
 
     /// An event's envelope. `raw`: the frame that triggered it, kept for correlation.
     fn base(&self, turn_id: Option<&str>, raw: Option<&Value>) -> RuntimeEventBase {
-        let (event_id, created_at) = (self.deps.ctx.ids.event_id(), self.deps.ctx.clock.now_iso());
-        let state = self.state.borrow();
-        RuntimeEventBase {
-            event_id,
-            thread_id: state.thread_id.clone(),
-            created_at,
-            turn_id: turn_id.map(str::to_owned),
-            provider_refs: Some(ProviderRefs { provider_turn_id: Some(state.open_code_session_id.clone()), ..ProviderRefs::default() }),
-            raw: raw.map(|raw| RuntimeEventRaw {
-                source: RuntimeEventRawSource::OpencodeSdkEvent,
-                method: None,
-                message_type: get_str(raw, &["type"]).map(str::to_owned),
-                payload: raw.clone(),
-            }),
-            ..RuntimeEventBase::default()
-        }
+        NormalizerEmitter::new(&self.state.borrow(), &self.normalize_context()).base(NormalizerEventBase { turn_id, raw, ..Default::default() })
     }
 
     fn emit(&self, turn_id: Option<&str>, raw: Option<&Value>, body: RuntimeEventBody) {

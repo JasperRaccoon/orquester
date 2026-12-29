@@ -37,7 +37,7 @@ import type {
 import { stripAttachmentPathLines } from "../attachment-lines.ts";
 import { stripForkHandoff } from "../../orchestration/fork.ts";
 import { isHostRestartPrompt } from "../../orchestration/pending-wake.ts";
-import { toToolLifecycleItemType } from "./normalize.ts";
+import { isoFromEpochMs, toToolLifecycleItemType } from "./normalize.ts";
 import { isRecord, type OpenCodeMessageInfo, type OpenCodePart } from "./protocol.ts";
 
 /** Replayed turns produce no usable per-turn usage — see the module header. */
@@ -65,14 +65,6 @@ function isPart(value: unknown): value is OpenCodePart {
   return (
     isRecord(value) && typeof value.type === "string" && typeof value.messageID === "string"
   );
-}
-
-function isoFromEpochMs(value: unknown): string | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return undefined;
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 /** The best timestamp a message carries: when it completed, else when created. */

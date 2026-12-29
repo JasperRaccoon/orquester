@@ -27,6 +27,7 @@ import type {
 
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
 import { MAX_WORKSPACE_SNAPSHOTS, keepNonEmpty } from "../../support/workspace-snapshots.ts";
+import { trimmedString } from "./classify.ts";
 import type { ClaudeAdapterDeps } from "./deps.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import { buildClaudeProbeOptions } from "./launch.ts";
@@ -85,14 +86,6 @@ export interface ClaudeProbeResult {
   usage?: unknown;
 }
 
-function nonEmpty(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
 /**
  * Case-insensitive dedupe, first wins, with a missing description or hint
  * filled in from the loser.
@@ -100,7 +93,7 @@ function nonEmpty(value: unknown): string | undefined {
 function dedupeSlashCommands(commands: readonly SlashCommand[]): SlashCommand[] {
   const byName = new Map<string, SlashCommand>();
   for (const command of commands) {
-    const name = nonEmpty(command.name);
+    const name = trimmedString(command.name);
     if (name === undefined) {
       continue;
     }
@@ -129,12 +122,12 @@ export function parseInitializationCommands(commands: unknown): SlashCommand[] {
   }
   const parsed: SlashCommand[] = [];
   for (const entry of commands as SdkSlashCommand[]) {
-    const name = nonEmpty(entry?.name);
+    const name = trimmedString(entry?.name);
     if (name === undefined) {
       continue;
     }
-    const description = nonEmpty(entry?.description);
-    const hint = nonEmpty((entry as { argumentHint?: unknown } | undefined)?.argumentHint);
+    const description = trimmedString(entry?.description);
+    const hint = trimmedString((entry as { argumentHint?: unknown } | undefined)?.argumentHint);
     parsed.push({
       name,
       ...(description !== undefined ? { description } : {}),
@@ -229,12 +222,12 @@ export async function probeClaudeCapabilities(input: {
     ).catch(() => undefined);
 
     return {
-      ...(nonEmpty(account?.email) !== undefined ? { email: nonEmpty(account?.email)! } : {}),
-      ...(nonEmpty(account?.subscriptionType) !== undefined
-        ? { subscriptionType: nonEmpty(account?.subscriptionType)! }
+      ...(trimmedString(account?.email) !== undefined ? { email: trimmedString(account?.email)! } : {}),
+      ...(trimmedString(account?.subscriptionType) !== undefined
+        ? { subscriptionType: trimmedString(account?.subscriptionType)! }
         : {}),
-      ...(nonEmpty(account?.apiProvider) !== undefined
-        ? { apiProvider: nonEmpty(account?.apiProvider)! }
+      ...(trimmedString(account?.apiProvider) !== undefined
+        ? { apiProvider: trimmedString(account?.apiProvider)! }
         : {}),
       slashCommands: parseInitializationCommands((init as { commands?: unknown }).commands),
       models,

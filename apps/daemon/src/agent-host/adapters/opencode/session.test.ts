@@ -22,6 +22,7 @@ import {
 
 import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext } from "../../adapter.ts";
 import { eventsOfType, resolutionsOf } from "../../ingestion/test-harness.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { OpenCodeThreadSession } from "./session.ts";
@@ -37,7 +38,6 @@ import {
   runSettles,
   wokenReply
 } from "./testing/woken.ts";
-import { deferred } from "./util.ts";
 import { openCodeSessionToolsServerName, type OpenCodeSessionToolsLaunch } from "./session-tools.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -297,7 +297,7 @@ function makeHarness(): Harness {
   const fake = new FakeOpenCode();
   const events: RuntimeEvent[] = [];
   const eventStream = new EventEmitter();
-  const exit = deferred<{ kind: "exit"; code: number; signal: null }>();
+  const exit = createDeferred<{ kind: "exit"; code: number; signal: null }>();
 
   const emit = (event: RuntimeEvent): void => {
     events.push(event);
@@ -878,7 +878,7 @@ test("a session.error before the prompt's message is seen ends the turn once, an
   for (const submitted of [() => new Response(null, { status: 204 }), () => new Response("boom", { status: 500 })]) {
     const harness = makeHarness();
     const session = await startSession(harness);
-    const answered = deferred<void>();
+    const answered = createDeferred();
     harness.fake.overrides.set(`POST /session/${session.sessionId}/prompt_async`, async () => {
       await answered.promise;
       return submitted();
@@ -948,7 +948,7 @@ test("stopping the session while a native command waits for its message ends the
   const harness = makeHarness();
   harness.fake.commands = [{ name: "fixture" }];
   const session = await startSession(harness);
-  const answered = deferred<Response>();
+  const answered = createDeferred<Response>();
   harness.fake.overrides.set(`POST /session/${session.sessionId}/command`, () => answered.promise);
   const commanded = harness.fake.nextRequest("POST", "/command");
   const sending = session
@@ -1611,8 +1611,8 @@ async function drainedWith(harness: Harness, sessionId: string, title: string): 
 
 /** Hold the next answer of `route` (`METHOD path`) until `answer()`, which sends what `reply` gives then; `sent` settles once the request is in. */
 function hold(harness: Harness, route: string, reply: () => Response): { sent: Promise<void>; answer: () => void } {
-  const sent = deferred<void>();
-  const answered = deferred<void>();
+  const sent = createDeferred();
+  const answered = createDeferred();
   harness.fake.overrides.set(route, async () => {
     sent.resolve();
     await answered.promise;
@@ -3083,7 +3083,7 @@ test("an abort error that may still be the Stop's echo fails no host turn: befor
     await session.interruptTurn(stopped.turnId);
     pushAll(harness.fake, stoppedRunLeftovers(sessionId, stopped));
     await drainedWith(harness, sessionId, "after the leftovers");
-    const answer = deferred<void>();
+    const answer = createDeferred();
     harness.fake.overrides.set(`POST /session/${sessionId}/prompt_async`, async () => {
       await answer.promise;
       return new Response(null, { status: 204 });
@@ -3546,7 +3546,7 @@ test("after a reconnect, a request asked during the gap is shown, a new child's 
   harness.fake.sessions.set("ses_born", { id: "ses_born", directory: "/repo", parentID: sessionId });
   harness.fake.statusMap = { [sessionId]: { type: "busy" }, ses_born: { type: "busy" } };
   harness.fake.questionsOpen = [questionAsk("que_born", "ses_born")];
-  const listRead = deferred<void>();
+  const listRead = createDeferred();
   harness.fake.overrides.set("GET /permission", async () => {
     await listRead.promise;
     return json([permissionAsk("per_orphan", "ses_idle"), permissionAsk("per_gap", sessionId)]);
@@ -4326,7 +4326,7 @@ test("session tools: stop waits for the pending disconnect before a relaunch can
   const harness = makeHarness();
   harness.fake.overrides.set("POST /mcp", () => json({}));
   const name = openCodeSessionToolsServerName("thread-1");
-  const release = deferred<void>();
+  const release = createDeferred();
   harness.fake.overrides.set(`POST /mcp/${name}/disconnect`, async () => {
     await release.promise;
     return json(true);

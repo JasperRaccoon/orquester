@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 
 import { MCP_APP_MAX_HTML_BYTES } from "@orquester/api/agent-chat";
 
+import { createDeferred } from "../orchestration/runtime-seams.ts";
 import {
   captureMcpApp,
   McpAppFrameHold,
@@ -18,23 +19,13 @@ import {
 
 const STORED_ID = "thread_1-0f8fad5b-d9cb-469f-a165-70867728950e-html";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("McpAppFrameHold", () => {
   it("frames wait behind a capture and replay in arrival order after its completion", async () => {
     const hold = new McpAppFrameHold();
     const log: string[] = [];
-    const capture = deferred<string>();
+    const capture = createDeferred<string>();
     hold.hold(
       () => capture.promise,
       (value) => log.push(`completion:${value}`)
@@ -55,8 +46,8 @@ describe("McpAppFrameHold", () => {
   it("a replayed frame that starts a capture keeps the rest waiting, still ahead of later frames", async () => {
     const hold = new McpAppFrameHold();
     const log: string[] = [];
-    const first = deferred<string>();
-    const second = deferred<string>();
+    const first = createDeferred<string>();
+    const second = createDeferred<string>();
     hold.hold(
       () => first.promise,
       () => log.push("first")
@@ -90,7 +81,7 @@ describe("McpAppFrameHold", () => {
     assert.equal(values.length, 1);
     assert.equal(values[0], undefined);
 
-    const hang = deferred<string>();
+    const hang = createDeferred<string>();
     let signal: AbortSignal | undefined;
     hold.hold<string>(
       (abort) => {
@@ -113,7 +104,7 @@ describe("McpAppFrameHold", () => {
 
   it("a server request waits too, and answers once replayed", async () => {
     const hold = new McpAppFrameHold();
-    const capture = deferred<string>();
+    const capture = createDeferred<string>();
     hold.hold(
       () => capture.promise,
       () => undefined
@@ -132,7 +123,7 @@ describe("McpAppFrameHold", () => {
   it("a replay that throws is reported and never stops the others", async () => {
     const errors: unknown[] = [];
     const hold = new McpAppFrameHold((error) => errors.push(error));
-    const capture = deferred<string>();
+    const capture = createDeferred<string>();
     const log: string[] = [];
     hold.hold(
       () => capture.promise,
@@ -232,7 +223,7 @@ describe("captureMcpApp", () => {
   it("stores nothing once the session closed during the read", async () => {
     const controller = new AbortController();
     let stores = 0;
-    const read = deferred<unknown>();
+    const read = createDeferred<unknown>();
     const capture = captureMcpApp(
       input({
         signal: controller.signal,

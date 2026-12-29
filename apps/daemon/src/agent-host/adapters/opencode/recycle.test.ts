@@ -28,12 +28,12 @@ import type { AgentAdapter, StartSessionInput } from "../../adapter.ts";
 import { opencodeProfilePoolKey } from "../../../session-profiles/manifest/opencode.ts";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { ProfileLaunchError } from "../profile-manifest.ts";
 import { createOpenCodeAdapter } from "./index.ts";
 import { createHostIngestion, HOST_THREAD_ID } from "./testing/host.ts";
 import { makePeer, type Peer } from "./testing/peer.ts";
-import { deferred } from "./util.ts";
 
 // ---------------------------------------------------------------------------
 // The fake OpenCode: one store behind every server, as the real data dir is.
@@ -71,7 +71,7 @@ class FakeOpenCode {
   /** While set, `GET /session/:id/message` answers only once it resolves (a history read in flight). */
   messagesGate: Promise<void> | undefined;
   /** Resolved by the first gated `GET /session/:id/message`. */
-  readonly messagesRequested = deferred<void>();
+  readonly messagesRequested = createDeferred();
   readonly http = createServer((req, res) => {
     void this.handle(req, res);
   });
@@ -459,7 +459,7 @@ test("a recycle never stops the server under a history read; it goes once the re
   try {
     await h.start();
     await h.waitFor("session.state.changed");
-    const gate = deferred<void>();
+    const gate = createDeferred();
     h.fake.messagesGate = gate.promise;
     const reading = Promise.allSettled([h.adapter.readThread(HOST_THREAD_ID)]);
     await h.fake.messagesRequested.promise;

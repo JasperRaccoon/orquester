@@ -13,6 +13,7 @@ use super::deps::{ClaudeQueryFactory, ClaudeSpawnFn};
 use claude_sdk::{Prompt, Query, QueryParams};
 use indexmap::IndexMap;
 use indexmap::map::Entry;
+use orq_adapter_claude_1::agent_host::adapters::claude::classify::trimmed_string;
 use orq_adapter_claude_1::agent_host::adapters::claude::skills::{DiscoverClaudeSkillsInput, discover_claude_skills};
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::{ClaudeScopedLimitNames, UsageResponseToLimitsInput, usage_response_to_limits};
 use orq_adapter_claude_2::agent_host::adapters::claude::launch::{BuildClaudeProbeOptionsInput, build_claude_probe_options};
@@ -90,11 +91,6 @@ pub struct ClaudeProbeResult {
     pub usage: Option<Value>,
 }
 
-/// A string, trimmed, that is not empty.
-fn non_empty(value: Option<&Value>) -> Option<String> {
-    json::non_empty(value?.as_str().map(str16::trim)).map(str::to_owned)
-}
-
 /// Case-insensitive dedupe, first wins, with a missing description or hint filled in from the loser.
 fn dedupe_slash_commands(commands: &[SlashCommand]) -> Vec<SlashCommand> {
     let mut by_name: IndexMap<String, SlashCommand> = IndexMap::new();
@@ -122,11 +118,11 @@ fn dedupe_slash_commands(commands: &[SlashCommand]) -> Vec<SlashCommand> {
 pub fn parse_initialization_commands(commands: Option<&Value>) -> Vec<SlashCommand> {
     let mut parsed = Vec::new();
     for entry in commands.and_then(Value::as_array).into_iter().flatten() {
-        let Some(name) = non_empty(entry.get("name")) else { continue };
+        let Some(name) = trimmed_string(entry.get("name")) else { continue };
         parsed.push(SlashCommand {
             name,
-            description: non_empty(entry.get("description")),
-            input: non_empty(entry.get("argumentHint")).map(|hint| SlashCommandInput { hint, origin: rt::Origin::new() }),
+            description: trimmed_string(entry.get("description")),
+            input: trimmed_string(entry.get("argumentHint")).map(|hint| SlashCommandInput { hint, origin: rt::Origin::new() }),
             origin: rt::Origin::new(),
         });
     }
@@ -191,7 +187,7 @@ async fn read_capabilities(q: &dyn Query, abort: &AbortController) -> Result<Cla
     if init.is_null() {
         return Err(Error::type_error("Cannot read properties of undefined (reading 'account')"));
     }
-    let account = |key: &str| non_empty(json::get(&init, &["account", key]));
+    let account = |key: &str| trimmed_string(json::get(&init, &["account", key]));
 
     // `initialization_result()` already carries the model list; `supported_models()` is the fallback for a CLI that does not put it there.
     let models = match init.get("models") {

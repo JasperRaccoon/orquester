@@ -27,6 +27,7 @@ import { randomUUID } from "node:crypto";
 import { McpAppSessionUnavailableError, type AdapterContext, type AdapterMcpTool } from "../../adapter.ts";
 import { MCP_APP_CAPTURE_TIMEOUT_MS, type McpAppReference } from "@orquester/api/agent-chat";
 
+import { createDeferred } from "../../orchestration/runtime-seams.ts";
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
 import {
   AGENT_LAUNCH_ENV_VAR,
@@ -1005,7 +1006,7 @@ export class GrokSession {
     }
 
     const requestId = this.options.uuid();
-    const decision = deferred<ApprovalDecision>();
+    const decision = createDeferred<ApprovalDecision>();
     // The card's one resolution row, where it is settled (`PendingApproval`).
     const settle = (resolved: ApprovalDecision, withdrawn: boolean): void => {
       if (!this.pendingApprovals.delete(requestId)) {
@@ -1062,7 +1063,7 @@ export class GrokSession {
       this.wakes.merge("a question the user must answer arrived");
     }
     const requestId = this.options.uuid();
-    const pending = deferred<Record<string, unknown> | null>();
+    const pending = createDeferred<Record<string, unknown> | null>();
     // The card's one resolution row, where it is settled (`PendingUserInput`).
     const settle = (answers: Record<string, unknown> | null): void => {
       if (!this.pendingUserInputs.delete(requestId)) {
@@ -2309,14 +2310,6 @@ export class GrokSession {
   private touch(): void {
     this.updatedAt = this.options.stamp().createdAt;
   }
-}
-
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
 }
 
 function currentModelIdOf(modelState: unknown): string | undefined {

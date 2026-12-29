@@ -316,7 +316,7 @@ function isAbortError(error: unknown): boolean {
   return isRecord(error) && error.name === "MessageAbortedError";
 }
 
-function isoFromEpochMs(value: number | undefined): string | undefined {
+export function isoFromEpochMs(value: unknown): string | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return undefined;
   }
