@@ -35,8 +35,6 @@ pub const DEFAULT_RATE_PAUSE_MS: f64 = 60_000.0;
 pub struct HostRateGateOptions {
     /// Concurrent requests (default 4, at least 1); `usize::MAX` (TS's `Infinity`) leaves concurrency alone and keeps only the pause.
     pub slots: Option<usize>,
-    /// Default: [`DEFAULT_RATE_PAUSE_MS`].
-    pub default_pause_ms: Option<f64>,
     /// Default: `rt::time::now_ms`.
     pub now: Option<Rc<dyn Fn() -> i64>>,
 }
@@ -46,7 +44,6 @@ pub struct HostRateGate {
     /// Names the host in messages ("Bitbucket", "GitHub", a DC instance's host).
     pub label: String,
     slots: usize,
-    default_pause_ms: f64,
     now: Rc<dyn Fn() -> i64>,
     waiters: RefCell<VecDeque<Deferred<()>>>,
     active: Cell<usize>,
@@ -72,7 +69,6 @@ impl HostRateGate {
         Self {
             label: label.to_owned(),
             slots: options.slots.unwrap_or(RATE_GATE_SLOTS).max(1),
-            default_pause_ms: options.default_pause_ms.unwrap_or(DEFAULT_RATE_PAUSE_MS),
             now: options.now.unwrap_or_else(|| Rc::new(rt::time::now_ms)),
             waiters: RefCell::default(),
             active: Cell::new(0),
@@ -86,7 +82,7 @@ impl HostRateGate {
     /// Start (or extend, never shorten) the host-wide pause, at most `MAX_RETRY_AFTER_MS` from now; returns what is left of it.
     /// `None` (or no positive finite length): the default pause.
     pub fn pause(&self, ms: Option<f64>) -> f64 {
-        let asked = ms.filter(|ms| ms.is_finite() && *ms > 0.0).unwrap_or(self.default_pause_ms);
+        let asked = ms.filter(|ms| ms.is_finite() && *ms > 0.0).unwrap_or(DEFAULT_RATE_PAUSE_MS);
         let length = asked.min(MAX_RETRY_AFTER_MS);
         self.paused_until.set(self.paused_until.get().max((self.now)() as f64 + length));
         self.paused_for_ms()
