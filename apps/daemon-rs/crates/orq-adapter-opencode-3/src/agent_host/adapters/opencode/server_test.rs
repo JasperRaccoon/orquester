@@ -107,12 +107,24 @@ fn profile_spec() -> OpenCodeServerPoolSpec {
     spec("profile-a", &env, &["DROP_ME"])
 }
 
+/// Notes in `beside_old`, at every server start, whether the server in `old` still ran.
+fn note_start_beside(options: &mut OpenCodeServerPoolOptions, old: &Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>>, beside_old: &Rc<Cell<bool>>) {
+    let (resolve_bin, old, beside_old) = (options.resolve_bin.clone(), old.clone(), beside_old.clone());
+    options.resolve_bin = Rc::new(move || {
+        beside_old.set(old.borrow().as_ref().is_some_and(|old| !old.has_exited()));
+        resolve_bin()
+    });
+}
+
 /// recycle stops only an unheld server, and the next start waits for the old child to be gone
 #[rt::test]
 async fn recycle_stops_only_an_unheld_server() {
-    let w = World::new(&[("MOCK_MODE", "ok")]);
+    let old: Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>> = Rc::default();
+    let beside_old = Rc::new(Cell::new(false));
+    let w = World::with(&[("MOCK_MODE", "ok")], |options| note_start_beside(options, &old, &beside_old));
     let (pool, dir) = (&w.pool, &w.peer.dir);
     let first = w.acquire().await;
+    old.replace(Some(first.clone()));
     assert!(pool.recycle(dir, None).is_none(), "a held server is never recycled");
     assert!(!first.has_exited());
     first.release();
@@ -120,7 +132,7 @@ async fn recycle_stops_only_an_unheld_server() {
     let stopped = pool.recycle(dir, None).expect("an unheld server is stopped now, idle timer or not");
     assert!(!pool.is_warm(dir, None), "and is never handed out again");
     let second = w.acquire().await;
-    assert!(first.has_exited(), "the fresh server started only once the old one was gone");
+    assert!(!beside_old.get(), "the fresh server's start began only once the old one was gone");
     assert_ne!(second.pid, first.pid);
     stopped.await;
     assert!(pool.recycle("/no/such/project", None).is_none(), "nothing runs there");
@@ -264,13 +276,7 @@ async fn a_reacquire_inside_the_idle_window_cancels_the_close() {
 async fn an_idle_close_in_flight_is_waited_for() {
     let old: Rc<RefCell<Option<Rc<OpenCodeServerHandle>>>> = Rc::default();
     let beside_old = Rc::new(Cell::new(false));
-    let w = World::with(&[("MOCK_MODE", "ok")], |options| {
-        let (resolve_bin, old, beside_old) = (options.resolve_bin.clone(), old.clone(), beside_old.clone());
-        options.resolve_bin = Rc::new(move || {
-            beside_old.set(old.borrow().as_ref().is_some_and(|old| !old.has_exited()));
-            resolve_bin()
-        });
-    });
+    let w = World::with(&[("MOCK_MODE", "ok")], |options| note_start_beside(options, &old, &beside_old));
     let close_idle = async |handle: &OpenCodeServerHandle| {
         tokio::time::pause();
         handle.release();

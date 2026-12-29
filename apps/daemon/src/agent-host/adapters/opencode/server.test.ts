@@ -56,9 +56,13 @@ function makePool(
 test("recycle stops only an unheld server, and the next start waits for the old child to be gone", async () => {
   const peer = makePeer();
   const controller = new AbortController();
-  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller);
+  let first: OpenCodeServerHandle | undefined;
+  let besideOld = false;
+  const pool = makePool(peer, { MOCK_MODE: "ok" }, controller, () => {
+    besideOld = first?.hasExited() === false;
+  });
   try {
-    const first = await pool.acquire(peer.dir);
+    first = await pool.acquire(peer.dir);
     assert.equal(pool.recycle(peer.dir), null, "a held server is never recycled");
     assert.equal(first.hasExited(), false);
     first.release();
@@ -67,7 +71,7 @@ test("recycle stops only an unheld server, and the next start waits for the old 
     assert.ok(stopped !== null, "an unheld server is stopped now, idle timer or not");
     assert.equal(pool.isWarm(peer.dir), false, "and is never handed out again");
     const second = await pool.acquire(peer.dir);
-    assert.equal(first.hasExited(), true, "the fresh server started only once the old one was gone");
+    assert.equal(besideOld, false, "the fresh server's start began only once the old one was gone");
     assert.notEqual(second.pid, first.pid);
     await stopped;
     assert.equal(pool.recycle("/no/such/project"), null, "nothing runs there");
