@@ -502,8 +502,6 @@ async fn assert_rollback_supported_refuses_without_rewind() {
     }
 }
 
-// Regressions
-
 /// a turn whose baseline is missing diffs against HEAD, not 404
 #[rt::test]
 async fn r5_10_a_missing_baseline_diffs_against_head() {

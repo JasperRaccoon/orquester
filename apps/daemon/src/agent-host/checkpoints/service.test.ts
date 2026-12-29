@@ -52,6 +52,12 @@ async function seededRepo(): Promise<TempRepo> {
   return repo;
 }
 
+/** Create `refs` at HEAD, in one git process. */
+async function plantRefs(repo: TempRepo, refs: readonly string[]): Promise<void> {
+  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
+  await repo.gitStdin(refs.map((ref) => `create ${ref}\0${head}\0`).join(""), "update-ref", "-z", "--stdin");
+}
+
 test("captures tracked, staged and untracked files and never an ignored one", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
@@ -320,13 +326,7 @@ test("captures prune to the 200-ref cap, oldest first", async (t) => {
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
 
-  // Plant 200 refs in one git process, then capture one more.
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  const commands: string[] = [];
-  for (let turnCount = 0; turnCount < 200; turnCount += 1) {
-    commands.push(`create ${checkpointRefForThreadTurn(THREAD, turnCount)}\0${head}\0`);
-  }
-  await repo.gitStdin(commands.join(""), "update-ref", "-z", "--stdin");
+  await plantRefs(repo, Array.from({ length: 200 }, (_, turnCount) => checkpointRefForThreadTurn(THREAD, turnCount)));
 
   const summary = await service.captureTurnEnd({
     threadId: THREAD,
@@ -349,12 +349,10 @@ test("pruneAbove deletes every ref above the target and nothing else", async (t)
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
 
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [...[0, 1, 2, 3].map((count) => checkpointRefForThreadTurn(THREAD, count)), checkpointRefForThreadTurn("other-thread", 0)]
-      .map((ref) => `create ${ref}\0${head}\0`).join(""),
-    "update-ref", "-z", "--stdin"
-  );
+  await plantRefs(repo, [
+    ...[0, 1, 2, 3].map((count) => checkpointRefForThreadTurn(THREAD, count)),
+    checkpointRefForThreadTurn("other-thread", 0)
+  ]);
 
   await service.pruneAbove({ threadId: THREAD, cwd: repo.dir, targetTurnCount: 1 });
 
@@ -373,13 +371,12 @@ test("deleteThreadRefs removes every ref under the thread's prefix and nothing e
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
 
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [checkpointRefForThreadTurn(THREAD, 0), checkpointRefForThreadTurn(THREAD, 1),
-      checkpointRefForThreadTurn("other-thread", 0), `${checkpointRefNamespace(THREAD)}/stray`]
-      .map((ref) => `create ${ref}\0${head}\0`).join(""),
-    "update-ref", "-z", "--stdin"
-  );
+  await plantRefs(repo, [
+    checkpointRefForThreadTurn(THREAD, 0),
+    checkpointRefForThreadTurn(THREAD, 1),
+    checkpointRefForThreadTurn("other-thread", 0),
+    `${checkpointRefNamespace(THREAD)}/stray`
+  ]);
 
   await service.deleteThreadRefs({ threadId: THREAD, cwd: repo.dir });
 
@@ -557,10 +554,6 @@ test("assertRollbackSupported refuses adapters without conversation rewind", () 
   }
 });
 
-// ---------------------------------------------------------------------------
-// Regressions
-// ---------------------------------------------------------------------------
-
 test("a turn whose baseline is missing diffs against HEAD, not 404", async (t) => {
   const repo = await seededRepo();
   t.after(() => repo.cleanup());
@@ -709,11 +702,7 @@ test("a ref that survives deletion fails the prune instead of reporting success"
   t.after(() => repo.cleanup());
   const service = serviceFor(repo);
   const surviving = checkpointRefForThreadTurn(THREAD, 1);
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [checkpointRefForThreadTurn(THREAD, 0), surviving].map((ref) => `create ${ref}\0${head}\0`).join(""),
-    "update-ref", "-z", "--stdin"
-  );
+  await plantRefs(repo, [checkpointRefForThreadTurn(THREAD, 0), surviving]);
   // A real competing ref lock prevents deletion regardless of filesystem permissions.
   await repo.write(`.git/${surviving}.lock`, "another git operation\n");
 
@@ -934,15 +923,7 @@ test("pruneAbove also deletes the dropped turns' own counts, however low", async
   // A thread checkpointed before the counts followed the turns: its 27th and
   // 28th turns own the DENSE refs turn/1 and turn/2, and a later turn owns
   // turn/29. Rewinding to 27 turns drops the 28th and the 29th.
-  const head = (await repo.gitReadOnly("rev-parse", "HEAD")).trim();
-  await repo.gitStdin(
-    [0, 1, 2, 29]
-      .map((turnCount) => `create ${checkpointRefForThreadTurn(THREAD, turnCount)}\0${head}\0`)
-      .join(""),
-    "update-ref",
-    "-z",
-    "--stdin"
-  );
+  await plantRefs(repo, [0, 1, 2, 29].map((turnCount) => checkpointRefForThreadTurn(THREAD, turnCount)));
   await service.captureBaseline({ threadId: "other-thread", cwd: repo.dir });
 
   await service.pruneAbove({
