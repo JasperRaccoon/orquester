@@ -39,6 +39,7 @@ import { WORKFLOW_LIMITS, hostToBoxPath } from "@orquester/api";
 import { appendNodeRequireOption } from "@orquester/config";
 
 import { AGENT_LAUNCH_ENV_VAR } from "../../../agent-host/support/leftover-processes.ts";
+import { realClock } from "../../../workflows/clock.ts";
 import type { Clock, SandboxHandle, SandboxSpawnRequest, WorkflowLogger } from "../../../workflows/contracts.ts";
 import { clampMemoryMb, parseResult, type DetailedSandboxRunner, type SandboxExitDetail } from "../../../workflows/sandbox/sandbox.ts";
 import type { BoxConnection, BoxHub, BoxProcess, BoxRegistry, BoxToolingProvisioner } from "../../contracts.ts";
@@ -599,15 +600,6 @@ async function writeJsonAtomicRaw(path: string, json: string): Promise<void> {
   await writeFile(tmp, json, { mode: 0o600 });
   await rename(tmp, path);
 }
-
-const realClock: Clock = {
-  now: () => new Date(),
-  setTimeout(fn, ms) {
-    const timer = setTimeout(fn, Math.max(0, Math.min(ms, 2 ** 31 - 1)));
-    timer.unref?.();
-    return { cancel: () => clearTimeout(timer) };
-  }
-};
 
 /** The attempt's env in the box (see the module doc). Throws on a name or value no process can take. */
 async function boxSandboxEnv(request: SandboxSpawnRequest, connection: BoxConnection, deps: BoxSandboxDeps, boxId: string): Promise<Record<string, string>> {

@@ -4,12 +4,11 @@ use crate::workflows::testing::fakes::{FakeProjects, InMemoryRunStore, edge, flu
 use crate::workflows::testing::harness::{HarnessOptions, create_harness};
 use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_html_preview_1::workflows::sandbox::sandbox::{SandboxRunnerOptions, create_sandbox_runner};
-use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, WorkflowEngine};
+use orq_workflows_1::workflows::clock::real_clock;
+use orq_workflows_1::workflows::contracts::WorkflowEngine;
 use orq_workflows_nodes_1::workflows::nodes::shell::create_shell_executor;
-use rt::date::Date;
 use rt::json::Value;
 use serde_json::json;
-use std::rc::Rc;
 
 const CAP: usize = 16 * 1024 * 1024;
 
@@ -50,16 +49,6 @@ async fn the_workflows_own_time_zone_applies() {
 
 // shell output caps
 
-struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        rt::time::set_timeout(ms, f).into()
-    }
-}
-
 /// Runs `script` in a real sandbox: its Shell block, once the run succeeded, and that block's output.
 async fn run_shell(script: &str) -> (Value, Value) {
     let root = rt::testing::temp_dir("orq-wf-shell-");
@@ -78,7 +67,7 @@ async fn run_shell(script: &str) -> (Value, Value) {
         executors: execs![create_shell_executor()],
         run_store: Some(InMemoryRunStore::with_root(&root.join("runs"))),
         projects: Some(projects),
-        engine_clock: Some(Rc::new(RealClock)),
+        engine_clock: Some(real_clock()),
         engine_sandbox: Some(create_sandbox_runner(SandboxRunnerOptions { appdir_tmp: Some(root.path().into()), ..SandboxRunnerOptions::default() })),
         ..HarnessOptions::default()
     });

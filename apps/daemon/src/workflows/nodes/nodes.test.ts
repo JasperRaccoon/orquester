@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
-import type { Clock } from "../contracts.ts";
+import { realClock } from "../clock.ts";
 import { createSandboxRunner } from "../sandbox/sandbox.ts";
 import { edge, FakeProjects, flush, InMemoryRunStore, node, workflow } from "../testing/fakes.ts";
 import { createHarness } from "../testing/harness.ts";
@@ -47,13 +47,6 @@ describe("wait", () => {
 describe("shell output caps", () => {
   let root: string;
   let projectPath: string;
-  const realClock: Clock = {
-    now: () => new Date(),
-    setTimeout(fn, ms) {
-      const timer = setTimeout(fn, ms);
-      return { cancel: () => clearTimeout(timer) };
-    }
-  };
   before(async () => {
     root = await mkdtemp(join(tmpdir(), "orq-wf-shell-"));
     projectPath = join(root, "ws", "app");

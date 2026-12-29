@@ -1222,6 +1222,7 @@
  {
   "name": "orq-workflows-1",
   "files": [
+   "apps/daemon/src/workflows/clock.ts",
    "apps/daemon/src/workflows/contracts.ts",
    "apps/daemon/src/workflows/notifier.ts",
    "apps/daemon/src/workflows/projects.ts",

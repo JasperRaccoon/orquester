@@ -57,7 +57,6 @@ tokio.workspace = true
 orq-html-preview-1.workspace = true
 orq-mcp-1.workspace = true
 orq-mcp-3.workspace = true
-orq-workflows-3.workspace = true
 orq-workflows-agent-1.workspace = true
 orq-agent-chat-2.workspace = true
 orq-agent-chat-3.workspace = true

@@ -24,6 +24,7 @@ import type {
   WorkflowLogger,
   WorkflowStore
 } from "./contracts.ts";
+import { realClock } from "./clock.ts";
 import { createAgentExecutor } from "./agent/executor.ts";
 import { createAccountPreview } from "./agent/preview.ts";
 import { createWorkflowEngine, type WorkflowRuntimeEngine } from "./engine.ts";
@@ -86,15 +87,6 @@ export interface WorkflowRuntime {
   /** Fast: stops the sweepers and the engine (which persists, and kills nothing). */
   stop(): Promise<void>;
 }
-
-export const realClock: Clock = {
-  now: () => new Date(),
-  setTimeout(fn, ms) {
-    const timer = setTimeout(fn, Math.max(0, Math.min(ms, 2 ** 31 - 1)));
-    timer.unref?.();
-    return { cancel: () => clearTimeout(timer) };
-  }
-};
 
 export function createWorkflowRuntime(deps: WorkflowRuntimeDeps): WorkflowRuntime {
   const clock = deps.clock ?? realClock;

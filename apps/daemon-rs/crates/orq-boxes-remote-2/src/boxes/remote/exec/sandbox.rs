@@ -30,10 +30,11 @@ use orq_boxes_1::boxes::contracts::{
 };
 use orq_config_3::config_pkg::{ShellKind, append_node_require_option};
 use orq_html_preview_1::workflows::sandbox::sandbox::{DetailedSandboxRunner, SandboxExitDetail, clamp_memory_mb, parse_result};
+use orq_workflows_1::workflows::clock::real_clock;
 use orq_workflows_1::workflows::contracts::{
     Clock, ClockTimer, SandboxExit, SandboxHandle, SandboxKind, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, WorkflowLogger,
 };
-use rt::date::{Date, now_iso};
+use rt::date::now_iso;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::json::{self, Value};
 use rt::path::join;
@@ -80,7 +81,7 @@ pub struct BoxSandboxDeps {
     pub hub: Rc<dyn BoxHub>,
     /// `contribution` is used.
     pub tooling: Option<Rc<dyn BoxToolingProvisioner>>,
-    /// Default: the real clock.
+    /// Default: [`real_clock`].
     pub clock: Option<Rc<dyn Clock>>,
     pub logger: Option<Rc<dyn WorkflowLogger>>,
 }
@@ -808,16 +809,6 @@ impl BoxAttempt {
     }
 }
 
-struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        rt::time::set_timeout(ms.clamp(0, i64::from(i32::MAX)), f).unref().into()
-    }
-}
-
 /// The attempt's env in the box (see the module doc). Fails on a name or value no process can take.
 async fn box_sandbox_env(
     request: &SandboxSpawnRequest,
@@ -1218,7 +1209,7 @@ impl SandboxRunner for BoxRunnerHandle {
 pub fn create_box_aware_sandbox_runner(host: Rc<dyn DetailedSandboxRunner>, deps: BoxSandboxDeps) -> Rc<dyn DetailedSandboxRunner> {
     let runner = Rc::new(BoxRunner {
         host,
-        clock: deps.clock.clone().unwrap_or_else(|| Rc::new(RealClock)),
+        clock: deps.clock.clone().unwrap_or_else(real_clock),
         deps,
         attempts: RefCell::default(),
         abandoned: RefCell::default(),

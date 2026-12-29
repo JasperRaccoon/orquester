@@ -156,7 +156,7 @@ import { registerUsageLimitRoutes } from "./agent-chat/limit-recovery-routes.ts"
 import { ChatScheduledPrompts } from "./agent-chat/scheduled-prompts.ts";
 import { registerScheduledPromptRoutes } from "./agent-chat/scheduled-prompt-routes.ts";
 import { createCooldownStore } from "./workflows/agent/cooldowns.ts";
-import { realClock } from "./workflows/factory.ts";
+import { realClock } from "./workflows/clock.ts";
 import { registerReplySubscriptionRoutes } from "./agent-chat/lineage-routes.ts";
 import { ReplyRouter } from "./agent-chat/replies.ts";
 import { agentChatReplyOutboxFile, selfUpdateRequestPath, tailnetStorePath } from "@orquester/config";

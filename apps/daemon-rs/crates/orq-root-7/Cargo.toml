@@ -72,7 +72,6 @@ orq-session-profiles-3.workspace = true
 orq-storage-1.workspace = true
 orq-workflows-1.workspace = true
 orq-workflows-2.workspace = true
-orq-workflows-3.workspace = true
 orq-workflows-4.workspace = true
 orq-workflows-agent-1.workspace = true
 orq-workflows-agent-3.workspace = true

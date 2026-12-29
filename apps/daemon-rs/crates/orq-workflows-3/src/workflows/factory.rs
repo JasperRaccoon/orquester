@@ -8,8 +8,9 @@ use orq_boxes_remote_2::boxes::remote::exec::sandbox::{BoxSandboxDeps, create_bo
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_html_preview_1::workflows::sandbox::sandbox::{SandboxRunnerOptions, create_sandbox_runner};
 use orq_mcp_7::workflows::agent::preview::{AccountPreviewDeps, create_account_preview};
+use orq_workflows_1::workflows::clock::real_clock;
 use orq_workflows_1::workflows::contracts::{
-    AccountsReader, ChatClient, Clock, ClockTimer, CooldownStore, MintId, ProjectOps, RunStore, SecretResolver, UsageReader, WorkflowEngine,
+    AccountsReader, ChatClient, Clock, CooldownStore, MintId, ProjectOps, RunStore, SecretResolver, UsageReader, WorkflowEngine,
     WorkflowLogger, WorkflowStore,
 };
 use orq_workflows_1::workflows::notifier::{WorkflowNotifierDeps, WorkflowPushSender, create_workflow_notifier};
@@ -17,7 +18,6 @@ use orq_workflows_1::workflows::projects::{ProjectGit, ProjectOpsDeps, create_pr
 use orq_workflows_1::workflows::prompt_renderer::{PromptGit, PromptRendererDeps, SavedPromptLookup, create_prompt_renderer};
 use orq_workflows_agent_3::workflows::agent::executor::{AgentExecutorDeps, create_agent_executor};
 use orq_workflows_nodes_1::workflows::nodes::{NodeExecutorsOptions, create_node_executors};
-use rt::date::Date;
 use rt::{Error, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -100,52 +100,6 @@ impl WorkflowRuntime {
         self.sweepers.stop();
         self.engine.stop().await
     }
-}
-
-thread_local!(static MOCKED_CLOCK: RefCell<Option<Rc<dyn Clock>>> = const { RefCell::new(None) });
-
-fn mocked_clock() -> Option<Rc<dyn Clock>> {
-    MOCKED_CLOCK.with_borrow(Clone::clone)
-}
-
-/// The wall clock and real timers.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        match mocked_clock() {
-            Some(clock) => clock.now(),
-            None => Date::now(),
-        }
-    }
-    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        match mocked_clock() {
-            Some(clock) => clock.set_timeout(f, ms),
-            None => rt::time::set_timeout(ms.clamp(0, i64::from(i32::MAX)), f).unref().into(),
-        }
-    }
-}
-
-/// TS `realClock`.
-pub fn real_clock() -> Rc<dyn Clock> {
-    Rc::new(RealClock)
-}
-
-/// [`real_clock`] is mocked until this is dropped ([`mock_real_clock`]).
-#[must_use]
-pub struct RealClockGuard(());
-impl Drop for RealClockGuard {
-    fn drop(&mut self) {
-        let mocked = MOCKED_CLOCK.take();
-        drop(mocked);
-    }
-}
-
-/// A test's `t.mock.method(realClock, "now" | "setTimeout", …)`: every [`real_clock`] of this thread, one handed out before too, is `clock` until
-/// the guard is dropped.
-pub fn mock_real_clock(clock: Rc<dyn Clock>) -> RealClockGuard {
-    let _old = MOCKED_CLOCK.replace(Some(clock));
-    RealClockGuard(())
 }
 
 /// The daemon's client once attached.

@@ -9,20 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
-import type { Clock } from "./contracts.ts";
+import { realClock } from "./clock.ts";
 import { createHttpExecutor } from "./nodes/http.ts";
 import { createSandboxRunner } from "./sandbox/sandbox.ts";
 import { edge, FakeProjects, InMemoryRunStore, node, workflow } from "./testing/fakes.ts";
 import { createHarness } from "./testing/harness.ts";
 import { waitForFileState } from "./testing/daemon-harness.ts";
-
-const realClock: Clock = {
-  now: () => new Date(),
-  setTimeout(fn, ms) {
-    const timer = setTimeout(fn, ms);
-    return { cancel: () => clearTimeout(timer) };
-  }
-};
 
 let root: string;
 let projectPath: string;

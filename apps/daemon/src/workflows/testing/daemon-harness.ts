@@ -27,7 +27,7 @@ import type { FakeChatHost } from "../agent/testing/fake-chat-host.ts";
 import type { FakeClock } from "../agent/testing/fake-clock.ts";
 import { staticAccounts, staticUsage } from "../agent/testing/fake-context.ts";
 import { createWorkflowDaemon, type WorkflowDaemon } from "../daemon-wiring.ts";
-import { realClock } from "../factory.ts";
+import { realClock } from "../clock.ts";
 import { registerWorkflowRoutes } from "../routes.ts";
 import type { ValidationCatalog } from "../agent/validation-catalog.ts";
 import { FileRunStore } from "../run-store.ts";
