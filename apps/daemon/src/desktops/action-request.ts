@@ -18,7 +18,7 @@ import {
 } from "@orquester/api";
 import { DesktopError } from "./errors.ts";
 
-export const DESKTOP_INVALID_ARGUMENT_CODE = "INVALID_ARGUMENT";
+const DESKTOP_INVALID_ARGUMENT_CODE = "INVALID_ARGUMENT";
 
 const MAX_LABEL_CHARS = 80;
 const MAX_KEYS_CHARS = 200;
@@ -84,7 +84,7 @@ const ACTION_FIELDS: Readonly<Record<DesktopActionKind, { required: readonly Fie
   clipboard_set: { required: ["text"], allowed: [] }
 };
 
-function invalid(message: string): DesktopError {
+export function invalid(message: string): DesktopError {
   return new DesktopError(400, DESKTOP_INVALID_ARGUMENT_CODE, message);
 }
 

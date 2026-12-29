@@ -35,7 +35,7 @@ import {
   type DesktopWindow,
   isReadOnlyDesktopAction
 } from "@orquester/api";
-import { DESKTOP_INVALID_ARGUMENT_CODE, parseDesktopActionRequest } from "./action-request.ts";
+import { invalid, parseDesktopActionRequest } from "./action-request.ts";
 import { type DesktopActionDraft, type DesktopActionFacts, DesktopActionLog, actionSummary, failedActionSummary, loggedText } from "./action-log.ts";
 import {
   type DesktopAutomation,
@@ -606,10 +606,6 @@ function displayRegion(region: DesktopRect, size: DesktopSize): DesktopRect {
     throw invalid(`region is outside the display (${size.width}×${size.height}).`);
   }
   return { x: region.x, y: region.y, width: region.width, height: region.height };
-}
-
-function invalid(message: string): DesktopError {
-  return new DesktopError(400, DESKTOP_INVALID_ARGUMENT_CODE, message);
 }
 
 function notRunning(): DesktopError {

@@ -16,7 +16,7 @@ use super::action_log::{
     DesktopActionDraft, DesktopActionFacts, DesktopActionLog, DesktopActionWaitFacts, action_summary, failed_action_summary,
     logged_text,
 };
-use super::action_request::{DESKTOP_INVALID_ARGUMENT_CODE, parse_desktop_action_request};
+use super::action_request::{invalid, parse_desktop_action_request};
 use super::automation::keys::{keysyms_for_text, parse_combo};
 pub use super::automation::screenshot::EncodedDesktopScreenshot;
 use super::automation::types::{
@@ -520,7 +520,7 @@ impl DesktopAutomationService {
         let (px, py) = (round_i64(x), round_i64(y));
         let Some(screenshot_id) = &run.request.screenshot_id else {
             if x >= width as f64 || y >= height as f64 {
-                return Err(invalid(format!("{px}, {py} is outside the display ({width}×{height}).")).into());
+                return Err(invalid(format!("{px}, {py} is outside the display ({width}×{height}).")));
             }
             return Ok(DesktopPoint { x: px.min(width - 1), y: py.min(height - 1) });
         };
@@ -531,7 +531,7 @@ impl DesktopAutomationService {
             return Err(DesktopError::new(409, DESKTOP_RESIZED_CODE, message).into());
         }
         if x >= meta.width as f64 || y >= meta.height as f64 {
-            return Err(invalid(format!("{px}, {py} is outside that screenshot ({}×{}).", meta.width, meta.height)).into());
+            return Err(invalid(format!("{px}, {py} is outside that screenshot ({}×{}).", meta.width, meta.height)));
         }
         // (A screenshot lies on the display it was taken of: the clamp only absorbs rounding.)
         let mapped = |origin: i64, value: f64, extent: i64| round_i64(origin as f64 + value * meta.scale).max(0).min(extent - 1);
@@ -722,7 +722,7 @@ fn window_region(windows: &[DesktopWindow], window_id: &str, size: DesktopSize) 
     let right = size.width.min(bounds.x + bounds.width);
     let bottom = size.height.min(bounds.y + bounds.height);
     if right <= x || bottom <= y {
-        return Err(invalid("That window is off the screen.").into());
+        return Err(invalid("That window is off the screen."));
     }
     Ok(DesktopRect { x, y, width: right - x, height: bottom - y })
 }
@@ -730,13 +730,9 @@ fn window_region(windows: &[DesktopWindow], window_id: &str, size: DesktopSize) 
 /// A region given in display pixels, which must lie on the display.
 fn display_region(region: &DesktopRect, size: DesktopSize) -> Result<DesktopRect> {
     if region.x + region.width > size.width || region.y + region.height > size.height {
-        return Err(invalid(format!("region is outside the display ({}×{}).", size.width, size.height)).into());
+        return Err(invalid(format!("region is outside the display ({}×{}).", size.width, size.height)));
     }
     Ok(*region)
-}
-
-fn invalid(message: impl Into<String>) -> DesktopError {
-    DesktopError::new(400, DESKTOP_INVALID_ARGUMENT_CODE, message)
 }
 
 fn not_running() -> DesktopError {

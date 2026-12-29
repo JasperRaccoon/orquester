@@ -12,7 +12,7 @@
 //!
 //! Input and clipboard calls run one at a time; captures and waits run alongside them. An input call's signal stops it before its
 //! turn or between its steps.
-use super::keys::{ComboKey, keysym, keysyms_for_text, letter_cases, parse_combo};
+use super::keys::{ComboKey, invalid, keysym, keysyms_for_text, letter_cases, parse_combo};
 use super::types::{
     DesktopAutomation, DesktopAutomationError, DesktopAutomationErrorCode, DesktopAutomationTarget, DesktopCapture, DesktopWaitOptions, DesktopWaitResult,
     XButton,
@@ -111,9 +111,6 @@ pub async fn open_desktop_automation(target: DesktopAutomationTarget) -> rt::Res
 
 fn refusal(code: DesktopAutomationErrorCode, message: impl Into<String>) -> rt::Error {
     DesktopAutomationError::new(code, message).into()
-}
-fn invalid(message: impl Into<String>) -> rt::Error {
-    refusal(DesktopAutomationErrorCode::InvalidArgument, message)
 }
 fn no_clipboard(message: impl Into<String>) -> rt::Error {
     refusal(DesktopAutomationErrorCode::ClipboardUnavailable, message)

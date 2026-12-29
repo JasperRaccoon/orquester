@@ -76,7 +76,7 @@ fn modifier_name(lower: &str) -> Option<DesktopModifier> {
     })
 }
 
-fn invalid(message: String) -> rt::Error {
+pub(super) fn invalid(message: impl Into<String>) -> rt::Error {
     DesktopAutomationError::new(DesktopAutomationErrorCode::InvalidArgument, message).into()
 }
 
@@ -120,7 +120,7 @@ fn parse_key_name(name: &str) -> rt::Result<ComboKey> {
 pub fn parse_combo(combo: &str) -> rt::Result<Vec<ComboKey>> {
     let trimmed = str16::trim(combo);
     if trimmed.is_empty() {
-        return Err(invalid("The key combo is empty".into()));
+        return Err(invalid("The key combo is empty"));
     }
     let names: Vec<&str> = if trimmed == "+" {
         vec!["+"]
