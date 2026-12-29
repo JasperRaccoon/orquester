@@ -356,6 +356,18 @@ pub fn is_hidden_goal_change(change: AgentGoalChange) -> bool {
     change == AgentGoalChange::Progress
 }
 
+/// The change a move to `to` names: never `progress`, which the timeline hides.
+pub fn goal_status_change(to: AgentGoalStatus) -> AgentGoalChange {
+    match to {
+        AgentGoalStatus::Active => AgentGoalChange::Resumed,
+        AgentGoalStatus::Paused => AgentGoalChange::Paused,
+        AgentGoalStatus::Blocked => AgentGoalChange::Blocked,
+        AgentGoalStatus::BudgetLimited | AgentGoalStatus::UsageLimited => AgentGoalChange::Limited,
+        AgentGoalStatus::Complete => AgentGoalChange::Achieved,
+        AgentGoalStatus::Failed => AgentGoalChange::Failed,
+    }
+}
+
 /// A goal that is still being worked towards. The chip and the tab marker show exactly these. No goal is not one.
 pub fn is_unfinished_goal(goal: Option<&AgentGoal>) -> bool {
     goal.is_some_and(|goal| goal.status != AgentGoalStatus::Complete && goal.status != AgentGoalStatus::Failed)

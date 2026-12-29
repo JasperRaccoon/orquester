@@ -21,6 +21,7 @@
  */
 
 import {
+  goalStatusChange,
   isUnfinishedGoal,
   nonBlank,
   nonNegativeNumber,
@@ -89,34 +90,6 @@ const EVENT_CHANGES: ReadonlyMap<string, AgentGoalChange> = new Map<string, Agen
   ["budget_exceeded", "limited"],
   ["premature_stop_detected", "checked"]
 ]);
-
-/**
- * The change a status move names when no new event does. The event list
- * has none for `blocked` or `failed`, and a status change is never a
- * hidden `progress` row.
- */
-function statusChange(to: AgentGoalStatus): AgentGoalChange {
-  switch (to) {
-    case "active":
-      return "resumed";
-    case "paused":
-      return "paused";
-    case "blocked":
-      return "blocked";
-    case "budget-limited":
-    case "usage-limited":
-      return "limited";
-    case "complete":
-      return "achieved";
-    case "failed":
-      return "failed";
-    default: {
-      const exhaustive: never = to;
-      void exhaustive;
-      return "progress";
-    }
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Reading a frame
@@ -491,7 +464,7 @@ export class GrokGoalTracker {
     } else if (freshVerdict && !baseline) {
       change = "checked";
     } else if (goal.status !== same.status) {
-      change = statusChange(goal.status);
+      change = goalStatusChange(goal.status);
     } else {
       change = "progress";
     }

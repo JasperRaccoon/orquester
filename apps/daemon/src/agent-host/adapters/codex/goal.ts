@@ -27,6 +27,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import {
   clipGoalText,
+  goalStatusChange,
   isUnfinishedGoal,
   nonNegativeNumber,
   parseAgentGoal,
@@ -188,25 +189,7 @@ function codexGoalChange(previous: AgentGoal | null, next: AgentGoal): AgentGoal
   if (next.status === previous.status) {
     return "progress";
   }
-  switch (next.status) {
-    case "active":
-      return "resumed";
-    case "paused":
-      return "paused";
-    case "blocked":
-      return "blocked";
-    case "budget-limited":
-    case "usage-limited":
-      return "limited";
-    case "complete":
-      return "achieved";
-    case "failed":
-      // Not a Codex status; kept so the switch stays exhaustive.
-      return "failed";
-    default:
-      next.status satisfies never;
-      return "progress";
-  }
+  return goalStatusChange(next.status);
 }
 
 /**

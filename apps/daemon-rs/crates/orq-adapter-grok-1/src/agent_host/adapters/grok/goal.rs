@@ -11,8 +11,8 @@
 //! Every read of a frame is field-wise with a fallback: a malformed field is dropped, a malformed frame is a debug line, never an
 //! error and never a `runtime.warning`.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, is_unfinished_goal, non_blank, non_negative_number, parse_agent_goal,
-    same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, goal_status_change, is_unfinished_goal, non_blank, non_negative_number,
+    parse_agent_goal, same_goal_state,
 };
 use rt::{json, num, str16};
 use serde_json::{Map, Value, json};
@@ -55,19 +55,6 @@ fn event_change(event: &str) -> Option<AgentGoalChange> {
         "budget_exceeded" => Some(AgentGoalChange::Limited),
         "premature_stop_detected" => Some(AgentGoalChange::Checked),
         _ => None,
-    }
-}
-
-/// The change a status move names when no new event does. The event list has none for `blocked` or `failed`, and a status
-/// change is never a hidden `progress` row.
-fn status_change(to: AgentGoalStatus) -> AgentGoalChange {
-    match to {
-        AgentGoalStatus::Active => AgentGoalChange::Resumed,
-        AgentGoalStatus::Paused => AgentGoalChange::Paused,
-        AgentGoalStatus::Blocked => AgentGoalChange::Blocked,
-        AgentGoalStatus::BudgetLimited | AgentGoalStatus::UsageLimited => AgentGoalChange::Limited,
-        AgentGoalStatus::Complete => AgentGoalChange::Achieved,
-        AgentGoalStatus::Failed => AgentGoalChange::Failed,
     }
 }
 
@@ -436,7 +423,7 @@ impl GrokGoalTracker {
                 // A goal the thread does not show, met mid-flight: its creation was before this session's first frame.
                 None => AgentGoalChange::Restored,
                 Some(_) if fresh_verdict && !baseline => AgentGoalChange::Checked,
-                Some(same) if goal.status != same.status => status_change(goal.status),
+                Some(same) if goal.status != same.status => goal_status_change(goal.status),
                 Some(_) => AgentGoalChange::Progress,
             }
         };

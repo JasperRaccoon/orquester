@@ -15,7 +15,7 @@
 //! Pure over its own state and an injected clock, like the normaliser, so a test drives it without a child.
 use super::generated::protocol::v2::ThreadGoalStatus;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, clip_goal_text, is_unfinished_goal, non_negative_number,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, clip_goal_text, goal_status_change, is_unfinished_goal, non_negative_number,
     parse_agent_goal, same_goal_state,
 };
 use rt::date::Date;
@@ -115,15 +115,7 @@ fn codex_goal_change(previous: Option<&AgentGoal>, next: &AgentGoal) -> AgentGoa
     if next.status == previous.status {
         return AgentGoalChange::Progress;
     }
-    match next.status {
-        AgentGoalStatus::Active => AgentGoalChange::Resumed,
-        AgentGoalStatus::Paused => AgentGoalChange::Paused,
-        AgentGoalStatus::Blocked => AgentGoalChange::Blocked,
-        AgentGoalStatus::BudgetLimited | AgentGoalStatus::UsageLimited => AgentGoalChange::Limited,
-        AgentGoalStatus::Complete => AgentGoalChange::Achieved,
-        // Not a Codex status.
-        AgentGoalStatus::Failed => AgentGoalChange::Failed,
-    }
+    goal_status_change(next.status)
 }
 
 /// The same goal ROW: Codex keeps the creation time through an objective edit and a status change, and stamps a new one on a goal

@@ -292,6 +292,28 @@ export function isHiddenGoalChange(change: AgentGoalChange): boolean {
   return change === "progress";
 }
 
+/** The change a move to `to` names: never `progress`, which the timeline hides. */
+export function goalStatusChange(to: AgentGoalStatus): AgentGoalChange {
+  switch (to) {
+    case "active":
+      return "resumed";
+    case "paused":
+      return "paused";
+    case "blocked":
+      return "blocked";
+    case "budget-limited":
+    case "usage-limited":
+      return "limited";
+    case "complete":
+      return "achieved";
+    case "failed":
+      return "failed";
+    default:
+      to satisfies never;
+      return "progress";
+  }
+}
+
 /**
  * A goal that is still being worked towards. The chip and the tab marker show
  * exactly these. No goal — `null`, or `undefined` from a state that predates
