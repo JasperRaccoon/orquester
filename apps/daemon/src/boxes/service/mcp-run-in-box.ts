@@ -81,13 +81,7 @@ export function registerBoxMcpRunInBoxRoutes(app: FastifyInstance, deps: BoxMcpR
     return { servers };
   };
 
-  app.get(boxRoutes.mcpRunInBox, async (_request, reply) => {
-    try {
-      return await response();
-    } catch (error) {
-      return sendBoxError(reply, error);
-    }
-  });
+  app.get(boxRoutes.mcpRunInBox, () => response());
 
   app.put<{ Body: SetBoxMcpRunInBoxRequest }>(boxRoutes.mcpRunInBox, async (request, reply) => {
     try {
