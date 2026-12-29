@@ -629,7 +629,7 @@ impl ChatLimitRecovery {
             }
         }
         let subject = cooldown_subject(&tab.ref_id, &model, account_key_of(tab));
-        let detail = str16::slice(&notice.message, 0, 500);
+        let detail = str16::head(&notice.message, 500);
         let cooldown = build_cooldown(CooldownInput {
             resets_at: json::non_empty(notice.resets_at.as_deref()),
             usage_reset_at: json::non_empty(usage_reset_at),

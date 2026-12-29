@@ -4,6 +4,7 @@
  * carry the provider's own message — never the request's credentials.
  */
 
+import { headChars } from "@orquester/api";
 import type { ProviderCallOptions } from "../contracts.ts";
 
 export class ProviderHttpError extends Error {
@@ -47,7 +48,7 @@ const MAX_BACKOFF_MS = 20_000;
 
 /** Pull a human message out of the common provider error shapes. */
 export function providerErrorMessage(body: unknown, fallback: string): string {
-  if (typeof body === "string" && body.trim().length > 0) return body.trim().slice(0, 300);
+  if (typeof body === "string" && body.trim().length > 0) return headChars(body.trim(), 300);
   if (typeof body !== "object" || body === null) return fallback;
   const record = body as Record<string, unknown>;
   const candidates: unknown[] = [
@@ -61,7 +62,7 @@ export function providerErrorMessage(body: unknown, fallback: string): string {
     ((record.errors as Record<string, unknown>[] | undefined)?.[0] as Record<string, unknown> | undefined)?.detail
   ];
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim().slice(0, 300);
+    if (typeof candidate === "string" && candidate.trim().length > 0) return headChars(candidate.trim(), 300);
   }
   return fallback;
 }

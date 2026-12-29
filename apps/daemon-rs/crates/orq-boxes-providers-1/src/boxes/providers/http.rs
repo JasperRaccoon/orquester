@@ -87,7 +87,7 @@ pub fn provider_error_message(body: &Value, fallback: &str) -> String {
     if let Value::String(text) = body
         && !str16::trim(text).is_empty()
     {
-        return str16::slice(str16::trim(text), 0, 300).into_owned();
+        return str16::head(str16::trim(text), 300).to_owned();
     }
     // `errors[0]` of a string is its first character.
     let first = match body.get("errors") {
@@ -106,7 +106,7 @@ pub fn provider_error_message(body: &Value, fallback: &str) -> String {
     ];
     for candidate in candidates.into_iter().flatten().map(str16::trim) {
         if !candidate.is_empty() {
-            return str16::slice(candidate, 0, 300).into_owned();
+            return str16::head(candidate, 300).to_owned();
         }
     }
     fallback.to_owned()

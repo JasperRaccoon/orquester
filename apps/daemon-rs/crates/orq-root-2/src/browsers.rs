@@ -197,7 +197,7 @@ impl Tab {
         let mut state = self.0.borrow_mut();
         state.status = BrowserStatus::Error;
         state.progress = None;
-        state.error_message = Some(str16::slice(error.message(), 0, 500).into_owned());
+        state.error_message = Some(str16::head(error.message(), 500).to_owned());
     }
 
     fn refuse(&self, error: &rt::Error) {
@@ -823,7 +823,7 @@ impl BrowserManager {
             return;
         }
         // Input.insertText is synchronous in the renderer: a multi-MB paste would stall it.
-        self.dispatch(id, "Input.insertText", json!({ "text": str16::slice(text, 0, 262_144) }));
+        self.dispatch(id, "Input.insertText", json!({ "text": str16::head(text, 262_144) }));
     }
 
     /// Send a touch; `points` are ignored for an `end` and a `cancel`.

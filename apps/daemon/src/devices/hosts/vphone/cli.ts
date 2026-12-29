@@ -18,6 +18,7 @@
 
 import { StringDecoder } from "node:string_decoder";
 
+import { headChars } from "@orquester/api";
 import { isVphoneSource } from "@orquester/config";
 import { asRecord } from "@orquester/config/json";
 
@@ -304,7 +305,8 @@ export function lastLine(result: DeviceCommandResult): string {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  return lines[lines.length - 1]?.slice(0, 300) ?? `exit ${result.exitCode}`;
+  const last = lines[lines.length - 1];
+  return last === undefined ? `exit ${result.exitCode}` : headChars(last, 300);
 }
 
 /** A lease's machine: `orq-<leaseId>` (letters, digits and dashes). */

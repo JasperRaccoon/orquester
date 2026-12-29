@@ -42,6 +42,7 @@ import puppeteer, {
 } from "puppeteer-core";
 
 import { isRetryableSandboxFailure } from "../browsers.ts";
+import { excerpt } from "../error-text.ts";
 import { SlotGate } from "../slot-gate.ts";
 import { startPublicProxy, type PublicProxyOptions } from "./public-proxy.ts";
 
@@ -174,10 +175,7 @@ class ConsoleLog {
       return;
     }
     const text = raw.replace(PAGE_URL_PATTERN, PAGE_NAME);
-    this.messages.push({
-      level,
-      text: text.length > MAX_CONSOLE_TEXT_CHARS ? `${text.slice(0, MAX_CONSOLE_TEXT_CHARS)}…` : text
-    });
+    this.messages.push({ level, text: excerpt(text, MAX_CONSOLE_TEXT_CHARS) });
   }
 
   list(): HtmlConsoleMessage[] {

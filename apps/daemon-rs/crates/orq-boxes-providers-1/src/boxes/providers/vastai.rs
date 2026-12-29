@@ -365,7 +365,7 @@ impl BoxProviderAdapter for VastaiAdapter {
         let Some(instance) = show_instance(credentials, ref_field(PROVIDER, num(ref_.get("instanceId")), "instance id")?, options).await? else {
             return Ok(gone("No longer exists in vast.ai"));
         };
-        let message = str(instance.get("status_msg")).map(|message| str16::slice(message.split('\n').next().unwrap_or(""), 0, 200).into_owned());
+        let message = str(instance.get("status_msg")).map(|message| str16::head(message.split('\n').next().unwrap_or(""), 200).to_owned());
         Ok(ProviderInstanceStatus {
             state: instance_state(&instance),
             detail: message.or_else(|| str(instance.get("actual_status")).map(str::to_owned)),

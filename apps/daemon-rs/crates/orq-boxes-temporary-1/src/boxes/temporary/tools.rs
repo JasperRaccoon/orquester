@@ -183,7 +183,7 @@ fn cancelled(message: &str) -> BoxRefusal {
 const MAX_MESSAGE_CHARS: usize = 600;
 
 fn clip(text: &str, max: usize) -> String {
-    if str16::len(text) <= max { text.to_owned() } else { format!("{}…", str16::slice(text, 0, max as i64 - 1)) }
+    if str16::len(text) <= max { text.to_owned() } else { format!("{}…", str16::head(text, max - 1)) }
 }
 
 /// An error's name and code only, for logs: messages can quote paths or provider text.

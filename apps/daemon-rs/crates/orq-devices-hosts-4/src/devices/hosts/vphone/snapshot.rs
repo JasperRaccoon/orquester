@@ -60,7 +60,7 @@ fn frame_of(value: Option<&Value>) -> Option<DeviceRect> {
 }
 
 fn quote(text: &str) -> String {
-    if str16::len(text) > LABEL_MAX { rt::json::quote(&format!("{}…", str16::slice(text, 0, LABEL_MAX as i64 - 1))) } else { rt::json::quote(text) }
+    if str16::len(text) > LABEL_MAX { rt::json::quote(&format!("{}…", str16::head(text, LABEL_MAX - 1))) } else { rt::json::quote(text) }
 }
 
 /// One line per element: `@e3 [button] "About" id=com.apple.settings.general.about`.

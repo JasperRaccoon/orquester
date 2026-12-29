@@ -296,7 +296,7 @@ pub fn redact_cli_output(text: &str, options: &RedactCliOutputOptions) -> String
 
 fn cap_detail(text: &str) -> String {
     let trimmed = str16::trim(text);
-    if str16::len(trimmed) > CLI_ERROR_DETAIL_MAX { format!("{}…", str16::slice(trimmed, 0, CLI_ERROR_DETAIL_MAX as i64 - 1)) } else { trimmed.to_owned() }
+    if str16::len(trimmed) > CLI_ERROR_DETAIL_MAX { format!("{}…", str16::head(trimmed, CLI_ERROR_DETAIL_MAX - 1)) } else { trimmed.to_owned() }
 }
 
 /// [`run_agent_cli`], but a start failure, a deadline or a non-zero exit fails with 502 `AGENT_CLI_FAILED` carrying the redacted stderr

@@ -353,18 +353,13 @@ fn number_text(value: Option<f64>) -> String {
 
 const TEXT_CAP: usize = 20_000;
 
-/// `text.slice(0, max)`.
-fn head(text: &str, max: i64) -> String {
-    str16::slice(text, 0, max).into_owned()
-}
-
 fn clip_text(text: String) -> String {
-    if str16::len(&text) > TEXT_CAP { format!("{}\n… (cut at {TEXT_CAP} characters)", head(&text, TEXT_CAP as i64)) } else { text }
+    if str16::len(&text) > TEXT_CAP { format!("{}\n… (cut at {TEXT_CAP} characters)", str16::head(&text, TEXT_CAP)) } else { text }
 }
 
 fn quoted(value: Option<&str>) -> Option<String> {
     let value = value.filter(|value| !str16::trim(value).is_empty())?;
-    Some(format!("\"{}\"", head(&rt::re!(r"\s+", "g").replace(value, " "), 200)))
+    Some(format!("\"{}\"", str16::head(&rt::re!(r"\s+", "g").replace(value, " "), 200)))
 }
 
 type Refs = IndexMap<String, DeviceRect>;
@@ -458,7 +453,7 @@ fn resolve_point(input: &DeviceActionInput, data: &Map<String, Value>, refs: &Re
 
 /// The element's label, as agent-device reports it.
 fn ref_label(data: &Map<String, Value>) -> Option<String> {
-    data.get("refLabel").and_then(Value::as_str).filter(|label| !label.is_empty()).map(|label| head(label, 60))
+    data.get("refLabel").and_then(Value::as_str).filter(|label| !label.is_empty()).map(|label| str16::head(label, 60).to_owned())
 }
 
 /// The action log's line for an action that succeeded.
@@ -486,7 +481,7 @@ fn default_summary(input: &DeviceActionInput, data: &Map<String, Value>) -> Stri
         DeviceActionKind::OpenUrl => {
             let given = given(input.url.as_ref());
             let host = Url::parse(given).map_or_else(|_| given.to_owned(), |url| if url.host().is_empty() { url.protocol() } else { url.host() }.to_owned());
-            format!("Opened {}", head(&host, 80))
+            format!("Opened {}", str16::head(&host, 80))
         }
         DeviceActionKind::Screenshot => "Took a screenshot".to_owned(),
         DeviceActionKind::Logs => format!("Read {} s of logs", input.seconds.unwrap_or(10)),
@@ -502,7 +497,7 @@ fn default_summary(input: &DeviceActionInput, data: &Map<String, Value>) -> Stri
         }
         DeviceActionKind::Wait => match &input.ref_ {
             Some(reference) => format!("Waited for {reference}"),
-            None => format!("Waited for “{}”", head(given(input.text.as_ref()), 60)),
+            None => format!("Waited for “{}”", str16::head(given(input.text.as_ref()), 60)),
         },
     }
 }
@@ -579,7 +574,7 @@ impl LeaseState {
 }
 
 const LOG_LINES: usize = 300;
-const LOG_CHARS: i64 = 32_000;
+const LOG_CHARS: usize = 32_000;
 const INSTALL_TIMEOUT_MS: i64 = 300_000;
 const END_TIMEOUT_MS: i64 = 15_000;
 const HOST_TIMEOUT_MS: i64 = 30_000;
@@ -589,7 +584,10 @@ const IOS_BUILD_EXTENSIONS: &[&str] = &[".app", ".ipa", ".zip"];
 fn last_lines(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').filter(|line| !str16::trim(line).is_empty() && !line.starts_with("--------- beginning of")).collect();
     let tail = lines[lines.len().saturating_sub(LOG_LINES)..].join("\n");
-    str16::slice_from(&tail, -LOG_CHARS).into_owned()
+    let tail = &tail[str16::byte_index(&tail, str16::len(&tail).saturating_sub(LOG_CHARS))..];
+    // A character the cut splits goes whole.
+    let split = if str16::len(tail) > LOG_CHARS { tail.chars().next().map_or(0, char::len_utf8) } else { 0 };
+    tail[split..].to_owned()
 }
 
 /// The stale Orquester session a `DEVICE_IN_USE` names, when it is not the lease's own.
@@ -730,7 +728,7 @@ impl Executor {
             let output = format!("{}\n{}", result.stderr, result.stdout);
             let line = str16::trim(&output).split('\n').find(|entry| rt::re!("error|exception|invalid|unknown", "i").test(entry));
             let line = line.map_or_else(|| format!("exit code {}", result.exit_code), str::to_owned);
-            return Err(unavailable(format!("{what} failed: {}", head(str16::trim(&line), 300))));
+            return Err(unavailable(format!("{what} failed: {}", str16::head(str16::trim(&line), 300))));
         }
         Ok(result.stdout)
     }
@@ -910,17 +908,17 @@ impl Executor {
             // The settle re-issued refs: earlier frames no longer match them.
             state.expire_refs();
         } else if outcome.text.is_none() {
-            outcome.text = data.get("message").and_then(Value::as_str).map(|message| head(message, 500));
+            outcome.text = data.get("message").and_then(Value::as_str).map(|message| str16::head(message, 500).to_owned());
         }
         let mut note = |note: &str| {
             let text = format!("{}\nNote: {note}", outcome.text.as_deref().unwrap_or_default());
             outcome.text = Some(str16::trim(&text).to_owned());
         };
         if let Some(warning) = data.get("warning").and_then(Value::as_str) {
-            note(&head(warning, 300));
+            note(str16::head(warning, 300));
         }
         let warnings = data.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        let warnings: Vec<String> = warnings.map(|entry| head(entry, 300)).collect();
+        let warnings: Vec<&str> = warnings.map(|entry| str16::head(entry, 300)).collect();
         if !warnings.is_empty() {
             note(&warnings.join(" "));
         }
@@ -946,7 +944,7 @@ async fn build_stream(local_path: &str) -> rt::Result<(Readable, String)> {
     let archive = PassThrough::new();
     let fail = {
         let (archive, name) = (archive.clone(), name.clone());
-        Rc::new(move |reason: &str| archive.destroy_with(unavailable(format!("Packing {name} failed: {}", head(reason, 300)))))
+        Rc::new(move |reason: &str| archive.destroy_with(unavailable(format!("Packing {name} failed: {}", str16::head(reason, 300)))))
     };
     let stderr = Rc::new(RefCell::new(String::new()));
     let said = stderr.clone();

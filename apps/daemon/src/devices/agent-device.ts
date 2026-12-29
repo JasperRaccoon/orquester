@@ -21,6 +21,7 @@ import { closeSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { headChars } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import { DeviceError, type DeviceErrorCodeOrGeneric } from "./errors.ts";
@@ -211,7 +212,7 @@ function classify(cliCode: string | null, reason: string | null, message: string
 }
 
 function clip(text: string, max = 600): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return text.length > max ? `${headChars(text, max - 1)}…` : text;
 }
 
 /** How to run the CLI for a host: its own command, else the toolchain's pinned install under this Node. */

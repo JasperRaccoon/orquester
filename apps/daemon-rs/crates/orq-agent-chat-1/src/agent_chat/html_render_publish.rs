@@ -467,7 +467,7 @@ pub async fn prepare_html_render(html: &str, sandbox_root: Option<&str>, images:
 /// leaves nothing behind; a page stored and then never referenced (the call's result lost) is collected by the host's attachment
 /// sweep. Refusals are [`HtmlRenderPublishError`]s.
 pub async fn publish_html_render(deps: &dyn HtmlRenderPublishDeps, input: PublishHtmlRenderInput) -> rt::Result<HtmlRenderReference> {
-    let title = str16::slice(str16::trim(&input.title), 0, HTML_RENDER_MAX_TITLE_LENGTH as i64);
+    let title = str16::head(str16::trim(&input.title), HTML_RENDER_MAX_TITLE_LENGTH);
     let title = if title.is_empty() { "HTML" } else { &*title };
     let root = deps.sandbox_root(&input.thread_id).await?;
     let images = match &root {

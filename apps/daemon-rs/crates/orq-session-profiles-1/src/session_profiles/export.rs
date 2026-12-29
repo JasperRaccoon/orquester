@@ -438,7 +438,7 @@ async fn read_json(path: &str, shown: &str) -> rt::Result<Value> {
 async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
     for name in fs::readdir(dir).await? {
         if !TOP_LEVEL.contains(&name.as_str()) {
-            return Err(refuse(format!("\"{}\" is not part of an Agent Profile export.", str16::slice(&name, 0, 80))));
+            return Err(refuse(format!("\"{}\" is not part of an Agent Profile export.", str16::head(&name, 80))));
         }
     }
     let marker = match read_json(&join(&[dir, EXPORT_MARKER_FILE]), EXPORT_MARKER_FILE).await {
@@ -453,11 +453,11 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
         let version = version.map_or_else(|| "undefined".to_owned(), json::string);
         return Err(refuse(format!(
             "it is a version {} export; this build reads version {SESSION_PROFILE_EXPORT_VERSION}.",
-            str16::slice(&version, 0, 20)
+            str16::head(&version, 20)
         )));
     }
     let lines = marker.get("redacted").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let redacted = lines.iter().filter_map(Value::as_str).take(200).map(|line| str16::slice(line, 0, 200).into_owned()).collect();
+    let redacted = lines.iter().filter_map(Value::as_str).take(200).map(|line| str16::head(line, 200).to_owned()).collect();
 
     let manifest = match read_json(&join(&[dir, PROFILE_MANIFEST_FILE]), PROFILE_MANIFEST_FILE).await {
         Ok(value) => parse_session_profile_manifest(&value),
@@ -466,7 +466,7 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
     let manifest = match manifest {
         Ok(manifest) => manifest,
         Err(error) if error.name() != "SyntaxError" && error.code().is_some() => return Err(error),
-        Err(error) => return Err(refuse(format!("{PROFILE_MANIFEST_FILE} does not read ({}).", str16::slice(error.message(), 0, 200)))),
+        Err(error) => return Err(refuse(format!("{PROFILE_MANIFEST_FILE} does not read ({}).", str16::head(error.message(), 200)))),
     };
     let fields = &manifest.manifest;
     if str16::trim(&fields.name).is_empty() || str16::len(&fields.name) > SESSION_PROFILE_NAME_MAX {
@@ -484,7 +484,7 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
         match entry {
             SessionProfileItemEntry::Ok { record } => records.push(record),
             SessionProfileItemEntry::Unreadable { error, .. } => {
-                return Err(refuse(format!("item {} does not read ({}).", index + 1, str16::slice(error, 0, 200))));
+                return Err(refuse(format!("item {} does not read ({}).", index + 1, str16::head(error, 200))));
             }
         }
     }
@@ -557,7 +557,7 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
             let owned = |record: &&SessionProfileItemRecord| {
                 record.kind() == kind && if command { format!("{}.md", record.id) == name } else { record.id == name }
             };
-            let shown = str16::slice(&name, 0, 80);
+            let shown = str16::head(&name, 80);
             if !records.iter().any(owned) {
                 return Err(refuse(format!("{folder}/{shown} belongs to no {kind} of the profile.")));
             }
@@ -577,6 +577,6 @@ async fn validate_export(dir: &str) -> rt::Result<RedactedExportManifest> {
 fn check_document(text: &str, shown: &str) -> rt::Result<()> {
     match parse_markdown_document(text, FrontmatterYamlOptions::default()) {
         Ok(_) => Ok(()),
-        Err(error) => Err(refuse(format!("{shown} does not parse ({}).", str16::slice(error.message(), 0, 200)))),
+        Err(error) => Err(refuse(format!("{shown} does not parse ({}).", str16::head(error.message(), 200)))),
     }
 }

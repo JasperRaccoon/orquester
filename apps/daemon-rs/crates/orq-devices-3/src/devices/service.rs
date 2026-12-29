@@ -2202,7 +2202,7 @@ fn setup_progress(job: &mut DeviceSetupJob, progress: DeviceHostProgress) {
         job.percent = Some(rt::num::max(0.0, rt::num::min(100.0, percent)));
     }
     if let Some(line) = progress.log_line {
-        job.log_line = Some(rt::str16::slice(&line, 0, 500).into_owned());
+        job.log_line = Some(rt::str16::head(&line, 500).to_owned());
     }
 }
 

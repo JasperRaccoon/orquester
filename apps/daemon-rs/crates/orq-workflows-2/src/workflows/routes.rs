@@ -100,6 +100,12 @@ pub struct WorkflowRouteDeps {
     pub agent_catalog_ready: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>>,
 }
 
+fn log_not_redactable(run_id: &str, missing: &str) -> rt::Error {
+    let run = str16::excerpt(run_id, 120);
+    let message = format!("The log of run {run} cannot be shown: {missing} is no longer on record, so its secrets cannot be redacted.");
+    WorkflowError::new(404, WorkflowErrorCode::RunNotFound, message).into()
+}
+
 impl WorkflowRouteDeps {
     /// Up-to-date agent catalogue before a definition is judged (a no-op without one).
     async fn catalog_ready(&self) {
@@ -124,25 +130,32 @@ impl WorkflowRouteDeps {
         summary.ok_or_else(|| run_not_found(run_id).into())
     }
 
-    /// What the run redacts of its own.
-    async fn redacted_by(&self, run: &WorkflowRunSummary) -> Result<IndexMap<String, String>> {
-        let secrets = self.secrets.resolve(&run.workflow_id);
-        let stored = self.run_store.load(&run.id).await?;
-        Ok(stored.map(|stored| own_redact_secrets(&stored.definition, &secrets)).unwrap_or(secrets))
-    }
-
     /// What a run's log is redacted with: what the run redacts of its own, and what the runs above it do (a parent can render a secret into a
-    /// child's input).
+    /// child's input). Refused while one of them, or its workflow (whose secrets went with it), is no longer on record: the log would show
+    /// those secrets.
     async fn log_secrets_of(&self, run: WorkflowRunSummary) -> Result<IndexMap<String, String>> {
-        let mut union = self.redacted_by(&run).await?;
-        let mut seen = HashSet::new();
-        let mut cursor = run.parent_run_id;
-        while let Some(id) = cursor.filter(|id| seen.insert(id.clone())) {
-            let above = self.run_store.summary_of(&id);
-            if let Some(above) = &above {
-                add_parent_secrets(&mut union, &self.redacted_by(above).await?);
+        let redacted_by = async |above: &WorkflowRunSummary| {
+            if self.service.get(&above.workflow_id).is_none() {
+                return Err(log_not_redactable(&run.id, &format!("the workflow of run {}", str16::excerpt(&above.id, 120))));
             }
-            cursor = above.and_then(|above| above.parent_run_id);
+            let secrets = self.secrets.resolve(&above.workflow_id);
+            let stored = self.run_store.load(&above.id).await?;
+            let own = stored.map(|stored| own_redact_secrets(&stored.definition, &secrets, stored.secret_expressions.as_deref()));
+            Ok(own.unwrap_or(secrets))
+        };
+        let mut union = redacted_by(&run).await?;
+        let mut seen = HashSet::new();
+        let mut cursor = run.parent_run_id.clone();
+        while let Some(id) = cursor.filter(|id| seen.insert(id.clone())) {
+            let above = match self.run_store.summary_of(&id) {
+                Some(above) => Some(above),
+                None => self.run_store.load(&id).await?.map(|above| above.summary),
+            };
+            let Some(above) = above else {
+                return Err(log_not_redactable(&run.id, &format!("run {}, which started it,", str16::excerpt(&id, 120))));
+            };
+            add_parent_secrets(&mut union, &redacted_by(&above).await?);
+            cursor = above.parent_run_id;
         }
         Ok(union)
     }

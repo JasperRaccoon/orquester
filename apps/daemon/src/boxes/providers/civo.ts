@@ -21,7 +21,7 @@
  * - Errors come as `{ code, reason, details? }`; the reason is the message.
  */
 
-import type { BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -123,7 +123,7 @@ function errorReason(body: unknown): string | null {
   const record = body as Record<string, unknown>;
   if (typeof record.reason === "string" && record.reason.length > 0) {
     const details = typeof record.details === "string" && record.details.length > 0 ? `, ${record.details}` : "";
-    return `${record.reason}${details}`.slice(0, 300);
+    return headChars(`${record.reason}${details}`, 300);
   }
   return typeof record.result === "string" && record.result.length > 0 ? record.result.replace(/_/g, " ") : null;
 }

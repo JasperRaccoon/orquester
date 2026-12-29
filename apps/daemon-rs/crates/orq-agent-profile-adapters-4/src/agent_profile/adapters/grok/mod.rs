@@ -464,7 +464,7 @@ fn is_command_path(path: &str) -> bool {
 fn next_free_name(base: &str, taken: impl Fn(&str) -> bool, max: usize, valid: fn(&str) -> bool) -> Result<String> {
     for n in 2..1000 {
         let suffix = format!("-{n}");
-        let candidate = format!("{}{suffix}", str16::slice(base, 0, (max - suffix.len()) as i64));
+        let candidate = format!("{}{suffix}", str16::head(base, max - suffix.len()));
         if valid(&candidate) && !taken(&candidate) {
             return Ok(candidate);
         }
@@ -483,7 +483,7 @@ fn cli_argument(value: &str, what: &str) -> Result<String> {
         return Err(profile_errors::invalid_item(format!("{what} is required.")).into());
     }
     if trimmed.starts_with('-') || has_line_break_or_nul(trimmed) || str16::len(trimmed) > 2000 {
-        return Err(profile_errors::invalid_item(format!("{what} is not valid: {}.", json::quote(&str16::slice(trimmed, 0, 80)))).into());
+        return Err(profile_errors::invalid_item(format!("{what} is not valid: {}.", json::quote(str16::head(trimmed, 80)))).into());
     }
     Ok(trimmed.to_owned())
 }
@@ -724,7 +724,7 @@ fn inspect_warning(inspect: &InspectResult) -> Vec<ProfileItemWarning> {
     if inspect.data.is_some() {
         return Vec::new();
     }
-    let detail = str16::slice(inspect.error.as_deref().unwrap_or("unknown error"), 0, 300);
+    let detail = str16::head(inspect.error.as_deref().unwrap_or("unknown error"), 300);
     let message = format!(
         "Grok's own listing (grok inspect) failed, so servers, skills and commands from plugins and Cursor may be missing: {detail}"
     );

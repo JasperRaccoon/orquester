@@ -765,7 +765,7 @@ fn read_usage_limit_notice(row: &Map<String, Value>) -> Option<ThreadUsageLimitN
         activity_id,
         turn_id,
         resets_at: date_text(row, "resetsAt").map(str::to_owned),
-        message: text(row, "message").map(|message| str16::slice(message, 0, 500).into_owned()).unwrap_or_default(),
+        message: text(row, "message").map(|message| str16::head(message, 500).to_owned()).unwrap_or_default(),
         at,
         parked: row.get("parked") == Some(&Value::Bool(true)),
         kind,

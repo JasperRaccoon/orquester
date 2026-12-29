@@ -49,6 +49,7 @@ import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import {
+  headChars,
   type HookDraft,
   MCP_ADVANCED_FIELDS,
   MCP_TRANSPORTS,
@@ -420,7 +421,7 @@ const NO_NAMES: ReadonlySet<string> = new Set();
 function nextFreeName(base: string, taken: (name: string) => boolean, max: number, valid: (name: string) => boolean): string {
   for (let n = 2; n < 1000; n += 1) {
     const suffix = `-${n}`;
-    const candidate = `${base.slice(0, max - suffix.length)}${suffix}`;
+    const candidate = `${headChars(base, max - suffix.length)}${suffix}`;
     if (valid(candidate) && !taken(candidate)) return candidate;
   }
   throw profileErrors.exists(base);
@@ -433,7 +434,7 @@ function cliArgument(value: unknown, what: string): string {
   }
   const trimmed = value.trim();
   if (trimmed.startsWith("-") || /[\0\r\n]/.test(trimmed) || trimmed.length > 2000) {
-    throw profileErrors.invalidItem(`${what} is not valid: ${JSON.stringify(trimmed.slice(0, 80))}.`);
+    throw profileErrors.invalidItem(`${what} is not valid: ${JSON.stringify(headChars(trimmed, 80))}.`);
   }
   return trimmed;
 }
@@ -736,7 +737,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
 
   private inspectWarning(inspect: InspectResult): ProfileItemWarning[] {
     if (inspect.data !== null) return [];
-    const detail = (inspect.error ?? "unknown error").slice(0, 300);
+    const detail = headChars(inspect.error ?? "unknown error", 300);
     return [
       {
         code: "inspect-failed",

@@ -110,7 +110,7 @@ async fn up_request(credentials: &ProviderCredentials, request: ProviderRequest,
             if let Some(http) = error.downcast_ref::<ProviderHttpError>()
                 && let Some(detail) = rt::json::get_str(&http.body, &["error", "error_message"]).map(str16::trim).filter(|detail| !detail.is_empty())
             {
-                let message = format!("{PROVIDER}: {}", str16::slice(detail, 0, 300));
+                let message = format!("{PROVIDER}: {}", str16::head(detail, 300));
                 return Err(ProviderHttpError::new(PROVIDER, http.status, message, http.body.clone()).into());
             }
             Err(error)

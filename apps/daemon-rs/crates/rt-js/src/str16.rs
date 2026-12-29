@@ -90,9 +90,13 @@ pub fn slice(s: &str, start: i64, end: i64) -> Cow<'_, str> {
     let n = len(s);
     cut(s, relative(start, n), relative(end, n))
 }
+/// The first `max` units of `s`, one fewer when the cut would leave half a character (TS's `headChars`).
+pub fn head(s: &str, max: usize) -> &str {
+    &s[..byte_index(s, max)]
+}
 /// A string from outside quoted in a message, bounded: at most `max` units and never half a character, then `…`.
 pub fn excerpt(s: &str, max: usize) -> String {
-    if len(s) > max { format!("{}…", &s[..byte_index(s, max)]) } else { s.to_owned() }
+    if len(s) > max { format!("{}…", head(s, max)) } else { s.to_owned() }
 }
 /// `s.slice(start)`.
 pub fn slice_from(s: &str, start: i64) -> Cow<'_, str> {

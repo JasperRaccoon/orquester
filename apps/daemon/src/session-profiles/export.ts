@@ -50,6 +50,7 @@
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  headChars,
   PROFILE_HOOK_EVENTS,
   SESSION_PROFILE_DESCRIPTION_MAX,
   SESSION_PROFILE_EXPORT_FORMAT,
@@ -365,7 +366,7 @@ async function readText(path: string, shown: string): Promise<string> {
 
 async function validateExport(dir: string): Promise<{ manifest: SessionProfileManifestFile; redacted: string[] }> {
   for (const name of await readdir(dir)) {
-    if (!TOP_LEVEL.has(name)) refuse(`"${name.slice(0, 80)}" is not part of an Agent Profile export.`);
+    if (!TOP_LEVEL.has(name)) refuse(`"${headChars(name, 80)}" is not part of an Agent Profile export.`);
   }
   let marker: unknown;
   try {
@@ -376,9 +377,9 @@ async function validateExport(dir: string): Promise<{ manifest: SessionProfileMa
   }
   const record = marker !== null && typeof marker === "object" ? (marker as Record<string, unknown>) : {};
   if (record.format !== SESSION_PROFILE_EXPORT_FORMAT) refuse("it is not an Agent Profile export.");
-  if (record.version !== SESSION_PROFILE_EXPORT_VERSION) refuse(`it is a version ${String(record.version).slice(0, 20)} export; this build reads version ${SESSION_PROFILE_EXPORT_VERSION}.`);
+  if (record.version !== SESSION_PROFILE_EXPORT_VERSION) refuse(`it is a version ${headChars(String(record.version), 20)} export; this build reads version ${SESSION_PROFILE_EXPORT_VERSION}.`);
   const redacted = Array.isArray(record.redacted)
-    ? record.redacted.filter((line): line is string => typeof line === "string").slice(0, 200).map((line) => line.slice(0, 200))
+    ? record.redacted.filter((line): line is string => typeof line === "string").slice(0, 200).map((line) => headChars(line, 200))
     : [];
 
   let manifest: SessionProfileManifestFile;
@@ -386,7 +387,7 @@ async function validateExport(dir: string): Promise<{ manifest: SessionProfileMa
     manifest = parseSessionProfileManifest(JSON.parse(await readText(join(dir, PROFILE_MANIFEST_FILE), PROFILE_MANIFEST_FILE)));
   } catch (error) {
     if (error instanceof Error && !(error instanceof SyntaxError) && "code" in error) throw error;
-    refuse(`${PROFILE_MANIFEST_FILE} does not read (${error instanceof Error ? error.message.slice(0, 200) : "unknown"}).`);
+    refuse(`${PROFILE_MANIFEST_FILE} does not read (${error instanceof Error ? headChars(error.message, 200) : "unknown"}).`);
   }
   const { name, description, icon } = manifest.manifest;
   if (name.trim() === "" || name.length > SESSION_PROFILE_NAME_MAX) refuse("its profile name is empty or too long.");
@@ -395,7 +396,7 @@ async function validateExport(dir: string): Promise<{ manifest: SessionProfileMa
   const layout = profileLayout(dir);
   const records: SessionProfileItemRecord[] = [];
   for (const [index, entry] of manifest.items.entries()) {
-    if (!entry.ok) refuse(`item ${index + 1} does not read (${entry.error.slice(0, 200)}).`);
+    if (!entry.ok) refuse(`item ${index + 1} does not read (${headChars(entry.error, 200)}).`);
     records.push(entry.record);
   }
   for (const record of records) {
@@ -449,9 +450,9 @@ async function validateExport(dir: string): Promise<{ manifest: SessionProfileMa
     if (found === null) continue;
     if (found !== "dir") refuse(`${folder} is not a folder.`);
     for (const name of await readdir(where)) {
-      if (!owned(kind, name)) refuse(`${folder}/${name.slice(0, 80)} belongs to no ${kind} of the profile.`);
+      if (!owned(kind, name)) refuse(`${folder}/${headChars(name, 80)} belongs to no ${kind} of the profile.`);
       const expected = kind === "command" ? "file" : "dir";
-      if ((await kindAt(join(where, name))) !== expected) refuse(`${folder}/${name.slice(0, 80)} is not a ${expected === "dir" ? "folder" : "file"}.`);
+      if ((await kindAt(join(where, name))) !== expected) refuse(`${folder}/${headChars(name, 80)} is not a ${expected === "dir" ? "folder" : "file"}.`);
     }
   }
   if ((await kindAt(join(dir, PROFILE_INSTRUCTIONS_FILE))) !== null) await readText(join(dir, PROFILE_INSTRUCTIONS_FILE), PROFILE_INSTRUCTIONS_FILE);
@@ -462,6 +463,6 @@ function parseDocument(text: string, shown: string): void {
   try {
     parseMarkdownDocument(text);
   } catch (error) {
-    refuse(`${shown} does not parse (${error instanceof Error ? error.message.slice(0, 200) : "unknown"}).`);
+    refuse(`${shown} does not parse (${error instanceof Error ? headChars(error.message, 200) : "unknown"}).`);
   }
 }

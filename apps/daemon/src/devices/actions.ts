@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 
-import type { DeviceActionInput, DevicePoint, DevicePressKey } from "@orquester/api";
+import { headChars, type DeviceActionInput, type DevicePoint, type DevicePressKey } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
 
 import { agentDeviceData, AgentDeviceError, agentDeviceSession, type AgentDeviceClient } from "./agent-device.ts";
@@ -282,11 +282,11 @@ interface SnapshotNode {
 const TEXT_CAP = 20_000;
 
 function clipText(text: string): string {
-  return text.length > TEXT_CAP ? `${text.slice(0, TEXT_CAP)}\n… (cut at ${TEXT_CAP} characters)` : text;
+  return text.length > TEXT_CAP ? `${headChars(text, TEXT_CAP)}\n… (cut at ${TEXT_CAP} characters)` : text;
 }
 
 function quoted(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" ? `"${value.replace(/\s+/g, " ").slice(0, 200)}"` : null;
+  return typeof value === "string" && value.trim() !== "" ? `"${headChars(value.replace(/\s+/g, " "), 200)}"` : null;
 }
 
 /** A `snapshot -i --json` answer as compact text (`@e7 [button] "Search"`), and its refs' frames in points. */
@@ -357,7 +357,7 @@ function resolvePoint(input: Pick<DeviceActionInput, "ref" | "x" | "y">, data: R
 
 /** The action log's line for an action that succeeded. */
 function defaultSummary(input: DeviceActionInput, data: Record<string, unknown> = {}): string {
-  const label = typeof data.refLabel === "string" && data.refLabel !== "" ? ` “${data.refLabel.slice(0, 60)}”` : "";
+  const label = typeof data.refLabel === "string" && data.refLabel !== "" ? ` “${headChars(data.refLabel, 60)}”` : "";
   const where = input.ref !== undefined ? `${input.ref}${label}` : `(${input.x}, ${input.y})`;
   const chars = (text: string | undefined) => `${[...(text ?? "")].length} character${[...(text ?? "")].length === 1 ? "" : "s"}`;
   switch (input.action) {
@@ -389,7 +389,7 @@ function defaultSummary(input: DeviceActionInput, data: Record<string, unknown> 
       } catch {
         // keep it
       }
-      return `Opened ${host.slice(0, 80)}`;
+      return `Opened ${headChars(host, 80)}`;
     }
     case "screenshot":
       return "Took a screenshot";
@@ -404,7 +404,7 @@ function defaultSummary(input: DeviceActionInput, data: Record<string, unknown> 
     case "permissions":
       return `${input.grant === "grant" ? "Granted" : "Revoked"} ${input.permission} for ${input.app}`;
     case "wait":
-      return input.ref !== undefined ? `Waited for ${input.ref}` : `Waited for “${(input.text ?? "").slice(0, 60)}”`;
+      return input.ref !== undefined ? `Waited for ${input.ref}` : `Waited for “${headChars(input.text ?? "", 60)}”`;
   }
 }
 
@@ -472,7 +472,7 @@ const BUILD_EXTENSIONS = { android: [".apk"], ios: [".app", ".ipa", ".zip"] } as
 function lastLines(text: string): string {
   const lines = text.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("--------- beginning of"));
   const tail = lines.slice(-LOG_LINES).join("\n");
-  return tail.length > LOG_CHARS ? tail.slice(tail.length - LOG_CHARS) : tail;
+  return tail.length > LOG_CHARS ? tail.slice(-LOG_CHARS).replace(/^[\uDC00-\uDFFF]/, "") : tail;
 }
 
 /** An Orquester session name (`agentDeviceSession`). */
@@ -588,7 +588,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     const failed = result.exitCode !== 0 || (tool === "adb" && /^(Error|Exception)\b/m.test(result.stdout));
     if (failed) {
       const line = `${result.stderr}\n${result.stdout}`.trim().split("\n").filter(Boolean).find((entry) => /error|exception|invalid|unknown/i.test(entry)) ?? `exit code ${result.exitCode}`;
-      throw new DeviceError("UNAVAILABLE", `${what} failed: ${line.trim().slice(0, 300)}`);
+      throw new DeviceError("UNAVAILABLE", `${what} failed: ${headChars(line.trim(), 300)}`);
     }
     return result.stdout;
   };
@@ -734,7 +734,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       case "fill": {
         const point = resolvePoint(input, data, state.refs, upp);
         if (point) outcome.point = point;
-        if (input.ref !== undefined) outcome.target = typeof data.refLabel === "string" && data.refLabel !== "" ? `${input.ref} ${data.refLabel.slice(0, 60)}` : input.ref;
+        if (input.ref !== undefined) outcome.target = typeof data.refLabel === "string" && data.refLabel !== "" ? `${input.ref} ${headChars(data.refLabel, 60)}` : input.ref;
         break;
       }
       case "swipe": {
@@ -768,11 +768,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       // The settle re-issued refs: earlier frames no longer match them.
       state.refs = {};
     } else if (outcome.text === undefined && typeof data.message === "string") {
-      outcome.text = data.message.slice(0, 500);
+      outcome.text = headChars(data.message, 500);
     }
-    if (typeof data.warning === "string") outcome.text = `${outcome.text ?? ""}\nNote: ${data.warning.slice(0, 300)}`.trim();
+    if (typeof data.warning === "string") outcome.text = `${outcome.text ?? ""}\nNote: ${headChars(data.warning, 300)}`.trim();
     if (Array.isArray(data.warnings)) {
-      const warnings = data.warnings.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.slice(0, 300));
+      const warnings = data.warnings.filter((entry): entry is string => typeof entry === "string").map((entry) => headChars(entry, 300));
       if (warnings.length > 0) outcome.text = `${outcome.text ?? ""}\nNote: ${warnings.join(" ")}`.trim();
     }
     return outcome;
@@ -786,7 +786,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     const child = spawn("tar", ["-cf", "-", "-C", dirname(localPath), "--", name], { stdio: ["ignore", "pipe", "pipe"], shell: false });
     // `--`: a bundle name with a leading dash is not an option. tar ends its output normally after skipping a file it cannot read: only its exit code completes the archive.
     const archive = new PassThrough();
-    const fail = (reason: string) => archive.destroy(new DeviceError("UNAVAILABLE", `Packing ${name} failed: ${reason.slice(0, 300)}`));
+    const fail = (reason: string) => archive.destroy(new DeviceError("UNAVAILABLE", `Packing ${name} failed: ${headChars(reason, 300)}`));
     let stderr = "";
     // A child that could not start for want of file descriptors has no streams, only its "error".
     child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {

@@ -43,6 +43,7 @@ import {
   DEVICE_STREAM_TICKET_TTL_MS,
   deviceProfile,
   deviceRoutes,
+  headChars,
   isDevicePlatform,
   validateDeviceActionInput,
   type DeviceActionEntry,
@@ -562,7 +563,7 @@ export class DeviceService implements DeviceToolsPort {
       step.state = progress.state;
       if (progress.detail !== undefined) step.detail = progress.detail;
       if (progress.percent !== undefined) job.percent = Math.max(0, Math.min(100, progress.percent));
-      if (progress.logLine !== undefined) job.logLine = progress.logLine.slice(0, 500);
+      if (progress.logLine !== undefined) job.logLine = headChars(progress.logLine, 500);
       publish();
     };
     const done = (async () => {

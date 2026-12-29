@@ -92,7 +92,7 @@ fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>
 /// IONOS's `messages[0].message`, or `None` for other bodies.
 fn ionos_message(body: &Value) -> Option<String> {
     let message = str16::trim(body.get("messages")?.as_array()?.first()?.get("message")?.as_str()?);
-    (!message.is_empty()).then(|| str16::slice(message, 0, 300).into_owned())
+    (!message.is_empty()).then(|| str16::head(message, 300).to_owned())
 }
 
 /// [`provider_request`] with the token attached and IONOS's error message lifted into the error.

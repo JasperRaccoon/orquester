@@ -18,6 +18,7 @@
 import { spawn } from "node:child_process";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, isAbsolute } from "node:path";
+import { headChars } from "@orquester/api";
 import { redactStderr, stripAnsi } from "../../agent-host/support/stderr.ts";
 import { sessionPath } from "../../tmux.ts";
 import { redactUrlUserinfo } from "../../workflows/git-remote/remote-url.ts";
@@ -265,7 +266,7 @@ export function redactCliOutput(text: string, options: RedactCliOutputOptions = 
 
 function capDetail(text: string): string {
   const trimmed = text.trim();
-  return trimmed.length > CLI_ERROR_DETAIL_MAX ? `${trimmed.slice(0, CLI_ERROR_DETAIL_MAX - 1)}…` : trimmed;
+  return trimmed.length > CLI_ERROR_DETAIL_MAX ? `${headChars(trimmed, CLI_ERROR_DETAIL_MAX - 1)}…` : trimmed;
 }
 
 /**

@@ -929,7 +929,7 @@ impl SessionProfileLifecycle {
     ) -> Result<Rc<KeyState>, SessionProfileError> {
         let account_key = if per_account {
             session_profile_account_key(account_id).map_err(|_| {
-                let id = str16::slice(account_id.unwrap_or("null"), 0, 80);
+                let id = str16::head(account_id.unwrap_or("null"), 80);
                 session_profile_errors::invalid(format!("\"{id}\" is not a valid account id."))
             })?
         } else {
@@ -1213,7 +1213,7 @@ fn redact(message: &str, resolved: Option<&ResolvedAgentProfile>) -> String {
     }
     let text = json::non_empty(Some(str16::trim(&text))).unwrap_or("Preparation failed.");
     if str16::len(text) > MAX_REASON_LENGTH {
-        format!("{}…", str16::slice(text, 0, MAX_REASON_LENGTH as i64 - 1))
+        format!("{}…", str16::head(text, MAX_REASON_LENGTH - 1))
     } else {
         text.to_owned()
     }

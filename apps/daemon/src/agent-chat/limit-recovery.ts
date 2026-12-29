@@ -49,6 +49,7 @@ import type { EventEmitter } from "node:events";
 import { SYSTEM_ACCOUNT_ID, type AccountSelectionDecision, type AgentAccount, type AgentAdapterId, type SessionSummary } from "@orquester/api";
 import {
   agentChatCommandPath,
+  headChars,
   OVERLOAD_RETRY_BASE_MS,
   OVERLOAD_RETRY_MAX_MS,
   TURN_NOT_IDLE,
@@ -477,7 +478,7 @@ export class ChatLimitRecovery {
       ...(usageResetAt ? { usageResetAt } : {}),
       now,
       reason: "usage_limit",
-      detail: notice.message.slice(0, 500)
+      detail: headChars(notice.message, 500)
     });
     try {
       await this.opts.cooldowns.set(subject.family, subject.account, cooldown);

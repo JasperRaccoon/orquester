@@ -331,7 +331,7 @@ impl SessionProfileImports {
         for id in request.item_ids.iter().collect::<IndexSet<_>>() {
             let found = snapshot.items.iter().find(|candidate| candidate.id == *id).filter(|item| !item.locked);
             let Some((item, kind)) = found.and_then(|item| Some((item, profile_kind(item.kind)?))) else {
-                let shown = str16::slice(id, 0, 120);
+                let shown = str16::head(id, 120);
                 return Err(errors::invalid_item(format!("{} has no item \"{shown}\" to import.", label(agent))).into());
             };
             if let Some(reason) = unavailable_reason(agent, item) {
@@ -354,7 +354,7 @@ impl SessionProfileImports {
                     entries.push(SessionProfileImportEntry::Hook {
                         agent: agent.as_str().to_owned(),
                         enabled: None,
-                        name: Some(str16::slice(&item.name, 0, 200).into_owned()),
+                        name: Some(str16::head(&item.name, 200).to_owned()),
                         hook,
                     });
                 }
@@ -590,7 +590,7 @@ impl SessionProfileImports {
                 }
                 let found = snapshot.items.iter().find(|candidate| candidate.id == item_id && candidate.kind == ProfileItemKind::Plugin);
                 let Some(item) = found else {
-                    let shown = str16::slice(&item_id, 0, 120);
+                    let shown = str16::head(&item_id, 120);
                     return Err(errors::invalid_item(format!("{} has no plugin \"{shown}\".", label(agent))).into());
                 };
                 if let Some(reason) = unavailable_reason(agent, item) {
@@ -736,7 +736,7 @@ impl SessionProfileImports {
                 name: plugin_name(item).to_owned(),
                 marketplace,
                 version: meta_text(item, "version").and_then(non_blank),
-                description: item.description.as_deref().and_then(|text| non_blank(str16::slice(text, 0, 2000).into_owned())),
+                description: item.description.as_deref().and_then(|text| non_blank(str16::head(text, 2000).to_owned())),
             },
             source: Some(source),
             dir,
@@ -865,7 +865,7 @@ impl SessionProfileImports {
         if let Some(name) = &r#ref
             && (!rt::re!(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,249}$").test(name) || name.contains(".."))
         {
-            let shown = str16::slice(name, 0, 80);
+            let shown = str16::head(name, 80);
             return Err(profile_errors::import_failed(format!("\"{shown}\" is not a branch or tag name that can be cloned.")).into());
         }
         let clone_url = parsed.clone_url;
@@ -877,7 +877,7 @@ impl SessionProfileImports {
             if error.is::<AgentProfileError>() {
                 return Err(error);
             }
-            let detail = str16::slice(error.message(), 0, 500);
+            let detail = str16::head(error.message(), 500);
             return Err(profile_errors::import_failed(format!("Could not clone {clone_url}: {detail}")).into());
         }
         let commit = read_git_commit(&tree);
@@ -988,7 +988,7 @@ async fn read_plugin_manifest(dir: &str) -> PluginManifest {
         return PluginManifest {
             claude: rel.starts_with(".claude-plugin").then(|| doc.as_object().cloned().unwrap_or_default()),
             version: field("version").filter(|version| str16::len(version) <= 100).map(str::to_owned).and_then(non_blank),
-            description: field("description").and_then(|text| non_blank(str16::slice(text, 0, 2000).into_owned())),
+            description: field("description").and_then(|text| non_blank(str16::head(text, 2000).to_owned())),
         };
     }
     PluginManifest::default()

@@ -25,7 +25,8 @@
  * (`orq-<boxId>`). Prices (`dph_total`) include the disk's storage.
  */
 
-import type { BoxImageOffer, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type {
   BoxProviderAdapter,
@@ -188,7 +189,7 @@ async function showInstance(credentials: ProviderCredentials, id: number, option
     options
   );
   const instance = data?.instances;
-  return instance && typeof instance === "object" && !Array.isArray(instance) ? instance : null;
+  return isRecord(instance) ? instance : null;
 }
 
 export const vastaiAdapter: BoxProviderAdapter = {
@@ -302,9 +303,10 @@ export const vastaiAdapter: BoxProviderAdapter = {
     const instance = await showInstance(credentials, refField(PROVIDER, num(ref.instanceId), "instance id"), options);
     if (!instance) return { state: "gone", detail: "No longer exists in vast.ai", publicIp: null, hourlyUsd: null };
     const state = instanceState(instance);
+    const message = str(instance.status_msg);
     return {
       state,
-      detail: str(instance.status_msg)?.split("\n")[0]?.slice(0, 200) ?? str(instance.actual_status),
+      detail: message === null ? str(instance.actual_status) : headChars(message.split("\n")[0]!, 200),
       publicIp: str(instance.public_ipaddr)?.trim() ?? null,
       hourlyUsd: hourly(num(instance.dph_total))
     };

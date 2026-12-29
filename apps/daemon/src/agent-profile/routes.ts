@@ -48,6 +48,7 @@ import {
   receiveUpload,
   uploadTempPath
 } from "../upload-stream.ts";
+import { excerpt } from "../error-text.ts";
 import { AgentProfileError, profileErrors } from "./errors.ts";
 import { agentProfilePreviewRoutes } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
@@ -422,7 +423,7 @@ const invalid = profileErrors.invalid;
 
 function agentParam(params: { agent: string }): AgentProfileAgentId {
   if (!isAgentProfileAgentId(params.agent)) {
-    throw profileErrors.unknownAgent(params.agent.length > 40 ? `${params.agent.slice(0, 40)}…` : params.agent);
+    throw profileErrors.unknownAgent(excerpt(params.agent, 40));
   }
   return params.agent;
 }

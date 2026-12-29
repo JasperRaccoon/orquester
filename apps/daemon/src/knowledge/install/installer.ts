@@ -40,7 +40,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { KNOWLEDGE_CONCURRENCY_DEFAULT } from "@orquester/api";
+import { headChars, KNOWLEDGE_CONCURRENCY_DEFAULT } from "@orquester/api";
 import type { PluginInstalledVersion } from "@orquester/config";
 import { isFile } from "../../path-probes.ts";
 import type { KnowledgeRuntime } from "../ports.ts";
@@ -798,7 +798,7 @@ function lastLines(text: string): string {
     .map((line) => line.trim())
     .filter(Boolean);
   const tail = lines.slice(-3).join(" | ");
-  return tail.length > 400 ? `${tail.slice(0, 399)}…` : tail;
+  return tail.length > 400 ? `${headChars(tail, 399)}…` : tail;
 }
 
 // ---- prune, remove, staging ---------------------------------------------------------------------

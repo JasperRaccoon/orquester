@@ -27,6 +27,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
 import {
+  headChars,
   secretCommandProblem,
   secretRunEnvNameProblem,
   SECRET_MIN_MASKED_LENGTH,
@@ -43,6 +44,7 @@ import {
   type SecretRunStatus,
   type SecretRunSummary
 } from "@orquester/api";
+import { isRecord } from "@orquester/config/json";
 
 import type { BoxConnection, BoxProcess } from "../boxes/contracts.ts";
 import { isInside } from "../path-probes.ts";
@@ -258,7 +260,7 @@ function invalid(message: string): SecretsError {
 }
 
 export function checkStart(body: unknown): CheckedStart {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("The request body must be a JSON object.");
+  if (!isRecord(body)) throw invalid("The request body must be a JSON object.");
   const fields = body as Record<string, unknown>;
   const secrets = fields.secrets;
   if (!Array.isArray(secrets) || secrets.length === 0) throw invalid("Name at least one secret.");
@@ -642,13 +644,13 @@ export class SecretRuns {
         detached: true
       });
     } catch (error) {
-      throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+      throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${error instanceof Error ? headChars(error.message, 200) : "unknown error"}`);
     }
     const started = await new Promise<Error | null>((resolveStart) => {
       child.once("spawn", () => resolveStart(null));
       child.once("error", (error) => resolveStart(error));
     });
-    if (started || child.pid === undefined) throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${(started?.message ?? "no process").slice(0, 200)}`);
+    if (started || child.pid === undefined) throw new SecretsError(502, "RUN_FAILED", `The command could not be started: ${headChars(started?.message ?? "no process", 200)}`);
     const pgid = child.pid;
     this.hostGroups.add(pgid);
     const onData = (chunk: Buffer): void => this.push(run, chunk);
@@ -782,7 +784,7 @@ export class SecretRuns {
     try {
       spawned = connection.exec({ command: argv.command, args: argv.args, ...(checked.cwd !== null ? { cwd: checked.cwd } : {}), env, detach: { procId: runId } });
     } catch (error) {
-      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${error instanceof Error ? headChars(error.message, 200) : "unknown error"}`);
     }
     let received = 0;
     let current: BoxProcess = spawned;
@@ -820,7 +822,7 @@ export class SecretRuns {
       };
       const onError = (error: Error): void => {
         cleanup();
-        this.end(run, "lost", `The run failed on ${lookup.name}: ${error.message.slice(0, 200)}`);
+        this.end(run, "lost", `The run failed on ${lookup.name}: ${headChars(error.message, 200)}`);
       };
       const onDetached = (): void => {
         cleanup();
@@ -832,7 +834,7 @@ export class SecretRuns {
           try {
             follow(connection.attach(runId, received));
           } catch (error) {
-            this.end(run, "lost", `${lookup.name} reconnected, but the run could not be followed again: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
+            this.end(run, "lost", `${lookup.name} reconnected, but the run could not be followed again: ${error instanceof Error ? headChars(error.message, 200) : "unknown error"}`);
           }
         });
         const timer = this.clock.setTimer(() => {
@@ -875,7 +877,7 @@ export class SecretRuns {
     });
     if (failure) {
       unfollow();
-      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${failure.message.slice(0, 200)}`);
+      throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${headChars(failure.message, 200)}`);
     }
     run.dispose = () => {
       unfollow();

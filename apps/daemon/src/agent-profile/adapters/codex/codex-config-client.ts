@@ -29,6 +29,7 @@
  * chat adapter's `_generated` bindings hold only what the chat adapter sends.
  */
 
+import { headChars } from "@orquester/api";
 import { withDeadline, DeadlineExceededError } from "../../../agent-host/support/deadline.ts";
 import { spawnProviderChild, type ProviderChild } from "../../../agent-host/support/spawn.ts";
 import { CodexPeer, CodexRequestRefusal, CodexRpcError } from "../../../agent-host/adapters/codex/protocol.ts";
@@ -431,7 +432,7 @@ export class CodexAppServerClient implements CodexConfigClient {
     const detail = redactCliOutput(tail.length > 0 ? `${base}: ${tail}` : base, {
       homeDirs: [this.options.home]
     });
-    return profileErrors.cliFailed(`codex app-server ${method}`, detail.trim().slice(0, 2000));
+    return profileErrors.cliFailed(`codex app-server ${method}`, headChars(detail.trim(), 2000));
   }
 }
 
@@ -461,7 +462,7 @@ export function toProfileError(
   if (code === "configValidationError") {
     return profileErrors.invalidItem(`Codex refused the change: ${message}`);
   }
-  return profileErrors.cliFailed(`codex app-server ${method}`, message.slice(0, 2000));
+  return profileErrors.cliFailed(`codex app-server ${method}`, headChars(message, 2000));
 }
 
 /** `error.data.config_write_error_code` of a `config/*` write refusal, when there is one. */

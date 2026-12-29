@@ -45,7 +45,7 @@ pub async fn provider_request_worded(provider: &str, request: ProviderRequest, o
         let sentence = ["msg", "message"].into_iter().filter_map(|key| json::get_str(&failure.body, &[key])).map(str16::trim).find(|text| !text.is_empty());
         let coded = json::get_str(&failure.body, &["error"]).is_some_and(|code| !rt::re!(r"\s").test(code));
         if let Some(sentence) = sentence.filter(|_| coded) {
-            let message = format!("{provider}: {}", str16::slice(sentence, 0, 300));
+            let message = format!("{provider}: {}", str16::head(sentence, 300));
             return Err(ProviderHttpError::new(provider, failure.status, message, failure.body.clone()).into());
         }
     }

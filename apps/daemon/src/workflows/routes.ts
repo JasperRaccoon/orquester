@@ -343,6 +343,10 @@ async function storedOutput(runStore: FileRunStore, block: PersistedBlockState |
   return runStore.readOutputFile(block.outputFile).catch(() => block.output);
 }
 
+function logNotRedactable(runId: string, missing: string): WorkflowError {
+  return new WorkflowError(404, "RUN_NOT_FOUND", `The log of run ${excerpt(runId)} cannot be shown: ${missing} is no longer on record, so its secrets cannot be redacted.`);
+}
+
 type WorkflowRequest = FastifyRequest<{
   Params: Record<string, string>;
   Querystring: Record<string, string | undefined>;
@@ -388,17 +392,25 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: WorkflowRoute
     return run;
   };
 
-  /** What a run's log is redacted with: what the run redacts of its own, and what the runs above it do (a parent can render a secret into a child's input). */
+  /**
+   * What a run's log is redacted with: what the run redacts of its own, and what the runs above it do
+   * (a parent can render a secret into a child's input). Refused while one of them, or its workflow
+   * (whose secrets went with it), is no longer on record: the log would show those secrets.
+   */
   const logSecretsOf = async (runId: string, run: Pick<WorkflowRunSummary, "workflowId" | "parentRunId">): Promise<Record<string, string>> => {
-    const redactedBy = async (id: string, workflowId: string): Promise<Record<string, string>> =>
-      ownRedactSecrets((await runStore.load(id))?.definition ?? { nodes: [] }, secrets.resolve(workflowId));
+    const redactedBy = async (id: string, workflowId: string): Promise<Record<string, string>> => {
+      if (service.get(workflowId) === null) throw logNotRedactable(runId, `the workflow of run ${excerpt(id)}`);
+      const stored = await runStore.load(id);
+      return ownRedactSecrets(stored?.definition, secrets.resolve(workflowId), stored?.secretExpressions);
+    };
     const union = await redactedBy(runId, run.workflowId);
     const seen = new Set<string>();
     for (let id = run.parentRunId; id !== undefined && !seen.has(id); ) {
       seen.add(id);
-      const above = runStore.summaryOf(id);
-      if (above) addParentSecrets(union, await redactedBy(id, above.workflowId));
-      id = above?.parentRunId;
+      const above: Pick<WorkflowRunSummary, "workflowId" | "parentRunId"> | null = runStore.summaryOf(id) ?? (await runStore.load(id));
+      if (above === null) throw logNotRedactable(runId, `run ${excerpt(id)}, which started it,`);
+      addParentSecrets(union, await redactedBy(id, above.workflowId));
+      id = above.parentRunId;
     }
     return union;
   };

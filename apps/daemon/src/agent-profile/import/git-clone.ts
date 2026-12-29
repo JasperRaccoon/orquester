@@ -12,6 +12,7 @@
 
 import { lstat, readFile, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { headChars } from "@orquester/api";
 import { profileErrors } from "../errors.ts";
 import { redactCliOutput, runAgentCli } from "../infra/index.ts";
 
@@ -52,7 +53,7 @@ function gitCloneArgs(url: string, ref: string | undefined, dest: string): strin
 
 function detail(text: string): string {
   const trimmed = redactCliOutput(text).trim();
-  return trimmed.length > DETAIL_MAX ? `${trimmed.slice(0, DETAIL_MAX - 1)}…` : trimmed;
+  return trimmed.length > DETAIL_MAX ? `${headChars(trimmed, DETAIL_MAX - 1)}…` : trimmed;
 }
 
 /** The default {@link GitCloneFn}. Every failure is a 400 `IMPORT_FAILED` with git's redacted stderr. */

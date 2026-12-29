@@ -907,7 +907,7 @@ fn output_of(result: &CommandResult) -> &str {
 fn last_lines(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').map(str16::trim).filter(|line| !line.is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(3)..].join(" | ");
-    if str16::len(&tail) > 400 { format!("{}…", str16::slice(&tail, 0, 399)) } else { tail }
+    if str16::len(&tail) > 400 { format!("{}…", str16::head(&tail, 399)) } else { tail }
 }
 
 // prune, remove, staging

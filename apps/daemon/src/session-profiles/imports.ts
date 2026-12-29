@@ -34,6 +34,7 @@ import {
   type AddSessionProfilePluginRequest,
   type AgentProfileSnapshot,
   type CopySessionProfileItemsRequest,
+  headChars,
   type ImportSessionProfileFromGlobalRequest,
   type ProfileImportScanResponse,
   type ProfileInstructionsResponse,
@@ -195,7 +196,7 @@ export class SessionProfileImports {
       for (const id of new Set(request.itemIds)) {
         const item = snapshot.items.find((candidate) => candidate.id === id);
         if (item === undefined || item.locked || !(KINDS as readonly string[]).includes(item.kind)) {
-          throw errors.invalidItem(`${label(agent)} has no item "${id.slice(0, 120)}" to import.`);
+          throw errors.invalidItem(`${label(agent)} has no item "${headChars(id, 120)}" to import.`);
         }
         const reason = unavailableReason(agent, item);
         if (reason !== null) throw errors.invalidItem(`"${item.name}" cannot be imported: ${reason}`);
@@ -212,7 +213,7 @@ export class SessionProfileImports {
           case "hook": {
             const detail = await this.global.readItem(agent, id);
             if (detail.kind !== "hook") throw errors.invalidItem(`"${item.name}" is not a hook.`);
-            entries.push({ kind: "hook", agent, name: item.name.slice(0, 200), hook: { ...detail.hook } });
+            entries.push({ kind: "hook", agent, name: headChars(item.name, 200), hook: { ...detail.hook } });
             break;
           }
           case "plugin": {
@@ -396,7 +397,7 @@ export class SessionProfileImports {
         const snapshot = await this.global.snapshot(agent);
         if (!snapshot.installed) throw profileErrors.notInstalled(label(agent));
         const item = snapshot.items.find((candidate) => candidate.id === source.itemId && candidate.kind === "plugin");
-        if (item === undefined) throw errors.invalidItem(`${label(agent)} has no plugin "${source.itemId.slice(0, 120)}".`);
+        if (item === undefined) throw errors.invalidItem(`${label(agent)} has no plugin "${headChars(source.itemId, 120)}".`);
         const reason = unavailableReason(agent, item);
         if (reason !== null) throw errors.invalidItem(`"${item.name}" cannot be added: ${reason}`);
         const dir = await this.globalPluginDir(agent, item, temps);
@@ -512,7 +513,7 @@ export class SessionProfileImports {
   private globalPluginEntry(agent: SessionProfileAgentId, item: ProfileItem, dir: string): SessionProfileImportEntry {
     const marketplace = item.meta?.marketplace;
     const version = nonBlank(item.meta?.version);
-    const description = nonBlank(item.description?.slice(0, 2000));
+    const description = nonBlank(headChars(item.description ?? "", 2000));
     return {
       kind: "plugin",
       agent,
@@ -639,7 +640,7 @@ export class SessionProfileImports {
     const parsed = parseGitImportUrl(fetch.url);
     const ref = fetch.ref ?? parsed.ref;
     if (ref !== undefined && (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,249}$/.test(ref) || ref.includes(".."))) {
-      throw profileErrors.importFailed(`"${ref.slice(0, 80)}" is not a branch or tag name that can be cloned.`);
+      throw profileErrors.importFailed(`"${headChars(ref, 80)}" is not a branch or tag name that can be cloned.`);
     }
     const temp = await this.tempDir("plugin-clone-");
     temps.push(temp);
@@ -648,7 +649,7 @@ export class SessionProfileImports {
       await this.clone(parsed.cloneUrl, ref, tree, { timeoutMs: CLONE_TIMEOUT_MS });
     } catch (error) {
       if (error instanceof AgentProfileError) throw error;
-      throw profileErrors.importFailed(`Could not clone ${parsed.cloneUrl}: ${(error as Error).message.slice(0, 500)}`);
+      throw profileErrors.importFailed(`Could not clone ${parsed.cloneUrl}: ${headChars((error as Error).message, 500)}`);
     }
     const commit = readGitCommit(tree);
     await rm(join(tree, ".git"), { recursive: true, force: true });
@@ -716,7 +717,7 @@ async function readPluginManifest(dir: string): Promise<{ claude?: Record<string
     try {
       const doc = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
       const version = nonBlank(doc.version);
-      const description = nonBlank(typeof doc.description === "string" ? doc.description.slice(0, 2000) : undefined);
+      const description = nonBlank(typeof doc.description === "string" ? headChars(doc.description, 2000) : undefined);
       return {
         ...(rel.startsWith(".claude-plugin") ? { claude: isRecord(doc) ? doc : {} } : {}),
         ...(version !== undefined && version.length <= 100 ? { version } : {}),

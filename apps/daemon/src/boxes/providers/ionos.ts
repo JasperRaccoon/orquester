@@ -20,7 +20,7 @@
  *   shape the shared helper does not read, so this adapter lifts the message.
  */
 
-import type { BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -129,7 +129,7 @@ function headers(credentials: ProviderCredentials): Record<string, string> {
 function ionosMessage(body: unknown): string | null {
   const messages = (body as { messages?: Array<{ message?: unknown }> } | null)?.messages;
   const message = Array.isArray(messages) ? messages[0]?.message : undefined;
-  return typeof message === "string" && message.trim().length > 0 ? message.trim().slice(0, 300) : null;
+  return typeof message === "string" && message.trim().length > 0 ? headChars(message.trim(), 300) : null;
 }
 
 /** `providerRequest` with the token attached and IONOS's error message lifted into the error. */

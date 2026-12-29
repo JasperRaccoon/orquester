@@ -74,8 +74,8 @@ before(async () => {
   await write(join(fsRoot, "uni/istanbul.txt"), "İstanbul\n");
   // CRLF file: matcher must strip the trailing \r from the reported line text.
   await write(join(fsRoot, "src/crlf.txt"), "alpha cat\r\nbeta cat\r\n");
-  // long line (>300 chars) with the match near the very end.
-  await write(join(fsRoot, "src/long.txt"), `${"x".repeat(320)}NEEDLE tail\n`);
+  // long line (>300 chars) whose window around the match starts and ends inside a surrogate pair.
+  await write(join(fsRoot, "src/long.txt"), `${"\u{1f600}".repeat(200)}xNEEDLE${"\u{1f600}".repeat(200)}\n`);
   // binary file: an embedded NUL in the first 8 KiB must skip the whole file.
   await write(join(fsRoot, "bin/binary.bin"), "cat\x00cat\x00cat");
   // file just over 1 MiB: skipped by the size cap even though it contains the query.
@@ -153,10 +153,11 @@ test("node: long line windows start/end but keeps true column", async () => {
   const file = fileOf(res, "src/long.txt");
   assert.ok(file);
   const m = file!.matches[0];
-  assert.equal(m.column, 320); // true offset in the full line
+  assert.equal(m.column, 401); // true offset in the full line
   assert.equal(m.matchLength, 6);
   assert.ok(m.start < m.column, "windowed start diverges below the true column on a long line");
-  assert.ok(m.text.includes("NEEDLE"));
+  assert.equal(m.text.slice(m.start, m.end), "NEEDLE");
+  assert.equal(m.text, `${"\u{1f600}".repeat(40)}xNEEDLE${"\u{1f600}".repeat(106)}`);
 });
 
 // --- unicode case-fold offset correctness --------------------------------------

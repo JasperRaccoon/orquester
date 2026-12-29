@@ -38,7 +38,7 @@ import type {
   TurnState,
   TurnTokenUsage
 } from "@orquester/api/agent-chat";
-import { parseAgentGoal, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
+import { headChars, parseAgentGoal, parseDelegateView, SETTLED_TURN_STATES } from "@orquester/api/agent-chat";
 import { asRecord, recordOrUndefined } from "@orquester/config/json";
 import {
   agentHostExtraRoutes,
@@ -756,7 +756,7 @@ export function sanitizeUsageLimitNotice(value: unknown): ThreadUsageLimitNotice
     activityId: row.activityId,
     turnId: row.turnId as string | null,
     ...(resetsAt !== undefined ? { resetsAt } : {}),
-    message: typeof row.message === "string" ? row.message.slice(0, 500) : "",
+    message: typeof row.message === "string" ? headChars(row.message, 500) : "",
     at: row.at,
     parked: row.parked === true,
     ...(row.kind === "overloaded" ? { kind: "overloaded" as const } : {})

@@ -260,7 +260,7 @@ fn classify(cli_code: Option<&str>, reason: Option<&str>, message: &str, hint: O
 const CLIP: usize = 600;
 
 fn clip(text: &str) -> String {
-    if str16::len(text) > CLIP { format!("{}…", str16::slice(text, 0, CLIP as i64 - 1)) } else { text.to_owned() }
+    if str16::len(text) > CLIP { format!("{}…", str16::head(text, CLIP - 1)) } else { text.to_owned() }
 }
 
 /// How to run the CLI for a host: its own command, else the toolchain's pinned install under Node.

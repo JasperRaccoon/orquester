@@ -741,7 +741,7 @@ export class LineageService {
     if (veto.action === "hold") {
       entry.state = "failed";
       entry.held = true;
-      entry.error = veto.reason.slice(0, 2_000);
+      entry.error = headChars(veto.reason, 2_000);
       this.retryAt.delete(entry.mergeId);
       await this.persist([entry.parentSessionId, entry.childSessionId]);
     } else if (veto.action === "drop") {
@@ -770,7 +770,7 @@ export class LineageService {
       if (!current || current.state === "failed") return;
       current.state = "failed";
       current.held = true;
-      current.error = reason.slice(0, 2_000);
+      current.error = headChars(reason, 2_000);
       this.retryAt.delete(mergeId);
       await this.persist([current.parentSessionId, current.childSessionId]);
     });
@@ -791,7 +791,7 @@ export class LineageService {
   private markFailed(entry: MergeOutboxEntry, message: string): void {
     entry.state = "failed";
     entry.attempts = (entry.attempts ?? 0) + 1;
-    entry.error = message.slice(0, 2_000);
+    entry.error = headChars(message, 2_000);
   }
 
   /** When a merge refused by a deadline may be tried again (epoch ms): never back to back. */
@@ -804,7 +804,7 @@ export class LineageService {
   /** A deadline refusal: counted, said, and tried again once the retry delay has passed. */
   private noteRetry(entry: MergeOutboxEntry, message: string): void {
     entry.attempts = (entry.attempts ?? 0) + 1;
-    entry.error = message.slice(0, 2_000);
+    entry.error = headChars(message, 2_000);
     this.retryAt.set(entry.mergeId, this.nowMs() + (this.opts.retryDelayMs ?? this.opts.recheckMs ?? DEFAULT_RECHECK_MS));
   }
   /**

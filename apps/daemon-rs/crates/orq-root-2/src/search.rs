@@ -961,7 +961,7 @@ pub async fn run_ripgrep(root: &str, opts: &RipgrepOpts, spawn_in: Option<&Searc
 fn ripgrep_failure(code: Option<i64>, stderr: &str, field_by_glob: &HashMap<String, FsSearchField>) -> FsSearchError {
     let lines: Vec<&str> = str16::trim(stderr).split('\n').collect();
     let tail = lines[lines.len().saturating_sub(4)..].join(" ");
-    let tail = match str16::slice(&tail, 0, 500).into_owned() {
+    let tail = match str16::head(&tail, 500).to_owned() {
         tail if tail.is_empty() => format!("ripgrep exited with code {}.", code.map_or("null".to_owned(), |code| code.to_string())),
         tail => tail,
     };
@@ -1504,13 +1504,16 @@ fn line_match(line: i64, text: &str, MatchSpan { start, end }: MatchSpan) -> FsS
     if length <= SEARCH_LINE_TEXT_LIMIT {
         return FsSearchMatch { line, text: text.to_owned(), start, end, column: start, match_length };
     }
-    let window_start = (start - 80).min(length - SEARCH_LINE_TEXT_LIMIT).max(0);
+    // Neither end of the window splits a surrogate pair.
+    let window = &text[str16::byte_index(text, (start - 80).min(length - SEARCH_LINE_TEXT_LIMIT).max(0) as usize)..];
+    let window_start = length - str16::len(window) as i64;
+    let window = str16::head(window, SEARCH_LINE_TEXT_LIMIT as usize);
     let adjusted_start = (start - window_start).max(0);
     FsSearchMatch {
         line,
-        text: str16::slice(text, window_start, window_start + SEARCH_LINE_TEXT_LIMIT).into_owned(),
+        text: window.to_owned(),
         start: adjusted_start,
-        end: SEARCH_LINE_TEXT_LIMIT.min(adjusted_start + match_length),
+        end: (str16::len(window) as i64).min(adjusted_start + match_length),
         column: start,
         match_length,
     }

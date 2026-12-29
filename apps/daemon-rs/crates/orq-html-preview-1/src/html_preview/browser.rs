@@ -193,8 +193,7 @@ impl ConsoleLog {
             return;
         }
         let text = rt::re!(r"http://orquester-page\.localhost/page\.html(?:#[^\s:]*)?", "g").replace(raw, PAGE_NAME);
-        let text = if str16::len(&text) > MAX_CONSOLE_TEXT_CHARS { format!("{}…", str16::slice(&text, 0, MAX_CONSOLE_TEXT_CHARS as i64)) } else { text.to_string() };
-        messages.push(HtmlConsoleMessage { level, text });
+        messages.push(HtmlConsoleMessage { level, text: str16::excerpt(&text, MAX_CONSOLE_TEXT_CHARS) });
     }
 
     fn list(&self) -> Vec<HtmlConsoleMessage> {

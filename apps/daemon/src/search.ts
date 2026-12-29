@@ -1,3 +1,4 @@
+import { headChars } from "@orquester/api";
 import type {
   FsFilesResponse,
   FsProjectFile,
@@ -781,7 +782,7 @@ export async function runRipgrep(
         finishOk();
         return;
       }
-      const tail = stderrBuf.trim().split("\n").slice(-4).join(" ").slice(0, 500) || `ripgrep exited with code ${code}.`;
+      const tail = headChars(stderrBuf.trim().split("\n").slice(-4).join(" "), 500) || `ripgrep exited with code ${code}.`;
       // A bad `-g` glob and a bad regex both exit 2; distinguish by stderr so the
       // client can annotate the right field. Check glob first — rg's glob error text
       // ("error parsing glob '…'") also matches the regex pattern below.
@@ -1333,12 +1334,15 @@ function formatLineMatch(line: string, start: number, end: number): Omit<FsSearc
   const matchLength = end - start;
   if (line.length <= SEARCH_LINE_TEXT_LIMIT) return { text: line, start, end, column: start, matchLength };
 
-  const windowStart = Math.max(0, Math.min(start - 80, line.length - SEARCH_LINE_TEXT_LIMIT));
+  let windowStart = Math.max(0, Math.min(start - 80, line.length - SEARCH_LINE_TEXT_LIMIT));
+  // Neither end of the window splits a surrogate pair.
+  if (/^[\uDC00-\uDFFF]/.test(line[windowStart]!)) windowStart = Math.max(0, windowStart - 1);
+  const text = headChars(line.slice(windowStart), SEARCH_LINE_TEXT_LIMIT);
   const adjustedStart = Math.max(0, start - windowStart);
   return {
-    text: line.slice(windowStart, windowStart + SEARCH_LINE_TEXT_LIMIT),
+    text,
     start: adjustedStart,
-    end: Math.min(SEARCH_LINE_TEXT_LIMIT, adjustedStart + matchLength),
+    end: Math.min(text.length, adjustedStart + matchLength),
     column: start,
     matchLength
   };

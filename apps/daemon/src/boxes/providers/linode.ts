@@ -21,7 +21,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import type { BoxGpuInfo, BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxGpuInfo, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -132,7 +132,7 @@ function errorReasons(body: unknown): string | null {
       typeof entry?.reason === "string" ? (typeof entry.field === "string" && entry.field ? `${entry.field}: ${entry.reason}` : entry.reason) : null
     )
     .filter((reason): reason is string => reason !== null);
-  return reasons.length > 0 ? reasons.join("; ").slice(0, 300) : null;
+  return reasons.length > 0 ? headChars(reasons.join("; "), 300) : null;
 }
 
 /** {@link providerRequest} with Linode's error reasons as the message. */

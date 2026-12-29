@@ -439,7 +439,7 @@ fn signal_group(pgid: i64, signal: Signal) {
 
 /// 502 `RUN_FAILED`.
 fn not_started(target: &str, reason: &str) -> Error {
-    refused(502, SecretsErrorCode::RunFailed, format!("The command could not be started{target}: {}", str16::slice(reason, 0, 200)))
+    refused(502, SecretsErrorCode::RunFailed, format!("The command could not be started{target}: {}", str16::head(reason, 200)))
 }
 
 /// One run. Shared as `Rc<Run>` with its process listeners and timers.
@@ -1213,7 +1213,7 @@ impl MachineRun {
         let (this, clean) = (self.clone(), cleanup.clone());
         let on_error = move |error: &Error| {
             clean();
-            this.lost(&format!("The run failed on {}: {}", this.name, str16::slice(error.message(), 0, 200)));
+            this.lost(&format!("The run failed on {}: {}", this.name, str16::head(error.message(), 200)));
         };
         let (this, clean) = (self.clone(), cleanup.clone());
         let on_detached = move || {
@@ -1245,7 +1245,7 @@ impl MachineRun {
             match this.connection.attach(&this.run_id, this.received.get()) {
                 Ok(proc) => this.follow(proc),
                 Err(error) => {
-                    let reason = str16::slice(error.message(), 0, 200);
+                    let reason = str16::head(error.message(), 200);
                     this.lost(&format!("{} reconnected, but the run could not be followed again: {reason}", this.name));
                 }
             }

@@ -64,7 +64,7 @@ fn error_reason(body: &Value) -> Option<String> {
     let part = |key: &str| body.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
     if let Some(reason) = part("reason") {
         let details = part("details").map_or_else(String::new, |details| format!(", {details}"));
-        return Some(rt::str16::slice(&format!("{reason}{details}"), 0, 300).into_owned());
+        return Some(rt::str16::head(&format!("{reason}{details}"), 300).to_owned());
     }
     part("result").map(|result| result.replace('_', " "))
 }

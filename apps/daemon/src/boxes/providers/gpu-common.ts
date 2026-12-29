@@ -4,7 +4,7 @@
  * `gpu-providers.ts` so adapters do not import the module that imports them.
  */
 
-import type { BoxGpuInfo } from "@orquester/api";
+import { headChars, type BoxGpuInfo } from "@orquester/api";
 
 import type { ProviderCallOptions, ProviderCredentials } from "../contracts.ts";
 import { ProviderHttpError, abortableDelay, isAuthError, providerRequest } from "./http.ts";
@@ -61,7 +61,7 @@ export async function providerRequestWorded<T>(provider: string, request: Provid
     const body = error instanceof ProviderHttpError ? (error.body as Record<string, unknown> | null) : null;
     const sentence = body && typeof body === "object" ? [body.msg, body.message].find((value) => typeof value === "string" && value.trim()) : undefined;
     if (error instanceof ProviderHttpError && typeof body?.error === "string" && !/\s/.test(body.error) && typeof sentence === "string") {
-      throw new ProviderHttpError(provider, error.status, `${provider}: ${sentence.trim().slice(0, 300)}`, error.body);
+      throw new ProviderHttpError(provider, error.status, `${provider}: ${headChars(sentence.trim(), 300)}`, error.body);
     }
     throw error;
   }

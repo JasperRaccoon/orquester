@@ -37,6 +37,7 @@ import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import {
+  headChars,
   isBoxKind,
   isBoxProviderId,
   TEMPORARY_BOX_MAX_LIFETIME_MINUTES,
@@ -51,6 +52,7 @@ import {
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
+import { isRecord } from "@orquester/config/json";
 
 import { errorText } from "../../error-text.ts";
 import { isInside } from "../../path-probes.ts";
@@ -128,7 +130,7 @@ const NOT_FOUND = refuse(404, "BOX_NOT_FOUND", "No temporary box of this chat ha
 const MAX_MESSAGE_CHARS = 600;
 
 function clip(text: string, max = MAX_MESSAGE_CHARS): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  return text.length <= max ? text : `${headChars(text, max - 1)}…`;
 }
 
 /** An error's name and code only, for logs: messages can quote paths or provider text. */
@@ -1788,7 +1790,7 @@ function notReadyMessage(box: BoxSummary): string {
 
 /** The create body, validated, or the reason it is refused. */
 function parseCreateRequest(body: unknown): CreateTemporaryBoxRequest | string {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return "The body must be an object.";
+  if (!isRecord(body)) return "The body must be an object.";
   const b = body as Record<string, unknown>;
   if (!isBoxKind(b.kind)) return "kind is not a box kind.";
   if (!isBoxProviderId(b.provider)) return "provider is not a box provider.";

@@ -1319,7 +1319,7 @@ fn names(entry: &MergeOutboxEntry, session_id: &str) -> bool {
 
 /// A refusal as an entry keeps it.
 fn refusal_text(message: &str) -> String {
-    str16::slice(message, 0, 2_000).into_owned()
+    str16::head(message, 2_000).to_owned()
 }
 fn mark_failed(entry: &SharedEntry, message: &str) {
     let mut entry = entry.borrow_mut();

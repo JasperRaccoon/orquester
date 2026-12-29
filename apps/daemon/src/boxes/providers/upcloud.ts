@@ -22,7 +22,7 @@
  *   together with its storage (`storages=1&backups=delete`).
  */
 
-import type { BoxImageOffer, BoxKind, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";
+import { headChars, type BoxImageOffer, type BoxKind, type BoxRegionOffer, type BoxSizeOffer } from "@orquester/api";
 
 import type {
   BoxProviderAdapter,
@@ -143,7 +143,7 @@ async function upRequest<T>(
     if (error instanceof ProviderHttpError) {
       const detail = (error.body as { error?: { error_message?: unknown; error_code?: unknown } } | null)?.error;
       if (typeof detail?.error_message === "string" && detail.error_message.trim()) {
-        throw new ProviderHttpError(PROVIDER, error.status, `${PROVIDER}: ${detail.error_message.trim().slice(0, 300)}`, error.body);
+        throw new ProviderHttpError(PROVIDER, error.status, `${PROVIDER}: ${headChars(detail.error_message.trim(), 300)}`, error.body);
       }
     }
     throw error;

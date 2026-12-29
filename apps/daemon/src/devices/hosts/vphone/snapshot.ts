@@ -5,6 +5,7 @@
  * lines), with each ref's frame kept so a later `tap @eN` lands on the same element.
  */
 
+import { headChars } from "@orquester/api";
 import type { DeviceRect } from "../../host.ts";
 
 export interface VphoneUiElement {
@@ -61,7 +62,7 @@ export function parseUiTree(result: Record<string, unknown>): VphoneUiElement[] 
   return out;
 }
 
-const quote = (text: string): string => JSON.stringify(text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1)}…` : text);
+const quote = (text: string): string => JSON.stringify(text.length > LABEL_MAX ? `${headChars(text, LABEL_MAX - 1)}…` : text);
 
 /** One line per element: `@e3 [button] "About" id=com.apple.settings.general.about`. */
 export function renderSnapshot(elements: readonly VphoneUiElement[], truncated = false): VphoneSnapshot {

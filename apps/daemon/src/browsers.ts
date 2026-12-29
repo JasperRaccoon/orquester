@@ -8,7 +8,8 @@ import {
   type BrowserStateMessage,
   type BrowserStatus,
   type BrowserSummary,
-  type BrowserViewportMode
+  type BrowserViewportMode,
+  headChars
 } from "@orquester/api";
 import { type BrowserRecord, type BrowsersFile, parseBrowsersFile } from "@orquester/config";
 import {
@@ -309,7 +310,7 @@ export class BrowserManager {
       if (this.has(tab)) {
         tab.status = "error";
         tab.progress = undefined;
-        tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
+        tab.errorMessage = error instanceof Error ? headChars(error.message, 500) : String(error);
         this.emitUpdated(tab);
         sink.onState(this.state(tab));
       }
@@ -461,7 +462,7 @@ export class BrowserManager {
     if (!cdp || typeof text !== "string" || text.length === 0) return;
     // Viewer-clipboard paste. Cap defensively — Input.insertText is synchronous
     // in the renderer and a multi-MB paste would stall it.
-    void cdp.send("Input.insertText", { text: text.slice(0, 262_144) }).catch(() => undefined);
+    void cdp.send("Input.insertText", { text: headChars(text, 262_144) }).catch(() => undefined);
   }
 
   dispatchTouch(id: string, kind: "start" | "move" | "end" | "cancel", points: Array<{ x: number; y: number }>): void {
@@ -548,7 +549,7 @@ export class BrowserManager {
   private refuse(tab: Tab, error: unknown): void {
     tab.refused = true;
     tab.status = "error";
-    tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
+    tab.errorMessage = error instanceof Error ? headChars(error.message, 500) : String(error);
   }
 
   /** A refused tab shows its page again. */
@@ -655,7 +656,7 @@ export class BrowserManager {
     void page?.close().catch(() => undefined);
     tab.status = "error";
     tab.progress = undefined;
-    tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
+    tab.errorMessage = error instanceof Error ? headChars(error.message, 500) : String(error);
     this.emitUpdated(tab);
     this.pushState(tab);
   }

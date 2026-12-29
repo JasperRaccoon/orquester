@@ -399,7 +399,7 @@ impl VphoneCli {
 pub fn last_line(result: &DeviceCommandResult) -> String {
     let output = format!("{}\n{}", result.stderr, result.stdout);
     let last = output.split('\n').map(str16::trim).rfind(|line| !line.is_empty());
-    last.map_or_else(|| format!("exit {}", result.exit_code), |line| str16::slice(line, 0, 300).into_owned())
+    last.map_or_else(|| format!("exit {}", result.exit_code), |line| str16::head(line, 300).to_owned())
 }
 
 /// A lease's machine: `orq-<leaseId>` (letters, digits and dashes).

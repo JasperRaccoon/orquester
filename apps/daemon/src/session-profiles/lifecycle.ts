@@ -68,6 +68,7 @@ import { lstat, mkdir, readFile, readdir, rename, rm, rmdir } from "node:fs/prom
 import { dirname, join, resolve } from "node:path";
 import {
   AGENT_PROFILE_AGENT_LABELS,
+  headChars,
   SESSION_PROFILES_CHANNEL,
   SESSION_PROFILE_AGENTS,
   isSessionProfileAgentId,
@@ -754,7 +755,7 @@ export class SessionProfileLifecycle {
     try {
       accountKey = perAccount ? sessionProfileAccountKey(accountId) : SESSION_PROFILE_SHARED_ACCOUNT_KEY;
     } catch {
-      throw sessionProfileErrors.invalid(`"${String(accountId).slice(0, 80)}" is not a valid account id.`);
+      throw sessionProfileErrors.invalid(`"${headChars(String(accountId), 80)}" is not a valid account id.`);
     }
     try {
       keyDir = sessionProfilePreparedKeyDir(this.appdir, profileId, agent, accountKey);
@@ -990,7 +991,7 @@ function redact(message: string, resolved: ResolvedAgentProfile | null): string 
     for (const secret of secrets) text = text.split(secret).join("•••");
   }
   text = text.trim() || "Preparation failed.";
-  return text.length > MAX_REASON_LENGTH ? `${text.slice(0, MAX_REASON_LENGTH - 1)}…` : text;
+  return text.length > MAX_REASON_LENGTH ? `${headChars(text, MAX_REASON_LENGTH - 1)}…` : text;
 }
 
 function isMissing(error: unknown): boolean {

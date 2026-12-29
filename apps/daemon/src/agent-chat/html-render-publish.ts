@@ -20,6 +20,7 @@ import { open, readlink, realpath, stat, type FileHandle } from "node:fs/promise
 import * as path from "node:path";
 
 import {
+  headChars,
   HTML_RENDER_MAX_HTML_CHARS,
   HTML_RENDER_MAX_TITLE_LENGTH,
   clampHtmlRenderHeight,
@@ -438,7 +439,7 @@ export async function publishHtmlRender(
   deps: HtmlRenderPublishDeps,
   input: PublishHtmlRenderInput
 ): Promise<HtmlRenderReference> {
-  const title = input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML";
+  const title = headChars(input.title.trim(), HTML_RENDER_MAX_TITLE_LENGTH) || "HTML";
   const root = await deps.sandboxRoot(input.threadId);
   const images = root === null ? undefined : deps.images?.(root);
   // Compared against each image's realpath, so it must be one too (taken where the images are).

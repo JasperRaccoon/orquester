@@ -80,7 +80,7 @@ fn error_reasons(body: &Value) -> Option<String> {
             })
         })
         .collect();
-    if reasons.is_empty() { None } else { Some(rt::str16::slice(&reasons.join("; "), 0, 300).into_owned()) }
+    if reasons.is_empty() { None } else { Some(rt::str16::head(&reasons.join("; "), 300).to_owned()) }
 }
 
 /// [`provider_request`] with Linode's error reasons as the message.

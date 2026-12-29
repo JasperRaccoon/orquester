@@ -455,10 +455,7 @@ fn agent_id(value: Option<&Value>) -> Option<AgentProfileAgentId> {
 
 fn agent_param(request: &Request) -> rt::Result<AgentProfileAgentId> {
     let agent = request.param("agent");
-    AgentProfileAgentId::from_name(agent).ok_or_else(|| {
-        let shown = if str16::len(agent) > 40 { format!("{}…", str16::slice(agent, 0, 40)) } else { agent.to_owned() };
-        profile_errors::unknown_agent(&shown).into()
-    })
+    AgentProfileAgentId::from_name(agent).ok_or_else(|| profile_errors::unknown_agent(&str16::excerpt(agent, 40)).into())
 }
 
 fn id_param(request: &Request) -> rt::Result<&str> {
