@@ -286,3 +286,16 @@ test("a link lost for a moment while the gate starts does not fail its start", a
   assert.ok(gate.stream());
   assert.ok(stateReads > 2);
 });
+
+test("a gate disposed while it starts keeps no forward to the machine", async () => {
+  const m = await machine("linux");
+  const gate = m.gate();
+  const read = m.link.readFile;
+  m.link.readFile = async (path, options) => {
+    if (path.endsWith("/state.json")) await gate.dispose();
+    return read(path, options);
+  };
+  await gate.ensure(m.place);
+  assert.ok(await m.gatePort());
+  assert.equal(gate.stream(), null);
+});

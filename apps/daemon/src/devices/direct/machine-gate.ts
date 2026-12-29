@@ -133,7 +133,7 @@ async function readText(link: BoxConnection, path: string): Promise<string | nul
   try {
     const stream = await link.readFile(path, { length: 512 * 1024 });
     let text = "";
-    for await (const chunk of stream) text += typeof chunk === "string" ? chunk : (chunk as Buffer).toString("utf8");
+    for await (const chunk of stream.setEncoding("utf8")) text += chunk;
     return text;
   } catch (error) {
     // The link may be back already: its loss is no answer about the file.
@@ -261,7 +261,8 @@ export class DirectStreamGate {
       await this.forget();
       await this.start(link, place, files);
     }
-    if (this.closed) return;
+    // Disposed meanwhile, when there was no forward to close yet.
+    if (this.closed) return this.forget();
     this.watchEvents();
     this.serveTimer ??= setInterval(() => void this.tick(), SERVE_CHECK_MS);
     this.serveTimer.unref?.();
@@ -319,8 +320,8 @@ export class DirectStreamGate {
     let exited: string | null = null;
     let stderr = "";
     proc.stdout.resume();
-    proc.stderr.on("data", (chunk: Buffer | string) => {
-      stderr = (stderr + chunk.toString()).slice(-2000);
+    proc.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-2000);
     });
     proc.once("exit", (code, signal) => {
       exited = `exit ${code ?? signal ?? "?"}`;

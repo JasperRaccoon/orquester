@@ -392,6 +392,8 @@ impl DirectStreamGate {
             self.start(&*link, place, &files).await?;
         }
         if self.closed.get() {
+            // Disposed meanwhile, when there was no forward to close yet.
+            self.forget().await;
             return Ok(());
         }
         self.watch_events();
@@ -490,8 +492,8 @@ impl DirectStreamGate {
         let stderr: Rc<RefCell<String>> = Rc::default();
         proc.stdout().resume();
         let tail = stderr.clone();
-        proc.stderr().on_data(move |chunk| {
-            let text = format!("{}{}", tail.borrow(), String::from_utf8_lossy(chunk));
+        proc.stderr().on_text(move |text| {
+            let text = format!("{}{text}", tail.borrow());
             *tail.borrow_mut() = str16::slice_from(&text, -2000).into_owned();
         });
         let ended = exited.clone();

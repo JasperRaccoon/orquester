@@ -367,3 +367,24 @@ async fn a_link_lost_for_a_moment_while_the_gate_starts_does_not_fail_its_start(
     assert!(state_reads.get() > 2);
     m.close().await;
 }
+
+/// a gate disposed while it starts keeps no forward to the machine
+#[rt::test]
+async fn a_gate_disposed_while_it_starts_keeps_no_forward_to_the_machine() {
+    let m = machine(BoxOs::Linux).await;
+    let gate = m.gate();
+    let (read, starting) = (m.link.read_file.borrow().clone(), Rc::downgrade(&gate));
+    m.link.read_file.replace(Rc::new(move |path, options| {
+        let (state, reading, starting) = (path.ends_with("/state.json"), read(path, options), starting.upgrade());
+        Box::pin(async move {
+            if let Some(gate) = starting.filter(|_| state) {
+                gate.dispose().await;
+            }
+            reading.await
+        })
+    }));
+    gate.ensure(m.place.clone()).await;
+    assert!(m.gate_state().is_some());
+    assert!(gate.stream().is_none());
+    m.close().await;
+}
