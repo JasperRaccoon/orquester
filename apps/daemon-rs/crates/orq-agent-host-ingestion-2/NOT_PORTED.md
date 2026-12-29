@@ -12,3 +12,7 @@ Two robustness tests of `ingestion/index.test.ts` feed what the Rust types canno
 Every other test is ported. Tests that TS writes as a loop around `it()` are one table test each.
 
 `eventsOfType` of `ingestion/test-harness.ts` has no counterpart: the Rust adapter tests filter the events' JSON in their own crates.
+
+# TypeScript exports under another form
+
+- `resolutionsOf` of `ingestion/test-harness.ts`: `resolutions_of` in `tests/part2/session_test.rs` of `orq-adapter-codex-7`, beside the tests that use it.

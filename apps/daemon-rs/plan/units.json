@@ -895,6 +895,7 @@
    "apps/daemon/src/desktops/x11/connection.ts",
    "apps/daemon/src/desktops/x11/damage.ts",
    "apps/daemon/src/desktops/x11/protocol.ts",
+   "apps/daemon/src/desktops/x11/testing.ts",
    "apps/daemon/src/desktops/x11/xauth.ts",
    "apps/daemon/src/desktops/x11/xres.ts",
    "apps/daemon/src/desktops/x11/xtest.ts"
@@ -990,7 +991,8 @@
    "apps/daemon/src/devices/leases.test.ts",
    "apps/daemon/src/devices/pool.test.ts",
    "apps/daemon/src/devices/store.test.ts",
-   "apps/daemon/src/devices/toolchain/lock.test.ts"
+   "apps/daemon/src/devices/toolchain/lock.test.ts",
+   "apps/daemon/src/devices/toolchain/npm-tools.test.ts"
   ]
  },
  {
@@ -1231,7 +1233,9 @@
    "apps/daemon/src/workflows/prompt-renderer.ts",
    "apps/daemon/src/workflows/reference-index.ts"
   ],
-  "tests": []
+  "tests": [
+   "apps/daemon/src/workflows/notifier.test.ts"
+  ]
  },
  {
   "name": "orq-mcp-3",
@@ -1492,7 +1496,6 @@
    "apps/daemon/src/tmux-service-session.test.ts",
    "apps/daemon/src/tmux-service-window.test.ts",
    "apps/daemon/src/tmux.test.ts",
-   "apps/daemon/src/tmux.testing.ts",
    "apps/daemon/src/todos.test.ts",
    "apps/daemon/src/ts-worker.test.ts",
    "apps/daemon/src/usage-first-reading.test.ts",
@@ -1554,6 +1557,7 @@
    "apps/daemon/src/agent-host/boxes/remote-child.ts",
    "apps/daemon/src/agent-host/checkpoints/box-git.ts",
    "apps/daemon/src/agent-host/checkpoints/git.ts",
+   "apps/daemon/src/agent-host/ingestion/text-boundary.ts",
    "apps/daemon/src/agent-host/orchestration/continuation-prompt.ts",
    "apps/daemon/src/agent-host/orchestration/errors.ts",
    "apps/daemon/src/agent-host/orchestration/fork.ts",
@@ -1565,6 +1569,7 @@
   ],
   "tests": [
    "apps/daemon/src/agent-host/checkpoints/git.test.ts",
+   "apps/daemon/src/agent-host/ingestion/text-boundary.test.ts",
    "apps/daemon/src/agent-host/orchestration/continuation-prompt.test.ts",
    "apps/daemon/src/agent-host/orchestration/launch-config.test.ts"
   ]
@@ -1645,8 +1650,7 @@
   "tests": [
    "apps/daemon/src/devices/screenshot-image.test.ts",
    "apps/daemon/src/devices/toolchain/android-sdk.test.ts",
-   "apps/daemon/src/devices/toolchain/index.test.ts",
-   "apps/daemon/src/devices/toolchain/npm-tools.test.ts"
+   "apps/daemon/src/devices/toolchain/index.test.ts"
   ]
  },
  {
@@ -2136,6 +2140,7 @@
    "apps/daemon/src/agent-host/orchestration/turn-watchdog.ts"
   ],
   "tests": [
+   "apps/daemon/src/agent-host/orchestration/liveness.test.ts",
    "apps/daemon/src/agent-host/orchestration/turn-watchdog.test.ts"
   ]
  },
@@ -2183,12 +2188,10 @@
    "apps/daemon/src/agent-host/ingestion/activities.ts",
    "apps/daemon/src/agent-host/ingestion/coalesce.ts",
    "apps/daemon/src/agent-host/ingestion/message-ids.ts",
-   "apps/daemon/src/agent-host/ingestion/session-status.ts",
-   "apps/daemon/src/agent-host/ingestion/text-boundary.ts"
+   "apps/daemon/src/agent-host/ingestion/session-status.ts"
   ],
   "tests": [
-   "apps/daemon/src/agent-host/ingestion/coalesce.test.ts",
-   "apps/daemon/src/agent-host/ingestion/text-boundary.test.ts"
+   "apps/daemon/src/agent-host/ingestion/coalesce.test.ts"
   ]
  },
  {
@@ -2936,7 +2939,6 @@
   "files": [
    "apps/daemon/src/agent-chat/home-prep.ts",
    "apps/daemon/src/agent-chat/owner.ts",
-   "apps/daemon/src/agent-chat/service.testing.ts",
    "apps/daemon/src/agent-chat/service.ts"
   ],
   "tests": [
@@ -3180,6 +3182,7 @@
    "apps/daemon/src/knowledge/linking/prompts.test.ts",
    "apps/daemon/src/knowledge/linking/relink.test.ts",
    "apps/daemon/src/knowledge/linking/service.test.ts",
+   "apps/daemon/src/knowledge/linking/state.test.ts",
    "apps/daemon/src/knowledge/linking/turn.test.ts",
    "apps/daemon/src/knowledge/search/concept-family-summaries.test.ts",
    "apps/daemon/src/knowledge/search/concept-summaries.test.ts",
@@ -3366,7 +3369,6 @@
    "apps/daemon/src/agent-host/orchestration/identity.test.ts",
    "apps/daemon/src/agent-host/orchestration/idle-compaction.test.ts",
    "apps/daemon/src/agent-host/orchestration/item-reads.test.ts",
-   "apps/daemon/src/agent-host/orchestration/liveness.test.ts",
    "apps/daemon/src/agent-host/orchestration/orchestrator.caused-by.test.ts",
    "apps/daemon/src/agent-host/orchestration/orchestrator.replay.test.ts",
    "apps/daemon/src/agent-host/orchestration/orchestrator.test.ts",
@@ -3407,7 +3409,6 @@
    "apps/daemon/src/workflows/expression-preview.test.ts",
    "apps/daemon/src/workflows/loops/state.test.ts",
    "apps/daemon/src/workflows/nodes/nodes.test.ts",
-   "apps/daemon/src/workflows/notifier.test.ts",
    "apps/daemon/src/workflows/services.test.ts",
    "apps/daemon/src/workflows/summary.test.ts"
   ]
@@ -3440,7 +3441,6 @@
    "apps/daemon/src/agent-host/adapters/codex/seam-testing.ts",
    "apps/daemon/src/agent-host/adapters/codex/session-testing.ts",
    "apps/daemon/src/agent-host/adapters/codex/testing.ts",
-   "apps/daemon/src/mcp/testing/call-tool.ts",
    "apps/daemon/src/mcp/testing/scenario-world.ts",
    "apps/daemon/src/workflows/testing/daemon-harness.ts"
   ],
@@ -3534,10 +3534,12 @@
  {
   "name": "typescript-only",
   "files": [
+   "apps/daemon/src/agent-chat/service.testing.ts",
    "apps/daemon/src/agent-host/adapters/fixture-redaction.test.ts",
    "apps/daemon/src/agent-host/adapters/opencode/testing/fixtures.ts",
    "apps/daemon/src/agent-host/index/history.bench.ts",
    "apps/daemon/src/agent-host/index/queries.bench.ts",
+   "apps/daemon/src/agent-host/server/testing.ts",
    "apps/daemon/src/devices/android/integration.it.ts",
    "apps/daemon/src/devices/android/it-support.ts",
    "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
@@ -3558,8 +3560,10 @@
    "apps/daemon/src/git.bench.ts",
    "apps/daemon/src/knowledge/routes-data.testing.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
+   "apps/daemon/src/mcp/testing/call-tool.ts",
    "apps/daemon/src/path-probes.ts",
    "apps/daemon/src/server-testing.ts",
+   "apps/daemon/src/tmux.testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
    "apps/daemon/src/workflows/testing/rejects.ts",
