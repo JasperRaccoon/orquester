@@ -944,7 +944,7 @@ pub fn default_knowledge_installer_deps() -> KnowledgeInstallerDeps {
                     return Err(Error::new(format!("HTTP {} from {url} had no body", response.status())));
                 };
                 let file = create_write_stream(&dest, WriteStreamOptions { mode: Some(0o644), ..Default::default() });
-                pipeline_with(&[&body.to_readable(), &*file], PipelineOptions { signal: Some(signal), ..Default::default() }).await
+                pipeline_with(&[&body.to_readable(), &*file], PipelineOptions { signal: Some(signal) }).await
             })
         }),
         run: Rc::new(|command, args, options| Box::pin(async move { run_command(&command, &args, options).await })),

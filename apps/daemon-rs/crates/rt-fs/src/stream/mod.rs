@@ -23,7 +23,7 @@ pub use self::core::LegacyWritable;
 pub use bytes::Bytes;
 pub use from::FromOptions;
 pub use generator::{Generator, Yielder, generator};
-pub use io::{AsyncIo, AsyncReader, io_error};
+pub use io::io_error;
 pub use iter::ReadableIterator;
 pub use pipeline::{FinishedOptions, PipelineOptions, finished, finished_cb, finished_with, pipeline, pipeline_with};
 use rt_core::abort::{AbortSignal, node_abort_error};
@@ -122,14 +122,9 @@ pub enum Event {
     Close,
     Drain,
     End,
-    Error,
     Finish,
     /// A file stream opened its file.
     Open,
-    Pause,
-    Readable,
-    Ready,
-    Resume,
 }
 impl Event {
     fn ev(self) -> Ev {
@@ -137,13 +132,8 @@ impl Event {
             Event::Close => Ev::Close,
             Event::Drain => Ev::Drain,
             Event::End => Ev::End,
-            Event::Error => Ev::Error,
             Event::Finish => Ev::Finish,
             Event::Open => Ev::Open,
-            Event::Pause => Ev::Pause,
-            Event::Readable => Ev::Readable,
-            Event::Ready => Ev::Ready,
-            Event::Resume => Ev::Resume,
         }
     }
 }
@@ -192,16 +182,14 @@ fn once(core: &Rc<Core>, event: Event) -> Promise<Result<()>> {
         done.resolve(Ok(()));
     });
     subs.borrow_mut().push(main);
-    if event != Event::Error {
-        let (done, all) = (d.clone(), subs.clone());
-        let sub = core.once(Ev::Error, move |p| {
-            off(&all);
-            if let Some(e) = error_of(p) {
-                done.resolve(Err(e.clone()));
-            }
-        });
-        subs.borrow_mut().push(sub);
-    }
+    let (done, all) = (d.clone(), subs.clone());
+    let failed = core.once(Ev::Error, move |p| {
+        off(&all);
+        if let Some(e) = error_of(p) {
+            done.resolve(Err(e.clone()));
+        }
+    });
+    subs.borrow_mut().push(failed);
     d.promise()
 }
 
@@ -403,11 +391,7 @@ impl Readable {
     }
     /// `unpipe(dest)`.
     pub fn unpipe(&self, dest: &dyn AnyStream) {
-        self.0.unpipe(Some(&dest.stream().0));
-    }
-    /// `unpipe()`: from every destination.
-    pub fn unpipe_all(&self) {
-        self.0.unpipe(None);
+        self.0.unpipe(&dest.stream().0);
     }
     /// `pause()`.
     pub fn pause(&self) {
@@ -546,10 +530,6 @@ macro_rules! writable_methods {
             /// `end(chunk, callback)`.
             pub fn end_with_cb(&self, chunk: impl IntoChunk, f: impl FnOnce(Result<()>) + 'static) {
                 self.core().end(Some(chunk.into_chunk()), Some(Box::new(move |e| f(e.map_or(Ok(()), Err)))));
-            }
-            #[doc(hidden)]
-            pub fn on_prefinish(&self, f: impl Fn() + 'static) -> Subscription {
-                self.core().on(Ev::Prefinish, move |_| f())
             }
             /// `cork()`: buffer every write until `uncork()`.
             pub fn cork(&self) {
@@ -734,22 +714,15 @@ impl Duplex {
             destroy: options.destroy.map(|f| Rc::new(move |c: &Rc<Core>, e, cb| f(&Duplex::of(c), e, Callback(cb))) as _),
             construct: options.construct.map(|f| Rc::new(move |c: &Rc<Core>, cb| f(&Duplex::of(c), Callback(cb))) as _),
         };
-        let side = |object_mode: bool, hwm: Option<usize>, off: bool| SideOptions {
-            object_mode: options.object_mode || object_mode,
-            hwm: options.high_water_mark.or(hwm),
+        let side = |off| SideOptions {
+            object_mode: options.object_mode,
+            hwm: options.high_water_mark,
             emit_close: !options.no_emit_close,
             auto_destroy: !options.no_auto_destroy,
             off,
         };
-        let core = Core::new(
-            Some(side(options.readable_object_mode, options.readable_high_water_mark, options.no_readable)),
-            Some(side(options.writable_object_mode, options.writable_high_water_mark, options.no_writable)),
-            methods,
-        );
+        let core = Core::new(Some(side(options.no_readable)), Some(side(options.no_writable)), methods);
         core.allow_half_open.set(!options.no_half_open);
-        if options.utf8 {
-            core.set_encoding();
-        }
         add_abort_signal(options.signal.as_ref(), &core);
         Self::of(&core)
     }
@@ -871,20 +844,9 @@ impl Transform {
         let (transform, flush, held) = (options.transform, options.flush, waiting.clone());
         let mut duplex = DuplexOptions::new();
         duplex.object_mode = options.object_mode;
-        duplex.readable_object_mode = options.readable_object_mode;
-        duplex.writable_object_mode = options.writable_object_mode;
         duplex.high_water_mark = options.high_water_mark;
-        duplex.readable_high_water_mark = options.readable_high_water_mark;
-        duplex.writable_high_water_mark = options.writable_high_water_mark;
-        if options.high_water_mark.or(options.readable_high_water_mark) == Some(0) {
-            duplex.high_water_mark = None;
-            duplex.readable_high_water_mark = Some(0);
-            duplex.writable_high_water_mark = Some(options.writable_high_water_mark.unwrap_or(0));
-        }
         duplex.no_auto_destroy = options.no_auto_destroy;
         duplex.no_emit_close = options.no_emit_close;
-        duplex.no_half_open = options.no_half_open;
-        duplex.utf8 = options.utf8;
         duplex.signal = options.signal;
         duplex.destroy = options.destroy.map(|f| Rc::new(move |d: &Duplex, e, done| f(&Transform(d.clone()), e, done)) as _);
         duplex.construct = options.construct.map(|f| Rc::new(move |d: &Duplex, done| f(&Transform(d.clone()), done)) as _);
@@ -1107,18 +1069,12 @@ options! {
     /// The object `new Duplex` takes.
     DuplexOptions for Duplex {
         fields {
-            /// `encoding: "utf8"` for the read side.
-            utf8: bool,
             /// `allowHalfOpen: false`: the write side ends when the read side does.
             no_half_open: bool,
             /// `readable: false`.
             no_readable: bool,
             /// `writable: false`.
             no_writable: bool,
-            readable_object_mode: bool,
-            writable_object_mode: bool,
-            readable_high_water_mark: Option<usize>,
-            writable_high_water_mark: Option<usize>,
         }
         methods {
             /// `read(size)`: more data is wanted; answer with `this.push`, now or later.
@@ -1139,16 +1095,7 @@ options! {
 options! {
     /// The object `new Transform` takes.
     TransformOptions for Transform {
-        fields {
-            /// `encoding: "utf8"` for the read side.
-            utf8: bool,
-            /// `allowHalfOpen: false`.
-            no_half_open: bool,
-            readable_object_mode: bool,
-            writable_object_mode: bool,
-            readable_high_water_mark: Option<usize>,
-            writable_high_water_mark: Option<usize>,
-        }
+        fields {}
         methods {
             /// `transform(chunk, encoding, callback)`: `this.push` any output, then call back.
             transform: ThisTransform(Bytes, TransformCallback),

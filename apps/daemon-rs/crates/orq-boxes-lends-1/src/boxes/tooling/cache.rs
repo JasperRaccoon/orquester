@@ -139,7 +139,7 @@ async fn fetch_to(partial: &str, url: &str, timeout: &AbortSignal) -> Result<()>
         return Err(Error::new(format!("HTTP {} from {url}", response.status())));
     };
     let sink = create_write_stream(partial, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-    pipeline_with(&[&body.to_readable(), &sink], PipelineOptions { signal: Some(timeout.clone()), ..Default::default() }).await
+    pipeline_with(&[&body.to_readable(), &sink], PipelineOptions { signal: Some(timeout.clone()) }).await
 }
 
 /// `pending`, or a failure as soon as `signal` aborts (the shared download carries on for others).

@@ -86,7 +86,6 @@ pub(crate) enum Ev {
     Resume,
     Drain,
     Finish,
-    Prefinish,
     Pipe,
     Unpipe,
     Error,
@@ -1064,20 +1063,9 @@ impl Core {
             self.resume();
         }
     }
-    /// `unpipe(dest)`, or every destination.
-    pub fn unpipe(self: &Rc<Self>, dest: Option<&Rc<Core>>) {
+    /// `unpipe(dest)`.
+    pub fn unpipe(self: &Rc<Self>, dest: &Rc<Core>) {
         let Some(r) = &self.r else { return };
-        if r.pipes.borrow().is_empty() {
-            return;
-        }
-        let Some(dest) = dest else {
-            let all = std::mem::take(&mut *r.pipes.borrow_mut());
-            self.pause();
-            for d in all {
-                d.emit(Ev::Unpipe, &Payload::Pipe(self, &Cell::new(false)));
-            }
-            return;
-        };
         let at = r.pipes.borrow().iter().position(|d| Rc::ptr_eq(d, dest));
         let Some(at) = at else { return };
         r.pipes.borrow_mut().remove(at);
@@ -1348,7 +1336,6 @@ impl Core {
             self.error_or_destroy(err, w.f.has(SYNC));
         } else if Self::need_finish(w) {
             w.f.set(PREFINISHED);
-            self.emit0(Ev::Prefinish);
             // Some streams assume 'finish' comes no sooner than the next tick.
             w.pendingcb.set(w.pendingcb.get() + 1);
             let c = self.clone();
@@ -1368,7 +1355,6 @@ impl Core {
             w.f.clear(SYNC);
         } else {
             w.f.set(FINAL_CALLED | PREFINISHED);
-            self.emit0(Ev::Prefinish);
         }
     }
     fn finish_maybe(self: &Rc<Self>, sync: bool) {
@@ -1428,7 +1414,7 @@ struct Pipe {
 }
 impl Pipe {
     fn unpipe(&self) {
-        self.src.unpipe(Some(&self.dest));
+        self.src.unpipe(&self.dest);
     }
     fn cleanup(self: &Rc<Self>) {
         let had_drain = self.on_drain.borrow().is_some();

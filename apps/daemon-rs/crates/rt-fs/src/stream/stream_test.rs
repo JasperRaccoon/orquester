@@ -421,20 +421,13 @@ async fn scenario(name: &str, log: Lines) {
             if early {
                 signal.abort_with(Error::new("stop"));
             }
-            let p = pipeline_with(&[&r, &b], PipelineOptions { signal: Some(signal.signal()), ..Default::default() });
+            let p = pipeline_with(&[&r, &b], PipelineOptions { signal: Some(signal.signal()) });
             if !early {
                 r.push("x");
                 settle().await;
                 signal.abort_with(Error::new("stop"));
             }
             log(threw(&p.await.unwrap_err()));
-        }
-        "finished_abort" => {
-            let signal = AbortController::new();
-            let p = finished_with(&r, FinishedOptions { signal: Some(signal.signal()), ..Default::default() });
-            signal.abort_with(Error::new("stop"));
-            log(threw(&p.await.unwrap_err()));
-            log(state(&r));
         }
         "option_signal" => {
             let signal = AbortController::new();
@@ -535,37 +528,25 @@ fn a_decoder_splits_text_where_node_does() {
 }
 
 #[test]
-fn tokio_io_goes_both_ways_and_pushes_back() {
+fn tokio_io_is_read_and_written_and_pushes_back() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     run_test(false, async {
         let (near, far) = tokio::io::duplex(16);
-        let stream = Duplex::from_async_io(near, true);
+        let (reader, writer) = tokio::io::split(near);
+        let (input, output) = (Readable::from_async_read(reader), Writable::from_async_write(writer));
         let mut far = far;
         let big = "0123456789".repeat(10_000);
-        assert!(!stream.write(&*big), "more than the high water mark asks to wait");
-        let drained = stream.once(Event::Drain);
+        assert!(!output.write(&*big), "more than the high water mark asks to wait");
+        let drained = output.once(Event::Drain);
         let mut buf = vec![0; big.len()];
         far.read_exact(&mut buf).await.unwrap();
         assert_eq!(buf, big.as_bytes());
         drained.await.unwrap();
         far.write_all(b"back").await.unwrap();
         far.shutdown().await.unwrap();
-        assert_eq!(stream.collect_text().await.unwrap(), "back");
-        stream.end();
+        assert_eq!(input.collect_text().await.unwrap(), "back");
+        output.end();
         assert_eq!(far.read(&mut buf).await.unwrap(), 0);
-
-        let (a, b) = Duplex::pair();
-        let mut io = a.async_io();
-        io.write_all(b"ping").await.unwrap();
-        assert_eq!(b.once_data().await.unwrap(), "ping");
-        b.end_with("pong");
-        let mut got = String::new();
-        io.read_to_string(&mut got).await.unwrap();
-        assert_eq!(got, "pong");
-        a.on_error(|_| {});
-        a.destroy_with(Error::new("reset").with_code("ECONNRESET"));
-        let e = io.write_all(b"x").await.unwrap_err();
-        assert_eq!(io_error(e, "write").code(), Some("ECONNRESET"));
     });
 }
 

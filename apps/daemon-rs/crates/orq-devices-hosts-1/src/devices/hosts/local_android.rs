@@ -1429,7 +1429,7 @@ impl DeviceHost for LocalAndroidHost {
             fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
             let path = join(&[&dir, &safe_file_name(&name)]);
             let file = create_write_stream(&path, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-            if let Err(error) = pipeline_with(&[&stream, &file], PipelineOptions { signal, ..Default::default() }).await {
+            if let Err(error) = pipeline_with(&[&stream, &file], PipelineOptions { signal }).await {
                 fs::rm(&dir, RmOptions::RECURSIVE_FORCE).await?;
                 return Err(error);
             }

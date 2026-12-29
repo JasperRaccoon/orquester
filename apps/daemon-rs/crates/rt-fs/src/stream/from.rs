@@ -2,7 +2,7 @@
 use super::{Bytes, Callback, IntoChunk, Readable, ReadableOptions};
 use futures::{Stream, StreamExt};
 use rt_core::abort::AbortSignal;
-use rt_core::{Error, Result, next_tick, spawn};
+use rt_core::{Result, next_tick, spawn};
 use std::cell::{Cell, RefCell};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -182,9 +182,5 @@ impl Readable {
     /// `Readable.fromWeb(response.body)`: a byte stream with the default buffer.
     pub fn from_web(chunks: impl Stream<Item = Result<Bytes>> + 'static) -> Self {
         Self::from_stream_with(chunks, FromOptions { bytes: true, high_water_mark: Some(super::core::DEFAULT_HWM), signal: None })
-    }
-    /// A stream that fails with `error` as soon as it is read.
-    pub fn failed(error: Error) -> Self {
-        Self::new(ReadableOptions::new().read(move |this, _| this.destroy_with(error.clone())))
     }
 }

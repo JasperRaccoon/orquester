@@ -13,19 +13,14 @@ use std::rc::Rc;
 pub struct FinishedOptions {
     pub readable: Option<bool>,
     pub writable: Option<bool>,
-    pub signal: Option<AbortSignal>,
     /// `cleanup: true`: take the listeners off once settled.
     pub cleanup: bool,
-    /// `error: false`: an `error` event does not settle it.
-    pub ignore_error: bool,
 }
 /// The options of `pipeline`.
 #[derive(Clone, Default)]
 pub struct PipelineOptions {
     /// An abort destroys every stream and rejects with an `AbortError`.
     pub signal: Option<AbortSignal>,
-    /// `end: false`: leave the last stream open.
-    pub no_end: bool,
 }
 
 /// `finished(stream)`: resolves when it ended, finished or closed; rejects when it broke or closed early.
@@ -173,14 +168,8 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
             drop(gone);
         })
     };
-    if immediate.is_some() && !options.ignore_error {
-        subs.borrow_mut().push(s.on(Ev::Error, |_| {}));
-    }
-    let immediate = immediate.or_else(|| {
-        let signal = options.signal.as_ref().filter(|s| s.aborted())?;
-        Some(Some(node_abort_error(signal.reason())))
-    });
     if let Some(result) = immediate {
+        subs.borrow_mut().push(s.on(Ev::Error, |_| {}));
         next_tick(move || {
             let cb = callback.borrow_mut().take();
             if let Some(cb) = cb {
@@ -191,19 +180,12 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
     }
 
     // Calls back once; the listeners stay, as in Node, until `cleanup`.
-    let abort_id: Rc<Cell<Option<u64>>> = Rc::default();
-    let settle: Rc<dyn Fn(Option<Error>)> = {
-        let (callback, signal, abort_id) = (callback.clone(), options.signal.clone(), abort_id.clone());
-        Rc::new(move |err| {
-            let cb = callback.borrow_mut().take();
-            if let (Some(signal), Some(id)) = (&signal, abort_id.take()) {
-                signal.off(id);
-            }
-            if let Some(cb) = cb {
-                cb(err);
-            }
-        })
-    };
+    let settle: Rc<dyn Fn(Option<Error>)> = Rc::new(move |err| {
+        let cb = callback.borrow_mut().take();
+        if let Some(cb) = cb {
+            cb(err);
+        }
+    });
     let wait_close = Rc::new(Cell::new(will_emit_close));
     let (r_done, w_done) = (Rc::new(Cell::new(readable_finished)), Rc::new(Cell::new(writable_finished)));
     let mut l = Vec::new();
@@ -249,7 +231,7 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
         }));
     }
     l.push(s.on(Ev::Finish, move |_| on_finish()));
-    if !options.ignore_error {
+    {
         let settle = settle.clone();
         l.push(s.on(Ev::Error, move |p| {
             if let Payload::Error(e) = p {
@@ -258,20 +240,10 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
         }));
     }
     {
-        let (c, settle) = (s.clone(), settle.clone());
+        let c = s.clone();
         l.push(s.on(Ev::Close, move |_| settle(close_error(&c, readable, r_done.get(), writable, w_done.get()))));
     }
     *subs.borrow_mut() = l;
-    if let Some(signal) = &options.signal {
-        let (cleanup, callback) = (cleanup.clone(), callback);
-        abort_id.set(Some(signal.on_abort(move |reason| {
-            let cb = callback.borrow_mut().take();
-            cleanup();
-            if let Some(cb) = cb {
-                cb(Some(node_abort_error(Some(reason.clone()))));
-            }
-        })));
-    }
     cleanup
 }
 
@@ -280,7 +252,7 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
 pub fn pipeline(streams: &[&dyn AnyStream]) -> Promise<Result<()>> {
     pipeline_with(streams, PipelineOptions::default())
 }
-/// `pipeline(a, b, c, { signal, end })`.
+/// `pipeline(a, b, c, { signal })`.
 pub fn pipeline_with(streams: &[&dyn AnyStream], options: PipelineOptions) -> Promise<Result<()>> {
     let d = Deferred::new();
     let done = d.clone();
@@ -334,18 +306,15 @@ impl Pipeline {
         let last = streams.len() - 1;
         for (i, s) in streams.iter().enumerate() {
             let (reading, writing) = (i < last, i > 0);
-            let end = reading || !options.no_end;
             if let Some(next) = streams.get(i + 1)
                 && (next.closed() || next.destroyed())
             {
                 return Err(unable_to_pipe());
             }
             let open_end = i == last && s.is_readable() == Some(true);
-            if end {
-                let cleanup = p.destroyer(s, reading, writing);
-                if open_end {
-                    p.last_cleanup.borrow_mut().push(Box::new(move || cleanup()));
-                }
+            let cleanup = p.destroyer(s, reading, writing);
+            if open_end {
+                p.last_cleanup.borrow_mut().push(Box::new(move || cleanup()));
             }
             // The error is caught here so that the first one wins over a premature close.
             let this = p.clone();
@@ -365,7 +334,7 @@ impl Pipeline {
                     return Err(not_a_source(if i == 1 { "Duplexify" } else { "Writable" }));
                 }
                 p.pending.set(p.pending.get() + 2);
-                let cleanup = p.pipe(&streams[i - 1], s, end);
+                let cleanup = p.pipe(&streams[i - 1], s);
                 if open_end {
                     p.last_cleanup.borrow_mut().push(Box::new(move || cleanup()));
                 }
@@ -422,7 +391,7 @@ impl Pipeline {
             }
         }
     }
-    fn pipe(self: &Rc<Self>, src: &Rc<Core>, dst: &Rc<Core>, end: bool) -> Rc<dyn Fn()> {
+    fn pipe(self: &Rc<Self>, src: &Rc<Core>, dst: &Rc<Core>) -> Rc<dyn Fn()> {
         let ended = Rc::new(Cell::new(false));
         let (this, flag) = (self.clone(), ended.clone());
         dst.on(Ev::Close, move |_| {
@@ -431,19 +400,15 @@ impl Pipeline {
             }
         });
         src.pipe(dst, false);
-        if end {
-            let d = dst.clone();
-            let end_fn = move || {
-                ended.set(true);
-                d.end(None, None);
-            };
-            if src.is_readable_finished(true) {
-                next_tick(end_fn);
-            } else {
-                src.once(Ev::End, move |_| end_fn());
-            }
+        let d = dst.clone();
+        let end_fn = move || {
+            ended.set(true);
+            d.end(None, None);
+        };
+        if src.is_readable_finished(true) {
+            next_tick(end_fn);
         } else {
-            self.finish(None);
+            src.once(Ev::End, move |_| end_fn());
         }
         let (this, s) = (self.clone(), src.clone());
         let only_read = FinishedOptions { readable: Some(true), writable: Some(false), ..Default::default() };

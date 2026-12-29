@@ -432,7 +432,7 @@ pub fn default_ts_rust_installer_deps() -> TsRustInstallerDeps {
                     return Err(Error::new(format!("HTTP {} from {url}", response.status())));
                 };
                 let file = create_write_stream(&dest, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-                pipeline_with(&[&body.to_readable(), &*file], PipelineOptions { signal: Some(signal), ..Default::default() }).await
+                pipeline_with(&[&body.to_readable(), &*file], PipelineOptions { signal: Some(signal) }).await
             })
         }),
         run_smoke_test: Rc::new(|binary, options| Box::pin(async move { run_version_command(&binary, options).await })),

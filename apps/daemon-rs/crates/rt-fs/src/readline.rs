@@ -1,10 +1,9 @@
 //! `node:readline` over a stream that is no terminal: the lines of its text.
 use crate::stream::Readable;
 use crate::string_decoder::StringDecoder;
-use rt_core::abort::AbortSignal;
 use rt_core::events::{Emitter, Subscription};
 use rt_core::promise::{Deferred, Promise};
-use rt_core::{Error, Result, next_tick, tick, time};
+use rt_core::{Error, Result, tick, time};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -16,8 +15,6 @@ pub struct InterfaceOptions {
     /// Milliseconds within which a `\n` after a chunk ending in `\r` belongs to the same line end; at least 100, the
     /// default. `i64::MAX` is `Infinity`.
     pub crlf_delay: Option<i64>,
-    /// An abort closes the interface.
-    pub signal: Option<AbortSignal>,
 }
 struct Inner {
     input: Readable,
@@ -47,7 +44,7 @@ impl std::fmt::Debug for Interface {
 pub fn create_interface(input: &Readable) -> Interface {
     create_interface_with(input, InterfaceOptions::default())
 }
-/// `createInterface({ input, crlfDelay, signal })`.
+/// `createInterface({ input, crlfDelay })`.
 pub fn create_interface_with(input: &Readable, options: InterfaceOptions) -> Interface {
     let this = Interface(Rc::new(Inner {
         input: input.clone(),
@@ -80,15 +77,6 @@ pub fn create_interface_with(input: &Readable, options: InterfaceOptions) -> Int
         }),
     ];
     *this.0.from_input.borrow_mut() = listening;
-    if let Some(signal) = options.signal {
-        let rl = this.clone();
-        if signal.aborted() {
-            next_tick(move || rl.close());
-        } else {
-            let id = signal.on_abort(move |_| rl.close());
-            this.0.close.once(move |()| signal.off(id));
-        }
-    }
     input.resume();
     this
 }
@@ -96,10 +84,6 @@ impl Interface {
     /// `on("line", (line) => …)`: without its line end.
     pub fn on_line(&self, f: impl Fn(&str) + 'static) -> Subscription {
         self.0.line.on(move |line| f(line))
-    }
-    /// `once("line", f)`.
-    pub fn once_line_fn(&self, f: impl Fn(&str) + 'static) -> Subscription {
-        self.0.line.once(move |line| f(line))
     }
     /// `(await events.once(rl, "line"))[0]`; Err: the input failed first.
     pub fn once_line(&self) -> Promise<Result<String>> {
@@ -297,10 +281,6 @@ impl Lines {
             more.await;
         }
     }
-    /// `iterator.return()`, as `break` out of `for await` does: stops listening, and leaves the interface open.
-    pub fn stop(&self) {
-        self.queue.finish();
-    }
 }
 
 #[cfg(test)]
@@ -318,7 +298,7 @@ mod tests {
         let input = PassThrough::new();
         input.on_error(|_| {});
         let crlf_delay = if s["crlfDelay"] == "Infinity" { Some(i64::MAX) } else { s["crlfDelay"].as_i64() };
-        let rl = create_interface_with(input.as_readable(), InterfaceOptions { crlf_delay, signal: None });
+        let rl = create_interface_with(input.as_readable(), InterfaceOptions { crlf_delay });
         let act = {
             let (rl, input) = (rl.clone(), input.clone());
             move |what: &str| match what {

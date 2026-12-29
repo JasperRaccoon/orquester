@@ -3,9 +3,8 @@
 //! - `net.createConnection(path)` → [`connect`]`(path)`; `{ host, port }` → `connect((port, host))`, or a [`ConnectOptions`].
 //! - `once("connect", resolve); once("error", reject)` → [`connected`]`(options).await`.
 //! - `server.listen(0, "127.0.0.1", cb)` → `server.listen((0, "127.0.0.1")).await?`.
-//! - A library that wants `AsyncRead + AsyncWrite` takes `socket.async_io()`, or the plain tokio streams of [`raw`].
 pub(crate) mod ip;
-pub mod raw;
+mod raw;
 mod server;
 mod socket;
 

@@ -73,7 +73,7 @@ pub async fn download_pinned(file: &PinnedDownload, dest: &str, options: Downloa
     }));
     let stored = async {
         let out = fs::create_write_stream(&part, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-        pipeline_with(&[&body.to_readable(), &meter, &out], PipelineOptions { signal: Some(options.signal.clone()), ..Default::default() }).await?;
+        pipeline_with(&[&body.to_readable(), &meter, &out], PipelineOptions { signal: Some(options.signal.clone()) }).await?;
         let digest = hash.replace(rt::crypto::sha256()).digest_hex();
         if digest != file.sha256 {
             return Err(Error::new(format!("The download of {} did not match its pinned checksum (got {digest}).", file.url)));
