@@ -1,11 +1,8 @@
 /**
  * Catalog family `visuals`: `html_preview` and `html_render`, chat-only, in the
- * `core` group. Ported from the session toolkit `session-tools/html/` (itself
- * ported from T3 Code, MIT) with behaviour unchanged and the descriptions
- * trimmed to the targets: the page rules are stated once (in `html_render`) and
- * the theme tokens compacted to one line of names. And `show_image` (images in
- * chats): image files the agent points at, copied into the chat and shown as an
- * inline image row (`imageRef`), resolved by `../chat-images.ts`.
+ * `core` group (derived from T3 Code, MIT); the page rules are stated once, in
+ * `html_render`. `show_image` copies image files the agent points at into the
+ * chat as an inline image row (`imageRef`), resolved by `../chat-images.ts`.
  *
  * The agent host loads this module statically (the catalog), so it reaches the daemon only through
  * `ctx.api`: the preview browser, the page store and the image inlining all run in the daemon
@@ -68,7 +65,7 @@ const THEME = `Theme: :root CSS variables (hex), following the user's theme and 
 
 const html = z.string().min(1).max(HTML_RENDER_MAX_HTML_CHARS).describe("A complete, self-contained HTML document.");
 
-/** The caller itself, nothing else the gate judges: a page shown or measured (`show_image` adds the files it reads). */
+/** What these tools claim: the calling chat alone, itself allowed. */
 const ownThread = (caller: ToolCaller, writes: boolean): ScopeClaim => ({
   projects: [],
   sessions: caller.kind === "thread" ? [caller.threadId] : [],
@@ -107,7 +104,6 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     scope: async (_args, ctx) => ownThread(ctx.caller, false),
     // Read-only: it touches no workspace and shows nothing to the reader. Open-world: the page may load remote resources.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    resultKind: "image",
     run: async (args, ctx) => {
       const caller = chatCaller(ctx.caller, HTML_PREVIEW_TOOL_NAME);
       const outcome = await ctx.api.previewHtmlRender({
@@ -146,7 +142,6 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     // Read-only in the MCP sense: it shows a page in the caller's own chat and touches no workspace.
     // Open-world: the page may load remote resources.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    resultKind: "json",
     run: async (args, ctx) => {
       const caller = chatCaller(ctx.caller, HTML_RENDER_TOOL_NAME);
       const outcome = await ctx.api.publishHtmlRender({
@@ -190,7 +185,6 @@ export const visualsFamily: readonly AnyOrquesterTool[] = [
     scope: async (_args, ctx) => ownThread(ctx.caller, true),
     // Read-only in the MCP sense: it copies images into the caller's own chat and touches no workspace.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    resultKind: "json",
     run: async (args, ctx) => {
       const caller = chatCaller(ctx.caller, SHOW_IMAGE_TOOL_NAME);
       // Every image is read and checked before any is stored: a refusal stores nothing.

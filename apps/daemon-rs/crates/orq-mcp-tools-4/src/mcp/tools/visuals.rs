@@ -1,10 +1,8 @@
 //! Port of apps/daemon/src/mcp/tools/visuals.ts
 //!
 //! Catalog family `visuals`: `html_preview` and `html_render`, chat-only, in the
-//! `core` group. Ported from the session toolkit `session-tools/html/` (itself ported from T3 Code, MIT)
-//! with behaviour unchanged and the descriptions trimmed to the targets: the page rules are stated once (in `html_render`) and
-//! the theme tokens compacted to one line of names. And `show_image` (images in chats): image files the
-//! agent points at, copied into the chat and shown as an inline image row (`imageRef`), resolved by `../chat_images.rs`.
+//! `core` group (derived from T3 Code, MIT); the page rules are stated once, in `html_render`. `show_image` copies image files the
+//! agent points at into the chat as an inline image row (`imageRef`), resolved by `../chat_images.rs`.
 //!
 //! The agent host loads this module statically (the catalog), so it reaches the daemon only through `ctx.api`: the preview browser,
 //! the page store and the image inlining all run in the daemon (`../../html-preview/`, `../../agent_chat/html_render_publish.rs`).
@@ -19,8 +17,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{HtmlPreviewRequest, HtmlRenderPu
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_5::mcp::chat_images::{ChatImageInput, resolve_chat_images, store_chat_image};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind,
-    ToolRunResult, ToolSpec, ToolsetId, define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolRunResult, ToolSpec, ToolsetId, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::Result;
@@ -133,7 +130,6 @@ fn html_preview() -> AnyOrquesterTool {
         tier: Tier::Read.into(),
         // Read-only: it touches no workspace and shows nothing to the reader. Open-world: the page may load remote resources.
         annotations: hints(true, true, true),
-        result_kind: ToolResultKind::Image,
     };
     let scope = async |_args: PreviewArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, false));
     define_tool(OrquesterTool::new(spec, scope, run_preview).with_plan_safe())
@@ -183,7 +179,6 @@ fn html_render() -> AnyOrquesterTool {
         // Read-only in the MCP sense: it shows a page in the caller's own chat and touches no workspace. Open-world: the page may load
         // remote resources.
         annotations: hints(true, false, true),
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: RenderArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Showing a visual is how a plan is explained, too.
@@ -265,7 +260,6 @@ fn show_image() -> AnyOrquesterTool {
         tier: Tier::Act.into(),
         // Read-only in the MCP sense: it copies images into the caller's own chat and touches no workspace.
         annotations: hints(true, false, false),
-        result_kind: ToolResultKind::Json,
     };
     // The caller's own chat only: the images it reads are not claimed as paths, so an image anywhere the chat-images module allows is
     // shown without an approval card (owner's call, 2026-11-10).
