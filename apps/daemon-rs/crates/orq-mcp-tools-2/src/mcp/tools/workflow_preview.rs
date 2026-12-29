@@ -595,9 +595,9 @@ fn block_uses_secrets(node: &impl NodeLike) -> bool {
         let source = json::get_str(&config, &["source"]).map_or_else(|| json::stringify(&config), str::to_owned);
         // A module's destructured argument list: `function ({ input, secrets, … })`, `({ … }) =>`.
         let lists = re!(r"function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>", "g");
-        // `secrets` taken under its own name there, which reads nothing by itself; a rename (`secrets: s`) or a default (`s = secrets`)
-        // gives it another name.
-        let argument = re!(r"([{,]\s*)secrets(?=\s*[,}=])", "g");
+        // `secrets` first taken there under its own name, which reads nothing by itself; a rename (`secrets: s`) or a later default
+        // (`s = [secrets]`) gives it another name.
+        let argument = re!(r"([{,]\s*)secrets(?=\s*[,}=])");
         let body = lists.replace_with(&source, |list| argument.replace(list.text(), "$1"));
         return re!(r"\bsecrets\b").test(&body);
     }
@@ -610,9 +610,9 @@ fn template_text(config: &Value) -> String {
     re!(r"\\.", "g").replace(&json::stringify(config), " ")
 }
 
-/// A `{{ … secrets … }}` template (any field).
+/// A `{{ secrets… }}` template (any field): `secrets` as its root, not a block or key of that name.
 fn secret_template() -> &'static Regex {
-    re!(r"\{\{[^}]*\bsecrets\b", "g")
+    re!(r"\{\{\s*secrets\b", "g")
 }
 
 /// Whether a secret-reading block also takes data another block shapes (code reads `nodes`/`input`; a non-secret template).

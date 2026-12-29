@@ -396,13 +396,13 @@ export function callerParts(callers: readonly WorkflowCaller[] | null, verb: "ch
 // Secrets: a change to what a workflow does with one is never granted
 // ---------------------------------------------------------------------------
 
-/** A `{{ … secrets … }}` template (any field); in a Code block, `secrets` in its source beyond the argument list. */
-const SECRET_TEMPLATE = /\{\{[^}]*\bsecrets\b/;
+/** A `{{ secrets… }}` template (any field): `secrets` as its root, not a block or key of that name. In a Code block, `secrets` in its source beyond the argument list. */
+const SECRET_TEMPLATE = /\{\{\s*secrets\b/;
 const SECRET_IDENTIFIER = /\bsecrets\b/;
 /** A module's destructured argument list: `function ({ input, secrets, … })`, `({ … }) =>`. */
 const ARGUMENT_LISTS = /function\s*\w*\s*\(\s*\{[^}]*\}\s*\)|\(\s*\{[^}]*\}\s*\)\s*=>/g;
-/** `secrets` taken under its own name there, which reads nothing by itself; a rename (`secrets: s`) or a default (`s = secrets`) gives it another name. */
-const SECRETS_ARGUMENT = /([{,]\s*)secrets(?=\s*[,}=])/g;
+/** `secrets` first taken there under its own name, which reads nothing by itself; a rename (`secrets: s`) or a later default (`s = [secrets]`) gives it another name. */
+const SECRETS_ARGUMENT = /([{,]\s*)secrets(?=\s*[,}=])/;
 /** Any template other than a secret's: the block interpolates data another block can shape. */
 const ANY_TEMPLATE = /\{\{/g;
 
@@ -430,7 +430,7 @@ function interpolatesOtherData(node: Pick<WorkflowNode, "type" | "config">): boo
   if (node.type === "code") return true;
   const text = templateText(node.config);
   const templates = text.match(ANY_TEMPLATE)?.length ?? 0;
-  const secretTemplates = text.match(/\{\{[^}]*\bsecrets\b/g)?.length ?? 0;
+  const secretTemplates = text.match(/\{\{\s*secrets\b/g)?.length ?? 0;
   return templates > secretTemplates;
 }
 
