@@ -361,6 +361,22 @@ async fn keep_own_a_merge_undone_in_the_copy_stays_undone_when_the_files_concept
     assert_eq!(json::to_value(&file.rejected), json!([undone, unnamed]));
 }
 
+/// keep-own: a merge undone in the copy that the file lists without its concepts' names gets the copy's names
+#[rt::test]
+async fn keep_own_an_undone_merge_the_file_lists_without_names_gets_the_copys_names() {
+    let f = fixture().await;
+    let undone = json!({
+        "id": "cm_shared", "type": "Party", "concepts": ["party-x", "party-y"], "names": ["X", "Y"], "rejectedAt": "2026-11-05T00:00:00.000Z"
+    });
+    let merges = json!({ "version": 1, "merges": [], "rejected": [undone] });
+    put(join(&[&f.copy_dir, "concept-merges.json"]), json::stringify(&merges)).await;
+
+    f.build(KnowledgeGraphUpdateMode::KeepOwn).await;
+
+    let file = parse_knowledge_concept_merges_file(&read_json(&f.dir, "concept-merges.json").await).unwrap();
+    assert_eq!(json::to_value(&file.rejected), json!([undone]));
+}
+
 #[rt::test]
 async fn both_choices_write_a_baseline_of_exactly_the_files_entries_as_the_file_has_them_over_the_sources_collections() {
     for mode in [KnowledgeGraphUpdateMode::KeepOwn, KnowledgeGraphUpdateMode::Mirror] {

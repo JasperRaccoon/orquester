@@ -257,10 +257,10 @@ async function readUndoneMerges(appdir: string, copyDir: string): Promise<Knowle
 }
 
 /**
- * The copy's undone merges kept undone: its rejections the file lacks are added, and the file's
- * merges one of them forbids (two of the merge's concepts in one rejection, one whose id the file's
- * graph lacks found by its name, as `search/concept-merges.ts` reads them) are dropped, so they are
- * not applied again.
+ * The copy's undone merges kept undone: its rejections the file lacks are added, those the file has
+ * without their concepts' names get the copy's, and the file's merges one of them forbids (two of
+ * the merge's concepts in one rejection, one whose id the file's graph lacks found by its name, as
+ * `search/concept-merges.ts` reads them) are dropped, so they are not applied again.
  */
 async function keepUndoneMerges(appdir: string, copyDir: string, dir: string): Promise<void> {
   const dirPath = knowledgeConceptMergesPath(appdir, dir);
@@ -293,6 +293,14 @@ async function keepUndoneMerges(appdir: string, copyDir: string, dir: string): P
   });
   const known = new Set(file.rejected.map((rejection) => rejection.id));
   const added = rejected.filter((rejection) => !known.has(rejection.id));
-  if (added.length === 0 && merges.length === file.merges.length) return;
-  await writeFileAtomic(dirPath, serializeKnowledgeConceptMergesFile({ ...file, merges, rejected: [...file.rejected, ...added] }));
+  let filled = false;
+  const inBoth = file.rejected.map((rejection) => {
+    const copy = rejected.find((own) => own.id === rejection.id);
+    const names = rejection.concepts.map((id, i) => rejection.names?.[i] || (copy?.names?.[copy.concepts.indexOf(id)] ?? ""));
+    if (names.every((name, i) => name === (rejection.names?.[i] ?? ""))) return rejection;
+    filled = true;
+    return { ...rejection, names };
+  });
+  if (added.length === 0 && !filled && merges.length === file.merges.length) return;
+  await writeFileAtomic(dirPath, serializeKnowledgeConceptMergesFile({ ...file, merges, rejected: [...inBoth, ...added] }));
 }

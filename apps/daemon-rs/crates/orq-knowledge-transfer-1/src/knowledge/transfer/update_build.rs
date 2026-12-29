@@ -302,9 +302,9 @@ async fn read_undone_merges(appdir: &str, copy_dir: &str) -> Result<Vec<Knowledg
     Ok(rejected)
 }
 
-/// The copy's undone merges kept undone: its rejections the file lacks are added, and the file's merges one of them forbids (two of the merge's
-/// concepts in one rejection, one whose id the file's graph lacks found by its name, as `search/concept_merges.rs` reads them) are dropped, so
-/// they are not applied again.
+/// The copy's undone merges kept undone: its rejections the file lacks are added, those the file has without their concepts' names get the
+/// copy's, and the file's merges one of them forbids (two of the merge's concepts in one rejection, one whose id the file's graph lacks found
+/// by its name, as `search/concept_merges.rs` reads them) are dropped, so they are not applied again.
 async fn keep_undone_merges(appdir: &str, copy_dir: &str, dir: &str) -> Result<()> {
     let dir_path = &knowledge_concept_merges_path(appdir, Some(dir));
     let mut rejected = read_undone_merges(appdir, copy_dir).await?;
@@ -340,9 +340,21 @@ async fn keep_undone_merges(appdir: &str, copy_dir: &str, dir: &str) -> Result<(
             held.iter().enumerate().any(|(i, ids)| held[i + 1..].iter().flatten().any(|other| ids.iter().any(|id| id != other)))
         })
     });
+    let mut filled = false;
+    for rejection in &mut file.rejected {
+        let Some(own) = rejected.iter().find(|own| own.id == rejection.id) else { continue };
+        let copied = |id: &String| own.names.as_ref()?.get(own.concepts.iter().position(|concept| concept == id)?).cloned();
+        let name_at = |i: usize| rejection.names.as_ref()?.get(i).filter(|name| !name.is_empty()).cloned();
+        let names = rejection.concepts.iter().enumerate().map(|(i, id)| name_at(i).or_else(|| copied(id)).unwrap_or_default());
+        let names: Vec<String> = names.collect();
+        if (0..names.len()).any(|i| name_at(i).unwrap_or_default() != names[i]) {
+            filled = true;
+            rejection.names = Some(names);
+        }
+    }
     let known: HashSet<&String> = file.rejected.iter().map(|rejection| &rejection.id).collect();
     rejected.retain(|rejection| !known.contains(&rejection.id));
-    if rejected.is_empty() && file.merges.len() == merges_before {
+    if rejected.is_empty() && !filled && file.merges.len() == merges_before {
         return Ok(());
     }
     file.rejected.extend(rejected);

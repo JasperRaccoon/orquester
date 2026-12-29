@@ -301,6 +301,17 @@ test("keep-own: a merge undone in the copy stays undone when the file's concepts
   assert.deepEqual(rejected, [undone, { ...unnamed, names: ["Initech", "Initech Inc."] }]);
 });
 
+test("keep-own: a merge undone in the copy that the file lists without its concepts' names gets the copy's names", async (t) => {
+  const { appdir, copyDir, dir, plan } = await fixture(t);
+  const undone = { id: "cm_shared", type: "Party", concepts: ["party-x", "party-y"], rejectedAt: "2026-11-05T00:00:00.000Z" };
+  await put(join(copyDir, "concept-merges.json"), JSON.stringify({ version: 1, merges: [], rejected: [{ ...undone, names: ["X", "Y"] }] }));
+
+  await buildUpdatedGraph({ appdir, copyDir, dir, plan, mode: "keep-own", now: NOW });
+
+  const { rejected } = parseKnowledgeConceptMergesFile(await readJson(join(dir, "concept-merges.json")));
+  assert.deepEqual(rejected, [{ ...undone, names: ["X", "Y"] }]);
+});
+
 test("both choices write a baseline of exactly the file's entries as the file has them, over the source's collections", async (t) => {
   for (const mode of ["keep-own", "mirror"] as const) {
     const { appdir, copyDir, dir, plan } = await fixture(t);
