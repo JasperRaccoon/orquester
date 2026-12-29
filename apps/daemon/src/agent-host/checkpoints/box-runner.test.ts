@@ -74,9 +74,8 @@ test("a capture in a Windows box names its temporary index by the box's path, al
   const exec = connection.exec.bind(connection);
   connection.exec = (options) => {
     // As git.exe does: the index path is the box's own, and an absolute path is printed as `C:/…`.
-    const index = options.env?.GIT_INDEX_FILE;
-    const local = index === undefined ? {} : { GIT_INDEX_FILE: boxToHostPath(paths, index) ?? "/nonexistent/index" };
-    const env = { ...options.env, ...local };
+    const env = { ...options.env };
+    if (env.GIT_INDEX_FILE !== undefined) env.GIT_INDEX_FILE = boxToHostPath(paths, env.GIT_INDEX_FILE) ?? "/nonexistent/index";
     return options.args?.includes("--git-common-dir")
       ? exec({ ...options, env, command: "/bin/sh", args: ["-c", 'git "$@" | sed "s#^/#C:/orq/#"', "sh", ...options.args] })
       : exec({ ...options, env });
