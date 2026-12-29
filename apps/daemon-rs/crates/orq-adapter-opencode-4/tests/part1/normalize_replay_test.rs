@@ -15,15 +15,14 @@ use orq_adapter_codex_3::agent_host::adapters::opencode::state::{
 };
 use orq_adapter_codex_3::agent_host::adapters::opencode::testing::woken::{ChildLaunchInput, child_launch};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::normalize::{
-    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerSignal, close_live_child_agents, normalize_open_code_event, settle_child_survival,
+    CloseChildAgentsScope, NormalizeContext, NormalizeResult, NormalizerSignal, close_live_child_agents, has_live_child_agents,
+    normalize_open_code_event, settle_child_survival,
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::ProviderListResponse;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::snapshot::model_context_limits;
-use orq_agent_host_1::agent_host::services::IngestionDrainOptions;
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen};
-use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
+use orq_adapter_opencode_4::agent_host::adapters::opencode::testing::host::create_host_ingestion;
 use orq_agent_host_store_1::agent_host::store::tool_output::join_tool_output;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, RuntimeEvent, RuntimeMode, apply_domain_event, create_empty_thread_state};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, RuntimeEvent, RuntimeMode};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -209,11 +208,6 @@ impl Frames for [OpenCodeRawEvent] {
         frames.extend_from_slice(self);
     }
 }
-impl Frames for Vec<OpenCodeRawEvent> {
-    fn add_to(&self, frames: &mut Vec<OpenCodeRawEvent>) {
-        frames.extend_from_slice(self);
-    }
-}
 macro_rules! frames {
     ($($frame:expr),* $(,)?) => {{
         let mut frames: Vec<OpenCodeRawEvent> = vec![];
@@ -234,47 +228,10 @@ fn lacks(event: &Value, key: &str) -> bool {
 /// Run runtime events through the host's REAL ingestion and fold what it writes with the real thread fold: the log's events, and the roster the
 /// user reads.
 async fn through_host(events: &[RuntimeEvent]) -> (Vec<Rc<DomainEvent>>, Vec<Value>) {
-    let sink = RecordingSink::new();
-    let ingestion = create_ingestion(IngestionOptions {
-        clock: Some(FakeClock::new(None)),
-        id_gen: Some(counter_id_gen(None)),
-        ..IngestionOptions::new(sink.sink(), Rc::new(RecordingLiveness))
-    });
-    for event in events {
-        ingestion.ingest(Rc::new(event.clone())).await.unwrap();
-    }
-    ingestion.drain(IngestionDrainOptions::default()).await.unwrap();
-    // `thread.created` is the host's, not ingestion's.
-    let created: DomainEvent = rt::json::from_value(json!({
-        "seq": 1,
-        "eventId": "created",
-        "threadId": "thread-1",
-        "occurredAt": NOW,
-        "commandId": null,
-        "causationEventId": null,
-        "metadata": {},
-        "type": "thread.created",
-        "payload": {
-            "projectPath": "/repo",
-            "cwd": "/repo",
-            "title": "New thread",
-            "adapter": "opencode",
-            "refId": "opencode",
-            "accountId": "",
-            "home": "system",
-            "modelSelection": { "model": "openrouter/google/gemini-3.1-flash-lite" },
-            "runtimeMode": "approval-required"
-        }
-    }))
-    .unwrap();
-    let mut state = apply_domain_event(create_empty_thread_state(), &created);
-    let mut log = vec![];
-    for mut event in sink.events() {
-        event.seq = log.len() as i64 + 2;
-        state = apply_domain_event(state, &event);
-        log.push(Rc::new(event));
-    }
-    (log, state.roster.iter().map(|row| rt::json::to_value(&**row)).collect())
+    let host = create_host_ingestion();
+    host.ingest(events).await.unwrap();
+    let roster = host.fold().roster.iter().map(|row| rt::json::to_value(&**row)).collect();
+    (host.log().into_iter().map(Rc::new).collect(), roster)
 }
 
 /// A roster row, by its id.
@@ -405,8 +362,7 @@ fn item_rows(events: &[RuntimeEvent]) -> Vec<Value> {
 /// 04: reject maps to decline and always maps to acceptForSession
 #[test]
 fn f04_reject_and_always_map_to_their_decisions() {
-    let first = session_ids(&read_fixture(BASH_FIXTURE)).remove(0);
-    let events = replay_as(BASH_FIXTURE, &first).events;
+    let events = replay(BASH_FIXTURE).events;
     let decisions = column(&of_type(&events, "request.resolved"), "payload.decision");
     let decisions = decisions.as_array().unwrap();
     assert!(decisions.contains(&json!("decline")), "saw {decisions:?}");
@@ -1019,7 +975,7 @@ fn aborted_call(frame: &OpenCodeRawEvent) -> OpenCodeRawEvent {
     })
 }
 
-/// `ses_parent` launches `ses_child` in the foreground, which launches `ses_gc`.
+/// The two frames of a foreground `task` launch of `child_id` by `session_id`.
 fn launch(session_id: &str, child_id: &str, call_id: &str, description: &str) -> [OpenCodeRawEvent; 2] {
     let input = ChildLaunchInput { session_id, child_id, call_id, description, prompt: None, background: false };
     child_launch(input).try_into().unwrap()
@@ -1075,6 +1031,27 @@ async fn aborted_child_ends_stopped_never_failed() {
         );
         assert_eq!(run.normalize(&busy_of("ses_child")).signals, []);
     }
+}
+
+/// a child whose session is deleted while it works ends stopped, and its later frames are foreign
+#[test]
+fn deleted_child_ends_stopped() {
+    let mut run = live_session("ses_parent");
+    let input = ChildLaunchInput {
+        session_id: "ses_parent",
+        child_id: "ses_child",
+        call_id: "call_child",
+        description: "list files",
+        prompt: None,
+        background: true,
+    };
+    run.feed(&frames![child_launch(input), busy_of("ses_child")]);
+    assert!(has_live_child_agents(&run.state));
+    let info = json!({ "id": "ses_child", "parentID": "ses_parent" });
+    let deleted = run.feed(&[frame(json!({ "type": "session.deleted", "properties": { "sessionID": "ses_child", "info": info } }))]);
+    assert_eq!(task_rows(&deleted), ["task.completed:stopped"]);
+    assert!(!has_live_child_agents(&run.state));
+    assert_eq!(run.feed(&[busy_of("ses_child")]), []);
 }
 
 /// no result after a run the host stopped
@@ -1928,6 +1905,9 @@ fn account_failure_carries_a_structured_reason() {
         (api_error(429, None), json!([["usage_limit", null]])),
         (api_error(429, Some(json!({ "Retry-After": "120" }))), json!([["usage_limit", "2026-09-21T00:02:00.000Z"]])),
         (api_error(429, Some(json!({ "retry-after-ms": "1500" }))), json!([["usage_limit", "2026-09-21T00:00:01.500Z"]])),
+        // A wait past what a date can hold names no reset time; the limit still shows.
+        (api_error(429, Some(json!({ "retry-after-ms": "99999999999999999" }))), json!([["usage_limit", null]])),
+        (api_error(429, Some(json!({ "Retry-After": "99999999999999999" }))), json!([["usage_limit", null]])),
         (api_error(401, None), json!([["auth", null]])),
         (api_error(403, None), json!([["auth", null]])),
         (json!({ "name": "ProviderAuthError", "data": { "providerID": "anthropic", "message": "no key" } }), json!([["auth", null]])),

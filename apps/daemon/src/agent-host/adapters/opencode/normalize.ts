@@ -294,17 +294,16 @@ function retryAfterIso(headers: unknown, nowIso: string): string | undefined {
   }
   const ms = header("retry-after-ms");
   if (ms !== undefined && /^\d+(\.\d+)?$/.test(ms)) {
-    return new Date(now + Number(ms)).toISOString();
+    return isoFromEpochMs(now + Number(ms));
   }
   const after = header("retry-after");
   if (after === undefined) {
     return undefined;
   }
   if (/^\d+(\.\d+)?$/.test(after)) {
-    return new Date(now + Number(after) * 1000).toISOString();
+    return isoFromEpochMs(now + Number(after) * 1000);
   }
-  const date = Date.parse(after);
-  return Number.isFinite(date) ? new Date(date).toISOString() : undefined;
+  return isoFromEpochMs(Date.parse(after));
 }
 
 /**
@@ -452,11 +451,6 @@ export function normalizeOpenCodeEvent(
     ) {
       addRelatedSession(state, info.id);
     }
-  } else if (raw.type === "session.deleted") {
-    const info = isRecord(raw.properties) ? raw.properties.info : undefined;
-    if (isRecord(info) && typeof info.id === "string") {
-      state.relatedSessionIds.delete(info.id);
-    }
   }
 
   const isParentEvent = payloadSessionId === state.openCodeSessionId;
@@ -520,6 +514,10 @@ export function normalizeOpenCodeEvent(
     const childEvent = triage(state, raw, out);
     if (childEvent !== null) {
       demuxChild(state, childEvent, raw, payloadSessionId, out);
+    }
+    // Only after its own frame ended its task: a forgotten child's is dropped.
+    if (raw.type === "session.deleted") {
+      state.relatedSessionIds.delete(payloadSessionId);
     }
     return { events: out.events, signals: out.signals };
   }

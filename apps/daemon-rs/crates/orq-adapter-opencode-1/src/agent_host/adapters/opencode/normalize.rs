@@ -399,10 +399,6 @@ pub fn normalize_open_code_event(state: &mut OpenCodeSessionState, raw: &OpenCod
         {
             add_related_session(state, id);
         }
-    } else if kind == "session.deleted"
-        && let Some(id) = of_info("id")
-    {
-        state.related_session_ids.shift_remove(id);
     }
 
     let is_parent_event = payload_session_id == Some(state.open_code_session_id.as_str());
@@ -444,6 +440,10 @@ pub fn normalize_open_code_event(state: &mut OpenCodeSessionState, raw: &OpenCod
         let frame = frame_value(raw);
         if let Some(child_event) = triage(state, raw, &frame, &mut out) {
             demux_child(state, child_event, &frame, child_session_id, &mut out);
+        }
+        // Only after its own frame ended its task: a forgotten child's is dropped.
+        if kind == "session.deleted" {
+            state.related_session_ids.shift_remove(child_session_id);
         }
         return out.into_result();
     }
