@@ -4,7 +4,7 @@ use super::*;
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{EventMessage, HtmlRenderReference, RegistryKind, SessionStatus};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentChatSessionSummaryFields, ChatBusySwitchState, ChatBusySwitchStep, LatestTurnSummary,
+    AgentChatGoalSummary, AgentChatSessionSummaryFields, ChatBusySwitchState, ChatBusySwitchStep, LatestTurnSummary,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonEventListener, DaemonOutcome, DaemonRefusal, DaemonResponse, HtmlPreview, HtmlPreviewRequest, HtmlRenderPublishRequest,
@@ -44,6 +44,10 @@ fn latest_turn(id: &str, state: TurnState) -> LatestTurnSummary {
 fn with_latest_turn(summary: SessionSummary, turn: LatestTurnSummary) -> SessionSummary {
     SessionSummary { chat: AgentChatSessionSummaryFields { latest_turn: Some(Some(turn)), ..summary.chat.clone() }, ..summary }
 }
+fn with_goal(summary: &SessionSummary, status: AgentGoalStatus, continuing: bool) -> SessionSummary {
+    let goal = AgentChatGoalSummary { objective: "ship".into(), status, continuing };
+    SessionSummary { chat: AgentChatSessionSummaryFields { goal: Some(Some(goal)), ..summary.chat.clone() }, ..summary.clone() }
+}
 fn switching() -> ChatBusySwitchState {
     ChatBusySwitchState {
         command_id: "sw-1".into(),
@@ -82,10 +86,10 @@ async fn a_busy_account_switch_does_not_end_a_watch() {
         let turn = |(id, state): &(&str, TurnState)| json!({ "turnId": id, "state": state, "requestedAt": T0, "completedAt": (*state != TurnState::Running).then_some(T0) });
         turns.iter().map(turn).collect::<Value>()
     };
-    let watch = || {
+    let watch = |goal| {
         let (api, clock) = (Rc::<LiveApi>::default(), FakeClock::starting_at(T0));
         let stopped = with_latest_turn(idle(), latest_turn("t2", TurnState::Interrupted));
-        api.summary.replace(Some(SessionSummary { account_switch: Some(Some(switching())), ..stopped.clone() }));
+        api.summary.replace(Some(SessionSummary { account_switch: Some(Some(ChatBusySwitchState { goal, ..switching() })), ..stopped.clone() }));
         api.turns.replace(turns(&[("t2", TurnState::Interrupted)]));
         let outcome = rt::spawn(watch_agent(WatchInput {
             api: api.clone(),
@@ -102,7 +106,7 @@ async fn a_busy_account_switch_does_not_end_a_watch() {
         (api, clock, stopped, outcome)
     };
 
-    let (api, clock, stopped, outcome) = watch();
+    let (api, clock, stopped, outcome) = watch(None);
     clock.advance(0).await;
     assert_eq!(outcome.peek(), None, "the switch stopped the turn");
     // The fence lifts with the continue turn posted; the summary still names the stopped one.
@@ -115,8 +119,21 @@ async fn a_busy_account_switch_does_not_end_a_watch() {
     clock.advance(15_000).await;
     assert_eq!(outcome.peek(), Some(WatchOutcome::Done));
 
+    // A goal the switch paused goes on after `/goal resume`, which opens no turn by itself.
+    let (api, clock, stopped, outcome) = watch(Some(ChatBusySwitchGoal::Continuing));
+    clock.advance(0).await;
+    api.summary.replace(Some(with_goal(&stopped, AgentGoalStatus::Paused, false)));
+    clock.advance(30_000).await;
+    assert_eq!(outcome.peek(), None, "the goal is still to go on");
+    api.summary.replace(Some(with_goal(&stopped, AgentGoalStatus::Active, true)));
+    clock.advance(60_000).await;
+    assert_eq!(outcome.peek(), None);
+    api.summary.replace(Some(with_goal(&stopped, AgentGoalStatus::Paused, false)));
+    clock.advance(10_000).await;
+    assert!(matches!(outcome.peek(), Some(WatchOutcome::Failed { .. })), "a goal paused again is not waited for");
+
     // A switch that ends with nothing continuing leaves the stopped turn as the answer.
-    let (api, clock, stopped, outcome) = watch();
+    let (api, clock, stopped, outcome) = watch(None);
     clock.advance(0).await;
     api.summary.replace(Some(stopped));
     clock.advance(10_000).await;

@@ -7,6 +7,7 @@
 //
 // While a busy account switch is in flight on the chat (`summary.accountSwitch`) it decides nothing:
 // the daemon stops the turn itself, refuses answers meanwhile, and continues the work on the other account.
+// A goal it paused has a minute to go on before the stopped turn counts.
 //
 // What it decides, in order, on every other observation (only rows / turns after the block's baseline):
 //   1. an account failure (usage limit / auth, `failureReasonOfActivity`) → the failover loop;
@@ -55,6 +56,8 @@ const DEFAULT_WATCH_TIMINGS = {
   wakeQuietMs: 90_000,
   /** How long only watch loops must remain before `whenOnlyWatchLoopsRemain: "finish"` finishes. */
   monitorGraceMs: 60_000,
+  /** How long a goal a busy account switch paused may take to go on: `/goal resume` opens no turn, and starts the session first. */
+  goalResumeMs: 60_000,
   /** The safety re-read, whatever the bus says. */
   rereadMs: 10_000,
   /** At most one `activity` update per this long. */
@@ -242,6 +245,8 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
   // Background work this watch saw running, and when it was first seen gone (`backgroundEndedAt`).
   let sawBackground = false;
   let backgroundGoneAt: number | null = null;
+  // The goal a busy account switch paused and sets going again after it: until when, and the thread's last turn meanwhile.
+  let goalResume: { until: number; turnId: string | null | undefined } | null = null;
   let lastActivity: string | undefined;
   let lastActivityAt = Number.NEGATIVE_INFINITY;
   try {
@@ -257,6 +262,10 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
         doneSince = null;
         doneKey = null;
         monitorSince = null;
+        goalResume =
+          obs.summary.accountSwitch.goal === "continuing"
+            ? { until: clock.now().getTime() + DEFAULT_WATCH_TIMINGS.goalResumeMs, turnId: obs.snapshot?.turns.at(-1)?.turnId }
+            : null;
       } else if (obs?.summary && obs.snapshot) {
         const s = obs.summary;
         const snap = obs.snapshot;
@@ -289,6 +298,8 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
           isSettled(snapLast) &&
           snapLast.turnId === latest?.turnId;
 
+        if (goalResume && (at >= goalResume.until || s.goal?.status !== "paused" || s.goal.continuing || snapLast?.turnId !== goalResume.turnId)) goalResume = null;
+
         if (rung === "plan-ready" && newTurn && snapQuiet) {
           const markdown = await actionablePlanMarkdown(api, sessionId, snap, baseline);
           if (markdown) return { kind: "plan", markdown };
@@ -299,13 +310,13 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
           // already read `error` before this block's command and nothing new has settled since.
           const sessionError = s.chatSessionStatus === "error" && snap.head.session.status === "error";
           // The summary may still name the turn a switch stopped when the thread already has the one that continues.
-          const failedTurn = newTurn && turnFailed(latest) && (snapLast === undefined || turnFailed(snapLast));
+          const failedTurn = newTurn && !goalResume && turnFailed(latest) && (snapLast === undefined || turnFailed(snapLast));
           if (failedTurn || (sessionError && (newTurn || baseline.sessionStatus !== "error"))) {
             return { kind: "failed", message: agentErrorMessage(snap, baseline) };
           }
         }
 
-        const completed = newTurn && latest?.state === "completed" && snapQuiet;
+        const completed = newTurn && !goalResume && latest?.state === "completed" && snapQuiet;
         const key = completed ? `${latest!.turnId}@${latest!.completedAt}` : null;
         if (completed && (rung === "completed" || rung === "plan-ready")) {
           monitorSince = null;

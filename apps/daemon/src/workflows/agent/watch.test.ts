@@ -69,9 +69,9 @@ test("a chat a busy account switch fences is not idle: a gate's message waits in
 
 test("a busy account switch does not end a watch: the turn it stops is no failure, the turn that continues is watched", async () => {
   const turn = (turnId: string, state: LatestTurnSummary["state"]): LatestTurnSummary => ({ turnId, state, startedAt: null, completedAt: state === "running" ? null : new Date(T0).toISOString() });
-  const watch = () => {
+  const watch = (goal: ChatBusySwitchState["goal"] = null) => {
     const clock = new FakeClock(new Date(T0));
-    const chat: Parameters<typeof fakeApi>[0] = { summary: { ...IDLE, latestTurn: turn("t2", "interrupted"), accountSwitch: SWITCH } };
+    const chat: Parameters<typeof fakeApi>[0] = { summary: { ...IDLE, latestTurn: turn("t2", "interrupted"), accountSwitch: { ...SWITCH, goal } } };
     const outcome: { value?: Awaited<ReturnType<typeof watchAgent>> } = {};
     void watchAgent({
       api: fakeApi(chat),
@@ -98,6 +98,20 @@ test("a busy account switch does not end a watch: the turn it stops is no failur
   moved.chat.turns = [turn("t2", "interrupted"), turn("t3", "completed")];
   await moved.clock.advance(15_000);
   assert.deepEqual(moved.outcome.value, { kind: "done" });
+
+  // A goal the switch paused goes on after `/goal resume`, which opens no turn by itself.
+  const paused = { objective: "ship", status: "paused", continuing: false } as const;
+  const goal = watch("continuing");
+  await flushAsync();
+  goal.chat.summary = { ...goal.chat.summary, accountSwitch: null, goal: paused };
+  await goal.clock.advance(30_000);
+  assert.equal(goal.outcome.value, undefined, "the goal is still to go on");
+  goal.chat.summary = { ...goal.chat.summary, goal: { ...paused, status: "active", continuing: true } };
+  await goal.clock.advance(60_000);
+  assert.equal(goal.outcome.value, undefined);
+  goal.chat.summary = { ...goal.chat.summary, goal: paused };
+  await goal.clock.advance(10_000);
+  assert.deepEqual(goal.outcome.value, { kind: "failed", message: "The agent's turn was interrupted." }, "a goal paused again is not waited for");
 
   // A switch that ends with nothing continuing leaves the stopped turn as the answer.
   const stopped = watch();

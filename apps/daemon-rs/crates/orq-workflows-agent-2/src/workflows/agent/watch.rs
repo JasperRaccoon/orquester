@@ -7,7 +7,8 @@
 //! No sleeps: every wait is the injected clock's timer or a bus event.
 //!
 //! While a busy account switch is in flight on the chat (`summary.account_switch`) it decides nothing: the daemon stops the turn itself,
-//! refuses answers meanwhile, and continues the work on the other account.
+//! refuses answers meanwhile, and continues the work on the other account. A goal it paused has a minute to go on before the stopped turn
+//! counts.
 //!
 //! What it decides, in order, on every other observation (only rows / turns after the block's baseline):
 //!   1. an account failure (usage limit / auth, `failure_reason_of_activity`) → the failover loop;
@@ -34,8 +35,8 @@ use super::classify::{
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::SessionSummary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ActivityFailureReason, ApprovalDecision, PendingApproval, PendingUserInput, ThreadItem, ThreadMessageRole, ThreadSessionStatus,
-    ThreadSnapshotPayload, TurnState, agent_chat_routes, is_plan_implementation_message,
+    ActivityFailureReason, AgentGoalStatus, ApprovalDecision, ChatBusySwitchGoal, ChatBusySwitchState, PendingApproval, PendingUserInput,
+    ThreadItem, ThreadMessageRole, ThreadSessionStatus, ThreadSnapshotPayload, TurnState, agent_chat_routes, is_plan_implementation_message,
 };
 use orq_chat_client_1::chat_client::{ChatActivityRung, DaemonApi, expect_ok, list_sessions, read_thread, resolve_chat_activity};
 use orq_config_3::config_pkg::AgentWatchLoopsPolicy;
@@ -56,6 +57,8 @@ const QUIET_MS: f64 = 5_000.0;
 const WAKE_QUIET_MS: f64 = 90_000.0;
 /// How long only watch loops must remain before [`AgentWatchLoopsPolicy::Finish`] finishes.
 const MONITOR_GRACE_MS: f64 = 60_000.0;
+/// How long a goal a busy account switch paused may take to go on: `/goal resume` opens no turn, and starts the session first.
+const GOAL_RESUME_MS: f64 = 60_000.0;
 /// The safety re-read, whatever the bus says.
 const REREAD_MS: f64 = 10_000.0;
 /// At most one `activity` update per this long.
@@ -223,7 +226,7 @@ fn is_idle(obs: &Observation) -> bool {
         return false;
     }
     // A busy account switch fences the chat's turns until it ends (`agent-chat/busy-switch.ts`).
-    if is_switching(s) {
+    if switch_in_flight(s).is_some() {
         return false;
     }
     let head = &snap.head.session;
@@ -323,9 +326,20 @@ fn turn_failed(state: Option<TurnState>) -> bool {
     is_settled(state) && state != Some(TurnState::Completed)
 }
 
-/// Whether a busy account switch is in flight on the chat.
-fn is_switching(s: &SessionSummary) -> bool {
-    s.account_switch.as_ref().is_some_and(Option::is_some)
+/// The busy account switch in flight on the chat.
+fn switch_in_flight(s: &SessionSummary) -> Option<&ChatBusySwitchState> {
+    s.account_switch.as_ref()?.as_ref()
+}
+
+/// The goal a busy account switch paused and sets going again after it.
+struct GoalResume {
+    until: f64,
+    /// The thread's last turn meanwhile.
+    turn_id: Option<Option<String>>,
+}
+
+fn last_turn_id(snap: &ThreadSnapshotPayload) -> Option<Option<String>> {
+    snap.turns.last().map(|turn| turn.turn_id.clone())
 }
 
 /// Watches a session until something needs doing, the work is done, the deadline passes or the run is cancelled.
@@ -340,6 +354,7 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
     // Background work this watch saw running, and when it was first seen gone (`background_ended_at`).
     let mut saw_background = false;
     let mut background_gone_at: Option<f64> = None;
+    let mut goal_resume: Option<GoalResume> = None;
     let mut last_activity: Option<String> = None;
     let mut last_activity_at = f64::NEG_INFINITY;
     loop {
@@ -358,10 +373,14 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
         if obs.as_ref().is_some_and(|obs| obs.gone) {
             return WatchOutcome::Closed;
         }
-        if obs.as_ref().and_then(|obs| obs.summary.as_ref()).is_some_and(is_switching) {
+        if let Some(switch) = obs.as_ref().and_then(|obs| obs.summary.as_ref()).and_then(switch_in_flight) {
             done_since = None;
             done_key = None;
             monitor_since = None;
+            goal_resume = (switch.goal == Some(ChatBusySwitchGoal::Continuing)).then(|| GoalResume {
+                until: clock.now().get_time() + GOAL_RESUME_MS,
+                turn_id: obs.as_ref().and_then(|obs| last_turn_id(obs.snapshot.as_ref()?)),
+            });
         } else if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
             let at = clock.now().get_time();
 
@@ -394,6 +413,10 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                     .last()
                     .is_some_and(|last| is_settled(Some(last.state)) && latest.is_some_and(|latest| latest.turn_id == last.turn_id));
 
+            let goal_paused =
+                s.chat.goal.as_ref().and_then(Option::as_ref).is_some_and(|goal| goal.status == AgentGoalStatus::Paused && !goal.continuing);
+            goal_resume = goal_resume.filter(|resume| at < resume.until && goal_paused && last_turn_id(snap) == resume.turn_id);
+
             if rung == ChatActivityRung::PlanReady
                 && new_turn
                 && snap_quiet
@@ -410,13 +433,13 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
                 let latest_state = latest.map(|latest| latest.state);
                 // The summary may still name the turn a switch stopped when the thread already has the one that continues.
                 let thread_agrees = snap.turns.last().is_none_or(|last| turn_failed(Some(last.state)));
-                let failed_turn = new_turn && turn_failed(latest_state) && thread_agrees;
+                let failed_turn = new_turn && goal_resume.is_none() && turn_failed(latest_state) && thread_agrees;
                 if failed_turn || (session_error && (new_turn || baseline.session_status.as_deref() != Some("error"))) {
                     return WatchOutcome::Failed { message: agent_error_message(Some(snap), baseline) };
                 }
             }
 
-            let completed = latest.filter(|latest| new_turn && latest.state == TurnState::Completed && snap_quiet);
+            let completed = latest.filter(|latest| new_turn && goal_resume.is_none() && latest.state == TurnState::Completed && snap_quiet);
             match completed {
                 Some(latest) if matches!(rung, ChatActivityRung::Completed | ChatActivityRung::PlanReady) => {
                     monitor_since = None;
