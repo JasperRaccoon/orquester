@@ -11,20 +11,7 @@ pub const DELIMITER: char = ':';
 
 /// `path.posix`: this very module.
 pub mod posix {
-    pub use super::{
-        DELIMITER, Parsed, SEP, basename, basename_ext, dirname, extname, format, is_absolute, join, normalize, parse, relative, resolve,
-        to_namespaced_path,
-    };
-}
-
-/// `path.parse(p)`, and what `path.format` takes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Parsed {
-    pub root: String,
-    pub dir: String,
-    pub base: String,
-    pub name: String,
-    pub ext: String,
+    pub use super::{DELIMITER, SEP, basename, basename_ext, dirname, extname, is_absolute, join, normalize, relative, resolve};
 }
 
 type IsSep = fn(u8) -> bool;
@@ -153,62 +140,6 @@ fn base_in(path: &str, mut start: usize, suffix: &str, is_sep: IsSep) -> String 
     }
     end.map_or(String::new(), |end| path[start..end].to_owned())
 }
-/// Where the last element of `path[from..]` starts (`start` when no separator comes before it), where its extension starts, and where it ends.
-struct Name {
-    start: usize,
-    dot: Option<usize>,
-    end: Option<usize>,
-}
-fn name_in(path: &str, from: usize, mut start: usize, is_sep: IsSep) -> Name {
-    let bytes = path.as_bytes();
-    let (mut dot, mut end) = (None, None);
-    // After the last dot: nothing yet (0), only another dot (1), something else (-1).
-    let mut before_dot = 0;
-    for i in (from..bytes.len()).rev() {
-        if is_sep(bytes[i]) {
-            if end.is_some() {
-                start = i + 1;
-                break;
-            }
-            continue;
-        }
-        end.get_or_insert(i + 1);
-        if bytes[i] == b'.' {
-            if dot.is_none() {
-                dot = Some(i);
-            } else {
-                before_dot = 1;
-            }
-        } else if dot.is_some() {
-            before_dot = -1;
-        }
-    }
-    let dots_only = |dot: usize| before_dot == 1 && Some(dot + 1) == end && dot == start + 1;
-    let dot = dot.filter(|d| before_dot != 0 && !dots_only(*d));
-    Name { start, dot, end }
-}
-fn ext_in(path: &str, from: usize, is_sep: IsSep) -> String {
-    let n = name_in(path, from, from, is_sep);
-    n.dot.zip(n.end).map_or(String::new(), |(dot, end)| path[dot..end].to_owned())
-}
-fn parse_name(path: &str, n: &Name, out: &mut Parsed) {
-    let Some(end) = n.end else { return };
-    out.base = path[n.start..end].to_owned();
-    out.name = path[n.start..n.dot.unwrap_or(end)].to_owned();
-    out.ext = path[n.dot.unwrap_or(end)..end].to_owned();
-}
-fn format_with(sep: char, p: &Parsed) -> String {
-    let dir = if p.dir.is_empty() { &p.root } else { &p.dir };
-    let dot = if p.ext.is_empty() || p.ext.starts_with('.') { "" } else { "." };
-    let base = if p.base.is_empty() { format!("{}{dot}{}", p.name, p.ext) } else { p.base.clone() };
-    if dir.is_empty() {
-        base
-    } else if *dir == p.root {
-        format!("{dir}{base}")
-    } else {
-        format!("{dir}{sep}{base}")
-    }
-}
 
 /// `path.join(...parts)`.
 pub fn join(parts: &[&str]) -> String {
@@ -260,10 +191,6 @@ pub fn relative(from: &str, to: &str) -> String {
     out.extend(&to[common..]);
     out.join("/")
 }
-/// `path.toNamespacedPath(p)`: only win32 changes anything.
-pub fn to_namespaced_path(path: &str) -> String {
-    path.to_owned()
-}
 /// `path.dirname(p)`.
 pub fn dirname(path: &str) -> String {
     let root = path.starts_with('/');
@@ -283,30 +210,32 @@ pub fn basename_ext(path: &str, suffix: &str) -> String {
 }
 /// `path.extname(p)`.
 pub fn extname(path: &str) -> String {
-    ext_in(path, 0, is_slash)
-}
-/// `path.parse(p)`.
-pub fn parse(path: &str) -> Parsed {
-    let mut out = Parsed::default();
-    let absolute = is_absolute(path);
-    if absolute {
-        out.root = "/".into();
+    let bytes = path.as_bytes();
+    let (mut start, mut dot, mut end) = (0, None, None);
+    // After the last dot: nothing yet (0), only another dot (1), something else (-1).
+    let mut before_dot = 0;
+    for i in (0..bytes.len()).rev() {
+        if is_slash(bytes[i]) {
+            if end.is_some() {
+                start = i + 1;
+                break;
+            }
+            continue;
+        }
+        end.get_or_insert(i + 1);
+        if bytes[i] == b'.' {
+            if dot.is_none() {
+                dot = Some(i);
+            } else {
+                before_dot = 1;
+            }
+        } else if dot.is_some() {
+            before_dot = -1;
+        }
     }
-    // Node starts looking from 0 even after a root, so `/..` gets an extension.
-    let mut n = name_in(path, usize::from(absolute), 0, is_slash);
-    let found = n.start > 0;
-    if absolute && !found {
-        n.start = 1;
+    let dots_only = |dot: usize, end: usize| before_dot == 1 && dot + 1 == end && dot == start + 1;
+    match (dot, end) {
+        (Some(dot), Some(end)) if before_dot != 0 && !dots_only(dot, end) => path[dot..end].to_owned(),
+        _ => String::new(),
     }
-    parse_name(path, &n, &mut out);
-    if found {
-        out.dir = path[..n.start - 1].to_owned();
-    } else if absolute {
-        out.dir = "/".into();
-    }
-    out
-}
-/// `path.format(parsed)`.
-pub fn format(parsed: &Parsed) -> String {
-    format_with('/', parsed)
 }

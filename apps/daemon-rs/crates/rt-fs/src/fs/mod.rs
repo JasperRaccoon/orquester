@@ -226,10 +226,6 @@ pub async fn readdir_types_recursive(path: &str) -> Result<Vec<Dirent>> {
 pub async fn chmod(path: &str, mode: i64) -> Result<()> {
     on(path, move |p| sync::chmod(p, mode)).await
 }
-/// `chown(path, uid, gid)`; -1 leaves one as it is.
-pub async fn chown(path: &str, uid: i64, gid: i64) -> Result<()> {
-    on(path, move |p| sync::chown(p, uid, gid)).await
-}
 /// `lchown(path, uid, gid)`: a link itself.
 pub async fn lchown(path: &str, uid: i64, gid: i64) -> Result<()> {
     on(path, move |p| sync::lchown(p, uid, gid)).await
@@ -238,11 +234,6 @@ pub async fn lchown(path: &str, uid: i64, gid: i64) -> Result<()> {
 pub async fn utimes(path: &str, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
     let (atime, mtime) = (atime.into(), mtime.into());
     on(path, move |p| sync::utimes(p, atime, mtime)).await
-}
-/// `lutimes(path, atime, mtime)`: a link itself.
-pub async fn lutimes(path: &str, atime: impl Into<FileTime>, mtime: impl Into<FileTime>) -> Result<()> {
-    let (atime, mtime) = (atime.into(), mtime.into());
-    on(path, move |p| sync::lutimes(p, atime, mtime)).await
 }
 /// `truncate(path, len)`.
 pub async fn truncate(path: &str, len: i64) -> Result<()> {

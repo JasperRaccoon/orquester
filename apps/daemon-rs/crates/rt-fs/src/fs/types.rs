@@ -57,18 +57,6 @@ impl Stats {
     pub fn mtime_ms(&self) -> f64 {
         self.mtime.ms()
     }
-    /// `stats.atimeMs`.
-    pub fn atime_ms(&self) -> f64 {
-        self.atime.ms()
-    }
-    /// `stats.ctimeMs`.
-    pub fn ctime_ms(&self) -> f64 {
-        self.ctime.ms()
-    }
-    /// `stats.birthtimeMs`.
-    pub fn birthtime_ms(&self) -> f64 {
-        self.birthtime.ms()
-    }
 }
 macro_rules! kinds {
     ($($(#[$doc:meta])* $name:ident $bits:ident $kind:ident;)*) => {
@@ -98,7 +86,6 @@ kinds! {
 pub struct StatFs {
     pub type_: i64,
     pub bsize: i64,
-    pub frsize: i64,
     pub blocks: i64,
     pub bfree: i64,
     pub bavail: i64,
@@ -330,34 +317,16 @@ options! {
         signal: Option<AbortSignal> = None => signal(v: &AbortSignal) Some(v.clone());
     }
 }
-/// An encoding `readFile` and streams decode to text.
+/// An encoding `readFile` decodes to text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
-    Utf8,
     Latin1,
-    Base64,
-    Hex,
 }
 impl Encoding {
     /// `buffer.toString(encoding)`.
     pub fn decode(self, bytes: &[u8]) -> String {
         match self {
-            Encoding::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
             Encoding::Latin1 => bytes.iter().map(|b| *b as char).collect(),
-            Encoding::Base64 => base64(bytes),
-            Encoding::Hex => bytes.iter().map(|b| format!("{b:02x}")).collect(),
         }
     }
-}
-fn base64(bytes: &[u8]) -> String {
-    const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (0..3).fold(0, |n, i| n << 8 | u32::from(chunk.get(i).copied().unwrap_or(0)));
-        for i in 0..4 {
-            let c = CHARS[(n >> (18 - 6 * i) & 63) as usize] as char;
-            out.push(if i <= chunk.len() { c } else { '=' });
-        }
-    }
-    out
 }

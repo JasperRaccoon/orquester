@@ -23,10 +23,6 @@ fn meminfo(key: &str) -> i64 {
 pub fn totalmem() -> i64 {
     meminfo("MemTotal")
 }
-/// `os.freemem()`, in bytes: what a new program could use.
-pub fn freemem() -> i64 {
-    meminfo("MemAvailable")
-}
 
 /// `os.cpus()`.
 pub fn cpus() -> Vec<Cpu> {

@@ -1,15 +1,10 @@
 //! `node:os`.
-use crate::errors::{Context, errno_at, last_errno, node_system_error};
+use crate::errors::{Context, errno_at, node_system_error};
 use indexmap::IndexMap;
 use rt_core::{Error, Result, env};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CStr, c_char};
 use std::net::{Ipv4Addr, Ipv6Addr};
-
-/// `os.EOL`.
-pub const EOL: &str = "\n";
-/// `os.devNull`.
-pub const DEV_NULL: &str = "/dev/null";
 
 /// `os.cpus()[n]`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -101,25 +96,9 @@ fn uname() -> libc::utsname {
 pub fn hostname() -> String {
     text(&uname().nodename)
 }
-/// `os.type()`: `Linux`.
-pub fn type_() -> String {
-    text(&uname().sysname)
-}
 /// `os.release()`.
 pub fn release() -> String {
     text(&uname().release)
-}
-/// `os.version()`.
-pub fn version() -> String {
-    text(&uname().version)
-}
-/// `os.machine()`: `x86_64`.
-pub fn machine() -> String {
-    text(&uname().machine)
-}
-/// `os.endianness()`.
-pub fn endianness() -> &'static str {
-    if cfg!(target_endian = "big") { "BE" } else { "LE" }
 }
 
 /// `os.userInfo()`: the password entry of the effective user; Err when there is none.
@@ -157,7 +136,7 @@ mod machine;
 #[cfg(target_os = "macos")]
 #[path = "os_macos.rs"]
 mod machine;
-pub use machine::{available_parallelism, cpus, freemem, loadavg, totalmem, uptime};
+pub use machine::{available_parallelism, cpus, loadavg, totalmem, uptime};
 
 /// `os.getPriority(pid)`; pid 0 is this process.
 pub fn get_priority(pid: i64) -> Result<i64> {
@@ -169,14 +148,6 @@ pub fn get_priority(pid: i64) -> Result<i64> {
             0 => Ok(priority.into()),
             errno => Err(system_error("uv_os_getpriority", errno)),
         }
-    }
-}
-/// `os.setPriority(pid, priority)`.
-pub fn set_priority(pid: i64, priority: i64) -> Result<()> {
-    // SAFETY: plain system call.
-    match unsafe { libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, priority as i32) } {
-        0 => Ok(()),
-        _ => Err(system_error("uv_os_setpriority", last_errno())),
     }
 }
 
@@ -303,7 +274,7 @@ mod tests {
     fn this_machine_is_described() {
         assert!(cpus().iter().all(|c| c.times.idle > 0));
         assert!((1..=cpus().len() as i64).contains(&available_parallelism()));
-        assert!(totalmem() > freemem() && freemem() > 0 && uptime() > 0.0);
+        assert!(totalmem() > 0 && uptime() > 0.0);
         let lo = network_interfaces().into_values().flatten().find(|i| i.internal).unwrap();
         assert_eq!(lo.cidr.as_deref(), Some("127.0.0.1/8"));
     }

@@ -28,7 +28,7 @@ function program() {
     const at = rnd(100);
     if (at < 8) ops.push([api, "writeFile", path(), data(), pick([{}, {}, { mode: 0o600 }, { flag: "wx" }, { flag: "a" }, { flag: "r+" }, { flush: true }])]);
     else if (at < 11) ops.push([api, "appendFile", path(), data(), pick([{}, { mode: 0o600 }])]);
-    else if (at < 17) ops.push([api, "readFile", path(), pick([null, "utf8", "latin1", "base64", "hex"])]);
+    else if (at < 17) ops.push([api, "readFile", path(), pick([null, "utf8", "latin1"])]);
     else if (at < 26) ops.push([api, "mkdir", path(), pick([{}, { recursive: true }, { recursive: true }, { mode: 0o700 }, { recursive: true, mode: 0o750 }])]);
     else if (at < 32) ops.push([api, "rm", path(), pick([{}, { force: true }, { recursive: true }, { recursive: true, force: true }, { recursive: true, force: true, maxRetries: 1, retryDelay: 1 }])]);
     else if (at < 34) ops.push([api, "rmdir", path()]);
@@ -40,7 +40,11 @@ function program() {
     else if (at < 63) ops.push(["s", pick(["statOpt", "lstatOpt"]), path()]);
     else if (at < 65) ops.push([api, "access", path(), pick([0, C.R_OK, C.W_OK, C.X_OK])]);
     else if (at < 66) ops.push(["s", "exists", path()]);
-    else if (at < 71) ops.push([api, "readdir", pick(["", "", path()]), !!rnd(2), !!rnd(2)]);
+    else if (at < 71) {
+      const types = !!rnd(2), recursive = !!rnd(2);
+      // The port has the two together as a promise only.
+      ops.push([types && recursive ? "p" : api, "readdir", pick(["", "", path()]), types, recursive]);
+    }
     else if (at < 74) {
       const p = path();
       // The empty path is the working directory, which is not the same for the test.
@@ -50,7 +54,7 @@ function program() {
     else if (at < 82) ops.push([api, "symlink", pick(["a", "b", "c", "d/e", "missing", "é ü"]), path()]);
     else if (at < 84) ops.push([api, "link", path(), path()]);
     else if (at < 86) ops.push([api, "chmod", path(), pick([0o644, 0o600, 0o755, 0o700, 0o444, 0o4755])]);
-    else if (at < 89) ops.push([api, pick(["utimes", "utimes", "lutimes"]), path(), pick([0, 1.5, 1700000000.123456, 1234567890.987654321, { date: 1700000000123 }, { date: -1500 }])]);
+    else if (at < 89) ops.push([api, "utimes", path(), pick([0, 1.5, 1700000000.123456, 1234567890.987654321, { date: 1700000000123 }, { date: -1500 }])]);
     else if (at < 90) ops.push([api, "truncate", path(), pick([0, 2, 10, -3])]);
     else if (at < 92) ops.push([api, "mkdtemp", path()]);
     else if (at < 93) ops.push(["p", "opendir", path()]);
@@ -86,7 +90,7 @@ async function run(root, ops) {
         case "access": case "chmod": case "truncate": return f[op](full(x), y);
         case "readdir": return dir(await f.readdir(full(x), { withFileTypes: y, recursive: z }), y);
         case "symlink": return f.symlink(x, full(y));
-        case "utimes": case "lutimes": { await f[op](full(x), time(y), time(y)); const s = fs[op === "utimes" ? "statSync" : "lstatSync"](full(x)); return [s.mtimeMs, s.atimeMs, s.mtime.getTime()]; }
+        case "utimes": { await f.utimes(full(x), time(y), time(y)); const s = fs.statSync(full(x)); return [s.mtimeMs, s.atimeMs, s.mtime.getTime()]; }
         case "mkdtemp": { const r = await f.mkdtemp(full(x)); fs.rmdirSync(r); return [r.slice(0, -6), r.length - full(x).length]; }
         case "opendir": { const d = await p.opendir(full(x)); const all = []; for await (const e of d) all.push(e.name); await d.close().catch((e) => all.push(`~${e.code}: ${e.message}`)); return all.sort(); }
         case "open": { const h = await f.open(full(x), y, z); if (api === "p") handles.push(h); else fds.push(h); return typeof h; }
@@ -120,7 +124,7 @@ async function run(root, ops) {
         case "hTruncate": return fs.ftruncateSync(fd, len);
         case "hChmod": return fs.fchmodSync(fd, 0o640);
         case "hUtimes": fs.futimesSync(fd, len, len); return fs.fstatSync(fd).mtimeMs;
-        case "hSync": return fs.fdatasyncSync(fd);
+        case "hSync": return fs.fsyncSync(fd);
         case "hClose": fs.closeSync(fd); fds[x] = null; return;
       }
     };
@@ -157,5 +161,5 @@ for (let i = 0, n = Number(process.argv[2] ?? 1500); i < n; i++) {
   fs.rmSync(`${base}/${i}`, { recursive: true, force: true });
 }
 fs.rmSync(base, { recursive: true, force: true });
-const short = (s) => s.replaceAll("z".repeat(70000), "@Z").replaceAll("7a".repeat(70000), "@H").replaceAll("enp6".repeat(23333), "@B").replaceAll("n".repeat(300), "@N");
+const short = (s) => s.replaceAll("z".repeat(70000), "@Z").replaceAll("7a".repeat(70000), "@H").replaceAll("n".repeat(300), "@N");
 writeFileSync(process.argv[3] ?? new URL("../golden/fs-programs.json", import.meta.url), out.map((x, i) => (i ? "," : "[") + short(JSON.stringify(x))).join("\n") + "]\n");

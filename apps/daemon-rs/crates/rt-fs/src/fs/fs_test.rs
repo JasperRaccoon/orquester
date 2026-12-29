@@ -97,9 +97,8 @@ async fn step(root: &str, op: &[Value], files: &mut Files) -> Result<Value> {
         "readFile" => match at(3).as_str() {
             None => json!(hex(&both!(api, read_file(&a()))?)),
             Some("utf8") => json!(both!(api, read_file_to_string(&a()))?),
-            Some("latin1") => json!(both!(api, read_file_encoded(&a(), Encoding::Latin1))?),
-            Some("base64") => json!(both!(api, read_file_encoded(&a(), Encoding::Base64))?),
-            Some(_) => json!(both!(api, read_file_encoded(&a(), Encoding::Hex))?),
+            Some(_) if api == "p" => json!(read_file_encoded(&a(), Encoding::Latin1).await?),
+            Some(_) => json!(Encoding::Latin1.decode(&sync::read_file(&a())?)),
         },
         "mkdir" => {
             let o = MkdirOptions { recursive: flag(3, "recursive"), mode: at(3)["mode"].as_i64().unwrap_or(0o777) };
@@ -139,16 +138,16 @@ async fn step(root: &str, op: &[Value], files: &mut Files) -> Result<Value> {
             (false, false) => json!(both!(api, readdir(&a()))?),
             (true, false) => entries(both!(api, readdir_types(&a()))?),
             (false, true) => json!(both!(api, readdir_recursive(&a()))?),
-            (true, true) => entries(both!(api, readdir_types_recursive(&a()))?),
+            (true, true) => entries(readdir_types_recursive(&a()).await?),
         },
         "realpath" => json!(both!(api, realpath(&a()))?),
         "readlink" => json!(both!(api, readlink(&a()))?),
         "symlink" => both!(api, symlink(at(2).as_str().unwrap(), &b())).map(done)?,
-        "utimes" | "lutimes" => {
+        "utimes" => {
             let t = time(at(3));
-            if name == "utimes" { both!(api, utimes(&a(), t, t))? } else { both!(api, lutimes(&a(), t, t))? };
-            let s = if name == "utimes" { sync::stat(&a())? } else { sync::lstat(&a())? };
-            json!([s.mtime_ms(), s.atime_ms(), s.mtime.date()])
+            both!(api, utimes(&a(), t, t))?;
+            let s = sync::stat(&a())?;
+            json!([s.mtime_ms(), s.atime.ms(), s.mtime.date()])
         }
         "mkdtemp" => {
             let made = both!(api, mkdtemp(&a()))?;
@@ -205,7 +204,7 @@ async fn on_file(api: &str, op: &str, files: &mut Files, x: usize, len: i64, pos
     Ok(match op {
         "Read" => json!([sync::read(fd, &mut buffer, pos)?, hex(&buffer)]),
         "Write" => json!(sync::write(fd, text, pos)?),
-        "ReadFile" => json!(hex(&sync::read_file_fd(fd)?)),
+        "ReadFile" => json!(hex(&sync::read_all(fd, &|| Ok(()))?)),
         "WriteFile" => sync::write_all(fd, text.as_bytes(), &|| Ok(())).map(done)?,
         "Stat" => stats(Some(sync::fstat(fd)?)),
         "Truncate" => sync::ftruncate(fd, len).map(done)?,
@@ -214,7 +213,7 @@ async fn on_file(api: &str, op: &str, files: &mut Files, x: usize, len: i64, pos
             sync::futimes(fd, len, len)?;
             json!(sync::fstat(fd)?.mtime_ms())
         }
-        "Sync" => sync::fdatasync(fd).map(done)?,
+        "Sync" => sync::fsync(fd).map(done)?,
         _ => {
             files.fds[x] = None;
             sync::close(fd).map(done)?
@@ -292,7 +291,7 @@ fn programs_answer_and_leave_what_node_does() {
     }
     let golden = std::env::var("RT_FS_PROGRAMS").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/fs-programs.json").into());
     let text = std::fs::read_to_string(golden).unwrap();
-    let text = text.replace("@Z", &"z".repeat(70000)).replace("@H", &"7a".repeat(70000)).replace("@B", &"enp6".repeat(23333)).replace("@N", &"n".repeat(300));
+    let text = text.replace("@Z", &"z".repeat(70000)).replace("@H", &"7a".repeat(70000)).replace("@N", &"n".repeat(300));
     let cases: Vec<(Value, Value)> = serde_json::from_str(&text).unwrap();
     let base = root("programs");
     let total = cases.len();

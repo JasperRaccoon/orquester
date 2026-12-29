@@ -182,18 +182,17 @@ Both crates are finished and committed under `crates/`: croner-js (d682f9f6) and
 - Layout options, `acyclicer: "greedy"` and clusters with a direction of their own are not ported.
 
 ## sqlite
-`crates/sqlite` and `crates/pty` are done and committed (0403c5c2). All tests pass: sqlite 11, pty 12 (doctests included). 278 sqlite steps, 4 sqlite procedures and 33 terminal cases are replayed against results recorded from the real packages. The pty suite also ran 100 times without a failure.
+`crates/sqlite` and `crates/pty` are done and committed (0403c5c2). All tests pass: sqlite 9, pty 12 (doctests included). 244 sqlite steps, 3 sqlite procedures and 33 terminal cases are replayed against results recorded from the real packages. The pty suite also ran 100 times without a failure.
 
 **sqlite** exports:
-- `Database` (`new`, `open(path, Options)`, `prepare`, `prepare_cached`, `exec`, `pragma`, `pragma_simple`, `transaction`, `transaction_with(Behavior)`, `backup`, `close`), `Options`, `Behavior`, `BackupOptions`, `BackupProgress`
-- `Statement` (`run`, `get`, `all`, `iterate`, `bind`, `pluck`, `raw`, `expand`, `columns`, `safe_integers`), `StatementIterator`, `RunResult`, `ColumnDefinition`
-- `Row` (`text`, `int`, `real`, `blob`, `get`, `value`, `to_json`, `deserialize`), `Value`, `BigInt`, `Param`, `Params`, `params!`, `SqliteError`
+- `Database` (`new`, `open(path, Options)`, `prepare`, `exec`, `pragma`, `pragma_simple`, `transaction`, `close`), `Options`
+- `Statement` (`run`, `get`, `all`), `RunResult`
+- `Row` (`text`, `int`, `real`, `blob`, `get`, `to_json`), `Value`, `BigInt`, `Param`, `Params`, `params!`, `SqliteError`
 
 What users must know:
 - As in JS, integers bind as REAL, so a column without affinity (FTS5 UNINDEXED) stores `5.0`. Use `BigInt(i)` for a true INTEGER.
 - `db.transaction(|| ..)` runs immediately; it is TS's `db.transaction(fn)()`.
 - Pass a blob as `(bytes,)`; a lone `Vec<u8>` means many numbers.
-- `prepare_cached` is an addition; better-sqlite3 has no such cache.
 - I moved `rusqlite` to 0.40, which bundles better-sqlite3's exact SQLite, 3.53.2. `.cargo/config.toml` sets its build flags, so build from `apps/daemon-rs`.
 
 **pty** exports `spawn(file, &args, IPtyForkOptions)`, `IPty` (`on_data`, `on_exit`, `write`, `resize`, `kill(Option<i32>)`) and `IExitEvent`.
@@ -201,7 +200,7 @@ What users must know:
 - Deliberate difference: the terminal's master descriptor does not leak into other child processes.
 
 Not covered:
-- **sqlite, unused by the daemon:** `function`, `aggregate`, `table`, `loadExtension`, `serialize`, opening from a Buffer, `verbose`, `unsafeMode`.
+- **sqlite, unused by the daemon:** `iterate`, a permanent `bind`, `pluck`, `raw`, `expand`, `columns`, `safeIntegers`, `backup`, `transaction(fn).immediate()` and its siblings, `function`, `aggregate`, `table`, `loadExtension`, `serialize`, opening from a Buffer, `verbose`, `unsafeMode`.
 - **pty, unused by the daemon:** `uid`/`gid`, `handleFlowControl`, `open`, `encoding: null`, `pause`, `resume`, `destroy`, `clear`, and the `pid`, `process`, `cols` and `rows` of a terminal.
 - **`DELETE`/`UPDATE … LIMIT`:** the bundled SQLite parser lacks it; no index query uses it.
 - **macOS pty:** type-checked only (aarch64 and x86_64), never run on a Mac. I added the aarch64 rustup target to the host toolchain.
