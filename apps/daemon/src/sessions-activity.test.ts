@@ -206,6 +206,53 @@ test("tmux: a tab whose attach client ended while its pane runs on is attached a
   }
 });
 
+test("tmux: a tab and an unclaimed pane's account are kept while tmux cannot tell whether the session ended", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-untold-"));
+  const indexPath = join(root, "sessions.json");
+  await writeFile(indexPath, "{", "utf8");
+  t.mock.method(console, "error", () => {});
+  let asked!: () => void;
+  const checking = new Promise<void>((resolve) => (asked = resolve));
+  let attached = 0;
+  let answer = async (): Promise<boolean> => {
+    asked();
+    throw new Error("tmux has-session failed (1): ");
+  };
+  const tmux = {
+    ...fakeTmux(Promise.resolve(true)),
+    hasSession: () => answer(),
+    listSessions: async () => ["pane"],
+    windowSizes: async () => new Map(),
+    setWindowSizeLatest: async () => undefined,
+    scrubGlobalSecrets: async () => undefined,
+    sessionEnv: async () => null,
+    attachArgs: () => {
+      attached += 1;
+      return ["-V"];
+    },
+  } as Partial<Tmux> as Tmux;
+  const mgr = new SessionManager(shRegistry([]), tmux, indexPath, { allAccountIds: () => ["acc-1"] });
+  try {
+    await assert.rejects(mgr.reattach());
+    const { id } = await mgr.create({ kind: "shell", refId: "sh", projectPath: root, cwd: root });
+    await checking;
+    await setImmediate();
+    assert.equal(mgr.get(id)?.status, "running");
+    mgr.input(id, "x");
+    assert.equal(attached, 2);
+
+    await mgr.releaseEndedPanes();
+    assert.deepEqual([...mgr.unclaimedAccountIds()], ["acc-1"]);
+    answer = async () => false;
+    await mgr.releaseEndedPanes();
+    assert.deepEqual([...mgr.unclaimedAccountIds()], []);
+  } finally {
+    mgr.closeAll();
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("tmux: the account of a pane that lost its record is held until the pane ends, and every account while it is unknown", async (t) => {
   const tmux = await makeTestTmux(t, "orquester-session-unclaimed-");
   if (!tmux) return t.skip("no tmux");

@@ -705,9 +705,9 @@ export class SessionManager extends SessionStore implements ISessionManager {
       // The attach PTY exits when the tmux SESSION ends (command exited, default
       // remain-on-exit off), when the daemon shuts down, OR when only the client
       // ended (detached with prefix-d, killed). We disambiguate via tmux: while
-      // the session is alive the status stays running, and the next resize or
-      // input attaches again, or the next boot when this one is shutting down.
-      void this.tmux.hasSession(id).then((alive) => {
+      // the session is alive, or tmux cannot tell, the status stays running, and the next resize
+      // or input attaches again, or the next boot when this one is shutting down.
+      void this.tmux.hasSession(id).catch(() => true).then((alive) => {
         // Closed while tmux was asked: "closed" is out already, as above.
         if (alive || this.sessions.get(id) !== session) {
           // shutdown() has taken the PTY already.
@@ -765,7 +765,8 @@ export class SessionManager extends SessionStore implements ISessionManager {
 
   async releaseEndedPanes(): Promise<void> {
     for (const id of [...this.unclaimedAccounts.keys()]) {
-      if (!(await this.tmux.hasSession(id))) this.unclaimedAccounts.delete(id);
+      // Held on while tmux cannot tell.
+      if (!(await this.tmux.hasSession(id).catch(() => true))) this.unclaimedAccounts.delete(id);
     }
   }
 

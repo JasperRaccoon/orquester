@@ -347,10 +347,17 @@ export class Tmux {
     return result.code === 0 ? result.stdout : "";
   }
 
-  /** True if a live session named orq-<id> exists on this server. */
-  async hasSession(id: string): Promise<boolean> {
-    const result = await this.run(["has-session", "-t", tmuxName(id)]);
-    return result.code === 0;
+  /** True if a live session named orq-<id> exists on this server, false when it or the server is gone; any other failure throws. */
+  hasSession(id: string): Promise<boolean> {
+    return this.sessionExists(tmuxName(id));
+  }
+
+  /** A tmux that failed must not read as an ended session. A server that exits while it is asked took its sessions with it. */
+  private async sessionExists(target: string): Promise<boolean> {
+    const result = await this.run(["has-session", "-t", target]);
+    if (result.code === 0) return true;
+    if (TMUX_NO_SERVER.test(result.stderr) || /can't find session|session not found|server exited|lost server/i.test(result.stderr)) return false;
+    throw new Error(`tmux has-session failed (${result.code}): ${result.stderr.trim()}`);
   }
 
   /** Ids (the `<id>` part of `orq-<id>`) of every live orquester session. */
@@ -654,11 +661,8 @@ export class Tmux {
    * or the server, does not. Any other failure throws: a caller that acts on "gone" (the agent
    * host supervisor moves a host's chats elsewhere) must never read a broken tmux as an absent one.
    */
-  async hasServiceSession(name: string): Promise<boolean> {
-    const result = await this.run(["has-session", "-t", `=${name}`]);
-    if (result.code === 0) return true;
-    if (TMUX_NO_SERVER.test(result.stderr) || /can't find session|session not found/i.test(result.stderr)) return false;
-    throw new Error(`tmux has-session failed (${result.code}): ${result.stderr.trim()}`);
+  hasServiceSession(name: string): Promise<boolean> {
+    return this.sessionExists(`=${name}`);
   }
 
   /** Kill a service session by its exact name. */

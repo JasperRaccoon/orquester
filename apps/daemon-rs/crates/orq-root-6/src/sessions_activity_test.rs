@@ -36,7 +36,7 @@ async fn the_local_backend_raises_finished_attention_on_exit() {
 
 /// A tmux whose attach client prints a version and exits, and whose `has_session` says it was asked and answers when `alive` does.
 struct FakeTmux {
-    alive: Deferred<bool>,
+    alive: RefCell<Deferred<Result<bool>>>,
     asked: Deferred<()>,
     live: Vec<String>,
     /// The session no PTY can be had for.
@@ -61,9 +61,10 @@ impl SessionTmux for FakeTmux {
     async fn capture_pane(&self, _id: &str) -> String {
         String::new()
     }
-    async fn has_session(&self, _id: &str) -> bool {
+    async fn has_session(&self, _id: &str) -> Result<bool> {
         self.asked.resolve(());
-        self.alive.promise().await
+        let answer = self.alive.borrow().promise();
+        answer.await
     }
     async fn list_sessions(&self) -> Vec<String> {
         self.live.clone()
@@ -85,7 +86,7 @@ impl SessionTmux for FakeTmux {
     async fn kill_session(&self, _id: &str) {}
 }
 fn fake_tmux() -> Rc<FakeTmux> {
-    Rc::new(FakeTmux { alive: Deferred::new(), asked: Deferred::new(), live: vec![], refused: RefCell::default(), attached: RefCell::default() })
+    Rc::new(FakeTmux { alive: RefCell::default(), asked: Deferred::new(), live: vec![], refused: RefCell::default(), attached: RefCell::default() })
 }
 
 /// "a create that cannot write its launch script leaves no session behind"
@@ -118,7 +119,7 @@ async fn a_tab_closed_while_its_exit_is_checked_emits_no_exited() {
     let session = manager.create(sh_in(&root)).await.unwrap();
     tmux.asked.promise().await;
     manager.close(&session.id);
-    tmux.alive.resolve(false);
+    tmux.alive.borrow().resolve(Ok(false));
     rt::promise::after_microtasks(12).await;
     assert_eq!(*events.borrow(), ["closed"]);
     drain_session_index_writes(None).await;
@@ -180,7 +181,7 @@ async fn a_tab_whose_attach_pty_cannot_be_spawned_on_boot_keeps_its_record() {
     let index = json!({ "version": 1, "sessions": [record("one", 0), record("two", 1)] });
     let index_path = root.write("sessions.json", &index.to_string());
     let tmux = Rc::new(FakeTmux {
-        alive: Deferred::new(),
+        alive: RefCell::default(),
         asked: Deferred::new(),
         live: vec!["one".to_owned(), "two".to_owned()],
         refused: RefCell::new(Some("one".to_owned())),
@@ -210,12 +211,45 @@ async fn a_tab_whose_attach_client_ended_is_attached_again_by_the_next_input() {
     let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), root.join("sessions.json"), SessionManagerOptions::default());
     let id = manager.create(sh_in(&root)).await.unwrap().id;
     tmux.asked.promise().await;
-    tmux.alive.resolve(true);
+    tmux.alive.borrow().resolve(Ok(true));
     rt::promise::after_microtasks(12).await;
     assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Running);
     assert_eq!(*tmux.attached.borrow(), [id.clone()]);
     manager.input(&id, "x");
     assert_eq!(*tmux.attached.borrow(), [id.clone(), id]);
+    manager.close_all();
+    drain_session_index_writes(None).await;
+}
+
+/// "tmux: a tab and an unclaimed pane's account are kept while tmux cannot tell whether the session ended"
+#[rt::test]
+async fn a_tab_and_an_unclaimed_account_are_kept_while_tmux_cannot_tell() {
+    let root = rt::testing::temp_dir("orquester-session-untold-");
+    let index_path = root.write("sessions.json", "{");
+    let tmux = Rc::new(FakeTmux {
+        alive: RefCell::default(),
+        asked: Deferred::new(),
+        live: vec!["pane".to_owned()],
+        refused: RefCell::default(),
+        attached: RefCell::default(),
+    });
+    tmux.alive.borrow().resolve(Err(Error::new("tmux has-session failed (1): ")));
+    let options = SessionManagerOptions { all_account_ids: Some(Rc::new(|| vec!["acc-1".to_owned()])), ..Default::default() };
+    let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), index_path.as_str(), options);
+    assert!(manager.reattach().await.is_err());
+    let id = manager.create(sh_in(&root)).await.unwrap().id;
+    tmux.asked.promise().await;
+    rt::promise::after_microtasks(12).await;
+    assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Running);
+    manager.input(&id, "x");
+    assert_eq!(*tmux.attached.borrow(), [id.clone(), id]);
+
+    manager.release_ended_panes().await;
+    assert!(manager.unclaimed_account_ids().contains("acc-1"));
+    tmux.alive.replace(Deferred::new());
+    tmux.alive.borrow().resolve(Ok(false));
+    manager.release_ended_panes().await;
+    assert!(manager.unclaimed_account_ids().is_empty());
     manager.close_all();
     drain_session_index_writes(None).await;
 }

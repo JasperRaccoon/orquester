@@ -44,8 +44,8 @@ impl SessionTmux for FakeTmux {
         String::new()
     }
     /// The harmless attach client exits; the fixture pane remains live independently.
-    async fn has_session(&self, id: &str) -> bool {
-        self.live.iter().any(|live| live == id)
+    async fn has_session(&self, id: &str) -> Result<bool> {
+        Ok(self.live.iter().any(|live| live == id))
     }
     async fn list_sessions(&self) -> Vec<String> {
         self.live.clone()

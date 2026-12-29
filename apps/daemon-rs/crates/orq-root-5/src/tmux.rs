@@ -307,9 +307,22 @@ impl Tmux {
         if result.code == 0 { result.stdout } else { String::new() }
     }
 
-    /// True if a live session named `orq-<id>` exists on this server.
-    pub async fn has_session(&self, id: &str) -> bool {
-        self.control(&["has-session", "-t", &tmux_name(id)]).await.code == 0
+    /// True if a live session named `orq-<id>` exists on this server, false when it or the server is gone; any other failure is an error.
+    pub async fn has_session(&self, id: &str) -> Result<bool> {
+        self.session_exists(&tmux_name(id)).await
+    }
+
+    /// A tmux that failed must not read as an ended session. A server that exits while it is asked took its sessions with it.
+    async fn session_exists(&self, target: &str) -> Result<bool> {
+        let result = self.run(owned(&["has-session", "-t", target]), Env::default()).await?;
+        if result.code == 0 {
+            return Ok(true);
+        }
+        let gone = re!(r"can't find session|session not found|server exited|lost server", "i");
+        if TMUX_NO_SERVER.test(&result.stderr) || gone.test(&result.stderr) {
+            return Ok(false);
+        }
+        Err(failure("has-session", &result))
     }
 
     /// Ids (the `<id>` part of `orq-<id>`) of every live orquester session.
@@ -506,14 +519,7 @@ impl Tmux {
     /// is an error: a caller that acts on "gone" (the agent host supervisor moves a host's chats elsewhere) must never read a broken tmux
     /// as an absent one.
     pub async fn has_service_session(&self, name: &str) -> Result<bool> {
-        let result = self.run(owned(&["has-session", "-t", &format!("={name}")]), Env::default()).await?;
-        if result.code == 0 {
-            return Ok(true);
-        }
-        if TMUX_NO_SERVER.test(&result.stderr) || re!(r"can't find session|session not found", "i").test(&result.stderr) {
-            return Ok(false);
-        }
-        Err(failure("has-session", &result))
+        self.session_exists(&format!("={name}")).await
     }
 
     /// Kill a service session by its exact name.

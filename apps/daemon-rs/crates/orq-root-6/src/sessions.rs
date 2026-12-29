@@ -51,8 +51,8 @@ pub trait SessionTmux {
     }
     /// Visible + scrollback text of a session's pane ("" if gone), with its escapes.
     async fn capture_pane(&self, id: &str) -> String;
-    /// Whether the session lives.
-    async fn has_session(&self, id: &str) -> bool;
+    /// Whether the session lives; an error when tmux cannot tell.
+    async fn has_session(&self, id: &str) -> Result<bool>;
     /// The ids of the live sessions.
     async fn list_sessions(&self) -> Vec<String>;
     /// Each live session's window size.
@@ -81,7 +81,7 @@ impl SessionTmux for Tmux {
     async fn capture_pane(&self, id: &str) -> String {
         Tmux::capture_pane(self, id).await
     }
-    async fn has_session(&self, id: &str) -> bool {
+    async fn has_session(&self, id: &str) -> Result<bool> {
         Tmux::has_session(self, id).await
     }
     async fn list_sessions(&self) -> Vec<String> {
@@ -930,11 +930,11 @@ impl SessionManager {
             }
             let exit_code = event.exit_code;
             // The attach PTY exits when the tmux SESSION ends (command exited, default remain-on-exit off), when the daemon shuts down, OR when
-            // only the client ended (detached with prefix-d, killed). tmux tells: while the session is alive the status stays running, and the
-            // next resize or input attaches again, or the next boot when this one is shutting down.
+            // only the client ended (detached with prefix-d, killed). tmux tells: while the session is alive, or tmux cannot tell, the status
+            // stays running, and the next resize or input attaches again, or the next boot when this one is shutting down.
             rt::spawn(async move {
                 // Closed while tmux was asked: "closed" is out already, as above.
-                if me.tmux.has_session(&session.id()).await || !me.sessions.is_current(&session) {
+                if me.tmux.has_session(&session.id()).await.unwrap_or(true) || !me.sessions.is_current(&session) {
                     // `shutdown()` has taken the PTY already.
                     session.attach_pending.set(session.pty.take().is_some());
                     return;
@@ -1239,7 +1239,8 @@ impl ISessionManager for SessionManager {
     async fn release_ended_panes(&self) {
         let panes: Vec<_> = self.unclaimed_accounts.borrow().keys().cloned().collect();
         for id in panes {
-            if !self.tmux.has_session(&id).await {
+            // Held on while tmux cannot tell.
+            if !self.tmux.has_session(&id).await.unwrap_or(true) {
                 self.unclaimed_accounts.borrow_mut().shift_remove(&id);
             }
         }

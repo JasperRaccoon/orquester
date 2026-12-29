@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { accessSync, constants } from "node:fs";
-import { sessionEnvBase, tmuxVersionOutputOk } from "./tmux.ts";
+import { sessionEnvBase, Tmux, tmuxVersionOutputOk } from "./tmux.ts";
 
 test("tmux version floor accepts numeric, letter-suffixed and development versions", () => {
   for (const version of ["tmux 3.2", "tmux 3.2a", "tmux next-3.4", "tmux 4.0"]) {
@@ -45,4 +45,9 @@ test("sessionEnvBase preserves an executable interactive shell", (t) => {
     if (originalShell === undefined) delete process.env.SHELL;
     else process.env.SHELL = originalShell;
   }
+});
+
+test("hasSession throws when tmux cannot tell, instead of reading as an ended session", async () => {
+  // No tmux client gets to a socket path this long.
+  await assert.rejects(new Tmux(`/tmp/${"x".repeat(200)}`).hasSession("any"), /tmux has-session failed/);
 });
