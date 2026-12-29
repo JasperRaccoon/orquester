@@ -10,6 +10,7 @@ import type { Readable } from "node:stream";
 
 import { boxSetupLogPath } from "@orquester/config";
 
+import { KeyedQueue } from "../../keyed-queue.ts";
 import type { BoxConnection, BoxExecOptions } from "../contracts.ts";
 import { redactUrlUserinfo } from "../../workflows/git-remote/index.ts";
 
@@ -106,9 +107,9 @@ export function redactSetupText(text: string): string {
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[A-Za-z0-9-]{10,})\b/g, "***");
 }
 
-/** Appends timestamped lines to each box's setup log, one write chain per box. */
+/** Appends timestamped lines to each box's setup log, one at a time per box. */
 export class BoxSetupLog {
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly queue = new KeyedQueue();
 
   constructor(
     private readonly baseDir: string,
@@ -121,8 +122,7 @@ export class BoxSetupLog {
 
   append(boxId: string, line: string): Promise<void> {
     const text = `${new Date().toISOString()} ${redactSetupText(line).replace(/[\r\n]+/g, " ")}\n`;
-    const previous = this.chains.get(boxId) ?? Promise.resolve();
-    const next = previous.then(async () => {
+    return this.queue.run(boxId, async () => {
       const file = this.path(boxId);
       try {
         await mkdir(dirname(file), { recursive: true, mode: 0o700 });
@@ -131,24 +131,20 @@ export class BoxSetupLog {
         this.logger.warn(`Could not write the setup log of box ${boxId} (${(error as NodeJS.ErrnoException)?.code ?? "error"})`);
       }
     });
-    this.chains.set(boxId, next);
-    void next.finally(() => {
-      if (this.chains.get(boxId) === next) this.chains.delete(boxId);
-    });
-    return next;
   }
 
-  async read(boxId: string): Promise<string> {
-    await this.chains.get(boxId);
-    try {
-      return await readFile(this.path(boxId), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
-      throw error;
-    }
+  read(boxId: string): Promise<string> {
+    return this.queue.run(boxId, async () => {
+      try {
+        return await readFile(this.path(boxId), "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
+        throw error;
+      }
+    });
   }
 
   async flush(): Promise<void> {
-    await Promise.all([...this.chains.values()]);
+    await Promise.all(this.queue.pending());
   }
 }
