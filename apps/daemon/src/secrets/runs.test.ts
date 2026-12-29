@@ -178,6 +178,16 @@ test("the masker drops the cut start of a tail and masks values split across chu
   assert.equal(masker.mask(Buffer.from("x abcdefgh y"), false, false), "x «secret:A_KEY» y");
 });
 
+test("the masker masks a complete value whole where a running end is held back and where a cut tail starts", () => {
+  // Its last character could start it again; its hex spelling (22 bytes) decides how much of a cut tail goes.
+  const masker = createMasker({ A_KEY: "s3cr3t-keys" });
+  assert.equal(masker.mask(Buffer.from("pw s3cr3t-keys"), true, false), "pw «secret:A_KEY»");
+  assert.equal(masker.mask(Buffer.from(`${"x".repeat(20)}s3cr3t-keys tail`), false, true), "«secret:A_KEY» tail");
+  // What follows the complete value may start another one: it stays held back.
+  const overlap = createMasker({ A_KEY: "abcd1234", B_KEY: "1234wxyz" });
+  assert.equal(overlap.mask(Buffer.from("[abcd1234wx"), true, false), "[«secret:A_KEY»");
+});
+
 test("the masker catches a value inside a longer base64 text, its trimmed form, and overlapping values", () => {
   const basic = Buffer.from("jasper:hunter2-Sup3r").toString("base64");
   const masker = createMasker({ PASS: "hunter2-Sup3r\n" });

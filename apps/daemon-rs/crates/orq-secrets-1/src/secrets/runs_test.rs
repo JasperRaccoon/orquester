@@ -374,6 +374,18 @@ fn masker_drops_a_cut_start_and_holds_back_a_split_value() {
     assert_eq!(masker.mask(b"x abcdefgh y", false, false), "x «secret:A_KEY» y");
 }
 
+/// the masker masks a complete value whole where a running end is held back and where a cut tail starts
+#[test]
+fn masker_never_cuts_a_complete_value() {
+    // Its last character could start it again; its hex spelling (22 bytes) decides how much of a cut tail goes.
+    let keys = masker(&[("A_KEY", "s3cr3t-keys")]);
+    assert_eq!(keys.mask(b"pw s3cr3t-keys", true, false), "pw «secret:A_KEY»");
+    assert_eq!(keys.mask(format!("{}s3cr3t-keys tail", "x".repeat(20)).as_bytes(), false, true), "«secret:A_KEY» tail");
+    // What follows the complete value may start another one: it stays held back.
+    let overlap = masker(&[("A_KEY", "abcd1234"), ("B_KEY", "1234wxyz")]);
+    assert_eq!(overlap.mask(b"[abcd1234wx", true, false), "[«secret:A_KEY»");
+}
+
 /// the masker catches a value inside a longer base64 text, its trimmed form, and overlapping values
 #[test]
 fn masker_catches_embedded_base64_trimmed_and_overlapping_values() {

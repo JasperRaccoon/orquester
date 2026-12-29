@@ -196,23 +196,7 @@ export function createMasker(values: Readonly<Record<string, string>>): Masker {
   needles.sort((a, b) => b.bytes.length - a.bytes.length);
   const maxBytes = needles.reduce((max, needle) => Math.max(max, needle.bytes.length), 0);
   return {
-    mask(input, running, cut) {
-      let bytes = input;
-      // A cut tail may begin inside a value: drop what could be the end of one.
-      if (cut && maxBytes > 1) bytes = bytes.subarray(Math.min(bytes.length, maxBytes - 1));
-      // A running run's last bytes may be the start of a value whose rest has not arrived.
-      if (running) {
-        let hold = 0;
-        for (const needle of needles) {
-          for (let size = Math.min(needle.bytes.length - 1, bytes.length); size > hold; size -= 1) {
-            if (bytes.subarray(bytes.length - size).equals(needle.bytes.subarray(0, size))) {
-              hold = size;
-              break;
-            }
-          }
-        }
-        if (hold > 0) bytes = bytes.subarray(0, bytes.length - hold);
-      }
+    mask(bytes, running, cut) {
       const found: { start: number; end: number; name: string }[] = [];
       for (const needle of needles) {
         for (let at = bytes.indexOf(needle.bytes); at !== -1; at = bytes.indexOf(needle.bytes, at + 1)) {
@@ -227,13 +211,30 @@ export function createMasker(values: Readonly<Record<string, string>>): Masker {
         if (last && match.start < last.end) last.end = Math.max(last.end, match.end);
         else spans.push({ ...match });
       }
+      // A cut tail may begin inside a value: what could be the end of one is not shown.
+      const from = cut ? Math.min(bytes.length, Math.max(0, maxBytes - 1)) : 0;
+      // A running run's last bytes may be the start of a value whose rest has not arrived.
+      let hold = 0;
+      if (running) {
+        for (const needle of needles) {
+          for (let size = Math.min(needle.bytes.length - 1, bytes.length); size > hold; size -= 1) {
+            if (bytes.subarray(bytes.length - size).equals(needle.bytes.subarray(0, size))) {
+              hold = size;
+              break;
+            }
+          }
+        }
+      }
+      const to = Math.max(from, bytes.length - hold);
+      // Only `from..to` is shown; a complete value reaching over either limit is masked whole, never cut.
       const parts: Buffer[] = [];
-      let at = 0;
+      let at = from;
       for (const span of spans) {
-        parts.push(bytes.subarray(at, span.start), Buffer.from(`«secret:${span.name}»`, "utf8"));
+        if (span.end <= from || span.start >= to) continue;
+        parts.push(bytes.subarray(at, Math.max(at, span.start)), Buffer.from(`«secret:${span.name}»`, "utf8"));
         at = span.end;
       }
-      parts.push(bytes.subarray(at));
+      parts.push(bytes.subarray(at, Math.max(at, to)));
       let joined = Buffer.concat(parts);
       // A cut start may also be inside a UTF-8 character.
       if (cut) {

@@ -218,24 +218,8 @@ struct Span<'n> {
 
 impl Masker {
     /// `bytes` as text, masked. `running`: more may follow, so an end that could be the start of a value is held back. `cut`: bytes before these were
-    /// dropped, so a start that could be the end of a value is dropped too.
+    /// dropped, so a start that could be the end of a value is dropped too. A complete value at either place is masked, not cut.
     pub fn mask(&self, bytes: &[u8], running: bool, cut: bool) -> String {
-        let mut bytes = bytes;
-        // A cut tail may begin inside a value: drop what could be the end of one.
-        if cut && self.max_bytes > 1 {
-            bytes = &bytes[bytes.len().min(self.max_bytes - 1)..];
-        }
-        // A running run's last bytes may be the start of a value whose rest has not arrived.
-        if running {
-            let mut hold = 0;
-            for needle in &self.needles {
-                let longest = (needle.bytes.len() - 1).min(bytes.len());
-                if let Some(size) = (hold + 1..=longest).rev().find(|size| bytes.ends_with(&needle.bytes[..*size])) {
-                    hold = size;
-                }
-            }
-            bytes = &bytes[..bytes.len() - hold];
-        }
         let mut found: Vec<Span> = vec![];
         for needle in &self.needles {
             let mut from = 0;
@@ -253,14 +237,28 @@ impl Masker {
                 _ => spans.push(matched),
             }
         }
+        // A cut tail may begin inside a value: what could be the end of one is not shown.
+        let from = if cut { bytes.len().min(self.max_bytes.saturating_sub(1)) } else { 0 };
+        // A running run's last bytes may be the start of a value whose rest has not arrived.
+        let mut hold = 0;
+        if running {
+            for needle in &self.needles {
+                let longest = (needle.bytes.len() - 1).min(bytes.len());
+                if let Some(size) = (hold + 1..=longest).rev().find(|size| bytes.ends_with(&needle.bytes[..*size])) {
+                    hold = size;
+                }
+            }
+        }
+        let to = from.max(bytes.len() - hold);
+        // Only `from..to` is shown; a complete value reaching over either limit is masked whole, never cut.
         let mut joined: Vec<u8> = vec![];
-        let mut at = 0;
-        for span in &spans {
-            joined.extend_from_slice(&bytes[at..span.start]);
+        let mut at = from;
+        for span in spans.iter().filter(|span| span.end > from && span.start < to) {
+            joined.extend_from_slice(&bytes[at..at.max(span.start)]);
             joined.extend_from_slice(format!("«secret:{}»", span.name).as_bytes());
             at = span.end;
         }
-        joined.extend_from_slice(&bytes[at..]);
+        joined.extend_from_slice(&bytes[at..at.max(to)]);
         // A cut start may also be inside a UTF-8 character.
         let start = if cut { joined.iter().take(3).take_while(|byte| **byte & 0xc0 == 0x80).count() } else { 0 };
         buffer::to_utf8(&joined[start..])
