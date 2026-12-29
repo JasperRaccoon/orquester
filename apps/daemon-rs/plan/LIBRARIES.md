@@ -83,16 +83,16 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - macOS, unlike Node there: `Resolver` reads `/etc/resolv.conf`, not the system configuration, and `spawn_sync` looks for the child's end every 5 ms (no pidfd).
 
 ## toml-patch
-`crates/toml-patch` is complete: every checked-in case and about 128,000 extra generated ones match the npm package exactly. It is committed (f348341b, dbcc7022).
+`crates/toml-patch` covers `parse`, `stringify`, `patch` and the tree of a document; its `NOT_PORTED.md` lists the rest. Every checked-in case matches the npm package exactly.
 
 **Exports**
 - **Functions:** `parse`, `parse_with(ParseOptions)`, `parse_bytes`, `stringify`, `stringify_with`, `patch(existing, &value)`, `patch_with(.., format)`, `parse_document`.
-- **`TomlDocument`:** `new`, `with_options`, `from_bytes`, `to_toml_string`, `to_js_object`, `cst`, `patch`, `patch_with`, `update`, `overwrite`.
+- **`TomlDocument`:** `new`, `cst`.
 - **Values:** `TomlValue`, `TomlTable` (JS key order), `BigInt`, `TomlDate`/`DateKind`, `ToTomlTable` (also takes `serde_json` values).
 - **Options:** `ParseOptions`, `IntegersAsBigInt`, `TomlFormat`, `PartialTomlFormat`, `FormatArg`, `NewLine`, `MultilineContainerMode`.
 - **Tree and errors:** `Node`, `NodeType`, `Location`, `Position`, `ParseError`.
 
-**Tests:** `scripts/x test -p toml-patch` gives 15 passed, 0 failed, 1 ignored (the runner for extra vector files). The roughly 5,000 checked-in vectors cover the package's own suite, its fuzzers, a generated corpus and the daemon's Grok/Codex edits. Clippy is clean.
+**Tests:** `scripts/x test -p toml-patch` gives 15 passed, 0 failed, 1 ignored (the runner for extra vector files). The roughly 4,600 checked-in vectors cover the package's own suite, its fuzzers, a generated corpus and the daemon's Grok/Codex edits. Clippy is clean.
 
 **Must know**
 - `{integersAsBigInt: false}` is `ParseOptions { integers_as_big_int: IntegersAsBigInt::Never, ..Default::default() }`.
@@ -139,7 +139,7 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 
 **Exports**
 - Crate root: `parse`, `parse_json`, `parse_document`, `parse_all_documents`, `stringify`, `set_warning_handler`.
-- Modules (main types also re-exported at the root): `value` (`Value`, `Object`), `options` (one `Options` struct with the package defaults), `document` (`Document`: get/set/add/delete and `_in` forms, `create_node`, `create_pair`, `create_alias`, `set_schema`, `visit`, `visit_mut`, `to_js`, `to_string_with`), `node`, `tags` (`Tag`, `Schema`, `TagSpec`), `errors` (`YAMLError`), `directives`.
+- Modules (main types also re-exported at the root): `value` (`Value`, `Object`), `options` (one `Options` struct with the package defaults), `document` (`Document`: `create_node`, `to_js`, `to_string_with`), `node`, `tags` (`Tag`, `Schema`, `TagSpec`), `errors` (`YAMLError`), `directives`.
 
 **Tests:** `scripts/x test -p yaml-js`: 18 passed, 0 failed (10 API, 7 golden, 1 doctest).
 - 10,530 golden cases are checked in, covering values, output text, and error code, message and position.

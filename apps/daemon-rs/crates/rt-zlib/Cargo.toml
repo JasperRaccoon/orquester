@@ -10,7 +10,6 @@ futures.workspace = true
 tokio.workspace = true
 libc.workspace = true
 libz-sys.workspace = true
-brotli.workspace = true
 brotli-decompressor.workspace = true
 zstd-sys.workspace = true
 

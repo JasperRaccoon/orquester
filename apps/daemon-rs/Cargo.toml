@@ -273,7 +273,6 @@ rand = "0.8"
 subtle = "2"
 bcrypt = "0.17"
 flate2 = "1"
-brotli = "8"
 zstd = "0.13"
 snap = "1"
 rusqlite = { version = "0.40", features = ["bundled", "column_metadata"] }
