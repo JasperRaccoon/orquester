@@ -77,7 +77,6 @@ use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::task::Poll;
 
-
 /// How long `open_device` waits for a device before answering `starting` (9 min).
 const OPEN_DEVICE_WAIT_MS: i64 = 9 * 60_000;
 /// The idle sweep's period.
