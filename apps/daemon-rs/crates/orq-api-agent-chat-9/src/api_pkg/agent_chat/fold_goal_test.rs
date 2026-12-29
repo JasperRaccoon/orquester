@@ -4,7 +4,7 @@
 use super::super::test_helpers::*;
 use super::*;
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::{AgentGoal, AgentGoalStatus};
-use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::ThreadRevertedPayload;
+use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{ThreadMetaUpdatedPayload, ThreadRevertedPayload};
 use serde_json::json;
 
 fn ship() -> AgentGoal {

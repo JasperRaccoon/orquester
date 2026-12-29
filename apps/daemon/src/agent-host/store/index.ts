@@ -76,6 +76,7 @@ import {
   mcpAppReferenceOfActivityPayload,
   isHtmlRenderAttachmentId,
   parseFoldSnapshotFile,
+  projectHead,
   serializeFoldState
 } from "@orquester/api/agent-chat";
 
@@ -116,7 +117,6 @@ import {
   splitCompleteLines,
   truncateTornTail
 } from "./files.ts";
-import { applyEventToHead } from "./head.ts";
 import { RawFrameLog, pruneRawLogDirectory } from "./raw-log.ts";
 import { joinToolOutput, type ItemWrite } from "./tool-output.ts";
 import { createToolOutputCache } from "./tool-output-cache.ts";
@@ -1398,7 +1398,8 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         }
 
         for (const event of stamped) {
-          entry.head = applyEventToHead(entry.head, event);
+          const head = projectHead(entry.head, event);
+          entry.head = head && { ...head, seq: event.seq, updatedAt: event.occurredAt };
         }
         entry.eventsSinceHeadSave += stamped.length;
         if (entry.head !== null && entry.eventsSinceHeadSave >= HEAD_CHECKPOINT_EVENTS) {

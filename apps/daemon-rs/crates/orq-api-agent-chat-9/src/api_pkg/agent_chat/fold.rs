@@ -42,7 +42,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     ThreadMessageRole, ThreadSessionState, ThreadSessionStatus, ThreadSnapshotPayload, Turn, TurnState,
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{
-    DomainEvent, DomainEventBody, ThreadCreatedPayload, ThreadMessageSentPayload, ThreadMetaUpdatedPayload, ThreadSessionSetPayload,
+    DomainEvent, DomainEventBody, ThreadCreatedPayload, ThreadMessageSentPayload, ThreadSessionSetPayload,
     ThreadTurnDiffCompletedPayload, ThreadTurnStartRequestedPayload,
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::open_work::open_work_of;
@@ -944,14 +944,8 @@ fn close_ids_from(activities: &[Rc<ThreadActivityItem>], ids: &mut Rc<IndexSet<S
 
 fn reduce(state: &mut ThreadFoldState, caches: &mut Option<FoldCaches>, event: &DomainEvent) -> Mutation {
     match &event.body {
-        DomainEventBody::ThreadCreated(payload) => state.head = Some(Rc::new(created_head(event, payload))),
-
-        DomainEventBody::ThreadMetaUpdated(payload) => reduce_meta_updated(state, payload),
-
-        DomainEventBody::ThreadRuntimeModeSet(payload) => {
-            if let Some(head) = &mut state.head {
-                Rc::make_mut(head).runtime_mode = payload.runtime_mode;
-            }
+        DomainEventBody::ThreadCreated(_) | DomainEventBody::ThreadMetaUpdated(_) | DomainEventBody::ThreadRuntimeModeSet(_) => {
+            project_head(&mut state.head, event);
         }
 
         DomainEventBody::ThreadMessageSent(payload) => return reduce_message_sent(state, caches, event, payload),
@@ -961,13 +955,17 @@ fn reduce(state: &mut ThreadFoldState, caches: &mut Option<FoldCaches>, event: &
             turns_after_event(&mut state.turns, event, TurnEventContext { head: state.head.as_deref(), message: None });
         }
 
-        DomainEventBody::ThreadSessionSet(payload) => reduce_session_set(state, event, payload),
+        // The turn arm (`session_set_turns`) reads only the event.
+        DomainEventBody::ThreadSessionSet(_) => {
+            project_head(&mut state.head, event);
+            turns_after_event(&mut state.turns, event, TurnEventContext::default());
+        }
 
         DomainEventBody::ThreadActivityAppended(payload) => return reduce_activity_appended(state, caches, &payload.activity),
 
         DomainEventBody::ThreadTurnDiffCompleted(payload) => reduce_turn_diff_completed(state, event, payload),
 
-        DomainEventBody::ThreadReverted(payload) => return reduce_reverted(state, payload.turn_count),
+        DomainEventBody::ThreadReverted(payload) => return reduce_reverted(state, event, payload.turn_count),
 
         DomainEventBody::ThreadDeleted(_) => state.deleted = true,
 
@@ -1027,25 +1025,52 @@ fn created_head(event: &DomainEvent, payload: &ThreadCreatedPayload) -> ThreadHe
     }
 }
 
-fn reduce_meta_updated(state: &mut ThreadFoldState, payload: &ThreadMetaUpdatedPayload) {
-    let Some(head) = &mut state.head else { return };
-    let head = Rc::make_mut(head);
-    if let Some(title) = &payload.title {
-        head.title.clone_from(title);
+/// The head after `event`. The fold and the host's store, which advances `meta.json` without holding a timeline, both project it here;
+/// `seq` and `updated_at` are the caller's to stamp. `None` until `thread.created`.
+pub fn project_head(head: &mut Option<Rc<ThreadHead>>, event: &DomainEvent) {
+    if let DomainEventBody::ThreadCreated(payload) = &event.body {
+        *head = Some(Rc::new(created_head(event, payload)));
+        return;
     }
-    if let Some(model_selection) = &payload.model_selection {
-        head.model_selection.clone_from(model_selection);
-    }
-    // The account switch. Field-wise: a rename must not clear the identity, and an identity change must not clear the title.
-    if let Some(account_id) = &payload.account_id {
-        head.account_id.clone_from(account_id);
-    }
-    if let Some(home) = payload.home {
-        head.home = home;
-    }
-    // Agent Profiles' switch: a profile, or `""`, back to Global.
-    if let Some(profile_id) = profile_id_of(payload.profile_id.as_deref()) {
-        head.profile_id = profile_id.map(str::to_owned);
+    let Some(head) = head else { return };
+    match &event.body {
+        DomainEventBody::ThreadMetaUpdated(payload) => {
+            let head = Rc::make_mut(head);
+            if let Some(title) = &payload.title {
+                head.title.clone_from(title);
+            }
+            if let Some(model_selection) = &payload.model_selection {
+                head.model_selection.clone_from(model_selection);
+            }
+            // The account switch. Field-wise: a rename must not clear the identity, and an identity change must not clear the title.
+            if let Some(account_id) = &payload.account_id {
+                head.account_id.clone_from(account_id);
+            }
+            if let Some(home) = payload.home {
+                head.home = home;
+            }
+            // Agent Profiles' switch: a profile, or `""`, back to Global.
+            if let Some(profile_id) = profile_id_of(payload.profile_id.as_deref()) {
+                if head.profile_id.is_none() && profile_id.is_some() {
+                    head.origin = head.origin.then("profileId");
+                }
+                head.profile_id = profile_id.map(str::to_owned);
+            }
+        }
+        DomainEventBody::ThreadRuntimeModeSet(payload) => Rc::make_mut(head).runtime_mode = payload.runtime_mode,
+        DomainEventBody::ThreadSessionSet(payload) => {
+            // The resume cursor and the provider thread id OUTLIVE any one session block: a `session-set` that names neither (a turn
+            // settling to `ready`, a stop) must not erase what the start recorded, or the next host to start the session would open a
+            // FRESH provider session with no memory of the conversation. Only an explicit new value replaces the old one.
+            let head = Rc::make_mut(head);
+            let previous = std::mem::replace(&mut head.session, payload.session.clone());
+            head.session.carry_forward(&previous);
+        }
+        DomainEventBody::ThreadTurnDiffCompleted(payload) if head.turn_count < payload.turn_count => {
+            Rc::make_mut(head).turn_count = payload.turn_count;
+        }
+        DomainEventBody::ThreadReverted(payload) => Rc::make_mut(head).turn_count = payload.turn_count,
+        _ => {}
     }
 }
 
@@ -1165,21 +1190,6 @@ fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
 static REPLAYED_TURN: LazyLock<rt::Origin> = LazyLock::new(|| {
     rt::Origin::ordered(&["turnId", "state", "turnCount", "requestedAt", "startedAt", "completedAt", "assistantMessageId", "userMessageId", "tokenUsage"])
 });
-
-fn reduce_session_set(state: &mut ThreadFoldState, event: &DomainEvent, payload: &ThreadSessionSetPayload) {
-    // The resume cursor and the provider thread id OUTLIVE any one session block: a `session-set` that names neither (a turn
-    // settling to `ready`, a stop) must not erase what the start recorded, or the next host to start the session would open a
-    // FRESH provider session with no memory of the conversation. Only an explicit new value replaces the old one.
-    if let Some(head) = &mut state.head {
-        let head = Rc::make_mut(head);
-        let mut session = payload.session.clone();
-        session.carry_forward(&head.session);
-        head.session = session;
-    }
-    // The turn arm (`session_set_turns`) reads only the event: the status and the active turn id are the incoming block's, which
-    // the carry-forward above never touches.
-    turns_after_event(&mut state.turns, event, TurnEventContext::default());
-}
 
 /// The turn arm of `thread.session-set`: stamp the settled turn's numbers, then adopt or settle.
 fn session_set_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadSessionSetPayload, at: &str) {
@@ -1323,11 +1333,7 @@ fn reduce_turn_diff_completed(state: &mut ThreadFoldState, event: &DomainEvent, 
         return;
     }
     turns_after_event(&mut state.turns, event, TurnEventContext::default());
-    if let Some(head) = &mut state.head
-        && head.turn_count < payload.turn_count
-    {
-        Rc::make_mut(head).turn_count = payload.turn_count;
-    }
+    project_head(&mut state.head, event);
 }
 
 /// The turn arm of `thread.turn-diff-completed`. The turn keeps its own settlement (session status decides that); the
@@ -1360,7 +1366,7 @@ fn checkpoint_turns(turns: &mut Rc<Vec<Turn>>, payload: &ThreadTurnDiffCompleted
 /// only as the legacy fallback, for a log with no started turn at all (written before turns were recorded).
 ///
 /// *T3: `projector.ts:985-1030`.*
-fn reduce_reverted(state: &mut ThreadFoldState, target: i64) -> Mutation {
+fn reduce_reverted(state: &mut ThreadFoldState, event: &DomainEvent, target: i64) -> Mutation {
     // Which turns survive, and with them which checkpoints.
     let RevertPlan { retained_turn_ids, checkpoints, turns } = plan_revert(&state.turns, &state.checkpoints, target);
 
@@ -1391,9 +1397,7 @@ fn reduce_reverted(state: &mut ThreadFoldState, target: i64) -> Mutation {
     state.items = Rc::new(items);
     state.turns = Rc::new(turns);
     state.checkpoints = Rc::new(checkpoints);
-    if let Some(head) = &mut state.head {
-        Rc::make_mut(head).turn_count = target;
-    }
+    project_head(&mut state.head, event);
     // Rows left from anywhere in the list: every position may have moved.
     Mutation { change: Some(WindowChange::Rebuilt), rederive_pending: true, rederive_roster: true }
 }
@@ -1575,7 +1579,7 @@ pub fn items_dropped_by_retention(state: &ThreadFoldState) -> &[ThreadItem] {
 /// A logged `profileId` as the fold reads it (Agent Profiles): a non-empty string names a profile, `""` is Global (`Some(None)`
 /// here; on `thread.meta-updated`, an explicit switch back to it), anything else (`None`: absent, or a value no build writes,
 /// which the payload already reads as absent) says nothing.
-pub fn profile_id_of(value: Option<&str>) -> Option<Option<&str>> {
+fn profile_id_of(value: Option<&str>) -> Option<Option<&str>> {
     value.map(|id| (!id.is_empty()).then_some(id))
 }
 

@@ -319,6 +319,18 @@ async fn agent_profile_is_rebuilt_from_the_log() {
     assert!(json::to_value(&*head).get("profileId").is_none(), "\"\" is Global");
 }
 
+/// the store's own projection keeps a forked chat's lineage
+#[rt::test]
+async fn the_stores_own_projection_keeps_the_lineage() {
+    let root = temp_root();
+    let store = open(&root);
+    let lineage = json!({ "parentThreadId": "t0", "relation": "fork", "createdAt": "2026-01-01T00:00:00.000Z" });
+    let mut payload = created_payload();
+    payload["lineage"] = lineage.clone();
+    append(&store, "t1", vec![event("t1", "e-created", "thread.created", 0, payload), message("m1")]).await;
+    assert_eq!(json::to_value(&head_of(&store, "t1").await.lineage), lineage);
+}
+
 /// saveHead wins over the store's own projection and survives a reopen
 #[rt::test]
 async fn save_head_wins_and_survives_a_reopen() {

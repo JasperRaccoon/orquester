@@ -12,7 +12,7 @@ import { Readable } from "node:stream";
 import * as path from "node:path";
 import test from "node:test";
 
-import type { AttachmentRef, ThreadHead } from "@orquester/api/agent-chat";
+import type { AttachmentRef, ThreadHead, ThreadLineage } from "@orquester/api/agent-chat";
 import { foldThread } from "@orquester/api/agent-chat";
 
 // The store's layout under its own `rootDir` (`@orquester/config`'s helpers
@@ -435,6 +435,16 @@ test("the Agent Profile is rebuilt from the log alone: meta.json and state.json 
 
   await reopened.append({ threadId: "t1", events: [meta({ profileId: "" }, "e-global")] });
   assert.equal("profileId" in foldThread((await reopened.readAll("t1")).events).head!, false, "\"\" is Global");
+});
+
+test("the store's own projection keeps a forked chat's lineage", async (t) => {
+  const store = createThreadStore({ rootDir: await tempRoot(), clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  const lineage: ThreadLineage = { parentThreadId: "t0", relation: "fork", createdAt: "2026-01-01T00:00:00.000Z" };
+  const forked = created();
+  Object.assign(forked.payload, { lineage });
+  await store.append({ threadId: "t1", events: [forked, message("t1", "m1")] });
+  assert.deepEqual((await headOf(store, "t1")).lineage, lineage);
 });
 
 test("saveHead wins over the store's own projection and survives a reopen", async (t) => {

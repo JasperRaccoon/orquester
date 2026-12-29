@@ -1283,58 +1283,50 @@ function closedIdsFrom(
  * `""` is Global (`null` here — on `thread.meta-updated`, an explicit switch back to it), anything
  * else (absent, or a value no build writes) says nothing.
  */
-export function profileIdOf(value: unknown): string | null | undefined {
+function profileIdOf(value: unknown): string | null | undefined {
   if (value === "") return null;
   return typeof value === "string" ? value : undefined;
 }
 
-function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
+/**
+ * The head after `event`. The fold and the host's store, which advances `meta.json` without holding a
+ * timeline, both project it here; `seq` and `updatedAt` are the caller's to stamp. Null until
+ * `thread.created`; the same object for an event that moves nothing of it.
+ */
+export function projectHead(head: ThreadHead | null, event: DomainEvent): ThreadHead | null {
+  if (event.type === "thread.created") {
+    const payload = event.payload;
+    // Additive fields: a lineage or profile that does not read is none, never an unreadable thread.
+    const lineage = parseThreadLineage(payload.lineage);
+    const profileId = profileIdOf(payload.profileId);
+    return {
+      id: event.threadId,
+      projectPath: payload.projectPath,
+      cwd: payload.cwd,
+      title: payload.title,
+      adapter: payload.adapter,
+      refId: payload.refId,
+      accountId: payload.accountId,
+      home: payload.home,
+      modelSelection: payload.modelSelection,
+      runtimeMode: payload.runtimeMode,
+      session: { status: "idle", activeTurnId: null },
+      turnCount: 0,
+      seq: event.seq,
+      createdAt: event.occurredAt,
+      updatedAt: event.occurredAt,
+      ...(lineage !== undefined ? { lineage } : {}),
+      ...(typeof profileId === "string" ? { profileId } : {}),
+      ...(typeof payload.boxId === "string" && payload.boxId.length > 0 ? { boxId: payload.boxId } : {})
+    };
+  }
+  if (head === null) return null;
   switch (event.type) {
-    case "thread.created": {
-      const payload = event.payload;
-      const head: ThreadHead = {
-        id: event.threadId,
-        projectPath: payload.projectPath,
-        cwd: payload.cwd,
-        title: payload.title,
-        adapter: payload.adapter,
-        refId: payload.refId,
-        accountId: payload.accountId,
-        home: payload.home,
-        modelSelection: payload.modelSelection,
-        runtimeMode: payload.runtimeMode,
-        session: { status: "idle", activeTurnId: null },
-        turnCount: 0,
-        seq: event.seq,
-        createdAt: event.occurredAt,
-        updatedAt: event.occurredAt
-      };
-      // Lineage is additive: one that does not read is
-      // no lineage, never an unreadable thread.
-      const lineage = parseThreadLineage(payload.lineage);
-      if (lineage !== undefined) head.lineage = lineage;
-      // Agent Profiles: additive too — anything but a non-empty string is Global.
-      const profileId = profileIdOf(payload.profileId);
-      if (typeof profileId === "string") head.profileId = profileId;
-      if (typeof payload.boxId === "string" && payload.boxId.length > 0) head.boxId = payload.boxId;
-      return { head };
-    }
-
     case "thread.meta-updated": {
-      if (state.head === null) return {};
       const { title, modelSelection, accountId, home } = event.payload;
       const profileId = profileIdOf(event.payload.profileId);
-      if (
-        title === undefined &&
-        modelSelection === undefined &&
-        accountId === undefined &&
-        home === undefined &&
-        profileId === undefined
-      ) {
-        return {};
-      }
-      const head: ThreadHead = {
-        ...state.head,
+      const next: ThreadHead = {
+        ...head,
         ...(title !== undefined ? { title } : {}),
         ...(modelSelection !== undefined ? { modelSelection } : {}),
         // The account switch. Field-wise: a rename must not clear the
@@ -1344,16 +1336,46 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
         // Agent Profiles' switch: a profile, or `""` — back to Global.
         ...(typeof profileId === "string" ? { profileId } : {})
       };
-      if (profileId === null) delete head.profileId;
-      return { head };
+      if (profileId === null) delete next.profileId;
+      return next;
     }
+    case "thread.runtime-mode-set":
+      return { ...head, runtimeMode: event.payload.runtimeMode };
+    case "thread.session-set": {
+      // The resume cursor and the provider thread id OUTLIVE any one session
+      // block: a `session-set` that names neither (a turn settling to `ready`, a
+      // stop) must not erase them, or the next host opens a FRESH provider session
+      // with no memory of the conversation. Only an explicit new value replaces them.
+      const previous = head.session;
+      const incoming = event.payload.session;
+      return {
+        ...head,
+        session: {
+          ...incoming,
+          ...(incoming.resumeCursor === undefined && previous.resumeCursor !== undefined
+            ? { resumeCursor: previous.resumeCursor }
+            : {}),
+          ...(incoming.providerThreadId === undefined && previous.providerThreadId !== undefined
+            ? { providerThreadId: previous.providerThreadId }
+            : {})
+        }
+      };
+    }
+    case "thread.turn-diff-completed":
+      return head.turnCount >= event.payload.turnCount ? head : { ...head, turnCount: event.payload.turnCount };
+    case "thread.reverted":
+      return { ...head, turnCount: event.payload.turnCount };
+    default:
+      return head;
+  }
+}
 
-    case "thread.runtime-mode-set": {
-      if (state.head === null || state.head.runtimeMode === event.payload.runtimeMode) {
-        return state.head === null ? {} : { head: state.head };
-      }
-      return { head: { ...state.head, runtimeMode: event.payload.runtimeMode } };
-    }
+function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
+  switch (event.type) {
+    case "thread.created":
+    case "thread.meta-updated":
+    case "thread.runtime-mode-set":
+      return { head: projectHead(state.head, event) };
 
     case "thread.message-sent":
       return reduceMessageSent(state, event);
@@ -1363,8 +1385,9 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
       // names no model inherits the head's.
       return { turnContext: { head: state.head } };
 
+    // The turns move in the turn arm (`sessionSetTurns`), which reads only the event.
     case "thread.session-set":
-      return reduceSessionSet(state, event);
+      return { head: projectHead(state.head, event) };
 
     case "thread.activity-appended":
       return reduceActivityAppended(state, event);
@@ -1489,32 +1512,6 @@ function stampAssistantMessage(turns: Turn[], message: MessageStamp): Turn[] {
   const next = turns.slice();
   next[index] = { ...turns[index]!, assistantMessageId: message.id };
   return next;
-}
-
-function reduceSessionSet(
-  state: ThreadFoldState,
-  event: Extract<DomainEvent, { type: "thread.session-set" }>
-): Mutation {
-  // The resume cursor and the provider thread id OUTLIVE any one session
-  // block: a `session-set` that names neither (a turn settling to `ready`, a
-  // stop) must not erase them, or the next host opens a FRESH provider session
-  // with no memory of the conversation. Only an explicit new value replaces them.
-  const previous = state.head?.session;
-  const incoming = event.payload.session;
-  const session = {
-    ...incoming,
-    ...(incoming.resumeCursor === undefined && previous?.resumeCursor !== undefined
-      ? { resumeCursor: previous.resumeCursor }
-      : {}),
-    ...(incoming.providerThreadId === undefined && previous?.providerThreadId !== undefined
-      ? { providerThreadId: previous.providerThreadId }
-      : {})
-  };
-  const head = state.head === null ? null : { ...state.head, session };
-  // The turns move in the turn arm (`sessionSetTurns`), which reads only the
-  // event: the status and the active turn id are the incoming block's, which
-  // the carry-forward above never touches.
-  return head !== null ? { head } : {};
 }
 
 /** The turn arm of `thread.session-set`: stamp the settled turn's numbers, then adopt or settle. */
@@ -1718,12 +1715,7 @@ function reduceTurnDiffCompleted(
     return { turnContext: { checkpointRefused: true } };
   }
 
-  const head =
-    state.head === null || state.head.turnCount >= payload.turnCount
-      ? undefined
-      : { ...state.head, turnCount: payload.turnCount };
-
-  return { checkpoints, ...(head !== undefined ? { head } : {}) };
+  return { checkpoints, head: projectHead(state.head, event) };
 }
 
 /**
@@ -1816,9 +1808,6 @@ function reduceReverted(
     (item): item is ThreadActivityItem => item.kind === "activity"
   );
 
-  const head =
-    state.head === null ? undefined : { ...state.head, turnCount: target };
-
   return {
     items,
     activities,
@@ -1829,7 +1818,7 @@ function reduceReverted(
     checkpoints,
     rederivePending: true,
     rederiveRoster: true,
-    ...(head !== undefined ? { head } : {})
+    head: projectHead(state.head, event)
   };
 }
 

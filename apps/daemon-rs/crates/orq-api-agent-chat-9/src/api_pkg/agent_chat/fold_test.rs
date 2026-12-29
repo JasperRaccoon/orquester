@@ -10,7 +10,7 @@ use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{AccountHomeKind, 
 use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::{ThreadLineage, ThreadLineageRelation};
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{CheckpointFile, RuntimeSubagentStatus};
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{
-    ThreadApprovalResponseRequestedPayload, ThreadDeletedPayload, ThreadRevertedPayload, ThreadRuntimeModeSetPayload,
+    ThreadApprovalResponseRequestedPayload, ThreadDeletedPayload, ThreadMetaUpdatedPayload, ThreadRevertedPayload, ThreadRuntimeModeSetPayload,
     ThreadTurnInterruptRequestedPayload, ThreadTurnStartSettled, ThreadUserInputResponseRequestedPayload,
 };
 use serde_json::json;
@@ -1083,4 +1083,19 @@ fn a_thread_of_an_adapter_this_build_does_not_know_folds_and_keeps_its_name() {
     // What a daemon does with a host's snapshot.
     let read: ThreadSnapshotPayload = serde_json::from_value(written.clone()).unwrap();
     assert_eq!(rt::json::to_value(&read), written);
+}
+
+/// No TS counterpart: `meta.json` is what TS's literals and spreads write.
+#[test]
+fn a_head_is_written_in_the_key_order_of_its_literals() {
+    let keys = |events: Vec<DomainEvent>| {
+        let head = serde_json::to_value(head(&fold(events))).unwrap();
+        head.as_object().unwrap().keys().skip_while(|key| *key != "turnCount").cloned().collect::<Vec<_>>().join(" ")
+    };
+    reset();
+    let with_profile = ev(ThreadCreatedPayload { profile_id: Some("p1".into()), box_id: Some("b1".into()), ..created_payload() });
+    assert_eq!(keys(vec![with_profile, ev(profile("p2"))]), "turnCount seq createdAt updatedAt profileId boxId");
+    reset();
+    let in_a_box = ev(ThreadCreatedPayload { box_id: Some("b1".into()), ..created_payload() });
+    assert_eq!(keys(vec![in_a_box, ev(profile("p1"))]), "turnCount seq createdAt updatedAt boxId profileId");
 }

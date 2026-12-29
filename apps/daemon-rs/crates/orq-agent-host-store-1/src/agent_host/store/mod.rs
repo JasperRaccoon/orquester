@@ -25,7 +25,6 @@
 //!   does not decode and answer `truncated: true`, and the stream turns that into a snapshot rather than a replay.
 pub mod attachments;
 pub mod binding;
-pub mod head;
 pub mod replay_cursors;
 pub mod tool_output;
 pub mod tool_output_cache;
@@ -36,7 +35,6 @@ use self::attachments::{
     parse_attachment_id_from_relative_path, parse_thread_segment_from_attachment_id, to_safe_thread_attachment_segment,
 };
 use self::binding::{BINDING_FILE_NAME, MergeSessionBindingInput, merge_session_binding};
-use self::head::apply_event_to_head;
 use self::replay_cursors::{REPLAY_CURSOR_IDLE_MS, ReplayCursorRing};
 use self::tool_output::{ItemWrite, join_tool_output};
 use self::tool_output_cache::{ToolOutputCache, ToolOutputCacheOptions, create_tool_output_cache};
@@ -58,7 +56,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ProviderSessionBinding, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, ThreadFoldState, ThreadHead, ThreadItem, ThreadItemOutputResponse,
     ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, apply_domain_event, apply_full_history_event, create_empty_thread_state,
     html_render_reference_of_activity_payload, image_tool_reference_of_activity_payload, is_html_render_attachment_id,
-    mcp_app_reference_of_activity_payload, parse_fold_snapshot_file, restore_fold_state, serialize_fold_state,
+    mcp_app_reference_of_activity_payload, parse_fold_snapshot_file, project_head, restore_fold_state, serialize_fold_state,
 };
 use orq_config_3::config_pkg::{
     AGENT_RECEIPTS_RING_SIZE, AgentCommandReceiptStatus, parse_agent_domain_event, parse_agent_provider_session_binding,
@@ -449,7 +447,7 @@ struct ThreadRuntime {
     /// Byte length of `events.ndjson`: one `stat` when the thread is first loaded, then advanced by every append's own arithmetic, never
     /// re-`stat`ed per event. The next appended line starts here, which is what makes `AppendResult::positions` exact.
     log_bytes: Cell<i64>,
-    head: RefCell<Option<ThreadHead>>,
+    head: RefCell<Option<Rc<ThreadHead>>>,
     /// `binding.json`, cached after the first read. `None`: not read yet; `Some(None)`: read, and this thread has none.
     binding: RefCell<Option<Option<ProviderSessionBinding>>>,
     events_since_head_save: Cell<i64>,
@@ -802,7 +800,7 @@ impl Files {
                 None
             }
         };
-        entry.head.borrow_mut().clone_from(&head);
+        *entry.head.borrow_mut() = head.clone().map(Rc::new);
         head
     }
 
@@ -842,7 +840,7 @@ impl Files {
         if let Some(head) = entry.head.borrow_mut().as_mut()
             && head.seq > entry.seq.get()
         {
-            head.seq = entry.seq.get();
+            Rc::make_mut(head).seq = entry.seq.get();
         }
         // Marked loaded only now, with `seq` seeded: anything earlier is the race.
         self.loaded.borrow_mut().insert(thread_id.to_owned());
@@ -1241,7 +1239,12 @@ impl Files {
         {
             let mut head = entry.head.borrow_mut();
             for event in &stamped {
-                *head = apply_event_to_head(head.take(), event);
+                project_head(&mut head, event);
+                if let Some(head) = &mut *head {
+                    let head = Rc::make_mut(head);
+                    head.seq = event.seq;
+                    head.updated_at.clone_from(&event.occurred_at);
+                }
             }
         }
         entry.events_since_head_save.set(entry.events_since_head_save.get() + stamped.len() as i64);
@@ -1360,13 +1363,13 @@ impl Files {
     async fn load_head(self: &Rc<Self>, thread_id: &str, options: LoadHeadOptions) -> Result<Option<ThreadHead>> {
         if options.seed_runtime != Some(false) {
             let entry = self.ensure_loaded(thread_id)?.await;
-            return Ok(entry.head.borrow().clone());
+            return Ok(entry.head.borrow().as_deref().cloned());
         }
         let entry = self.runtime(thread_id)?;
         // A seeded entry's head is at least as new as the file (appends advance it between checkpoints), so re-reading `meta.json` over it would
         // roll it back.
         if self.loaded.borrow().contains(thread_id) {
-            return Ok(entry.head.borrow().clone());
+            return Ok(entry.head.borrow().as_deref().cloned());
         }
         Ok(self.read_head_into(thread_id, &entry).await)
     }
@@ -1378,7 +1381,7 @@ impl Files {
         if head.seq > entry.seq.get() {
             entry.seq.set(head.seq);
         }
-        *entry.head.borrow_mut() = Some(head);
+        *entry.head.borrow_mut() = Some(Rc::new(head));
         entry.events_since_head_save.set(0);
         Ok(())
     }
