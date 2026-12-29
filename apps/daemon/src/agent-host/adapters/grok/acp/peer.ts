@@ -392,7 +392,7 @@ export class AcpPeer {
  * payload that happens to carry a `method` field of its own is left alone.
  */
 function unwrapExtensionParams(params: unknown, bareMethod: string): unknown {
-  if (params === null || typeof params !== "object" || Array.isArray(params)) {
+  if (!isRecord(params)) {
     return params;
   }
   const record = params as { method?: unknown; params?: unknown };

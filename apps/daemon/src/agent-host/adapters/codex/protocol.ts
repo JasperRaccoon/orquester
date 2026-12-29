@@ -28,6 +28,7 @@
 
 import type { Writable } from "node:stream";
 
+import { isRecord } from "@orquester/config/json";
 import { errorText } from "../../../error-text.ts";
 import { NdjsonLineReader, parseNdjsonLine } from "../../support/ndjson.ts";
 import {
@@ -356,7 +357,7 @@ export class CodexPeer {
       return;
     }
     this.logFrame("recv", frame);
-    if (typeof frame !== "object" || frame === null || Array.isArray(frame)) {
+    if (!isRecord(frame)) {
       this.options.handlers.onUnknownFrame(frame, "not a JSON object");
       return;
     }
