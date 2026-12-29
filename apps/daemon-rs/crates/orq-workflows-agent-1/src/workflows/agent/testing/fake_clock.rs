@@ -32,20 +32,9 @@ pub async fn flush_async_rounds(rounds: usize) {
 /// How long a chain of continuations one round runs to its end.
 const STEPS_PER_ROUND: usize = 32;
 
-/// [`FakeClock::drive_with`]'s limits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DriveOptions {
-    /// Timer jumps.
-    pub max_steps: usize,
-    /// Fake time.
-    pub max_ms: i64,
-}
-impl Default for DriveOptions {
-    /// 100,000 jumps, 30 days.
-    fn default() -> Self {
-        Self { max_steps: 100_000, max_ms: 30 * 24 * 60 * 60_000 }
-    }
-}
+/// [`FakeClock::drive`]'s limits: timer jumps, and 30 days of fake time.
+const MAX_STEPS: usize = 100_000;
+const MAX_MS: i64 = 30 * 24 * 60 * 60_000;
 
 /// The manual clock. Shared as `Rc<FakeClock>`, which is an `Rc<dyn Clock>` too.
 pub struct FakeClock {
@@ -80,6 +69,14 @@ impl FakeClock {
         promise
     }
 
+    /// The machine sleeps for `ms`: the wall clock goes on, no timer does.
+    pub fn suspend(&self, ms: i64) {
+        self.ms.set(self.ms.get() + ms);
+        for timer in self.timers.borrow_mut().iter_mut() {
+            timer.at += ms;
+        }
+    }
+
     /// Moves time forward by `ms`, firing every timer that falls due, in order.
     pub async fn advance(&self, ms: i64) {
         let target = self.ms.get() + ms;
@@ -95,14 +92,9 @@ impl FakeClock {
     }
 
     /// Starts `work` and runs until it settles: flush, and when nothing is left but timers, jump to the next one. Panics (TS throws)
-    /// when `work` can never settle (no timer left) or takes more than [`DriveOptions::default`] allows. `work` may be an
+    /// when `work` can never settle (no timer left) or takes more than `MAX_STEPS` jumps or `MAX_MS`. `work` may be an
     /// `rt::Promise` started before.
     pub async fn drive<T: Clone + 'static>(&self, work: impl Future<Output = T> + 'static) -> T {
-        self.drive_with(work, DriveOptions::default()).await
-    }
-
-    /// [`FakeClock::drive`] with other limits.
-    pub async fn drive_with<T: Clone + 'static>(&self, work: impl Future<Output = T> + 'static, opts: DriveOptions) -> T {
         let work = rt::spawn(work);
         let start = self.ms.get();
         for step in 0.. {
@@ -113,7 +105,7 @@ impl FakeClock {
             let Some(next) = self.next_timer_at() else {
                 panic!("FakeClock.drive: the scenario is stuck — nothing pending and no timer left");
             };
-            if step >= opts.max_steps || next - start > opts.max_ms {
+            if step >= MAX_STEPS || next - start > MAX_MS {
                 break;
             }
             self.fire_next();

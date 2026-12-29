@@ -15,7 +15,8 @@ import {
   renderAgentPromptTemplate,
   WORKFLOW_LIMITS,
   type AgentBlockConfig,
-  type AgentFailureReason
+  type AgentFailureReason,
+  type TemplateExpression
 } from "@orquester/api";
 import { HANDOFF_PREAMBLE_BYTES, handoffBudgetBytes } from "@orquester/api/agent-chat";
 import type { NodeExecutionContext, PromptRenderer } from "../contracts.ts";
@@ -82,12 +83,11 @@ export function buildHandoffPrompt(input: {
   previousMessages: string;
   gitStatus: string | null;
   autonomyNote: boolean;
-  /** The most bytes of the previous agent's messages carried; default the 32 KiB cap. */
-  messagesBudgetBytes?: number;
+  /** The most bytes of the previous agent's messages carried ({@link handoffMessagesBudget}). */
+  messagesBudgetBytes: number;
 }): string {
   const parts = [input.originalPrompt, handoffNotice(input.previousAgent, input.previousReason)];
-  const budget = Math.min(WORKFLOW_LIMITS.handoffMessagesBytes, Math.max(0, input.messagesBudgetBytes ?? WORKFLOW_LIMITS.handoffMessagesBytes));
-  const messages = clipUtf8Tail(input.previousMessages.trim(), budget);
+  const messages = clipUtf8Tail(input.previousMessages.trim(), input.messagesBudgetBytes);
   if (messages.text) {
     parts.push(`The previous agent's last messages${messages.truncated ? " (the oldest part cut)" : ""}:\n\n${messages.text}`);
   }
@@ -148,12 +148,12 @@ export function promptSource(config: AgentBlockConfig, prompts: Pick<PromptRende
  * Pass 1: `{{…}}` against the run context, every inserted value escaped for the `{variables}`
  * pass and every untrusted one framed. Rendered with the shared renderer rather than `ctx.render`
  * because only the renderer takes the insertion hook. A fresh frame ID prevents inserted text
- * from guessing its delimiter.
+ * from guessing its delimiter. A secret is inserted as `keepSecret` writes it.
  */
 export function renderExpressions(
   template: string,
   ctx: Pick<NodeExecutionContext, "expressionContext" | "secrets" | "workflow" | "node" | "liveInputs">,
-  frameId: string = randomBytes(6).toString("hex")
+  keepSecret: (expr: TemplateExpression) => string
 ): { text: string; warnings: string[] } {
   const context = ctx.expressionContext();
   const trust = createPromptTrust({
@@ -162,7 +162,7 @@ export function renderExpressions(
     trigger: context.trigger,
     liveInputs: ctx.liveInputs?.() ?? []
   });
-  const rendered = renderAgentPromptTemplate(template, { ...context, secrets: ctx.secrets }, { trust, frameId });
+  const rendered = renderAgentPromptTemplate(template, { ...context, secrets: ctx.secrets }, { trust, frameId: randomBytes(6).toString("hex"), keepSecret });
   return { text: rendered.text, warnings: rendered.warnings };
 }
 

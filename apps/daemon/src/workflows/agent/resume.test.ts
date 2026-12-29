@@ -168,6 +168,17 @@ for (const phase of ["creating", "sending"] as const) {
   });
 }
 
+test("a secret changed by a filter is never persisted either, and is sent as the filter makes it", async () => {
+  const pem = 'tok-"line one"\nline {branch} two\n';
+  const text = "{{ secrets.PEM | json }} {{ secrets.PEM | trim | upper }} {{ secrets.PEM }}{{ secrets.GONE | default(\"none\") }}";
+  const sc = new Scenario({ accounts: CLAUDE });
+  const run = await sc.runWithRestart(testWorkflow([agentNode("n1", { prompt: { kind: "text", text } })]), "n1", { phase: "sending" }, { extra: { secrets: { PEM: pem } } });
+  outputOf(run.result);
+  for (const persisted of [...run.first.persisted, ...run.second!.persisted]) assert.doesNotMatch(JSON.stringify(persisted ?? null), /line one|two/i);
+  const sent = sc.host.turnLog[0]!.input;
+  assert.ok(sent.startsWith(`${JSON.stringify(pem)} ${pem.trim().toUpperCase()} ${pem}none\n\n`), sent);
+});
+
 test("a handoff prompt carrying the secret keeps it out of the state and sends the real value", async () => {
   const sc = new Scenario({ accounts: [CLAUDE[0]!, ...CODEX], behaviour: byAccount({ a1: [{ kind: "limit" }], c1: [{ kind: "say", text: "codex done" }] }) });
   const chain: AgentChainEntry[] = [

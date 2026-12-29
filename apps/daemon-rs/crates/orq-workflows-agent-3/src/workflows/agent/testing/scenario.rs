@@ -3,7 +3,7 @@
 //! One agent-block test scenario: a fake clock, a fake chat host, the shared readers and a way to run (and restart) the executor the way the
 //! engine does. Nothing sleeps: `clock.drive` jumps from one timer to the next whenever everything else is waiting.
 use super::fake_context::{
-    CrashAt, FakeContext, FakeContextOptions, MemoryCooldowns, SimulatedCrash, StaticUsage, create_fake_context, fake_prompts, silent_logger,
+    CrashAt, FakeContext, FakeContextOptions, MemoryCooldowns, SimulatedCrash, StaticUsage, create_fake_context, fake_prompts,
     static_accounts, static_usage,
 };
 use crate::workflows::agent::executor::{AgentExecutorDeps, create_agent_executor};
@@ -105,7 +105,6 @@ impl Scenario {
             prompts: self.prompts.clone(),
             clock: self.clock.clone(),
             mint_id: self.mint_id(),
-            logger: silent_logger(),
         })
     }
 

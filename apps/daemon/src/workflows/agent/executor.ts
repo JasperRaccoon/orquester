@@ -27,6 +27,7 @@
 
 import { randomBytes } from "node:crypto";
 import {
+  reportRequired,
   WORKFLOW_LIMITS,
   type SessionSummary,
   type AccountSelectionDecision,
@@ -47,7 +48,7 @@ import {
   type ActivityFailureReason,
   type ThreadSnapshotPayload
 } from "@orquester/api/agent-chat";
-import type { AccountPolicy } from "@orquester/config";
+import { accountPolicySchema, type AccountPolicy } from "@orquester/config";
 import {
   listSessions,
   readThread,
@@ -65,8 +66,7 @@ import type {
   NodeResult,
   PromptRenderer,
   UsageReader,
-  WaitingOn,
-  WorkflowLogger
+  WaitingOn
 } from "../contracts.ts";
 import { parseBaseline, takeBaseline, type AgentBaseline } from "./classify.ts";
 import { AgentCatalog, buildCreateBody, createSession, findOwnedSession, profileRefusalMessage, renderSessionTitle, sessionTitle } from "./create.ts";
@@ -95,9 +95,10 @@ import {
   renderVariables,
   withAutonomyNote
 } from "./prompt.ts";
+import { sleepUntil } from "../run-context.ts";
 import { chooseLoopSession, loopTemplate, newChatNote, type LoopTurnMode } from "./loop-turn.ts";
-import { protectSecrets, revealSecrets } from "./secret-text.ts";
-import { blockReports, noReportMessage, reminderMessage, reportHandle, reportOutputFields, withStepProtocol } from "./step-report.ts";
+import { protectSecrets, revealSecrets, secretExpressionMarker } from "./secret-text.ts";
+import { noReportMessage, reminderMessage, reportHandle, reportOutputFields, withStepProtocol } from "./step-report.ts";
 import { describeSkips } from "./select.ts";
 import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent } from "./watch.ts";
 
@@ -159,7 +160,6 @@ export interface AgentExecutorDeps {
   prompts: PromptRenderer;
   clock: Clock;
   mintId: MintId;
-  logger: WorkflowLogger;
 }
 
 /** Everything the block persists in `WaitingOn.state`. */
@@ -180,6 +180,8 @@ export interface AgentBlockState {
   warnings: string[];
   /** The chain failover walks: the block's own, or — continuing a session — the creating block's. */
   chain: AgentChainEntry[];
+  /** The Agent Profile of the chat this block continues (null: Global): a handoff's new chat keeps it. Absent: the block's own. */
+  continuedProfileId?: string | null;
   current?: AgentCandidate;
   next?: AgentCandidate;
   hopVia?: AgentHop["via"];
@@ -294,13 +296,7 @@ function randomFrameId(): string {
 }
 class DeadlinePassed extends Error {}
 
-const DEFAULT_POLICY: AccountPolicy = {
-  strategy: "least-used",
-  includeSystem: false,
-  soonestResetWindow: "weekly",
-  leastUsedMetric: "max",
-  unknownUsage: "last"
-};
+const DEFAULT_POLICY: AccountPolicy = accountPolicySchema.parse({});
 
 // ---------------------------------------------------------------------------
 // The run
@@ -396,6 +392,13 @@ class AgentBlockRun {
     }
   }
 
+  /** Persists the new phase and goes on with it. */
+  private async enter(phase: AgentPhase): Promise<null> {
+    this.st.phase = phase;
+    await this.persist();
+    return null;
+  }
+
   // --- phases -------------------------------------------------------------------
 
   private async selecting(): Promise<NodeResult | null> {
@@ -415,23 +418,26 @@ class AgentBlockRun {
     this.recordSelection(pick.decision);
     if (pick.kind === "none") return this.exhausted(pick.decision);
     const c = pick.candidate;
-    if (this.st.prompt === undefined) {
-      const labels = await this.catalog.labels(c.agent, c.model);
-      const vars = await renderVariables(this.st.template!, {
-        prompts: this.deps.prompts,
-        projectPath: this.ctx.project.path,
-        timeZone: this.ctx.workflow.settings.timezone,
-        ...labels
-      });
-      if (!vars.ok) return this.fail("expression", `The prompt's variables could not be rendered: ${vars.message}`);
-      this.st.prompt = this.protect(vars.text);
-    }
+    const unrendered = await this.renderPrompt(c.agent, c.model);
+    if (unrendered !== null) return this.fail("expression", unrendered);
     this.st.next = c;
-    this.st.pendingInput = this.protect(this.firstMessage(this.st.prompt));
+    this.st.pendingInput = this.protect(this.firstMessage(this.st.prompt!));
     this.st.hopVia = "initial";
     this.st.creatingSince = this.now().toISOString();
-    this.st.phase = "creating";
-    await this.persist();
+    return this.enter("creating");
+  }
+
+  /** The original prompt, its `{variables}` rendered once per block; the message the block fails with, or null. */
+  private async renderPrompt(agent: string, model: string): Promise<string | null> {
+    if (this.st.prompt !== undefined) return null;
+    const vars = await renderVariables(this.st.template!, {
+      prompts: this.deps.prompts,
+      projectPath: this.ctx.project.path,
+      timeZone: this.ctx.workflow.settings.timezone,
+      ...(await this.catalog.labels(agent, model))
+    });
+    if (!vars.ok) return `The prompt's variables could not be rendered: ${vars.message}`;
+    this.st.prompt = this.protect(vars.text);
     return null;
   }
 
@@ -482,21 +488,20 @@ class AgentBlockRun {
   }
 
   /** The candidate a chat runs as, and the chain failover walks from it (the chat's agent first when the chain lacks it). */
-  private sessionCandidate(summary: SessionSummary, chain: AgentChainEntry[], accountId: string, model?: string, options: AgentCandidate["options"] = []): { current: AgentCandidate; chain: AgentChainEntry[] } {
+  private sessionCandidate(summary: SessionSummary, chain: AgentChainEntry[], accountId: string, model: string, options: AgentCandidate["options"]): { current: AgentCandidate; chain: AgentChainEntry[] } {
     const agent = summary.refId;
-    const modelId = model ?? chain.find((e) => e.agent === agent)?.model ?? "";
-    let chainIndex = chain.findIndex((e) => e.agent === agent && e.model === modelId);
+    let chainIndex = chain.findIndex((e) => e.agent === agent && e.model === model);
     if (chainIndex === -1) chainIndex = chain.findIndex((e) => e.agent === agent);
     if (chainIndex === -1) {
-      chain = [{ agent, model: modelId, options, accounts: DEFAULT_POLICY }, ...chain];
+      chain = [{ agent, model, options, accounts: DEFAULT_POLICY }, ...chain];
       chainIndex = 0;
     }
     const label = this.deps.accounts.list().accounts.find((a) => a.id === accountId)?.label;
-    const subject = cooldownSubject(agent, modelId, accountId);
+    const subject = cooldownSubject(agent, model, accountId);
     const current: AgentCandidate = {
       chainIndex,
       agent,
-      model: modelId,
+      model,
       options,
       accountId,
       ...(label ? { accountLabel: label } : accountId === "system" ? { accountLabel: "System" } : {}),
@@ -516,14 +521,11 @@ class AgentBlockRun {
     const accountId = summary.accountId || snap.head.accountId || "system";
     const { current, chain } = this.sessionCandidate(summary, ownerChain, accountId, model, options);
     this.st.chain = chain;
+    this.st.continuedProfileId = summary.profileId ?? null;
     const refused = this.renderTemplate();
     if (refused) return this.fail("validation", refused);
-    if (this.st.prompt === undefined) {
-      const labels = await this.catalog.labels(agent, model);
-      const vars = await renderVariables(this.st.template!, { prompts: this.deps.prompts, projectPath: this.ctx.project.path, timeZone: this.ctx.workflow.settings.timezone, ...labels });
-      if (!vars.ok) return this.fail("expression", `The prompt's variables could not be rendered: ${vars.message}`);
-      this.st.prompt = this.protect(vars.text);
-    }
+    const unrendered = await this.renderPrompt(agent, model);
+    if (unrendered !== null) return this.fail("expression", unrendered);
     this.st.current = current;
     this.st.sessionId = sessionId;
     if (!this.st.knownSessionIds.includes(sessionId)) this.st.knownSessionIds.push(sessionId);
@@ -535,7 +537,7 @@ class AgentBlockRun {
     });
     this.pushHop(current, sessionId, "initial");
     this.ctx.update({ sessionId, hops: this.hopsCopy() });
-    return this.enterSending(this.firstMessage(this.st.prompt));
+    return this.enterSending(this.firstMessage(this.st.prompt!));
   }
 
   private async creating(): Promise<NodeResult | null> {
@@ -544,7 +546,7 @@ class AgentBlockRun {
     const owner: WorkflowSessionOwner = { kind: "workflow", workflowId: this.ctx.workflow.id, runId: this.ctx.runId, nodeId: this.ctx.node.id };
     const since = this.st.creatingSince ?? this.st.startedAt;
     const title = sessionTitle(this.ctx.workflow.name, this.ctx.node.name, this.config.session.kind === "new" ? renderSessionTitle(this.config.session.title, this.ctx) : undefined);
-    const profileId = this.config.profileId;
+    const profileId = this.st.continuedProfileId === undefined ? this.config.profileId : (this.st.continuedProfileId ?? undefined);
     const body = buildCreateBody({ candidate: c, projectPath: this.ctx.project.path, title, owner, ...(profileId !== undefined ? { profileId } : {}) });
     let summary: SessionSummary | null = null;
     while (!summary) {
@@ -566,9 +568,7 @@ class AgentBlockRun {
         this.st.memory.unusable.push(candidateKey(c));
         this.st.memory.extraSkips.push({ agent: c.agent, accountId: c.accountId, ...(c.accountLabel ? { label: c.accountLabel } : {}), why: "unavailable", detail: `the session could not be created: ${error.message}` });
         this.st.next = undefined;
-        this.st.phase = this.st.current ? "failing-over" : "selecting";
-        await this.persist();
-        return null;
+        return this.enter(this.st.current ? "failing-over" : "selecting");
       }
     }
     const sessionId = summary.id;
@@ -594,12 +594,15 @@ class AgentBlockRun {
     this.st.baseline = takeBaseline(obs.summary, obs.snapshot, this.now());
     const kept = this.protect(input);
     this.st.pendingInput = kept;
-    this.st.command = "turn";
+    this.mintCommand("turn", { input: kept, interactionMode: "default" });
+    return this.enter("sending");
+  }
+
+  /** The command the next phase posts: persisted, with its id, before it is sent. */
+  private mintCommand(command: NonNullable<AgentBlockState["command"]>, body: Record<string, unknown>): void {
+    this.st.command = command;
     this.st.commandId = this.deps.mintId();
-    this.st.commandBody = { input: kept, interactionMode: "default" };
-    this.st.phase = "sending";
-    await this.persist();
-    return null;
+    this.st.commandBody = body;
   }
 
   private async sending(): Promise<NodeResult | null> {
@@ -609,9 +612,7 @@ class AgentBlockRun {
       if (!(error instanceof ToolError)) throw error;
       return this.fail("agent_error", `The message could not be sent: ${error.message}`);
     }
-    this.st.phase = "watching";
-    await this.persist();
-    return null;
+    return this.enter("watching");
   }
 
   private async watching(): Promise<NodeResult | null> {
@@ -630,31 +631,17 @@ class AgentBlockRun {
     });
     switch (outcome.kind) {
       case "done":
-        this.st.phase = "output";
-        await this.persist();
-        return null;
+        return this.enter("output");
       case "failure":
         return this.onAccountFailure(outcome.failure);
       case "question":
-        this.st.command = "answer";
-        this.st.commandId = this.deps.mintId();
-        this.st.commandBody = { requestId: outcome.request.requestId, answers: autonomousAnswers(outcome.request) };
-        this.st.phase = "answering";
-        await this.persist();
-        return null;
+        this.mintCommand("answer", { requestId: outcome.request.requestId, answers: autonomousAnswers(outcome.request) });
+        return this.enter("answering");
       case "approval":
-        this.st.command = "approval";
-        this.st.commandId = this.deps.mintId();
-        this.st.commandBody = { requestId: outcome.request.requestId, decision: autonomousDecision(outcome.request) };
-        this.st.phase = "answering";
-        await this.persist();
-        return null;
+        this.mintCommand("approval", { requestId: outcome.request.requestId, decision: autonomousDecision(outcome.request) });
+        return this.enter("answering");
       case "plan":
-        if (this.st.plansImplemented >= MAX_PLAN_IMPLEMENTATIONS) {
-          this.st.phase = "output";
-          await this.persist();
-          return null;
-        }
+        if (this.st.plansImplemented >= MAX_PLAN_IMPLEMENTATIONS) return this.enter("output");
         this.st.plansImplemented += 1;
         return this.enterSending(withAutonomyNote(buildPlanImplementationPrompt(outcome.markdown), this.config.autonomyNote));
       case "failed":
@@ -680,9 +667,7 @@ class AgentBlockRun {
       this.ctx.log.debug("agent block: answer refused", { requestId, code: error.code, message: error.message });
     }
     if (requestId && !this.st.answered.includes(requestId)) this.st.answered.push(requestId);
-    this.st.phase = "watching";
-    await this.persist();
-    return null;
+    return this.enter("watching");
   }
 
   /** Cool the account down, close its hop, and stop its work (persisted first). */
@@ -707,9 +692,7 @@ class AgentBlockRun {
 
   private enterInterrupting(reason: "failover" | "timeout"): void {
     this.st.interruptFor = reason;
-    this.st.command = "interrupt";
-    this.st.commandId = this.deps.mintId();
-    this.st.commandBody = {};
+    this.mintCommand("interrupt", {});
     this.st.phase = "interrupting";
   }
 
@@ -730,9 +713,7 @@ class AgentBlockRun {
       this.ctx.log.debug("agent block: interrupt refused", { code: error.code, message: error.message });
     }
     this.st.idleSince = this.now().toISOString();
-    this.st.phase = "waiting-idle";
-    await this.persist();
-    return null;
+    return this.enter("waiting-idle");
   }
 
   private async waitingIdle(): Promise<NodeResult | null> {
@@ -786,27 +767,17 @@ class AgentBlockRun {
     }
     if (sameEntry && !this.st.switchRefused && isAccountful(c)) {
       this.st.next = c;
-      this.st.command = "account";
-      this.st.commandId = this.deps.mintId();
-      this.st.commandBody = { accountId: c.accountId };
-      this.st.phase = "switching";
-      await this.persist();
-      return null;
+      this.mintCommand("account", { accountId: c.accountId });
+      return this.enter("switching");
     }
     this.st.next = c;
     this.st.hopVia = this.st.afterReset ? "resumed" : "handoff";
-    this.st.phase = "handing-off";
-    await this.persist();
-    return null;
+    return this.enter("handing-off");
   }
 
   private async switching(): Promise<NodeResult | null> {
     const next = this.st.next;
-    if (!next) {
-      this.st.phase = "failing-over";
-      await this.persist();
-      return null;
-    }
+    if (!next) return this.enter("failing-over");
     try {
       await this.post("account");
     } catch (error) {
@@ -830,9 +801,7 @@ class AgentBlockRun {
       this.st.memory.unusable.push(candidateKey(next));
       this.st.memory.extraSkips.push({ agent: next.agent, accountId: next.accountId, ...(next.accountLabel ? { label: next.accountLabel } : {}), why: "unavailable", detail: `the account switch was refused: ${error.message}` });
       this.st.next = undefined;
-      this.st.phase = "failing-over";
-      await this.persist();
-      return null;
+      return this.enter("failing-over");
     }
     this.st.current = next;
     this.st.next = undefined;
@@ -886,9 +855,7 @@ class AgentBlockRun {
       messagesBudgetBytes: handoffMessagesBudget({ contextWindow, originalPrompt, gitStatus })
     }));
     this.st.creatingSince = this.now().toISOString();
-    this.st.phase = "creating";
-    await this.persist();
-    return null;
+    return this.enter("creating");
   }
 
   private async waitingReset(): Promise<NodeResult | null> {
@@ -909,7 +876,7 @@ class AgentBlockRun {
   }
 
   private async output(): Promise<NodeResult | null> {
-    const reports = blockReports(this.config);
+    const reports = reportRequired(this.config);
     const report = reports ? this.ctx.stepReport?.() : undefined;
     if (reports && !report) {
       // One reminder turn in the same session (persisted with `sending`, before the post).
@@ -958,7 +925,7 @@ class AgentBlockRun {
     if (this.st.template !== undefined) return null;
     const source = promptSource(this.config, this.deps.prompts);
     if (!source.ok) return source.message;
-    const rendered = renderExpressions(source.template, this.ctx);
+    const rendered = renderExpressions(source.template, this.ctx, secretExpressionMarker);
     // A later loop pass: the loop's header, feedback and (a new chat) the previous pass, around it.
     this.st.template = this.protect(loopTemplate(this.ctx.loop, this.st.loopMode ?? "new", rendered.text, randomFrameId()));
     this.st.warnings.push(...rendered.warnings.map((w) => this.protect(w)));
@@ -980,9 +947,7 @@ class AgentBlockRun {
     this.st.firstWaitAt ??= now.toISOString();
     this.st.waitStartedAt = now.toISOString();
     this.st.waitUntil = until.toISOString();
-    this.st.phase = "waiting-reset";
-    await this.persist();
-    return null;
+    return this.enter("waiting-reset");
   }
 
   private pushHop(c: AgentCandidate, sessionId: string, via: AgentHop["via"]): void {
@@ -1065,20 +1030,8 @@ class AgentBlockRun {
     await this.sleepUntil(this.now().getTime() + DEFAULT_AGENT_TIMINGS.retryMs);
   }
 
-  private sleepUntil(at: number): Promise<void> {
-    const signal = this.ctx.signal;
-    if (signal.aborted) return Promise.reject(new Cancelled());
-    return new Promise<void>((resolve, reject) => {
-      const onAbort = () => {
-        timer.cancel();
-        reject(new Cancelled());
-      };
-      const timer = this.deps.clock.setTimeout(() => {
-        signal.removeEventListener("abort", onAbort);
-        resolve();
-      }, Math.max(0, at - this.now().getTime()));
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
+  private async sleepUntil(at: number): Promise<void> {
+    if (!(await sleepUntil(this.deps.clock, new Date(at), this.ctx.signal))) throw new Cancelled();
   }
 
   /** A text as the state may keep it: every secret value as its marker. */
@@ -1154,13 +1107,13 @@ function finalText(snap: ThreadSnapshotPayload, sessionStartTurnId: string | nul
   return { text: "", truncated: false };
 }
 
-/** The parent's assistant messages since the block began in this session, oldest first — for a handoff. */
 /** Two candidates on the same agent, model and options (their accounts aside). */
 function sameModel(a: AgentCandidate, b: AgentCandidate): boolean {
   const options = (c: AgentCandidate) => JSON.stringify([...c.options].sort((x, y) => x.id.localeCompare(y.id)).map((o) => [o.id, o.value]));
   return a.agent === b.agent && a.model === b.model && options(a) === options(b);
 }
 
+/** The parent's assistant messages since the block began in this session, oldest first — for a handoff. */
 function parentAssistantText(snap: ThreadSnapshotPayload, sessionStartTurnId: string | null): string {
   let startAt = 0;
   if (sessionStartTurnId !== null) {

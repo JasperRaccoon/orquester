@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 use orq_api_3::api_pkg::saved_prompts::escape_prompt_variables;
 use orq_api_workflows_1::api_pkg::workflows::expressions::{
-    ExpressionContext, ExpressionPathKey, ExpressionRoot, RenderOptions, expression_value_to_text, render_template,
+    ExpressionContext, ExpressionPathKey, ExpressionRoot, RenderOptions, TemplateExpression, expression_value_to_text, render_template,
 };
 use orq_api_workflows_2::api_pkg::workflows::types::{Workflow, WorkflowNode, WorkflowNodeType};
 use orq_api_workflows_3::api_pkg::workflows::graph::downstream_of;
@@ -339,6 +339,8 @@ pub struct AgentPromptRender {
 pub struct RenderAgentPromptOptions<'a> {
     pub trust: &'a PromptTrust<'a>,
     pub frame_id: &'a str,
+    /// What stands in for a `{{ secrets.X … }}` that has a value (`None`: the value).
+    pub keep_secret: Option<&'a dyn Fn(&TemplateExpression) -> String>,
 }
 
 /// Render an agent prompt's `{{…}}`: every inserted value escaped for the `{variables}` pass, and an untrusted one (per `trust`)
@@ -355,7 +357,10 @@ pub fn render_agent_prompt_template(template: &str, ctx: &ExpressionContext, opt
                 }
                 text
             }
-            _ => escape_prompt_variables(&expression_value_to_text(value)),
+            _ => {
+                let kept = opts.keep_secret.filter(|_| expr.root == ExpressionRoot::Secrets && value.is_some());
+                escape_prompt_variables(&kept.map_or_else(|| expression_value_to_text(value), |keep| keep(expr)))
+            }
         })),
         ..Default::default()
     };

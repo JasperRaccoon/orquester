@@ -7,7 +7,7 @@ import type { AccountsReader, NodeResult, PromptRenderer, WaitingOn } from "../.
 import { createAgentExecutor } from "../executor.ts";
 import { FakeChatHost, type FakeAgent, type FakeBehaviour } from "./fake-chat-host.ts";
 import { FakeClock } from "./fake-clock.ts";
-import { createFakeContext, fakePrompts, MemoryCooldowns, silentLogger, SimulatedCrash, staticAccounts, staticUsage, type FakeContext, type FakeContextOptions } from "./fake-context.ts";
+import { createFakeContext, fakePrompts, MemoryCooldowns, SimulatedCrash, staticAccounts, staticUsage, type FakeContext, type FakeContextOptions } from "./fake-context.ts";
 
 export interface ScenarioOptions {
   accounts?: AgentAccount[];
@@ -47,7 +47,6 @@ export class Scenario {
       prompts: this.prompts,
       clock: this.clock,
       mintId: this.mintId,
-      logger: silentLogger,
     });
   }
 

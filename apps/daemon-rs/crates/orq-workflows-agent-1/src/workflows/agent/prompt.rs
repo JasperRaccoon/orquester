@@ -8,8 +8,8 @@
 //! `{variables}` themselves, daemon-side ([`PromptRenderer`]), in the workflow's time zone. A failed variable read fails the block naming
 //! it: a prompt is never sent missing its variables.
 use orq_api_5::api_pkg::{
-    AgentFailureReason, ExpressionContext, PromptLiveInput, PromptTrustInput, RenderAgentPromptOptions, RenderResult, WORKFLOW_LIMITS,
-    create_prompt_trust, git_status_section, render_agent_prompt_template,
+    AgentFailureReason, ExpressionContext, PromptLiveInput, PromptTrustInput, RenderAgentPromptOptions, RenderResult,
+    TemplateExpression, WORKFLOW_LIMITS, create_prompt_trust, git_status_section, render_agent_prompt_template,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HANDOFF_PREAMBLE_BYTES, HandoffBudgetInput, handoff_budget_bytes};
 use orq_config_3::config_pkg::{AgentBlockConfig, AgentPrompt};
@@ -102,17 +102,15 @@ pub struct HandoffPromptInput<'a> {
     /// `None` leaves the section out.
     pub git_status: Option<&'a str>,
     pub autonomy_note: bool,
-    /// The most bytes of the previous agent's messages carried; default the 32 KiB cap.
-    pub messages_budget_bytes: Option<i64>,
+    /// The most bytes of the previous agent's messages carried ([`handoff_messages_budget`]).
+    pub messages_budget_bytes: i64,
 }
 
 /// The original rendered prompt, the handoff notice, the previous agent's last assistant messages (≤ 32 KiB, newest kept;
 /// less when the next model's window leaves less, [`handoff_messages_budget`]) and `git status --short` (≤ 8 KiB).
 pub fn build_handoff_prompt(input: HandoffPromptInput<'_>) -> String {
     let mut parts = vec![input.original_prompt.to_owned(), handoff_notice(input.previous_agent, input.previous_reason)];
-    let cap = WORKFLOW_LIMITS.handoff_messages_bytes;
-    let budget = input.messages_budget_bytes.map_or(cap, |budget| cap.min(budget.max(0) as usize));
-    let messages = clip_utf8_tail(str16::trim(input.previous_messages), budget);
+    let messages = clip_utf8_tail(str16::trim(input.previous_messages), input.messages_budget_bytes as usize);
     if !messages.text.is_empty() {
         let cut = if messages.truncated { " (the oldest part cut)" } else { "" };
         parts.push(format!("The previous agent's last messages{cut}:\n\n{}", messages.text));
@@ -176,9 +174,14 @@ pub fn prompt_source(config: &AgentBlockConfig, prompts: &dyn PromptRenderer) ->
 }
 
 /// Pass 1: `{{…}}` against the run context, every inserted value escaped for the `{variables}` pass and every untrusted one framed.
-/// Rendered with the shared renderer rather than `ctx.render` because only the renderer takes the insertion hook. `frame_id`: `None` for
-/// a fresh one, which keeps inserted text from guessing its delimiter. (The answer's `truncated` is never set.)
-pub fn render_expressions(template: &str, ctx: &NodeExecutionContext, frame_id: Option<&str>) -> RenderResult {
+/// Rendered with the shared renderer rather than `ctx.render` because only the renderer takes the insertion hook. A fresh frame ID
+/// prevents inserted text from guessing its delimiter. A secret is inserted as `keep_secret` writes it. (The answer's `truncated` is
+/// never set.)
+pub fn render_expressions(
+    template: &str,
+    ctx: &NodeExecutionContext,
+    keep_secret: &dyn Fn(&TemplateExpression) -> String,
+) -> RenderResult {
     let context = ctx.expression_context();
     let trigger = context.trigger.clone().unwrap_or(Value::Null);
     let trust = create_prompt_trust(PromptTrustInput {
@@ -188,15 +191,9 @@ pub fn render_expressions(template: &str, ctx: &NodeExecutionContext, frame_id: 
         live_inputs: ctx.live_inputs().into_iter().map(|live| PromptLiveInput { node_id: live.node_id, name: live.name }).collect(),
     });
     let context = ExpressionContext { secrets: (*ctx.secrets).clone(), ..context };
-    let fresh;
-    let frame_id = match frame_id {
-        Some(frame_id) => frame_id,
-        None => {
-            fresh = crypto::random_hex(6);
-            &fresh
-        }
-    };
-    let rendered = render_agent_prompt_template(template, &context, RenderAgentPromptOptions { trust: &trust, frame_id });
+    let frame_id = &crypto::random_hex(6);
+    let options = RenderAgentPromptOptions { trust: &trust, frame_id, keep_secret: Some(keep_secret) };
+    let rendered = render_agent_prompt_template(template, &context, options);
     RenderResult { text: rendered.text, warnings: rendered.warnings, truncated: None }
 }
 

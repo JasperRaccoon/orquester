@@ -290,6 +290,25 @@ async fn a_secret_in_the_prompt_is_never_persisted() {
     }
 }
 
+/// a secret changed by a filter is never persisted either, and is sent as the filter makes it
+#[rt::test]
+async fn a_filtered_secret_is_never_persisted() {
+    let pem = "tok-\"line one\"\nline {branch} two\n";
+    let text = r#"{{ secrets.PEM | json }} {{ secrets.PEM | trim | upper }} {{ secrets.PEM }}{{ secrets.GONE | default("none") }}"#;
+    let sc = scenario(claude(), always(vec![ProviderStep::say("Done.")]));
+    let wf = one(json!({ "prompt": { "kind": "text", "text": text } }));
+    let extra = RunOptions { secrets: secrets(&[("PEM", pem)]), ..Default::default() };
+    let run = sc.run_with_restart(&wf, "n1", CrashAt::phase("sending"), RestartOptions { extra, pick_resume: None }).await.unwrap();
+    output_of(&run.result);
+    for persisted in [&run.first, run.second.as_ref().unwrap()].iter().flat_map(|fc| fc.persisted.borrow().clone()) {
+        let persisted = json::stringify(&json::to_value(&persisted)).to_lowercase();
+        assert!(!persisted.contains("line one") && !persisted.contains("two"), "{persisted}");
+    }
+    let sent = sc.host.turn_log.borrow()[0].input.clone();
+    let expected = format!("{} {} {pem}none\n\n", json::stringify(&json!(pem)), pem.trim().to_uppercase());
+    assert!(sent.starts_with(&expected), "{sent}");
+}
+
 /// a handoff prompt carrying the secret keeps it out of the state and sends the real value
 #[rt::test]
 async fn a_handoff_prompt_carrying_the_secret() {

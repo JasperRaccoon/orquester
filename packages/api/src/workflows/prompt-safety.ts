@@ -289,12 +289,18 @@ export interface AgentPromptRender extends RenderResult {
 /**
  * Render an agent prompt's `{{…}}`: every inserted value escaped for the `{variables}` pass, and an
  * untrusted one (per `trust`) framed in `<workflow-data-<frameId>>` tags, with the closing note
- * appended once when anything was framed. The template's own text is never changed.
+ * appended once when anything was framed. The template's own text is never changed. `keepSecret`
+ * writes what stands in for a `{{ secrets.X … }}` that has a value (default: the value).
  */
-export function renderAgentPromptTemplate(template: string, ctx: ExpressionContext, opts: { trust: PromptTrust; frameId: string }): AgentPromptRender {
+export function renderAgentPromptTemplate(
+  template: string,
+  ctx: ExpressionContext,
+  opts: { trust: PromptTrust; frameId: string; keepSecret?: (expr: TemplateExpression) => string }
+): AgentPromptRender {
   let framed = false;
   const rendered = renderTemplate(template, ctx, {
     insertValue: (value: unknown, expr: TemplateExpression) => {
+      if (expr.root === "secrets" && value !== undefined && opts.keepSecret) return escapePromptVariables(opts.keepSecret(expr));
       const untrusted = (typeof value === "string" || (value !== null && typeof value === "object")) && opts.trust(expr.root, expr.path);
       if (!untrusted) return escapePromptVariables(expressionValueToText(value));
       const text = frameUntrustedValue(value, opts.frameId);

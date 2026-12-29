@@ -256,6 +256,40 @@ test("an auth failure skips the account (1 h cooldown, unusable for the run) and
   assert.equal(Date.parse(cooldown.until), start + HOUR + (Date.parse(cooldown.setAt) - start));
 });
 
+test("wait-for-reset never waits for an account whose login was refused: the block fails at once", async () => {
+  const sc = new Scenario({ accounts: [account("claude", "a1", "alpha")], behaviour: () => [{ kind: "auth" }] });
+  const start = sc.clock.now().getTime();
+  const wf = testWorkflow([agentNode("n1", { whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 } })]);
+  assert.equal(errorOf((await sc.run(wf, "n1")).result).kind, "all_burnt");
+  assert.ok(sc.clock.now().getTime() - start < HOUR);
+});
+
+test("an account whose limit was reset early is tried again in the same block, once", async () => {
+  const sc = new Scenario({ accounts: CLAUDE.slice(0, 2), behaviour: () => [] });
+  const resetsAt = limitAt(sc, 5 * HOUR);
+  const row = (id: string, asOf: string) => ({ id, label: id, available: true, stale: false, session: { percent: 3, resetsAt }, weekly: null, asOf });
+  // Every limit names a reset 5 h away, while each usage reading (a minute old) says 3 %.
+  sc.host.behaviour = () => [{ kind: "wait", ms: 3 * 60_000 }, { kind: "limit", resetsAt }];
+  sc.usage.snapshot = () => {
+    const asOf = new Date(sc.clock.now().getTime() - 60_000).toISOString();
+    return { agents: [{ id: "claude", available: true, stale: false, session: null, weekly: null, asOf, accounts: [row("a1", asOf), row("a2", asOf)] }] };
+  };
+  const error = errorOf((await sc.run(testWorkflow([agentNode("n1", { chain: chain(["claude", "opus"]) })]), "n1")).result);
+  assert.equal(error.kind, "all_burnt");
+  assert.deepEqual((error.detail as { hops: AgentHop[] }).hops.map((h) => h.accountId), ["a1", "a2", "a1", "a2"]);
+});
+
+test("a wait for a reset ends on the wall clock when the machine slept through part of it", async () => {
+  const sc = new Scenario({ accounts: [account("claude", "a1", "alpha")], behaviour: () => [] });
+  const resetsAt = limitAt(sc, 3 * HOUR);
+  let calls = 0;
+  sc.host.behaviour = () => (++calls === 1 ? [{ kind: "limit", resetsAt }] : ok());
+  sc.clock.setTimeout(() => sc.clock.suspend(2 * HOUR), HOUR / 2);
+  const wf = testWorkflow([agentNode("n1", { whenAllBurnt: { kind: "wait-for-reset", maxWaitHours: 5 } })]);
+  outputOf((await sc.run(wf, "n1")).result);
+  assert.ok(sc.clock.now().getTime() - Date.parse(resetsAt) < 2 * 60_000);
+});
+
 test("at most 12 hops: a chain of 14 burnt accounts gives up with limit_exceeded", async () => {
   const many = Array.from({ length: 14 }, (_, i) => account("claude", `acc${i}`));
   const sc = new Scenario({ accounts: many, behaviour: () => [{ kind: "limit" }] });

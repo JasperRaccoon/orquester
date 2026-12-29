@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentBlockOutput } from "./executor.ts";
+import { byAccount } from "./testing/fake-chat-host.ts";
 import { account, agentNode, fakePrompts, testWorkflow } from "./testing/fake-context.ts";
 import { Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha"), account("claude", "a2", "beta"), account("claude", "a3", "gamma")];
+const DEFAULTS = { strategy: "least-used", includeSystem: false, soonestResetWindow: "weekly", leastUsedMetric: "max", unknownUsage: "last" } as const;
 function outputOf(result: Awaited<ReturnType<Scenario["run"]>>["result"]): AgentBlockOutput {
   assert.equal(result.status, "succeeded", JSON.stringify(result));
   return (result as { output: AgentBlockOutput }).output;
@@ -326,4 +328,25 @@ test("a profile that failed to prepare fails the run with the preparation's reas
   assert.equal(error.kind, "agent_error");
   assert.equal(error.message, 'The Agent Profile this block launches with could not be used: The MCP server "slack" has no command.');
   assert.equal(sc.host.sessions.size, 0);
+});
+
+test("a block continuing a chat hands off to a chat with that chat's Agent Profile, not its own", async () => {
+  const accounts = [CLAUDE[0]!, account("codex", "c1", "cx-one")];
+  const chain = [
+    { agent: "claude", model: "opus", accounts: { ...DEFAULTS } },
+    { agent: "codex", model: "gpt-5", accounts: { ...DEFAULTS } }
+  ];
+  for (const profileId of ["prof-1", undefined]) {
+    const sc = new Scenario({ accounts });
+    const wf = testWorkflow([
+      agentNode("n1", { chain, ...(profileId ? { profileId } : {}) }, "Writer"),
+      agentNode("n2", { session: { kind: "continue", fromNode: "Writer" }, profileId: "prof-stale" }, "Tester")
+    ]);
+    const first = outputOf((await sc.run(wf, "n1")).result);
+    sc.host.behaviour = byAccount({ a1: [{ kind: "limit" }], c1: [{ kind: "say", text: "codex done" }] });
+    const out = outputOf((await sc.run(wf, "n2", { upstream: { Writer: first } })).result);
+    assert.equal(out.agent, "codex");
+    const creates = sc.host.calls.filter((c) => c.method === "POST" && c.path === "/api/sessions");
+    assert.deepEqual(creates.map((c) => (c.body as { profileId?: string }).profileId), [profileId, profileId]);
+  }
 });

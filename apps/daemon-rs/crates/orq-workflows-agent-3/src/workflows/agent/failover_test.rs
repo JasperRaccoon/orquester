@@ -242,7 +242,7 @@ async fn the_handoff_caps_its_parts() {
     let big = format!("old {}", "x".repeat(40 * 1024));
     let cut = vec![ProviderStep::say(big), ProviderStep::say("NEWEST"), ProviderStep::limit()];
     let sc = scenario(alpha_and_codex(), by([("a1", cut), ("c1", finished())]));
-    let extra = RunOptions { git_status: Some("M f\n".repeat(4 * 1024).as_str().into()), ..Default::default() };
+    let extra = RunOptions { git_status: Some("M f\n".repeat(4 * 1024)), ..Default::default() };
     run_one(&sc, json!({ "chain": claude_then_codex() }), extra).await;
     let handoff = asked(&sc, "codex");
     assert!(handoff.contains("NEWEST"));
@@ -356,6 +356,62 @@ async fn an_auth_failure_skips_the_account() {
     let cooldown = sc.cooldowns.entries.borrow()["claude:a1"].clone();
     assert_eq!(cooldown.reason, AccountCooldownReason::Auth);
     assert_eq!(date::parse(&cooldown.until), date::parse(&cooldown.set_at) + HOUR as f64);
+}
+
+/// wait-for-reset never waits for an account whose login was refused: the block fails at once
+#[rt::test]
+async fn wait_for_reset_never_waits_for_a_refused_login() {
+    let sc = scenario(vec![alpha()], by([("a1", vec![ProviderStep::Auth { message: None }])]));
+    let start = sc.clock.now().get_time();
+    let config = json!({ "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 } });
+    let result = run_one(&sc, config, RunOptions::default()).await.result;
+    assert_eq!(error_of(&result).kind, WorkflowBlockErrorKind::AllBurnt);
+    assert!(sc.clock.now().get_time() - start < HOUR as f64);
+}
+
+/// an account whose limit was reset early is tried again in the same block, once
+#[rt::test]
+async fn an_early_reset_lets_an_account_be_tried_again_once() {
+    let sc = scenario(claude().into_iter().take(2).collect(), silent());
+    let resets_at = limit_at(&sc, 5 * HOUR);
+    // Every limit names a reset 5 h away, while each usage reading (a minute into the turn) says 3 %.
+    let (clock, usage) = (sc.clock.clone(), sc.usage.clone());
+    sc.host.set_behaviour(move |_| {
+        let (now, usage, session_reset) = (clock.now().get_time() as i64 + 60_000, usage.clone(), resets_at.clone());
+        let read = move || {
+            let as_of = Some(date::iso(now));
+            let row = |id: &str| UsageAccount {
+                id: id.into(),
+                available: true,
+                session: Some(UsageWindow { percent: 3.0, resets_at: Some(session_reset.clone()), ..Default::default() }),
+                as_of: as_of.clone(),
+                ..Default::default()
+            };
+            let accounts = Some(vec![row("a1"), row("a2")]);
+            let agent = AgentUsage { id: "claude".into(), available: true, as_of: as_of.clone(), accounts, ..Default::default() };
+            *usage.current.borrow_mut() = UsageResponse { agents: vec![agent] };
+        };
+        clock.set_timeout(Box::new(read), 60_000);
+        vec![ProviderStep::Wait { ms: 3 * 60_000 }, ProviderStep::limit_until(resets_at.clone())]
+    });
+    let result = run_one(&sc, json!({ "chain": chain(&[("claude", "opus")]) }), RunOptions::default()).await.result;
+    let error = error_of(&result);
+    assert_eq!(error.kind, WorkflowBlockErrorKind::AllBurnt);
+    let hops = detail_hops(error);
+    assert_eq!(hops.iter().map(|h| h.account_id.as_str()).collect::<Vec<_>>(), ["a1", "a2", "a1", "a2"]);
+}
+
+/// a wait for a reset ends on the wall clock when the machine slept through part of it
+#[rt::test]
+async fn a_wait_for_a_reset_survives_a_suspend() {
+    let sc = scenario(vec![alpha()], silent());
+    let resets_at = limit_at(&sc, 3 * HOUR);
+    let limit = ProviderStep::limit_until(resets_at.clone());
+    limits_then(&sc, 1, "finished", move || limit.clone());
+    let clock = sc.clock.clone();
+    sc.clock.set_timeout(Box::new(move || clock.suspend(2 * HOUR)), HOUR / 2);
+    output(&sc, json!({ "whenAllBurnt": { "kind": "wait-for-reset", "maxWaitHours": 5 } })).await;
+    assert!(sc.clock.now().get_time() - date::parse(&resets_at) < 120_000.0);
 }
 
 /// at most 12 hops: a chain of 14 burnt accounts gives up with limit_exceeded

@@ -10,6 +10,10 @@ interface Timer {
   fn: () => void;
 }
 
+/** `FakeClock.drive`'s limits. */
+const MAX_STEPS = 100_000;
+const MAX_MS = 30 * 24 * 60 * 60_000;
+
 /** Let every queued promise continuation run (a few macrotask turns; no time passes). */
 export async function flushAsync(rounds = 8): Promise<void> {
   for (let i = 0; i < rounds; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -39,6 +43,12 @@ export class FakeClock implements Clock {
     return new Promise((resolve) => this.setTimeout(resolve, ms));
   }
 
+  /** The machine sleeps for `ms`: the wall clock goes on, no timer does. */
+  suspend(ms: number): void {
+    this.ms += ms;
+    for (const timer of this.timers) timer.at += ms;
+  }
+
   /** Move time forward by `ms`, firing every timer that falls due, in order. */
   async advance(ms: number): Promise<void> {
     const target = this.ms + ms;
@@ -56,23 +66,21 @@ export class FakeClock implements Clock {
 
   /**
    * Run until `promise` settles: flush, and when nothing is left but timers, jump to the next one.
-   * Throws when the promise can never settle (no timer left) or after `maxSteps` jumps.
+   * Throws when the promise can never settle (no timer left) or after `MAX_STEPS` jumps or `MAX_MS` of fake time.
    */
-  async drive<T>(promise: Promise<T>, opts: { maxSteps?: number; maxMs?: number } = {}): Promise<T> {
+  async drive<T>(promise: Promise<T>): Promise<T> {
     let settled = false;
     let value: T | undefined;
     let error: unknown;
     let failed = false;
     promise.then((v) => { settled = true; value = v; }, (e) => { settled = true; failed = true; error = e; });
     const start = this.ms;
-    const maxSteps = opts.maxSteps ?? 100_000;
-    const maxMs = opts.maxMs ?? 30 * 24 * 60 * 60_000;
     for (let step = 0; ; step += 1) {
       await flushAsync();
       if (settled) break;
       const next = this.nextTimer();
       if (!next) throw new Error("FakeClock.drive: the scenario is stuck — nothing pending and no timer left");
-      if (step >= maxSteps || next.at - start > maxMs) throw new Error("FakeClock.drive: gave up (too many steps or too much fake time)");
+      if (step >= MAX_STEPS || next.at - start > MAX_MS) throw new Error("FakeClock.drive: gave up (too many steps or too much fake time)");
       this.ms = Math.max(this.ms, next.at);
       this.timers = this.timers.filter((t) => t !== next);
       next.fn();

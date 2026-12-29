@@ -5,7 +5,8 @@
 //! An agent block's prompt may carry `{{ secrets.X }}`, and the block persists what it is about to send (its template, its prompt, the pending
 //! input, the command body) in its `WaitingOn` BEFORE the POST, so a restart re-sends the same text, and `WaitingOn` lands in `run.json`
 //! unredacted. So the block never keeps a secret's value in that state: every occurrence of a secret value (the engine redactor's own matching:
-//! ≥ 4 characters, longest value first, one pass) is replaced by a marker naming the secret, `\u{E000}<NAME>\u{E001}` (Unicode private-use code
+//! ≥ 4 characters, longest value first, one pass) is replaced by a marker naming the secret (or, for one its template filters,
+//! the expression: `secrets.X | json`; the filtered value would match nothing), `\u{E000}<NAME>\u{E001}` (Unicode private-use code
 //! points, which no prompt, git status or `{variable}` produces), and the value is put back only in the body actually POSTed. A resumed
 //! `creating` / `sending` therefore re-sends the real values, read from the run's secrets at that moment. A marker naming a secret that no longer
 //! exists is sent as nothing.
@@ -13,6 +14,9 @@
 //! Unlike `«secret:NAME»`, the marker is reversible without ambiguity: a prompt can quote the redactor's placeholder text, but not a private-use
 //! pair.
 use indexmap::IndexMap;
+use orq_api_5::api_pkg::{
+    ExpressionContext, ExpressionRoot, TemplateExpression, evaluate_expression, expression_value_to_text, single_expression,
+};
 use orq_root_3::workflows::sandbox::redact::create_redactor;
 use rt::regex::Regex;
 
@@ -25,6 +29,14 @@ fn marker() -> &'static Regex {
 
 fn secret_marker(name: &str) -> String {
     format!("{OPEN}{name}{CLOSE}")
+}
+
+/// What a rendered template keeps in place of a `{{ secrets.X … }}`: its marker, evaluated by [`reveal_secrets`].
+pub fn secret_expression_marker(expr: &TemplateExpression) -> String {
+    match expr.path.first() {
+        Some(name) if expr.filters.is_empty() => secret_marker(&name.to_string()),
+        _ => secret_marker(&expr.source),
+    }
 }
 
 /// Every secret value replaced by its marker; already-protected state stays protected.
@@ -55,10 +67,20 @@ pub fn protect_secrets(text: &str, secrets: &IndexMap<String, String>) -> String
     out
 }
 
+fn marked_value(marked: &str, secrets: &IndexMap<String, String>) -> String {
+    if let Some(value) = secrets.get(marked) {
+        return value.clone();
+    }
+    let expr = single_expression(&format!("{{{{ {marked} }}}}")).filter(|expr| expr.root == ExpressionRoot::Secrets);
+    let Some(expr) = expr else { return String::new() };
+    let context = ExpressionContext { secrets: secrets.clone(), ..Default::default() };
+    expression_value_to_text(evaluate_expression(&expr, &context).value.as_ref())
+}
+
 /// Every marker replaced by its secret's value (only for what is sent, never for what is kept).
 pub fn reveal_secrets(text: &str, secrets: &IndexMap<String, String>) -> String {
     if !text.contains(OPEN) {
         return text.to_owned();
     }
-    marker().replace_with(text, |found| secrets.get(found.str(1)).cloned().unwrap_or_default())
+    marker().replace_with(text, |found| marked_value(found.str(1), secrets))
 }

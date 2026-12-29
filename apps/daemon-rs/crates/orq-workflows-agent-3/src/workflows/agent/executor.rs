@@ -8,12 +8,13 @@
 //!
 //! The invariant: a usage limit or an auth failure never fails the block while an eligible candidate remains in its chain.
 use super::loop_turn::{LoopSessionChoice, LoopSessionHost, LoopSessionInput, LoopTurnMode, choose_loop_session, loop_template, new_chat_note};
-use super::secret_text::{protect_secrets, reveal_secrets};
-use super::step_report::{block_reports, no_report_message, reminder_message, report_handle, report_output_fields, with_step_protocol};
+use super::secret_text::{protect_secrets, reveal_secrets, secret_expression_marker};
+use super::step_report::{no_report_message, reminder_message, report_handle, report_output_fields, with_step_protocol};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{
     AccountSelectionChoice, AccountSelectionDecision, AccountSkip, AccountSkipReason, AgentFailureReason, AgentHop, AgentHopVia,
     SYSTEM_ACCOUNT_ID, SessionSummary, WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType, WorkflowSessionOwner,
+    report_required,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountFailureReason, ActivityFailureReason, AgentChatCommandName, ProviderOptionSelection, ProviderOptionSelectionValue,
@@ -33,8 +34,9 @@ use orq_mcp_7::workflows::agent::create::{
 };
 use orq_workflows_1::workflows::contracts::{
     AccountsReader, AgentWait, AgentWaitCommand, Clock, CooldownStore, MintId, NodeExecutionContext, NodeExecutor, NodeResult, NodeRunPatch,
-    PromptRenderer, UsageReader, WaitingOn, WorkflowLogger,
+    PromptRenderer, UsageReader, WaitingOn,
 };
+use orq_workflows_2::workflows::run_context::sleep_until;
 use orq_workflows_agent_1::workflows::agent::failover::{
     AccountFailure, AgentCandidate, CandidateCheck, FailoverDeps, FailoverMemory, PickResult, ResetWaitInput, candidate_key, cool_down, describe_hops,
     hop_cap_reached, is_accountful, pick_candidate, reset_wait_until,
@@ -52,7 +54,7 @@ use orq_workflows_agent_2::workflows::agent::watch::{
 };
 use rt::date::{self, Date};
 use rt::serde_ext::{lenient, lenient_vec};
-use rt::{Deferred, Error, ErrorClass, Result, crypto, intl, json, num, sort, str16};
+use rt::{Error, ErrorClass, Result, crypto, intl, json, num, sort, str16};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
@@ -143,7 +145,6 @@ pub struct AgentExecutorDeps {
     pub prompts: Rc<dyn PromptRenderer>,
     pub clock: Rc<dyn Clock>,
     pub mint_id: MintId,
-    pub logger: Rc<dyn WorkflowLogger>,
 }
 
 /// Everything the block persists in `WaitingOn.state`. One that does not deserialize (another `v`, an unknown phase, no start or
@@ -173,6 +174,9 @@ pub struct AgentBlockState {
     /// The chain failover walks: the block's own, or, continuing a session, the creating block's.
     #[serde(deserialize_with = "chain")]
     pub chain: Vec<AgentChainEntry>,
+    /// The Agent Profile of the chat this block continues (`Some(None)`: Global): a handoff's new chat keeps it. Absent: the block's own.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub continued_profile_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub current: Option<AgentCandidate>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -182,7 +186,7 @@ pub struct AgentBlockState {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     /// The latest turn of the session when this block first sent into it (the output never reads before it); `Some(None)`: it had none.
-    #[serde(default, deserialize_with = "start_turn", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub session_start_turn_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub known_session_ids: Vec<String>,
@@ -261,8 +265,8 @@ fn memory<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Ref
     Ok(memory.map_or_else(empty_memory, RefCell::new))
 }
 
-/// A `null` is there: the session had no turn.
-fn start_turn<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+/// A `null` is there: the session had no turn, the chat no profile.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error> {
     lenient(deserializer).map(Some)
 }
 
@@ -333,6 +337,7 @@ fn initial_state(config: &AgentBlockConfig, now: Date) -> Result<AgentBlockState
         prompt: None,
         warnings: Vec::new(),
         chain: config.chain.clone(),
+        continued_profile_id: None,
         current: None,
         next: None,
         hop_via: None,
@@ -692,6 +697,7 @@ impl AgentBlockRun {
         let snap = self.transient(async || read_thread(self.api.as_ref(), &session_id).await, false).await?;
         let (current, chain) = self.session_candidate(&summary, owner_chain, &snap);
         self.st.chain = chain;
+        self.st.continued_profile_id = Some(summary.profile_id.clone().flatten());
         if let Some(refused) = self.render_template() {
             return self.fail(WorkflowBlockErrorKind::Validation, refused, None).await;
         }
@@ -742,7 +748,7 @@ impl AgentBlockRun {
             AgentSessionMode::Continue { .. } | AgentSessionMode::Other(_) => None,
         };
         let title = session_title(&ctx.workflow.name, &ctx.node.name, configured.as_deref());
-        let profile_id = self.config.profile_id.clone();
+        let profile_id = self.st.continued_profile_id.clone().unwrap_or_else(|| self.config.profile_id.clone());
         let body = build_create_body(CreateBodyInput {
             candidate: &c,
             project_path: &ctx.project.path,
@@ -1107,11 +1113,11 @@ impl AgentBlockRun {
             previous_messages: &previous_messages,
             git_status: git_status.as_deref(),
             autonomy_note: self.config.autonomy_note,
-            messages_budget_bytes: Some(handoff_messages_budget(HandoffMessagesBudgetInput {
+            messages_budget_bytes: handoff_messages_budget(HandoffMessagesBudgetInput {
                 context_window: context_window.map(|window| window as f64),
                 original_prompt: &original_prompt,
                 git_status: git_status.as_deref(),
-            })),
+            }),
         });
         self.st.pending_input = Some(self.protect(&handoff));
         self.st.creating_since = Some(self.now_iso()?);
@@ -1140,7 +1146,7 @@ impl AgentBlockRun {
     }
 
     async fn output(&mut self) -> Result<Step> {
-        let reports = block_reports(&(&self.config).into());
+        let reports = report_required(&(&self.config).into());
         let report = if reports { self.ctx.step_report() } else { None };
         if reports && report.is_none() {
             // One reminder turn in the same session (persisted with `sending`, before the post).
@@ -1202,7 +1208,7 @@ impl AgentBlockRun {
             Ok(source) => source,
             Err(message) => return Some(message),
         };
-        let rendered = render_expressions(&source, &self.ctx, None);
+        let rendered = render_expressions(&source, &self.ctx, &secret_expression_marker);
         // A later loop pass: the loop's header, feedback and (a new chat) the previous pass, around it.
         let mode = self.st.loop_mode.unwrap_or(LoopTurnMode::New);
         self.st.template = Some(self.protect(&loop_template(self.ctx.r#loop.as_ref(), mode, &rendered.text, &random_frame_id())));
@@ -1349,26 +1355,7 @@ impl AgentBlockRun {
     }
 
     async fn sleep_until(&self, at: f64) -> Result<()> {
-        let signal = &self.ctx.signal;
-        if signal.aborted() {
-            return Err(Cancelled.into());
-        }
-        let slept: Deferred<Result<()>> = Deferred::new();
-        let elapsed = slept.clone();
-        let timer = self.deps.clock.set_timeout(
-            Box::new(move || {
-                elapsed.resolve(Ok(()));
-            }),
-            num::max(0.0, at - self.now().get_time()) as i64,
-        );
-        let aborted = slept.clone();
-        let on_abort = signal.on_abort(move |_| {
-            timer.cancel();
-            aborted.reject(Cancelled.into());
-        });
-        let result = slept.promise().await;
-        signal.off(on_abort);
-        result
+        if sleep_until(&self.deps.clock, Date::new(at), &self.ctx.signal).await { Ok(()) } else { Err(Cancelled.into()) }
     }
 
     /// A text as the state may keep it: every secret value as its marker.

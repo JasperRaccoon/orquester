@@ -286,6 +286,7 @@ pub struct FakeSessionState {
     pub model: String,
     pub options: Vec<ProviderOptionSelection>,
     pub runtime_mode: RuntimeMode,
+    pub profile_id: Option<String>,
     pub owner: Option<SessionOwner>,
     pub created_at: String,
     pub order: i64,
@@ -319,18 +320,13 @@ pub struct FakeChatHostOptions {
     /// Default: [`DEFAULT_FAKE_AGENTS`].
     pub agents: Option<Vec<FakeAgent>>,
     pub accounts: Option<Vec<AgentAccount>>,
-    pub defaults: Option<AgentAccountDefaults>,
     /// Default: every turn says "Done.".
     pub behaviour: Option<FakeBehaviour>,
-    /// Default: "/w".
-    pub fs_root: Option<String>,
-    /// Default: "/w".
-    pub workspaces_dir: Option<String>,
 }
 impl FakeChatHostOptions {
     /// Every default. The base for `FakeChatHostOptions { accounts: …, ..FakeChatHostOptions::new(clock) }`.
     pub fn new(clock: Rc<FakeClock>) -> Self {
-        Self { clock, agents: None, accounts: None, defaults: None, behaviour: None, fs_root: None, workspaces_dir: None }
+        Self { clock, agents: None, accounts: None, behaviour: None }
     }
 }
 
@@ -382,12 +378,12 @@ impl FakeChatHost {
     pub fn new(opts: FakeChatHostOptions) -> Rc<Self> {
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
-            fs_root: opts.fs_root.unwrap_or_else(|| "/w".into()),
-            workspaces_dir: opts.workspaces_dir.unwrap_or_else(|| "/w".into()),
+            fs_root: "/w".into(),
+            workspaces_dir: "/w".into(),
             clock: opts.clock,
             agents: RefCell::new(opts.agents.unwrap_or_else(|| DEFAULT_FAKE_AGENTS.clone())),
             accounts: RefCell::new(opts.accounts.unwrap_or_default()),
-            defaults: RefCell::new(opts.defaults.unwrap_or_default()),
+            defaults: RefCell::default(),
             behaviour: RefCell::new(opts.behaviour.unwrap_or_else(|| Rc::new(|_| vec![ProviderStep::say("Done.")]))),
             sessions: RefCell::default(),
             turn_log: RefCell::default(),
@@ -538,7 +534,7 @@ impl FakeChatHost {
             }
             DaemonMethod::Post => {
                 let name = rest.strip_prefix('/').unwrap_or_default();
-                if ["turn", "interrupt", "answer", "approval", "dismiss", "account", "session/stop"].contains(&name) {
+                if ["turn", "interrupt", "answer", "approval", "dismiss", "account"].contains(&name) {
                     return Ok(self.command(&s, name, body));
                 }
             }
@@ -589,6 +585,7 @@ impl FakeChatHost {
             },
             options: json::get(chat, &["modelSelection", "options"]).and_then(|options| json::from_ref(options).ok()).unwrap_or_default(),
             runtime_mode: json::get_str(chat, &["runtimeMode"]).and_then(RuntimeMode::from_name).unwrap_or(RuntimeMode::ApprovalRequired),
+            profile_id: body.get("profileId").and_then(Value::as_str).map(str::to_owned),
             owner: body.get("owner").and_then(|owner| json::from_ref(owner).ok()),
             ref_id,
             created_at: self.now(),
@@ -739,11 +736,6 @@ impl FakeChatHost {
                 s.borrow_mut().account_id = account_id.clone();
                 let payload = json!({ "accountId": account_id });
                 self.push_activity(s, "thread.identity-changed", "Account switched", payload, None, ThreadActivityTone::Info, None);
-                done()
-            }
-            "session/stop" => {
-                self.interrupt(s);
-                s.borrow_mut().status = ThreadSessionStatus::Stopped;
                 done()
             }
             _ => fail(404, "NOT_FOUND", name),
@@ -1106,6 +1098,7 @@ impl FakeChatHost {
             status: if s.closed { SessionStatus::Exited } else { SessionStatus::Running },
             order: s.order,
             created_at: s.created_at.clone(),
+            profile_id: s.profile_id.clone().map(Some),
             owner: s.owner.clone(),
             activity: Some(SessionActivity {
                 state: if s.status == ThreadSessionStatus::Running { SessionActivityState::Working } else { SessionActivityState::Idle },

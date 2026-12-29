@@ -2,7 +2,7 @@
 use super::*;
 use crate::workflows::agent::testing::fake_context::{FakePromptsOptions, account, agent_node, fake_prompts, test_workflow};
 use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun};
-use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent::Claude, AgentAccountsResponse, BackgroundLiveness};
+use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, AgentAccountAgent::Claude, AgentAccountsResponse, BackgroundLiveness};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadMessageKind, TurnState, UserInputResponseMode};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal};
 use orq_workflows_1::workflows::contracts::SavedPromptBody;
@@ -467,4 +467,30 @@ async fn a_profile_that_failed_to_prepare_fails_the_run() {
         "The Agent Profile this block launches with could not be used: The MCP server \"slack\" has no command."
     );
     assert_eq!(sc.host.sessions.borrow().len(), 0);
+}
+
+/// a block continuing a chat hands off to a chat with that chat's Agent Profile, not its own
+#[rt::test]
+async fn a_continued_chats_profile_survives_a_handoff() {
+    let chain = json!([
+        { "agent": "claude", "model": "opus", "accounts": {} },
+        { "agent": "codex", "model": "gpt-5", "accounts": {} },
+    ]);
+    for profile_id in [json!("prof-1"), Value::Null] {
+        let accounts = vec![account(Claude, "a1", "alpha"), account(AgentAccountAgent::Codex, "c1", "cx-one")];
+        let sc = Scenario::new(ScenarioOptions { accounts: Some(accounts), ..Default::default() });
+        let mut writer = json!({ "chain": chain });
+        if !profile_id.is_null() {
+            writer["profileId"] = profile_id.clone();
+        }
+        let tester = json!({ "session": { "kind": "continue", "fromNode": "Writer" }, "profileId": "prof-stale" });
+        let wf = test_workflow(vec![agent_node("n1", writer, "Writer"), agent_node("n2", tester, "Tester")], Value::Null);
+        let first = output_of(&sc.run(&wf, "n1", RunOptions::default()).await.unwrap().result);
+        sc.host.set_behaviour(|t| vec![if t.account_id == "a1" { ProviderStep::limit() } else { ProviderStep::say("codex done") }]);
+        let upstream = RunOptions { upstream: [("Writer".to_owned(), json::to_value(&first))].into(), ..Default::default() };
+        let out = output_of(&sc.run(&wf, "n2", upstream).await.unwrap().result);
+        assert_eq!(out.agent, "codex");
+        let launched: Vec<Value> = creates(&sc.host).into_iter().map(|body| body["profileId"].clone()).collect();
+        assert_eq!(launched, [profile_id.clone(), profile_id]);
+    }
 }

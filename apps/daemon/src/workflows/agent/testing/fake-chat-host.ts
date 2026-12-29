@@ -108,8 +108,7 @@ export type ProviderStep =
   | { kind: "plan"; markdown: string }
   /** Background work that outlives the turn: liveness set while `steps` run, cleared after. */
   | { kind: "background"; liveness?: "working" | "monitoring"; steps: ProviderStep[]; forever?: boolean }
-  /** Inside background work: the provider wakes the parent into a turn of its own. */
-  /** Background work ends and wakes the parent — after `delayMs` with the thread idle meanwhile (a Claude wake still held), else at once. */
+  /** Inside background work: it ends and wakes the parent into a turn of the provider's own — after `delayMs` with the thread idle meanwhile (a Claude wake still held), else at once. */
   | { kind: "wake"; steps: ProviderStep[]; delayMs?: number }
   /** Never finishes on its own. */
   | { kind: "hang" }
@@ -152,6 +151,7 @@ export interface FakeSessionState {
   model: string;
   options: { id: string; value: string | boolean }[];
   runtimeMode: string;
+  profileId?: string;
   owner?: SessionSummary["owner"];
   createdAt: string;
   order: number;
@@ -178,21 +178,18 @@ export interface FakeChatHostOptions {
   clock: FakeClock;
   agents?: FakeAgent[];
   accounts?: AgentAccount[];
-  defaults?: AgentAccountsResponse["defaults"];
   behaviour?: FakeBehaviour;
-  fsRoot?: string;
-  workspacesDir?: string;
 }
 
 const FAMILY: Record<string, string> = { claude: "claude", codex: "codex", grok: "grok" };
 
 export class FakeChatHost implements DaemonApi {
-  readonly fsRoot: string;
-  readonly workspacesDir: string;
+  readonly fsRoot = "/w";
+  readonly workspacesDir = "/w";
   readonly clock: FakeClock;
   agents: FakeAgent[];
   accounts: AgentAccount[];
-  defaults: AgentAccountsResponse["defaults"];
+  readonly defaults: AgentAccountsResponse["defaults"] = { claude: null, codex: null, grok: null };
   behaviour: FakeBehaviour;
   readonly sessions = new Map<string, FakeSessionState>();
   /** Every turn the provider ran, in order. */
@@ -216,10 +213,7 @@ export class FakeChatHost implements DaemonApi {
     this.clock = opts.clock;
     this.agents = opts.agents ?? DEFAULT_FAKE_AGENTS;
     this.accounts = opts.accounts ?? [];
-    this.defaults = opts.defaults ?? { claude: null, codex: null, grok: null };
     this.behaviour = opts.behaviour ?? (() => [{ kind: "say", text: "Done." }]);
-    this.fsRoot = opts.fsRoot ?? "/w";
-    this.workspacesDir = opts.workspacesDir ?? "/w";
   }
 
   // --- DaemonApi --------------------------------------------------------------
@@ -267,7 +261,7 @@ export class FakeChatHost implements DaemonApi {
     }
     if (method === "POST") {
       const name = rest.slice(1);
-      if (["turn", "interrupt", "answer", "approval", "dismiss", "account", "session/stop"].includes(name)) return this.command(s, name, body);
+      if (["turn", "interrupt", "answer", "approval", "dismiss", "account"].includes(name)) return this.command(s, name, body);
     }
     return fail(404, "NOT_FOUND", `no fake route for ${method} ${path}`);
   }
@@ -355,6 +349,7 @@ export class FakeChatHost implements DaemonApi {
       model: chat.modelSelection?.model ?? agent.models[0]?.slug ?? "",
       options: chat.modelSelection?.options ?? [],
       runtimeMode: chat.runtimeMode ?? "approval-required",
+      ...(typeof body.profileId === "string" ? { profileId: body.profileId } : {}),
       ...(body.owner ? { owner: body.owner as SessionSummary["owner"] } : {}),
       createdAt: this.now(),
       order: this.nextSession,
@@ -464,11 +459,6 @@ export class FakeChatHost implements DaemonApi {
         if (accountId === s.accountId) return ok({});
         s.accountId = accountId;
         this.pushActivity(s, "thread.identity-changed", "Account switched", { accountId }, null);
-        return ok({});
-      }
-      case "session/stop": {
-        this.interrupt(s);
-        s.status = "stopped";
         return ok({});
       }
       default:
@@ -739,6 +729,7 @@ export class FakeChatHost implements DaemonApi {
       kind: "agent-chat",
       refId: s.refId,
       ...(s.accountId !== "system" ? { accountId: s.accountId } : {}),
+      ...(s.profileId !== undefined ? { profileId: s.profileId } : {}),
       title: s.title,
       projectPath: s.projectPath,
       cwd: s.cwd,
