@@ -9,16 +9,10 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use tokio::sync::Notify;
 
-/// Options of `createInterface`, besides its `input`.
-#[derive(Clone, Default)]
-pub struct InterfaceOptions {
-    /// Milliseconds within which a `\n` after a chunk ending in `\r` belongs to the same line end; at least 100, the
-    /// default. `i64::MAX` is `Infinity`.
-    pub crlf_delay: Option<i64>,
-}
+/// Milliseconds within which a `\n` after a chunk ending in `\r` belongs to the same line end.
+const CRLF_DELAY_MS: i64 = 100;
 struct Inner {
     input: Readable,
-    crlf_delay: i64,
     decoder: RefCell<StringDecoder>,
     /// The start of a line that has not ended yet.
     buffer: RefCell<String>,
@@ -42,13 +36,8 @@ impl std::fmt::Debug for Interface {
 
 /// `createInterface({ input })`. The input flows from now on: listen for lines, or iterate, before the next `await`.
 pub fn create_interface(input: &Readable) -> Interface {
-    create_interface_with(input, InterfaceOptions::default())
-}
-/// `createInterface({ input, crlfDelay })`.
-pub fn create_interface_with(input: &Readable, options: InterfaceOptions) -> Interface {
     let this = Interface(Rc::new(Inner {
         input: input.clone(),
-        crlf_delay: options.crlf_delay.unwrap_or(100).max(100),
         decoder: RefCell::new(StringDecoder::new()),
         buffer: RefCell::default(),
         saw_return_at: Cell::new(None),
@@ -151,7 +140,7 @@ impl Interface {
     }
     fn take(&self, chunk: &[u8]) {
         let mut text = self.0.decoder.borrow_mut().write(chunk);
-        if self.0.saw_return_at.get().is_some_and(|at| time::now_ms() - at <= self.0.crlf_delay) {
+        if self.0.saw_return_at.get().is_some_and(|at| time::now_ms() - at <= CRLF_DELAY_MS) {
             if text.starts_with('\n') {
                 text.remove(0);
             }
@@ -297,8 +286,7 @@ mod tests {
     async fn run(s: &Value) -> Value {
         let input = PassThrough::new();
         input.on_error(|_| {});
-        let crlf_delay = if s["crlfDelay"] == "Infinity" { Some(i64::MAX) } else { s["crlfDelay"].as_i64() };
-        let rl = create_interface_with(input.as_readable(), InterfaceOptions { crlf_delay });
+        let rl = create_interface(input.as_readable());
         let act = {
             let (rl, input) = (rl.clone(), input.clone());
             move |what: &str| match what {
