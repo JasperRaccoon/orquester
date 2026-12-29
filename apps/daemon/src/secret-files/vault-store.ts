@@ -18,6 +18,7 @@ import {
   serializeSecretVaultsFile
 } from "@orquester/config";
 import { writeFileAtomic } from "../agent-hooks.ts";
+import { stableStringify } from "../agent-profile/infra/hash.ts";
 
 /**
  * The secret-files vault store: `<appdir>/daemon/secret-files/`
@@ -273,7 +274,8 @@ export class SecretVaultStore {
     }
 
     const record = this.normalize(next, workspace, repoKey, current);
-    if (current && canonicalJson({ ...current, updatedAt: "" }) === canonicalJson({ ...record, updatedAt: "" })) {
+    // Keys sorted: a reordered but equal record changes nothing.
+    if (current && stableStringify({ ...current, updatedAt: "" }) === stableStringify({ ...record, updatedAt: "" })) {
       return structuredClone(current);
     }
     await this.requireBlobs(record, current, stored);
@@ -472,15 +474,6 @@ function copyUpdatedBy(updatedBy: SecretFileUpdatedBy): SecretVaultUpdatedByReco
     ...(updatedBy.threadId !== undefined ? { threadId: updatedBy.threadId } : {}),
     ...(updatedBy.projectName !== undefined ? { projectName: updatedBy.projectName } : {})
   };
-}
-
-/** JSON with object keys sorted, so a reordered but equal record compares equal. */
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    item !== null && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(Object.keys(item).sort().map((k) => [k, (item as Record<string, unknown>)[k]]))
-      : item
-  );
 }
 
 async function exists(path: string): Promise<boolean> {
