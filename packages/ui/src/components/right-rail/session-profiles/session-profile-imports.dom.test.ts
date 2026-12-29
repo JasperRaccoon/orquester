@@ -86,9 +86,10 @@ function fakeApi(server: Server): ApiClient {
   };
   return {
     connection: { id: "c1" },
-    listSessionProfiles: async () => ({ profiles: [summary("p1", "Developer", server.revision), summary("p2", "Editor", "1")], errors: [] }),
+    listSessionProfiles: async () => ({ profiles: [summary("p1", "Developer", server.revision), summary("p2", "Editor", "1"), summary("p3", "Broken", "1")], errors: [] }),
     getSessionProfile: async (profileId: string) => {
       server.gets += 1;
+      if (profileId === "p3") throw new Error("offline");
       return profileId === "p1" ? detail("p1", "Developer", server.revision) : detail("p2", "Editor", "1");
     },
     getSessionProfileGlobalSource: async (...args: unknown[]) => {
@@ -122,17 +123,23 @@ function fakeApi(server: Server): ApiClient {
       record("copy", args);
       return imported([{ id: "n3", kind: "command", name: "ship", enabled: true, agents: ["claude"] }]);
     },
-    getAgentProfile: async (agent: string) => ({
-      agent,
-      installed: true,
-      revision: "r",
-      instructions: { path: "", exists: false, bytes: 0, lines: 0, revision: "", warnings: [] },
-      // Only Claude knows a marketplace.
-      items: agent !== "claude" ? [] : [profileItem({ id: "marketplace:acme", kind: "marketplace", toggleable: false, editable: false })],
-      fileErrors: [],
-      readAt: "t"
-    }),
-    listAgentProfileMarketplacePlugins: async () => ({ plugins: [{ name: "superpowers", description: "Skills", version: "2.0.0", installed: false }] }),
+    getAgentProfile: async (agent: string) => {
+      record("agentProfile", [agent]);
+      return {
+        agent,
+        installed: true,
+        revision: "r",
+        instructions: { path: "", exists: false, bytes: 0, lines: 0, revision: "", warnings: [] },
+        // Only Claude knows a marketplace.
+        items: agent !== "claude" ? [] : [profileItem({ id: "marketplace:acme", kind: "marketplace", toggleable: false, editable: false })],
+        fileErrors: [],
+        readAt: "t"
+      };
+    },
+    listAgentProfileMarketplacePlugins: async (...args: unknown[]) => {
+      record("marketplacePlugins", args);
+      return { plugins: [{ name: "superpowers", description: "Skills", version: "2.0.0", installed: false }] };
+    },
     addSessionProfilePlugin: async (...args: unknown[]) => {
       record("addPlugin", args);
       return imported([
@@ -194,6 +201,14 @@ describe("Agent Profiles — filling a profile", () => {
   const importFrom = async (way: string) => {
     await click(document.querySelector("[data-profile-import-menu]"));
     await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === way));
+  };
+
+  const choose = async (select: HTMLSelectElement, value: string) => {
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await settle();
   };
 
   const openDeveloper = async () => {
@@ -318,6 +333,36 @@ describe("Agent Profiles — filling a profile", () => {
     assert.deepEqual(calls("copy")[0]!.args, ["p1", { revision: "1", fromProfileId: "p2", itemIds: ["x1"], onConflict: "fail" }]);
   });
 
+  it("Copy from profile: the picks survive a reconnect, and another profile is read again", async () => {
+    await openDeveloper();
+    await importFrom("Copy from another profile");
+    await click(dialog()!.querySelector('[data-pick="x1"]'));
+    const read = server.gets;
+    await render();
+    assert.ok(buttonNamed("Copy 1", dialog()!));
+    assert.equal(server.gets, read);
+    const from = () => dialog()!.querySelector<HTMLSelectElement>("select")!;
+    await choose(from(), "p3");
+    assert.match(dialog()!.textContent ?? "", /Couldn't read that profile/);
+    await choose(from(), "p2");
+    assert.ok(dialog()!.querySelector('[data-pick="x1"]'), "the first profile's items are back");
+    assert.ok(buttonNamed("Copy", dialog()!), "with nothing picked");
+  });
+
+  it("Add plugin: the pick survives a reconnect, and another agent is read again", async () => {
+    await openDeveloper();
+    await click(document.querySelector('[data-kind-cell="plugin"]'));
+    await click(buttonNamed("Add plugin"));
+    await click(dialog()!.querySelector('[data-plugin="superpowers"]'));
+    await render();
+    assert.equal(buttonNamed("Add to profile", dialog()!)!.disabled, false);
+    assert.equal(calls("agentProfile").length, 1);
+    assert.equal(calls("marketplacePlugins").length, 1);
+    await choose(dialog()!.querySelector<HTMLSelectElement>("select")!, "codex");
+    assert.deepEqual(calls("agentProfile").map((call) => call.args[0]), ["claude", "codex"]);
+    assert.equal(buttonNamed("Add to profile", dialog()!)!.disabled, true);
+  });
+
   it("Add plugin: a marketplace's plugin into the profile", async () => {
     await openDeveloper();
     await click(document.querySelector('[data-kind-cell="plugin"]'));
@@ -343,14 +388,7 @@ describe("Agent Profiles — filling a profile", () => {
   });
 
   it("Add plugin: an agent without a marketplace shows neither a loader nor another agent's plugins", async () => {
-    const pickAgent = async (agent: string) => {
-      const select = dialog()!.querySelector<HTMLSelectElement>("select")!;
-      await act(async () => {
-        select.value = agent;
-        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-      });
-      await settle();
-    };
+    const pickAgent = (agent: string) => choose(dialog()!.querySelector<HTMLSelectElement>("select")!, agent);
     await openDeveloper();
     await click(document.querySelector('[data-kind-cell="plugin"]'));
     await click(buttonNamed("Add plugin"));
