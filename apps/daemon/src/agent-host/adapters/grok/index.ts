@@ -70,18 +70,16 @@ import {
   COMPACT_SLASH_COMMAND,
   FALLBACK_GROK_MODELS,
   FILTERED_SLASH_COMMANDS,
-  parseGrokInspectSkills,
   probeGrok,
-  probeSkills
+  probeSkills,
+  SKILLS_UNREADABLE_MESSAGE
 } from "./probe.ts";
 // boxes:
-import { runInBox } from "../../boxes/box-tools.ts";
 import type { BoxLaunch } from "../../boxes/index.ts";
-import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
 import { issueSessionToolsGrant, launchHomeKey } from "../../session-tools/index.ts";
 import { GrokSession } from "./session.ts";
 // boxes:
-import { boxGrokPluginNames, grokBoxMcpServers, launchGrokInBox, type GrokBoxLaunch } from "./box-launch.ts";
+import { boxGrokPluginNames, boxGrokSkills, grokBoxMcpServers, launchGrokInBox, type GrokBoxLaunch } from "./box-launch.ts";
 import { ACCOUNT_HOME_ENV_VAR } from "../../support/env.ts";
 import { McpAppSnapshotStore } from "../mcp-app-capture.ts";
 import { recordLeftoverWork, sweepLeftoverWork } from "../../support/leftover-work.ts";
@@ -642,19 +640,14 @@ class GrokAdapter implements AgentAdapter {
     const boxLaunch = session.boxLaunch;
     if (boxLaunch !== undefined) {
       // boxes: what the session loads is the box's — inspected there, with the session's env.
-      const output = await runInBox(boxLaunch.connection, {
-        command: boxLaunch.bin,
-        args: ["inspect", "--json"],
-        env,
-        cwd,
-        timeoutMs: AGENT_HOST_DEADLINES.probeMs,
-        maxOutputBytes: 8 * 1024 * 1024,
-        label: "grok inspect in the box"
-      }).catch(() => null);
-      skills = output !== null && output.code === 0 ? parseGrokInspectSkills(output.stdout) : null;
+      skills = await boxGrokSkills(boxLaunch, env, cwd).catch((error: unknown) => {
+        this.context.logger.warn(SKILLS_UNREADABLE_MESSAGE, { error: error instanceof Error ? error.message : String(error) });
+        return null;
+      });
     } else {
       const command = await this.context.resolveBin("grok");
-      skills = command === null ? null : await probeSkills(command, env, cwd);
+      if (command === null) this.context.logger.warn(SKILLS_UNREADABLE_MESSAGE, { error: "grok is not installed" });
+      skills = command === null ? null : await probeSkills(command, env, cwd, this.context.logger);
     }
     if (skills === null) {
       this.sessionSkills.delete(session);
@@ -865,7 +858,7 @@ class GrokAdapter implements AgentAdapter {
       home: this.probeHome,
       extraEnv: GROK_EXTRA_ENV
     });
-    const skills = await probeSkills(command, env, cwd);
+    const skills = await probeSkills(command, env, cwd, this.context.logger);
     const previous = this.workspaceSnapshots.get(cwd);
     // `null` is "could not read"; an empty array is a real, empty directory.
     if (skills === null) {

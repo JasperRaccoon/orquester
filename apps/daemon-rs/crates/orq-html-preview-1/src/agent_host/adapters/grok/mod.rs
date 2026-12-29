@@ -33,11 +33,11 @@ use orq_adapter_grok_2::agent_host::adapters::grok::normalizer_state::GrokEventS
 use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{GrokBoxMcpServers, GrokSessionToolsLaunch};
 use orq_adapter_grok_3::agent_host::adapters::grok::acp::connection::AcpClientInfo;
 use orq_adapter_grok_3::agent_host::adapters::grok::box_launch::{
-    GrokBoxLaunch, GrokBoxMcpServersInput, box_grok_plugin_names, grok_box_mcp_servers, launch_grok_in_box,
+    GrokBoxLaunch, GrokBoxMcpServersInput, box_grok_plugin_names, box_grok_skills, grok_box_mcp_servers, launch_grok_in_box,
 };
 use orq_adapter_grok_3::agent_host::adapters::grok::launch::{GROK_EXTRA_ENV, grok_auto_compact_percent};
 use orq_adapter_grok_3::agent_host::adapters::grok::probe::{
-    COMPACT_SLASH_COMMAND, FALLBACK_GROK_MODELS, FILTERED_SLASH_COMMANDS, ProbeDeps, parse_grok_inspect_skills, probe_grok, probe_skills,
+    COMPACT_SLASH_COMMAND, FALLBACK_GROK_MODELS, FILTERED_SLASH_COMMANDS, ProbeDeps, SKILLS_UNREADABLE_MESSAGE, probe_grok, probe_skills,
 };
 use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{GrokProfileSpawn, GrokProfileSpawnInput, prepare_grok_profile_spawn};
 use orq_adapter_grok_3::agent_host::adapters::grok::session::{
@@ -52,7 +52,6 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
     SendTurnInput, SendTurnResult, SessionCatalog, StartSessionInput, StopSessionOptions, UserInputResponseOptions,
 };
 use orq_agent_host_boxes_1::agent_host::boxes::BoxLaunch;
-use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{RunInBoxInput, run_in_box};
 use orq_agent_host_session_tools_2::agent_host::session_tools::{SessionToolsLaunch, issue_session_tools_grant, launch_home_key};
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_agent_host_support_2::agent_host::support::env::account_home_env_var;
@@ -144,9 +143,6 @@ pub fn pending_grok_snapshot(checked_at: &str) -> ProviderSnapshot {
 /// The home a probe uses before any session has named one. An EMPTY path is deliberate: `support/env.rs` only sets `GROK_HOME` for a non-empty
 /// path, so this means "the CLI's own identity" rather than "an empty directory that looks logged out".
 const PROBE_SYSTEM_HOME: AccountHome = AccountHome { kind: AccountHomeKind::System, account_id: None, path: String::new() };
-
-/// `grok inspect --json` of a box may print this much.
-const BOX_INSPECT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 fn extra_env() -> Option<IndexMap<String, Option<String>>> {
     Some(GROK_EXTRA_ENV.iter().map(|(name, value)| ((*name).to_owned(), Some((*value).to_owned()))).collect())
@@ -575,24 +571,20 @@ impl GrokAdapter {
     async fn inspect_session_skills(self: Rc<Self>, session: Rc<GrokSession>) -> Result<Vec<Skill>> {
         let GrokInspectTarget { env, cwd } = session.inspect_target();
         let skills = match session.box_launch() {
-            Some(launch) => {
-                // boxes: what the session loads is the box's, inspected there, with the session's env.
-                let input = RunInBoxInput {
-                    command: launch.bin.clone(),
-                    args: vec!["inspect".to_owned(), "--json".to_owned()],
-                    env,
-                    cwd: Some(cwd),
-                    timeout_ms: Some(AGENT_HOST_DEADLINES.probe_ms),
-                    max_output_bytes: Some(BOX_INSPECT_MAX_BYTES),
-                    label: "grok inspect in the box".to_owned(),
-                    ..RunInBoxInput::default()
-                };
-                let output = run_in_box(&launch.connection, input).await.ok();
-                output.filter(|output| output.code == Some(0)).and_then(|output| parse_grok_inspect_skills(&output.stdout))
-            }
+            // boxes: what the session loads is the box's, inspected there, with the session's env.
+            Some(launch) => match box_grok_skills(&launch, env, cwd).await {
+                Ok(skills) => Some(skills),
+                Err(error) => {
+                    self.context.logger.warn(SKILLS_UNREADABLE_MESSAGE, Some(json!({ "error": error.message() }).into()));
+                    None
+                }
+            },
             None => match self.context.resolve_bin("grok").await? {
-                Some(command) => probe_skills(&command, &env, &cwd).await?,
-                None => None,
+                Some(command) => probe_skills(&command, &env, &cwd, Some(&*self.context.logger)).await?,
+                None => {
+                    self.context.logger.warn(SKILLS_UNREADABLE_MESSAGE, Some(json!({ "error": "grok is not installed" }).into()));
+                    None
+                }
             },
         };
         let Some(skills) = skills else {
@@ -726,7 +718,7 @@ impl GrokAdapter {
         let home = self.probe_home.borrow().clone();
         let env = self.context.build_env(BuildEnvInput { thread_id: "probe".to_owned(), home, project_path: None, extra_env: extra_env() })?;
         // `None` is "could not read"; an empty list is a real, empty directory.
-        let skills = probe_skills(&command, &env, cwd).await?;
+        let skills = probe_skills(&command, &env, cwd, Some(&*self.context.logger)).await?;
         let Some(skills) = skills else { return Ok(()) };
         let mut overlays = self.workspace_snapshots.borrow_mut();
         if skills.is_empty() && overlays.get(cwd).is_some_and(|previous| !previous.skills.is_empty()) {

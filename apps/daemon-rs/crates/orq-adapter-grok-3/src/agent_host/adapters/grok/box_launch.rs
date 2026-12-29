@@ -10,10 +10,12 @@
 //!   inspect --json` IN the box, their definitions read from those files on the host (the source of truth; the box's are copies) or, for a
 //!   project's own file, in the box. Each one that must run here becomes a same-named ACP stdio entry of the bridge, which REPLACES the
 //!   config's server (`session_tools.rs`); a "Run in box" one is replaced the same way by its host definition, so its env and header values
-//!   (blanked in the box's copy) reach Grok in memory.
+//!   (blanked in the box's copy) reach Grok in memory. A host definition's `bearer_token_file` is read here, once, at the launch: a token
+//!   rotated later reaches the server with the chat's next start.
 //! - An Agent Profile chat: the prepared home's `config.toml` denies every plugin Grok discovers but the profile's own, discovered by `grok
 //!   inspect --json` IN the box ([`box_grok_plugin_names`]), since the box's Grok loads the box's plugins. The file is rendered on this machine
 //!   (the home's source of truth) once the launch is up, then synced into the box again (`BoxLaunch::sync_profile`).
+use super::probe::{grok_inspect_exit, grok_inspect_failure, parse_grok_inspect_skills};
 use super::profile_launch::GrokPluginInspect;
 use indexmap::IndexMap;
 use orq_adapter_codex_3::agent_isolation::grok::{GrokDiscoveredPluginNamesOptions, GrokPluginNamesResult, parse_plugin_names};
@@ -25,12 +27,14 @@ use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger,
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{BoxCommandResult, RunInBoxInput, run_in_box};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
-    McpServerSpec, McpServerTransport, claude_mcp_spec, expand_mcp_spec, toml_mcp_spec,
+    McpServerSpec, McpServerTransport, claude_mcp_spec, expand_env_references, expand_mcp_spec, toml_mcp_spec,
 };
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
-use orq_agent_host_support_1::agent_host::support::stderr::{RedactOptions, redact_stderr, strip_ansi};
+use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_api_agent_chat_13::api_pkg::agent_chat::Skill;
 use orq_api_1::api_pkg::box_protocol::{BoxFsKind, BoxFsStatParams, BoxPathMap, box_methods, box_to_host_path};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
+use rt::path::{is_absolute, join};
 use rt::{Env, Error, Result, fs, json, str16};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -88,18 +92,13 @@ fn inspect_args() -> Vec<String> {
     vec!["inspect".to_owned(), "--json".to_owned()]
 }
 
-/// How a failed `grok inspect` ended, with the last lines of its stderr, redacted.
+/// Why the box's `grok inspect` gave nothing to read.
 fn inspect_failure(result: &BoxCommandResult) -> String {
-    let stderr = redact_stderr(&strip_ansi(&result.stderr), RedactOptions::default());
-    let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
-    let tail = lines[lines.len().saturating_sub(3)..].join("\n");
-    let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
     let how = match (result.code, result.signal) {
-        (Some(code), _) => format!("exited with code {code}"),
         (None, Some(signal)) => format!("was stopped by {signal}"),
-        (None, None) => "was stopped by a signal".to_owned(),
+        (code, _) => grok_inspect_exit(code),
     };
-    format!("grok inspect --json in the box {how}{tail}")
+    grok_inspect_failure(" in the box", &how, &result.stderr)
 }
 
 async fn discover_plugin_names(launch: Rc<BoxLaunch>, options: GrokDiscoveredPluginNamesOptions) -> GrokPluginNamesResult {
@@ -124,6 +123,23 @@ async fn discover_plugin_names(launch: Rc<BoxLaunch>, options: GrokDiscoveredPlu
         return Err(format!("grok inspect --json printed more than {INSPECT_MAX_BYTES} bytes"));
     }
     parse_plugin_names(&result.stdout)
+}
+
+/// The skills `grok inspect` lists in the box, under the box env and cwd given. `Err` with why there are none to read.
+pub async fn box_grok_skills(launch: &BoxLaunch, env: Env, cwd: String) -> Result<Vec<Skill>> {
+    let input = RunInBoxInput {
+        command: launch.bin.clone(),
+        args: inspect_args(),
+        env,
+        cwd: Some(cwd),
+        timeout_ms: Some(AGENT_HOST_DEADLINES.probe_ms),
+        max_output_bytes: Some(INSPECT_MAX_BYTES),
+        label: "grok inspect in the box".to_owned(),
+        ..RunInBoxInput::default()
+    };
+    let result = run_in_box(&launch.connection, input).await?;
+    let skills = if result.code == Some(0) { parse_grok_inspect_skills(&result.stdout) } else { None };
+    skills.ok_or_else(|| Error::new(inspect_failure(&result)))
 }
 
 /// [`read_config_source`]'s answer.
@@ -174,11 +190,60 @@ fn plain(value: &TomlValue) -> Option<Value> {
     })
 }
 
+/// A server's `[mcp_servers.<name>]` table in a `config.toml`.
+fn toml_server(text: &str, name: &str) -> Option<Value> {
+    let doc = toml_patch::parse(text).ok()?;
+    plain(doc.get("mcp_servers")?.as_table()?.get(name)?)
+}
+
+/// Grok refuses a larger token file.
+const BEARER_TOKEN_FILE_MAX_BYTES: usize = 16 * 1024;
+
+/// The token in the file a host `config.toml` names with `bearer_token_file` (absolute or `~/`, with `${VAR}`): `None` when the server names
+/// none, `Some(None)` (logged) when it holds no usable token.
+async fn host_bearer_token(text: &str, name: &str, env: &Env, logger: &dyn AdapterLogger) -> Option<Option<String>> {
+    let entry = toml_server(text, name)?;
+    let named = expand_env_references(str16::trim(json::get_str(&entry, &["bearer_token_file"])?), env);
+    let path = match (named.strip_prefix("~/"), env.get("HOME")) {
+        (Some(rest), Some(home)) => join(&[home, rest]),
+        _ => named,
+    };
+    let problem = if is_absolute(&path) {
+        match fs::read_file(&path).await {
+            Ok(content) => {
+                let decoded = String::from_utf8_lossy(&content);
+                let token = str16::trim(&decoded);
+                if content.len() <= BEARER_TOKEN_FILE_MAX_BYTES && rt::re!(r"^[\x20-\x7e]+$").test(token) {
+                    return Some(Some(token.to_owned()));
+                }
+                "the file holds no usable token".to_owned()
+            }
+            Err(error) => error.code().unwrap_or("the file cannot be read").to_owned(),
+        }
+    } else {
+        "the path is not absolute and does not start with ~/".to_owned()
+    };
+    let message = format!("grok: MCP server \"{name}\" gets no token from its bearer_token_file");
+    logger.warn(&message, Some(json!({ "path": path, "problem": problem }).into()));
+    Some(None)
+}
+
+/// `spec` with the token of its `bearer_token_file`, which replaces any other `Authorization`.
+fn with_bearer_token(mut spec: McpServerSpec, token: Option<&Option<String>>) -> McpServerSpec {
+    if let Some(token) = token
+        && spec.transport != McpServerTransport::Stdio
+    {
+        let headers = spec.headers.get_or_insert_default();
+        headers.retain(|header, _| !header.eq_ignore_ascii_case("authorization"));
+        headers.extend(token.iter().map(|token| ("Authorization".to_owned(), format!("Bearer {token}"))));
+    }
+    spec
+}
+
 /// One server's definition out of the file `grok inspect` named as its source, its variable references expanded from `env`.
 fn definition_in(text: &str, path: &str, name: &str, cwd: &str, env: &Env) -> Option<McpServerSpec> {
     let spec = if path.ends_with(".toml") {
-        let doc = toml_patch::parse(text).ok()?;
-        toml_mcp_spec(name, &plain(doc.get("mcp_servers")?.as_table()?.get(name)?)?, env)
+        toml_mcp_spec(name, &toml_server(text, name)?, env)
     } else {
         let doc = json::parse(text).ok()?;
         let server = json::get(&doc, &["mcpServers", name]).or_else(|| json::get(&doc, &["projects", cwd, "mcpServers", name]))?;
@@ -243,9 +308,16 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
         }
         let Some(Some(file)) = files.get(path) else { continue };
         let Some(in_box) = definition_in(&file.text, path, name, &input.cwd, &input.env) else { continue };
-        in_box_specs.insert(name.to_owned(), in_box.clone());
+        // Only the host's own config names a file of the host's.
+        let token = if file.on_host && path.ends_with(".toml") {
+            host_bearer_token(&file.text, name, &input.host_env, &*input.logger).await
+        } else {
+            None
+        };
+        in_box_specs.insert(name.to_owned(), with_bearer_token(in_box.clone(), token.as_ref()));
         // A box file never names a variable the box env leaves out (the host's credentials).
-        specs.extend(if file.on_host { definition_in(&file.text, path, name, &input.cwd, &input.host_env) } else { Some(in_box) });
+        let spec = if file.on_host { definition_in(&file.text, path, name, &input.cwd, &input.host_env) } else { Some(in_box) };
+        specs.extend(spec.map(|spec| with_bearer_token(spec, token.as_ref())));
     }
     let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
     let bridged = plan.bridged.iter().map(|server| {

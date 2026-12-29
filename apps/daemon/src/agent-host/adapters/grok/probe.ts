@@ -34,6 +34,7 @@ import type {
 
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
 import { spawnProviderChild } from "../../support/spawn.ts";
+import { redactStderr, stripAnsi } from "../../support/stderr.ts";
 import { AcpConnection } from "./acp/connection.ts";
 import type { InitializeResponse } from "./acp/_generated/schema.ts";
 import {
@@ -487,7 +488,7 @@ export async function probeGrok(deps: ProbeDeps): Promise<ProbeResult> {
     });
   }
 
-  const probedSkills = await probeSkills(deps.command, env, deps.cwd);
+  const probedSkills = await probeSkills(deps.command, env, deps.cwd, deps.logger);
   const skills = probedSkills ?? [];
 
   const auth: ProviderAuth =
@@ -568,16 +569,45 @@ async function probeInitialize(
  * Per-cwd when a cwd is given — only SKILLS are re-scoped for Grok.
  *
  * `null` means **the catalogue could not be read**, which is a different thing
- * from "this directory has no skills"; the caller keeps whatever it had.
+ * from "this directory has no skills"; the caller keeps whatever it had, and
+ * why is logged here.
  */
 export async function probeSkills(
   command: string,
   env: Record<string, string>,
-  cwd: string
+  cwd: string,
+  logger: ProbeDeps["logger"]
 ): Promise<Skill[] | null> {
   const output = await runCommand(command, ["inspect", "--json"], env, cwd, AGENT_HOST_DEADLINES.probeMs);
-  if (output.failed || output.timedOut || output.code !== 0) {
-    return null;
+  const clean = !output.failed && !output.timedOut && output.code === 0;
+  const skills = clean ? parseGrokInspectSkills(output.stdout) : null;
+  if (skills === null) {
+    logger?.warn(SKILLS_UNREADABLE_MESSAGE, { error: grokInspectFailure(output) });
   }
-  return parseGrokInspectSkills(output.stdout);
+  return skills;
+}
+
+/** The log line of a skill list that could not be read; its detail says why. */
+export const SKILLS_UNREADABLE_MESSAGE = "grok: could not list the skills";
+
+/**
+ * Why a `grok inspect --json` gave nothing to read: how it ended, with the last lines of its
+ * stderr, redacted. `where`: " in the box", or nothing for this machine.
+ */
+export function grokInspectFailure(
+  result: { code: number | null; signal?: string | null; stderr: string; failed?: boolean; timedOut?: boolean },
+  where = ""
+): string {
+  const tail = redactStderr(stripAnsi(result.stderr)).trim().split("\n").slice(-3).join("\n");
+  const how =
+    result.failed === true
+      ? "could not be started"
+      : result.timedOut === true
+        ? "timed out"
+        : result.code === 0
+          ? "printed no report that reads"
+          : result.code !== null
+            ? `exited with code ${result.code}`
+            : `was stopped by ${result.signal ?? "a signal"}`;
+  return `grok inspect --json${where} ${how}${tail ? `: ${tail}` : ""}`;
 }

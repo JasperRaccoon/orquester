@@ -43,9 +43,28 @@ test("a skill's text survives a character split between two reads of `grok inspe
     const description = "\u2014".repeat(200_000);
     await writeFile(join(dir, "inspect"), "cat skills.json\n");
     await writeFile(join(dir, "skills.json"), JSON.stringify({ skills: [{ name: "pdf", source: { path: "/skills/pdf" }, description }] }));
-    const skills = await probeSkills("/bin/sh", { PATH: process.env.PATH ?? "" }, dir);
+    const skills = await probeSkills("/bin/sh", { PATH: process.env.PATH ?? "" }, dir, undefined);
     assert.equal(skills?.length, 1);
     assert.ok(skills[0].description === description, "no replacement character");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a `grok inspect` that gives no skills to read is logged with why", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-grok-probe-"));
+  try {
+    const failures: [script: string, error: string][] = [
+      ["echo 'bad config, Bearer abc.def' >&2\nexit 3\n", "grok inspect --json exited with code 3: bad config, Bearer [redacted]"],
+      ["echo nonsense\n", "grok inspect --json printed no report that reads"]
+    ];
+    for (const [script, error] of failures) {
+      await writeFile(join(dir, "inspect"), script);
+      const warnings: unknown[] = [];
+      const logger = { warn: (message: string, detail?: unknown) => warnings.push([message, detail]) };
+      assert.equal(await probeSkills("/bin/sh", { PATH: process.env.PATH ?? "" }, dir, logger), null);
+      assert.deepEqual(warnings, [["grok: could not list the skills", { error }]]);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -23,6 +23,7 @@ use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::Init
 use orq_adapter_grok_1::agent_host::adapters::grok::xai_meta::model_state_of;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, SpawnProviderChildOptions, spawn_provider_child};
+use orq_agent_host_support_1::agent_host::support::stderr::{RedactOptions, redact_stderr, strip_ansi};
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ModelCapabilities, ProviderAuth, ProviderAuthStatus, ProviderModel, ProviderModelAutoCompact, ProviderOptionChoice, ProviderOptionDescriptor,
@@ -413,7 +414,7 @@ pub async fn probe_grok(deps: ProbeDeps) -> Result<ProbeResult> {
     }
     let acp_failed = acp_commands.is_none();
 
-    let probed_skills = probe_skills(command, &env, &deps.cwd).await?;
+    let probed_skills = probe_skills(command, &env, &deps.cwd, deps.logger.as_deref()).await?;
 
     let auth = match cli.authenticated {
         Some(true) => ProviderAuth {
@@ -474,10 +475,43 @@ async fn probe_initialize(command: &str, env: &Env, deps: &ProbeDeps) -> Result<
 }
 
 /// Per-cwd when a cwd is given: only SKILLS are re-scoped for Grok. `None` means **the catalogue could not be read**, which is a
-/// different thing from "this directory has no skills"; the caller keeps whatever it had. `Err` as [`probe_grok`]'s.
-pub async fn probe_skills(command: &str, env: &Env, cwd: &str) -> Result<Option<Vec<Skill>>> {
+/// different thing from "this directory has no skills"; the caller keeps whatever it had, and why is logged here. `Err` as [`probe_grok`]'s.
+pub async fn probe_skills(command: &str, env: &Env, cwd: &str, logger: Option<&dyn AdapterLogger>) -> Result<Option<Vec<Skill>>> {
     let output = run_command(command, &["inspect", "--json"], env, cwd, AGENT_HOST_DEADLINES.probe_ms).await?;
-    Ok(if output.clean() { parse_grok_inspect_skills(&output.stdout) } else { None })
+    let skills = if output.clean() { parse_grok_inspect_skills(&output.stdout) } else { None };
+    if let (None, Some(logger)) = (&skills, logger) {
+        let how = if output.failed {
+            "could not be started".to_owned()
+        } else if output.timed_out {
+            "timed out".to_owned()
+        } else {
+            grok_inspect_exit(output.code)
+        };
+        logger.warn(SKILLS_UNREADABLE_MESSAGE, Some(json!({ "error": grok_inspect_failure("", &how, &output.stderr) }).into()));
+    }
+    Ok(skills)
+}
+
+/// The log line of a skill list that could not be read; its detail says why.
+pub const SKILLS_UNREADABLE_MESSAGE: &str = "grok: could not list the skills";
+
+/// How a `grok inspect --json` that gave nothing to read ended.
+pub(super) fn grok_inspect_exit(code: Option<i64>) -> String {
+    match code {
+        Some(0) => "printed no report that reads".to_owned(),
+        Some(code) => format!("exited with code {code}"),
+        None => "was stopped by a signal".to_owned(),
+    }
+}
+
+/// Why a `grok inspect --json` gave nothing to read: how it ended, with the last lines of its stderr, redacted. `place`: " in the box", or
+/// nothing for this machine.
+pub(super) fn grok_inspect_failure(place: &str, how: &str, stderr: &str) -> String {
+    let stderr = redact_stderr(&strip_ansi(stderr), RedactOptions::default());
+    let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join("\n");
+    let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
+    format!("grok inspect --json{place} {how}{tail}")
 }
 
 #[cfg(test)]

@@ -16,6 +16,8 @@
  *   entry of the bridge, which REPLACES the config's server (session-tools.ts);
  *   a "Run in box" one is replaced the same way by its host definition, so its
  *   env and header values (blanked in the box's copy) reach Grok in memory.
+ *   A host definition's `bearer_token_file` is read here, once, at the launch: a
+ *   token rotated later reaches the server with the chat's next start.
  * - An Agent Profile chat: the prepared home's `config.toml` denies every plugin Grok discovers
  *   but the profile's own — discovered by `grok inspect --json` IN the box
  *   ({@link boxGrokPluginNames}), since the box's Grok loads the box's plugins. The file is
@@ -25,17 +27,21 @@
 
 import { readFile } from "node:fs/promises";
 
+import { isAbsolute, join } from "node:path";
+
 import { boxToHostPath } from "@orquester/api";
 import { parse as parseToml } from "@decimalturn/toml-patch";
+import type { Skill } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { runInBox, type BoxCommandResult } from "../../boxes/box-tools.ts";
-import { claudeMcpSpec, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
-import { redactStderr, stripAnsi } from "../../support/stderr.ts";
+import { runInBox } from "../../boxes/box-tools.ts";
+import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
+import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
 import { parsePluginNames, type GrokPluginNamesResult, type grokDiscoveredPluginNames } from "../../../agent-isolation/grok.ts";
 import type { McpServer } from "./acp/_generated/schema.ts";
+import { grokInspectFailure, parseGrokInspectSkills } from "./probe.ts";
 import type { GrokBoxMcpServers } from "./session-tools.ts";
 
 /** What `GrokSession` gets for a box start. */
@@ -78,13 +84,6 @@ const INSPECT_TIMEOUT_MS = 30_000;
 /** A config file `grok inspect` names as a server's source is read from the box up to this size. */
 const CONFIG_SOURCE_MAX_BYTES = 1024 * 1024;
 
-/** How a failed `grok inspect` ended, with the last lines of its stderr, redacted. */
-function inspectFailure(result: BoxCommandResult): string {
-  const tail = redactStderr(stripAnsi(result.stderr)).trim().split("\n").slice(-3).join("\n");
-  const how = result.code !== null ? `exited with code ${result.code}` : `was stopped by ${result.signal ?? "a signal"}`;
-  return `grok inspect --json in the box ${how}${tail ? `: ${tail}` : ""}`;
-}
-
 /**
  * `grokDiscoveredPluginNames` run in the box: the same contract (host paths and a host-built env
  * in, `{ ok, names | error }` out, never throws), with `grokBin` the box's `grok`, the env and
@@ -109,13 +108,29 @@ export function boxGrokPluginNames(launch: BoxLaunch): typeof grokDiscoveredPlug
       return { ok: false, error: `grok inspect in the box did not finish: ${error instanceof Error ? error.message : String(error)}` };
     }
     if (result.code !== 0) {
-      return { ok: false, error: inspectFailure(result) };
+      return { ok: false, error: grokInspectFailure(result, " in the box") };
     }
     if (Buffer.byteLength(result.stdout) > INSPECT_MAX_BYTES) {
       return { ok: false, error: `grok inspect --json printed more than ${INSPECT_MAX_BYTES} bytes` };
     }
     return parsePluginNames(result.stdout);
   };
+}
+
+/** The skills `grok inspect` lists in the box, under the box env and cwd given. Rejects with why there are none to read. */
+export async function boxGrokSkills(launch: BoxLaunch, env: Record<string, string>, cwd: string): Promise<Skill[]> {
+  const result = await runInBox(launch.connection, {
+    command: launch.bin,
+    args: ["inspect", "--json"],
+    env,
+    cwd,
+    timeoutMs: AGENT_HOST_DEADLINES.probeMs,
+    maxOutputBytes: INSPECT_MAX_BYTES,
+    label: "grok inspect in the box"
+  });
+  const skills = result.code === 0 ? parseGrokInspectSkills(result.stdout) : null;
+  if (skills === null) throw new Error(grokInspectFailure(result, " in the box"));
+  return skills;
 }
 
 /** A config file: the host's copy when it has one (the source of truth), else the box's. */
@@ -153,17 +168,62 @@ export async function readConfigSource(
   }
 }
 
+/** A server's `[mcp_servers.<name>]` table in a `config.toml`. */
+function tomlServer(text: string, name: string): unknown {
+  try {
+    const doc = parseToml(text) as unknown;
+    const servers = isRecord(doc) ? doc.mcp_servers : undefined;
+    return isRecord(servers) ? servers[name] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Grok refuses a larger token file. */
+const BEARER_TOKEN_FILE_MAX_BYTES = 16 * 1024;
+
+/**
+ * The token in the file a host `config.toml` names with `bearer_token_file` (absolute or `~/`, with
+ * `${VAR}`); undefined when the server names none, null (logged) when it holds no usable token.
+ */
+async function hostBearerToken(
+  text: string,
+  name: string,
+  env: Record<string, string>,
+  logger: AdapterContext["logger"]
+): Promise<string | null | undefined> {
+  const entry = tomlServer(text, name);
+  if (!isRecord(entry) || typeof entry.bearer_token_file !== "string") return undefined;
+  const named = expandEnvReferences(entry.bearer_token_file.trim(), env);
+  const path = named.startsWith("~/") && env.HOME !== undefined ? join(env.HOME, named.slice(2)) : named;
+  let problem = "the path is not absolute and does not start with ~/";
+  if (isAbsolute(path)) {
+    try {
+      const content = await readFile(path);
+      const token = content.toString("utf8").trim();
+      if (content.length <= BEARER_TOKEN_FILE_MAX_BYTES && /^[\x20-\x7e]+$/.test(token)) return token;
+      problem = "the file holds no usable token";
+    } catch (error) {
+      problem = (error as NodeJS.ErrnoException).code ?? "the file cannot be read";
+    }
+  }
+  logger.warn(`grok: MCP server "${name}" gets no token from its bearer_token_file`, { path, problem });
+  return null;
+}
+
+/** `spec` with the token of its `bearer_token_file`, which replaces any other `Authorization`. */
+function withBearerToken(spec: McpServerSpec, token: string | null | undefined): McpServerSpec {
+  if (token === undefined || spec.transport === "stdio") return spec;
+  const headers = Object.fromEntries(Object.entries(spec.headers ?? {}).filter(([header]) => header.toLowerCase() !== "authorization"));
+  if (token !== null) headers.Authorization = `Bearer ${token}`;
+  return { ...spec, headers };
+}
+
 /** One server's definition out of the file `grok inspect` named as its source, its variable references expanded from `env`. */
 function definitionIn(text: string, path: string, name: string, cwd: string, env: Record<string, string>): McpServerSpec | null {
   if (path.endsWith(".toml")) {
-    try {
-      const doc = parseToml(text) as unknown;
-      const servers = isRecord(doc) ? doc.mcp_servers : undefined;
-      const spec = isRecord(servers) ? tomlMcpSpec(name, servers[name], env) : null;
-      return spec === null ? null : expandMcpSpec(spec, env);
-    } catch {
-      return null;
-    }
+    const spec = tomlMcpSpec(name, tomlServer(text, name), env);
+    return spec === null ? null : expandMcpSpec(spec, env);
   }
   try {
     const doc = JSON.parse(text) as unknown;
@@ -207,7 +267,7 @@ export async function grokBoxMcpServers(input: {
       maxOutputBytes: 8 * 1024 * 1024,
       label: "grok inspect in the box"
     });
-    if (result.code !== 0) throw new Error(inspectFailure(result));
+    if (result.code !== 0) throw new Error(grokInspectFailure(result, " in the box"));
     listed = JSON.parse(result.stdout) as unknown;
   } catch (error) {
     input.logger.warn("grok: could not list the box's MCP servers; they run in the box as configured there", error);
@@ -227,10 +287,12 @@ export async function grokBoxMcpServers(input: {
     if (file === null) continue;
     const inBox = definitionIn(file.text, source.path, entry.name, input.cwd, input.env);
     if (inBox === null) continue;
-    inBoxSpecs.set(entry.name, inBox);
+    // Only the host's own config names a file of the host's.
+    const token = file.onHost && source.path.endsWith(".toml") ? await hostBearerToken(file.text, entry.name, input.hostEnv, input.logger) : undefined;
+    inBoxSpecs.set(entry.name, withBearerToken(inBox, token));
     // A box file never names a variable the box env leaves out (the host's credentials).
     const spec = file.onHost ? definitionIn(file.text, source.path, entry.name, input.cwd, input.hostEnv) : inBox;
-    if (spec !== null) specs.push(spec);
+    if (spec !== null) specs.push(withBearerToken(spec, token));
   }
   const plan = await launch.bridgeMcpServers(specs);
   return [
