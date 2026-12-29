@@ -178,6 +178,7 @@ test("note checks: a negated or bare resolved word is a disagreement; a note is 
     ["The un-resolved question is which proxy works", false, false],
     ["This still needs to be resolved: one says 3 days, the other 14 days", false, false],
     ["Yet to be resolved: one says 3 days, the other 14 days", false, false],
+    ["One says 3 days, the other 14 days. To be resolved.", false, false],
     ["The two numbers cannot be resolved from the posts", false, false],
     // Resolved or apparent only.
     ["Apparent only; HIG exempts legal consent", true, false],

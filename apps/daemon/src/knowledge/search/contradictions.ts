@@ -112,8 +112,8 @@ const RESOLVED_NOTE =
 const RESOLVED_VERDICT = /^\s*(compatible|consistent)(\s+(only|after all|overall)\b|\s*[:;,.—–-])/i;
 /** A negation within the two words before a phrase turns it around ("Not resolved", "isn't really resolved"). */
 const NEGATED = /(?:^|\s)(?:not|never|no|cannot|\S+n['’]t)(?:\s+\S+)?\s*$/i;
-/** Words before "resolved" that ask for it ("needs to be resolved", "must still be fully resolved"); "seems to be resolved" reports it. */
-const STILL_OPEN = /(?:^|\s)(?:(?:needs?|needed|has|have|yet|still|remains?|left|waiting) to|(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$/i;
+/** Words before "resolved" that ask for it ("to be resolved", "must still be fully resolved"); "seems to be resolved" reports it. */
+const STILL_OPEN = /(?:(?<!(?:^|\s)(?:seems?|seemed|appears?|appeared|found|said|known|believed|thought|considered|out)\s*)(?:^|\s+)to|(?:^|\s)(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$/i;
 
 /**
  * Whether a `contradicts` context says the conflict is only apparent or resolved ("Apparent only;

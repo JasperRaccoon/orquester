@@ -242,6 +242,7 @@ fn resolved_and_filler_notes() {
         ("The un-resolved question is which proxy works", false, false),
         ("This still needs to be resolved: one says 3 days, the other 14 days", false, false),
         ("Yet to be resolved: one says 3 days, the other 14 days", false, false),
+        ("One says 3 days, the other 14 days. To be resolved.", false, false),
         ("The two numbers cannot be resolved from the posts", false, false),
         ("Apparent only; HIG exempts legal consent", true, false),
         ("Resolved by the 2026 policy update", true, false),

@@ -130,9 +130,9 @@ pub fn is_resolved_note(note: &str) -> bool {
         if re!(r"(?:^|\s)(?:not|never|no|cannot|\S+n['’]t)(?:\s+\S+)?\s*$", "i").test(before) {
             continue;
         }
-        // Words before "resolved" that ask for it ("needs to be resolved", "must still be fully resolved"); "seems to be resolved" reports it.
+        // Words before "resolved" that ask for it ("to be resolved", "must still be fully resolved"); "seems to be resolved" reports it.
         let still_open = re!(
-            r"(?:^|\s)(?:(?:needs?|needed|has|have|yet|still|remains?|left|waiting) to|(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$",
+            r"(?:(?<!(?:^|\s)(?:seems?|seemed|appears?|appeared|found|said|known|believed|thought|considered|out)\s*)(?:^|\s+)to|(?:^|\s)(?:must|should)(?:\s+still)?)\s+be(?:\s+\S+)?\s*$",
             "i"
         );
         if found.text().eq_ignore_ascii_case("resolved") && still_open.test(before) {
