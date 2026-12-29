@@ -62,7 +62,7 @@ use orq_agent_host_support_1::agent_host::support::stderr::{ClassifyOptions, Std
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, ProviderSession, ProviderSnapshot,
-    ProviderSnapshotStatus, RuntimeEvent, Skill, SlashCommand, ThreadSnapshot, WorkspaceSnapshot,
+    ProviderSnapshotStatus, RuntimeEvent, ThreadSnapshot, WorkspaceSnapshot,
 };
 use orq_github_links_1::agent_host::adapters::opencode::cli_inventory::{LoadInventoryFromCliInput, load_inventory_from_cli};
 use orq_github_links_1::agent_host::adapters::opencode::util::Mutex;
@@ -363,10 +363,7 @@ impl OpenCodeAdapter {
         let url = self.pool.list().into_iter().find(|server| server.project_dir == *project_dir && server.pool_key == *pool_key).map(|server| server.url);
         for (thread_id, session) in on_server {
             let input = self.start_inputs.borrow().get(&thread_id).cloned();
-            if !session.detach_for_recycle() {
-                // Cannot happen after the check above; never stop a server under a live session.
-                return Recycle::Busy;
-            }
+            session.detach_for_recycle();
             if let Some(input) = input {
                 let resumed = StartSessionInput { resume_cursor: Some(session.resume_cursor().to_value()), ..input };
                 self.recycled.borrow_mut().insert(thread_id, resumed);
@@ -535,14 +532,8 @@ impl OpenCodeAdapter {
             return Ok(snapshot);
         };
 
-        // The cold probe measured 10 435 ms against the host's 10 s budget, so the user's FIRST visit to Settings showed no OpenCode at all. Two
-        // things fixed that, and both are load-bearing:
-        //
-        //  1. the four catalogue reads are CONCURRENT (`load_open_code_inventory`), which alone brought a cold probe to ~7.4 s and a warm one to
-        //     ~20 ms;
-        //  2. the two phases are budgeted SEPARATELY (waiting for the server to report ready, `handshake_ms` + `health_ms` inside the pool, and then
-        //     reading the catalogue, `auth_probe_ms`/`probe_ms` per call), and the host gives this probe `OPENCODE_SNAPSHOT_TIMEOUT_MS` to cover both
-        //     rather than the auth window that covered neither.
+        // The catalogue reads must stay CONCURRENT (`load_open_code_inventory`), and readiness (`handshake_ms` + `health_ms`) and catalogue reads
+        // (`auth_probe_ms`/`probe_ms` per call) are budgeted separately; `OPENCODE_SNAPSHOT_TIMEOUT_MS` covers both.
         //
         // The CLI inventory is deliberately NOT used here as a fast path: it and `opencode serve` open the same SQLite database, and running them
         // together makes the server fail to start with `database is locked` (measured, not theorised). It stays where it is needed and safe: the
@@ -588,21 +579,19 @@ impl OpenCodeAdapter {
     /// The catalogue of `server`, which stays the project's overlay for `cwd`.
     async fn server_snapshot(&self, server: &OpenCodeServerHandle, cwd: String, checked_at: String, previous: Option<ProviderSnapshot>) -> ProviderSnapshot {
         let inventory = load_open_code_inventory(&server.client(&cwd, None)).await;
-        let (slash_commands, skills) = self.merge_inventory(&inventory, previous.as_ref());
-        let workspace =
-            WorkspaceSnapshot { cwd: cwd.clone(), checked_at: checked_at.clone(), slash_commands: slash_commands.clone(), skills: skills.clone(), origin: rt::Origin::new() };
-        let workspace_snapshots = {
-            let mut overlays = self.workspace_snapshots.borrow_mut();
-            overlays.shift_remove(&cwd);
-            overlays.insert(cwd, workspace);
-            retain_workspace_snapshots(&mut overlays)
-        };
         let snapshot = build_snapshot(BuildSnapshotInput {
             context_maximums: Some(&server.context_maximums),
-            workspace_snapshots: Some(workspace_snapshots),
             ..BuildSnapshotInput::new(&server.version, &checked_at, &inventory)
         });
-        ProviderSnapshot { slash_commands, skills, ..snapshot }
+        // A list this probe has none of keeps the previous snapshot's.
+        let slash_commands = keep_non_empty(&snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands));
+        let skills = keep_non_empty(&snapshot.skills, previous.as_ref().map(|previous| &*previous.skills));
+        let workspace =
+            WorkspaceSnapshot { cwd: cwd.clone(), checked_at, slash_commands: slash_commands.clone(), skills: skills.clone(), origin: rt::Origin::new() };
+        let mut overlays = self.workspace_snapshots.borrow_mut();
+        overlays.shift_remove(&cwd);
+        overlays.insert(cwd, workspace);
+        ProviderSnapshot { slash_commands, skills, workspace_snapshots: Some(retain_workspace_snapshots(&mut overlays)), ..snapshot }
     }
 
     /// The machine-level snapshot, from the CLI rather than from a server. The probe runs in the appdir tmp dir on
@@ -658,16 +647,6 @@ impl OpenCodeAdapter {
         let inventory = Rc::new(load_inventory_from_cli(input).await?);
         self.cached_cli_inventory.replace(Some(CachedAt::now(inventory.clone())));
         Ok(inventory)
-    }
-
-    /// The inventory's commands and skills; a list it has none of keeps the previous snapshot's.
-    fn merge_inventory(&self, inventory: &OpenCodeInventory, previous: Option<&ProviderSnapshot>) -> (Vec<SlashCommand>, Vec<Skill>) {
-        let version = previous.and_then(|previous| previous.version.as_deref()).unwrap_or("0.0.0");
-        let built = build_snapshot(BuildSnapshotInput::new(version, &self.ctx.clock.now_iso(), inventory));
-        (
-            keep_non_empty(&built.slash_commands, previous.map(|previous| &*previous.slash_commands)),
-            keep_non_empty(&built.skills, previous.map(|previous| &*previous.skills)),
-        )
     }
 
     // --- Sessions ---
@@ -979,7 +958,6 @@ impl OpenCodeAdapter {
             client: server.client(&directory, None),
             source_session_id: source.session_id,
             first_removed_message_id: source.message_id,
-            directory,
         })
         .await;
         server.release();

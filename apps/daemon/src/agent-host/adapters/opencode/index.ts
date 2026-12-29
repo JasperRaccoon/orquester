@@ -131,9 +131,7 @@ const VERSION_PROBE_TIMEOUT_MS = 15_000;
  * first. That is two phases — spawn to readiness, then the catalogue reads —
  * and each keeps its own deadline inside (`handshakeMs` + `healthMs` in
  * `server.ts`, `authProbeMs`/`probeMs` per call in `loadOpenCodeInventory`).
- * The host's default `authProbeMs` covered the *pair*, so the first probe on a
- * machine measured 10 435 ms against a 10 s window, answered an error, and the
- * user's first visit to Settings showed no OpenCode at all.
+ * The host's default `authProbeMs` does not cover the two together.
  *
  * This is a ceiling for the pathological case, not a target: a warm probe
  * returns in ~20 ms, and a genuinely stuck phase is still cut by that phase's
@@ -145,6 +143,15 @@ export const OPENCODE_SNAPSHOT_TIMEOUT_MS = AGENT_HOST_DEADLINES.coldSnapshotMs;
 interface CachedSnapshot {
   snapshot: ProviderSnapshot;
   at: number;
+}
+
+/** The env input of a child that belongs to `threadId` under the system identity, the only one OpenCode runs under. */
+function systemEnvInput(threadId: string, projectPath?: string): Parameters<AdapterContext["buildEnv"]>[0] {
+  return {
+    ...(projectPath !== undefined ? { projectPath } : {}),
+    threadId,
+    home: { kind: "system", path: process.env.HOME ?? "/" }
+  };
 }
 
 class OpenCodeAdapterImpl implements AgentAdapter {
@@ -214,21 +221,11 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       logger: ctx.logger,
       resolveBin: () => this.resolveBin(),
       buildEnv: ({ projectDir }) =>
-        ctx.buildEnv({
-          // The server is shared by a project's threads, so it is stamped with
-          // the project rather than any one thread's session id. The host
-          // resolves the project's launcher env from `projectPath`; the
-          // `project:<dir>` thread id is the older convention it still
-          // honours, kept here so this works either way.
-          //
-          // `projectPath` is passed through a SPREAD on purpose: the field is
-          // optional on `AdapterContext.buildEnv` and is read by the orchestrator,
-          // and a spread is not subject to excess-property checking — so this
-          // compiles against both shapes and needs no follow-up edit.
-          ...{ projectPath: projectDir },
-          threadId: `project:${projectDir}`,
-          home: { kind: "system", path: process.env.HOME ?? "/" }
-        }),
+        // The server is shared by a project's threads, so it is stamped with
+        // the project rather than any one thread's session id. The host
+        // resolves the project's launcher env from `projectPath`; the
+        // `project:<dir>` thread id is the older convention it still honours.
+        ctx.buildEnv(systemEnvInput(`project:${projectDir}`, projectDir)),
       ...(ctx.autoCompactLimits !== undefined ? { autoCompactLimits: ctx.autoCompactLimits } : {}),
       signal: ctx.signal,
       onStderr: (projectDir, line, poolKey) => {
@@ -392,10 +389,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       .find((server) => server.projectDir === projectDir && server.poolKey === poolKey)?.url;
     for (const [threadId, session] of onServer) {
       const input = this.startInputs.get(threadId);
-      if (!session.detachForRecycle()) {
-        // Cannot happen after the check above; never stop a server under a live session.
-        return "busy";
-      }
+      session.detachForRecycle();
       if (input !== undefined) {
         this.recycled.set(threadId, { ...input, resumeCursor: session.resumeCursor });
       }
@@ -491,10 +485,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     } catch {
       return { installed: false, version: null };
     }
-    const probeEnv = this.ctx.buildEnv({
-      threadId: "probe",
-      home: { kind: "system", path: process.env.HOME ?? "/" }
-    });
+    const probeEnv = this.ctx.buildEnv(systemEnvInput("probe"));
     const child = spawnProviderChild({
       command: bin,
       args: ["--version"],
@@ -596,17 +587,10 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         return snapshot;
       }
 
-      // The cold probe measured 10 435 ms against the host's 10 s budget,
-      // so the user's FIRST visit to Settings showed no OpenCode at all. Two
-      // things fixed that, and both are load-bearing:
-      //
-      //  1. the four catalogue reads are CONCURRENT (`loadOpenCodeInventory`),
-      //     which alone brought a cold probe to ~7.4 s and a warm one to ~20 ms;
-      //  2. the two phases are budgeted SEPARATELY — waiting for the server to
-      //     report ready (`handshakeMs` + `healthMs`, inside the pool) and then
-      //     reading the catalogue (`authProbeMs`/`probeMs` per call) — and the
-      //     host gives this probe `OPENCODE_SNAPSHOT_TIMEOUT_MS` to cover both
-      //     rather than the auth window that covered neither.
+      // The catalogue reads must stay CONCURRENT (`loadOpenCodeInventory`), and
+      // readiness (`handshakeMs` + `healthMs`) and catalogue reads
+      // (`authProbeMs`/`probeMs` per call) are budgeted separately;
+      // `OPENCODE_SNAPSHOT_TIMEOUT_MS` covers both.
       //
       // The CLI inventory is deliberately NOT used here as a fast path: it and
       // `opencode serve` open the same SQLite database, and running them
@@ -632,24 +616,23 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           });
         }
         const inventory = await loadOpenCodeInventory(server.client(cwd));
-        const merged = this.mergeInventory(inventory, cached?.snapshot);
-        const workspace: WorkspaceSnapshot = {
-          cwd,
-          checkedAt,
-          slashCommands: merged.slashCommands,
-          skills: merged.skills
-        };
-        this.workspaceSnapshots.delete(cwd);
-        this.workspaceSnapshots.set(cwd, workspace);
         const snapshot = buildSnapshot({
           version: server.version,
           checkedAt,
           inventory,
-          contextMaximums: server.contextMaximums,
-          workspaceSnapshots: retainWorkspaceSnapshots(this.workspaceSnapshots)
+          contextMaximums: server.contextMaximums
         });
-        snapshot.slashCommands = merged.slashCommands;
-        snapshot.skills = merged.skills;
+        // A list this probe has none of keeps the previous snapshot's.
+        snapshot.slashCommands = keepNonEmpty(snapshot.slashCommands, cached?.snapshot.slashCommands);
+        snapshot.skills = keepNonEmpty(snapshot.skills, cached?.snapshot.skills);
+        this.workspaceSnapshots.delete(cwd);
+        this.workspaceSnapshots.set(cwd, {
+          cwd,
+          checkedAt,
+          slashCommands: snapshot.slashCommands,
+          skills: snapshot.skills
+        });
+        snapshot.workspaceSnapshots = retainWorkspaceSnapshots(this.workspaceSnapshots);
         this.cachedSnapshot = { snapshot, at: Date.now() };
         return snapshot;
       } catch (error) {
@@ -698,10 +681,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         inventory = await loadInventoryFromCli({
           bin,
           cwd: this.ctx.tmpDir(),
-          env: this.ctx.buildEnv({
-            threadId: "probe",
-            home: { kind: "system", path: process.env.HOME ?? "/" }
-          }),
+          env: this.ctx.buildEnv(systemEnvInput("probe")),
           logger: this.ctx.logger,
           signal: this.ctx.signal
         });
@@ -734,21 +714,6 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         status: "error"
       });
     }
-  }
-
-  private mergeInventory(
-    inventory: OpenCodeInventory,
-    previous: ProviderSnapshot | undefined
-  ): { slashCommands: ProviderSnapshot["slashCommands"]; skills: ProviderSnapshot["skills"] } {
-    const built = buildSnapshot({
-      version: previous?.version ?? "0.0.0",
-      checkedAt: this.ctx.clock.nowIso(),
-      inventory
-    });
-    return {
-      slashCommands: keepNonEmpty(built.slashCommands, previous?.slashCommands),
-      skills: keepNonEmpty(built.skills, previous?.skills)
-    };
   }
 
   // -- sessions ------------------------------------------------------------
@@ -808,11 +773,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         ? await prepareOpenCodeBoxServer({
             context: this.ctx,
             start: { ...input, box: input.box },
-            hostEnv: this.ctx.buildEnv({
-              ...{ projectPath: projectDirFor(input) },
-              threadId: `project:${projectDirFor(input)}`,
-              home: { kind: "system", path: process.env.HOME ?? "/" }
-            })
+            hostEnv: this.ctx.buildEnv(systemEnvInput(`project:${projectDirFor(input)}`, projectDirFor(input)))
           })
         : undefined;
     let server: OpenCodeServerHandle;
@@ -1038,9 +999,6 @@ class OpenCodeAdapterImpl implements AgentAdapter {
    * it — the transcript lives only in OpenCode's own store, which
    * `readThread` already reads. Pure and synchronous: the snapshot is the
    * only input, so the host decides when to call it and pays no I/O here.
-   *
-   * Optional on `AgentAdapter` and not yet declared there (the orchestrator owns the seam),
-   * so it is a plain public method; nothing breaks when the declaration lands.
    */
   projectHistory(snapshot: ThreadSnapshot): RuntimeEvent[] {
     return projectOpenCodeHistory(snapshot, {
@@ -1101,11 +1059,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
         ? await prepareOpenCodeBoxServer({
             context: this.ctx,
             start: { threadId: input.threadId, home: input.home, cwd: input.cwd, box: input.box, ...(input.profile !== undefined ? { profile: input.profile } : {}) },
-            hostEnv: this.ctx.buildEnv({
-              ...{ projectPath: projectDirFor(input) },
-              threadId: `project:${projectDirFor(input)}`,
-              home: { kind: "system", path: process.env.HOME ?? "/" }
-            })
+            hostEnv: this.ctx.buildEnv(systemEnvInput(`project:${projectDirFor(input)}`, projectDirFor(input)))
           })
         : undefined;
     // On the CHILD's server: the session store is shared by every key's
@@ -1121,8 +1075,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
       const sessionId = await forkOpenCodeSession({
         client: server.client(directory),
         sourceSessionId: source.sessionId,
-        firstRemovedMessageId: source.messageId,
-        directory
+        firstRemovedMessageId: source.messageId
       });
       return { resumeCursor: { schemaVersion: 1, sessionId } };
     } finally {
@@ -1223,12 +1176,7 @@ async function assertProfileServerPool(input: Pick<StartSessionInput, "profile" 
  * basis of "one `opencode serve` **per project**, shared by its
  * threads".
  *
- * It reads `projectPath` **structurally** rather than off `StartSessionInput`,
- * because the field is the host's to add: until it lands, a thread at
- * `/p/packages/ui` would otherwise key its own server and a project would run
- * as many `opencode serve` children, ports and ~4.3 MB catalogue probes as it
- * has threads. `cwd` is the fallback, which is exactly the old behaviour, so
- * this is correct before and after the seam exists.
+ * `cwd` is the fallback for a start that names no project, or a malformed one.
  *
  * The path is resolved, never trusted verbatim: a directory that does not
  * exist is **not** rejected by the server — it silently serves a different
