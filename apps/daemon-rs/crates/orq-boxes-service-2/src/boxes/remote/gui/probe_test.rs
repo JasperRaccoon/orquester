@@ -208,21 +208,22 @@ async fn uninstallable_packages_are_left_out() {
 #[rt::test]
 async fn dnf_lists_count_only_when_they_offer_openbox() {
     let bin = rt::testing::temp_dir("orq-gui-probe-");
-    for (name, text) in [("sudo", r#"shift; exec "$@""#), ("ffmpeg", "exit 0"), ("rpm", "exit 1"), ("dnf", r#"printf "$ROWS""#)] {
+    // Without --showduplicates dnf leaves out the installed version.
+    let dnf = r#"printf 'Installed Packages\nopenbox.x86_64 3.6.1-26.fc41 @fedora\n'; case " $* " in *" --showduplicates "*) printf "$OFFERED" ;; esac"#;
+    for (name, text) in [("sudo", r#"shift; exec "$@""#), ("ffmpeg", "exit 0"), ("rpm", "exit 1"), ("dnf", dnf)] {
         let path = bin.write(name, &format!("#!/bin/sh\n{text}\n"));
         std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
     // This machine may have apt-get too.
     let script = gui_probe_script(GuiProbeParts { desktop: true, browser: false }).replace("in apt-get dnf", "in dnf");
-    let uninstallable = |rows: &str| {
+    let uninstallable = |offered: &str| {
         let mut env = rt::process::env();
         env.insert("PATH".into(), format!("{}:{}", bin.path(), rt::process::env_var("PATH").unwrap_or_default()));
-        env.insert("ROWS".into(), rows.into());
+        env.insert("OFFERED".into(), offered.into());
         let output = exec_file_sync("/bin/sh", &["-c", &script], SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
         parse_gui_probe(&output).uninstallable
     };
-    let installed = "Installed Packages\\nopenbox.x86_64 3.6.1-26.fc41 @fedora\\n";
-    assert!(uninstallable(installed).is_empty());
+    assert!(uninstallable("").is_empty());
     let offered = uninstallable("Available Packages\\nopenbox.x86_64 3.6.1-26.fc41 fedora\\nxterm.x86_64 390-1.fc41 fedora\\n");
     assert!(offered.iter().any(|name| name == "pulseaudio") && !offered.iter().any(|name| name == "xterm"), "{offered:?}");
 }

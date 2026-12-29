@@ -113,14 +113,15 @@ export function guiProbeScript(parts: { desktop: boolean; browser: boolean }): s
       "done",
       // The package lists are trusted only when they have openbox, which every supported distro
       // ships beside the optional packages: a fresh box often has no lists, or only part of them.
-      // dnf and yum name an installed openbox without any list, under "Installed Packages".
+      // dnf and yum name an installed openbox without any list, under "Installed Packages"; with
+      // --showduplicates the lists offer the installed version too.
       "names=; known=",
       "case $pm in",
       `  apt-get) names='${optionalPackageNames("apt")}'`,
       "    known=$(apt-cache madison openbox $names 2>/dev/null | awk '{ print $1 }') ;;",
       `  dnf | yum) names='${optionalPackageNames("dnf")}'`,
       '    as_root=; [ "$(id -u)" = 0 ] || as_root="sudo -n"',
-      '    if list=$($as_root "$pm" -C -q list openbox $names 2>/dev/null </dev/null); then',
+      '    if list=$($as_root "$pm" -C -q list --showduplicates openbox $names 2>/dev/null </dev/null); then',
       "      known=$(printf '%s\\n' \"$list\" | awk '/^[A-Z][a-z]+ [Pp]ackages$/ { skip = $1 == \"Installed\"; next } !skip { sub(/\\.[^.]*$/, \"\", $1); print $1 }')",
       "    fi ;;",
       "esac",

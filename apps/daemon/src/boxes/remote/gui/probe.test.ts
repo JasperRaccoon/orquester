@@ -188,15 +188,15 @@ test("dnf's lists count only when they offer openbox: an installed one is listed
   await stub("sudo", 'shift; exec "$@"');
   await stub("ffmpeg", "exit 0");
   await stub("rpm", "exit 1");
-  await stub("dnf", 'printf "$ROWS"');
+  // Without --showduplicates dnf leaves out the installed version.
+  await stub("dnf", `printf 'Installed Packages\\nopenbox.x86_64 3.6.1-26.fc41 @fedora\\n'; case " $* " in *" --showduplicates "*) printf "$OFFERED" ;; esac`);
   // This machine may have apt-get too.
   const script = guiProbeScript({ desktop: true, browser: false }).replace("in apt-get dnf", "in dnf");
-  const uninstallable = (rows: string) => {
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, ROWS: rows };
+  const uninstallable = (offered: string) => {
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, OFFERED: offered };
     return parseGuiProbe(execFileSync("/bin/sh", ["-c", script], { env, encoding: "utf8" })).uninstallable;
   };
-  const installed = "Installed Packages\\nopenbox.x86_64 3.6.1-26.fc41 @fedora\\n";
-  assert.deepEqual(uninstallable(installed), []);
+  assert.deepEqual(uninstallable(""), []);
   const offered = uninstallable("Available Packages\\nopenbox.x86_64 3.6.1-26.fc41 fedora\\nxterm.x86_64 390-1.fc41 fedora\\n");
   assert.ok(offered.includes("pulseaudio") && !offered.includes("xterm"), offered.join(" "));
 });
