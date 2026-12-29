@@ -3,7 +3,8 @@
 //! runs detached (output to `logs/hub.log`, the token redacted by `hub-launcher.mjs`) so a daemon restart reattaches to it; its
 //! pid and port are in the host's state file. Supervision polls (a reattached hub is not our child): a dead or unhealthy hub is
 //! restarted with exponential backoff, reset after 60 s healthy. A machine that cannot be read says nothing about its hub: the hub
-//! stays recorded, and is stopped before another one starts.
+//! stays recorded, and is stopped before another one starts. So is one that no record names (the way to the machine failed while it
+//! started), found by its own state file.
 //!
 //! Capture sessions linger for minutes after the last viewer leaves (ffmpeg keeps re-encoding a still screen) and the hub has no
 //! API to end one without killing the emulator, so the hub is restarted ("recycled") once it has capture children and nobody
@@ -222,7 +223,7 @@ impl HubSupervisor {
         }
         self.record.replace(Some(record.clone()));
         ours?;
-        let Some(token) = self.read_token(&record).await else { return Ok(false) };
+        let Some(token) = self.read_token(&record).await? else { return Ok(false) };
         if !self.healthy(record.port).await {
             return Ok(false);
         }
@@ -411,6 +412,7 @@ impl HubSupervisor {
         let Some(cli) = (self.deps.cli)() else { return Err(Error::new("expo-device-hub is not installed.")) };
         self.set_status(HubStatus::Starting, None);
         self.kill().await?;
+        self.reap_strays().await?;
         let port = match preferred_port {
             Some(port) if self.x.is_port_free(port).await? => port,
             _ => self.x.pick_free_port().await?,
@@ -428,7 +430,7 @@ impl HubSupervisor {
             if !is_process_alive(pid, Some(&*self.x)).await? {
                 break;
             }
-            if let Some(token) = self.read_token(&record).await
+            if let Ok(Some(token)) = self.read_token(&record).await
                 && self.healthy(port).await
             {
                 self.session_token.replace(Some(token));
@@ -454,7 +456,7 @@ impl HubSupervisor {
     async fn kill(&self) -> rt::Result<()> {
         let (record, token) = (self.record.take(), self.session_token.take());
         let Some(record) = record else { return Ok(()) };
-        if let Err(error) = self.end_process(record.pid).await {
+        if let Err(error) = self.end_ours(record.pid).await {
             self.record.replace(Some(record));
             self.session_token.replace(token);
             return Err(error);
@@ -464,25 +466,50 @@ impl HubSupervisor {
         Ok(())
     }
 
+    async fn end_ours(&self, pid: i64) -> rt::Result<()> {
+        if process_matches(pid, &self.deps.marker, &[], Some(&*self.x)).await? { self.end_process(pid).await } else { Ok(()) }
+    }
+
+    /// SIGTERM, then SIGKILL when it does not end.
     async fn end_process(&self, pid: i64) -> rt::Result<()> {
-        if process_matches(pid, &self.deps.marker, &[], Some(&*self.x)).await? {
-            self.x.signal(Some(pid), pid, SIGTERM).await?;
-            if !wait_for_exit(pid, 10_000, Some(200), Some(&*self.x)).await? {
-                self.x.signal(Some(pid), pid, SIGKILL).await?;
-                wait_for_exit(pid, 5_000, Some(200), Some(&*self.x)).await?;
-            }
+        self.x.signal(Some(pid), pid, SIGTERM).await?;
+        if !wait_for_exit(pid, 10_000, Some(200), Some(&*self.x)).await? {
+            self.x.signal(Some(pid), pid, SIGKILL).await?;
+            wait_for_exit(pid, 5_000, Some(200), Some(&*self.x)).await?;
         }
         Ok(())
     }
 
-    /// The token a hub published, when it is this record's.
-    async fn read_token(&self, record: &HubRecord) -> Option<String> {
-        let file = rt::path::join(&[&self.deps.hub_state_dir, &format!("server-{}.json", record.port)]);
-        let state = json::parse(&self.x.read_text(&file).await.ok()??).ok()?;
-        if json::get_num(&state, &["pid"]) != Some(record.pid as f64) {
-            return None;
+    /// Stop the hubs of this appdir whose start got no answer (only the state file each one wrote names them), and drop those files.
+    async fn reap_strays(&self) -> rt::Result<()> {
+        for name in self.x.list(&self.deps.hub_state_dir).await? {
+            if !rt::re!(r"^server-\d+\.json$").test(&name) {
+                continue;
+            }
+            let state = self.read_state(&name).await?;
+            let pid = state.as_ref().and_then(|state| json::get_num(state, &["pid"])).filter(|pid| num::is_integer(*pid)).map(|pid| pid as i64);
+            if let Some(pid) = pid
+                && process_matches(pid, &self.deps.marker, &[&self.launcher], Some(&*self.x)).await?
+            {
+                self.deps.logger.warn(&format!("[devices] stopping a stray device hub (pid {pid})"));
+                self.end_process(pid).await?;
+            }
+            self.x.remove(&rt::path::join(&[&self.deps.hub_state_dir, &name])).await?;
         }
-        json::get_str(&state, &["token"]).filter(|token| !token.is_empty()).map(String::from)
+        Ok(())
+    }
+
+    /// The token a hub published, when it is this record's; fails when the machine cannot be read.
+    async fn read_token(&self, record: &HubRecord) -> rt::Result<Option<String>> {
+        let state = self.read_state(&format!("server-{}.json", record.port)).await?;
+        let state = state.filter(|state| json::get_num(state, &["pid"]) == Some(record.pid as f64));
+        Ok(state.and_then(|state| json::get_str(&state, &["token"]).filter(|token| !token.is_empty()).map(String::from)))
+    }
+
+    /// What a hub wrote in its state dir, or `None` when there is no such file or it is not JSON.
+    async fn read_state(&self, name: &str) -> rt::Result<Option<json::Value>> {
+        let text = self.x.read_text(&rt::path::join(&[&self.deps.hub_state_dir, name])).await?;
+        Ok(text.and_then(|text| json::parse(&text).ok()))
     }
 
     /// The way to `port` (opened once per port; a box forwards it).

@@ -57,7 +57,7 @@ async function hubMachine(t: TestContext) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const machine = { unreachable: false, dropsAfterSpawn: false, spawned: 0, running: new Set<number>() };
+  const machine = { unreachable: false, dropsAfterSpawn: false, spawnUnanswered: false, stateUnreadable: false, spawned: 0, running: new Set<number>() };
   const read = () => {
     if (machine.unreachable) throw new Error("reading the box failed: no answer");
   };
@@ -68,9 +68,13 @@ async function hubMachine(t: TestContext) {
       const pid = 1000 + ++machine.spawned;
       machine.running.add(pid);
       machine.unreachable = machine.dropsAfterSpawn;
+      if (machine.spawnUnanswered) throw new Error("node did not start in the box: no answer");
       return pid;
     },
+    list: async (path) => (path === "/state" && machine.spawned > 0 ? ["server-20001.json"] : []),
+    remove: async () => undefined,
     async readText(path) {
+      if (machine.stateUnreadable) throw new Error("reading the box failed: no answer");
       if (path !== "/state/server-20001.json") return null;
       return JSON.stringify({ pid: 1000 + machine.spawned, token: "hub-token" });
     },
@@ -116,6 +120,28 @@ test("hub: a hub whose start could not be followed is stopped before another one
   await hub.start();
   assert.equal(hub.status(), "running");
   assert.deepEqual([...machine.running], [1002]);
+});
+
+test("hub: a hub that started without telling its pid is stopped before another one starts", async (t) => {
+  const { machine, hub } = await hubMachine(t);
+  machine.spawnUnanswered = true;
+  await assert.rejects(hub.start(), /did not start/);
+  assert.deepEqual([...machine.running], [1001]);
+  machine.spawnUnanswered = false;
+  await hub.start();
+  assert.deepEqual([...machine.running], [1002]);
+});
+
+test("hub: a machine lost while the hub's token is read fails the reattach, and a later one keeps the hub", async (t) => {
+  const { machine, hub } = await hubMachine(t);
+  await hub.start();
+  const record = hub.current()!;
+  await hub.forget();
+  machine.stateUnreadable = true;
+  await assert.rejects(hub.attach(record), /no answer/);
+  machine.stateUnreadable = false;
+  assert.equal(await hub.attach(record), true);
+  assert.deepEqual([...machine.running], [1001]);
 });
 
 test("hub: a recorded hub that no longer answers is stopped before another one starts", async (t) => {

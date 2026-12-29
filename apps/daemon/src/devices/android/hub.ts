@@ -5,7 +5,8 @@
  * `hub-launcher.mjs`) so a daemon restart reattaches to it; its pid and port are in the host's
  * state file. Supervision polls (a reattached hub is not our child): a dead or unhealthy hub is
  * restarted with exponential backoff, reset after 60 s healthy. A machine that cannot be read says
- * nothing about its hub: the hub stays recorded, and is stopped before another one starts.
+ * nothing about its hub: the hub stays recorded, and is stopped before another one starts. So is one
+ * that no record names (the way to the machine failed while it started), found by its own state file.
  *
  * Capture sessions linger for minutes after the last viewer leaves (ffmpeg keeps re-encoding a
  * still screen) and the hub has no API to end one without killing the emulator, so the hub is
@@ -318,6 +319,7 @@ export class HubSupervisor {
     if (!cli) throw new Error("expo-device-hub is not installed.");
     this.setStatus("starting", null);
     await this.kill();
+    await this.reapStrays();
     const port = preferredPort !== undefined && (await this.x.isPortFree(preferredPort)) ? preferredPort : await this.x.pickFreePort();
     let pid: number;
     try {
@@ -331,7 +333,7 @@ export class HubSupervisor {
     const deadline = Date.now() + HUB_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
       if (!(await isProcessAlive(pid, this.x))) break;
-      const token = await this.readToken(record);
+      const token = await this.readToken(record).catch(() => null);
       if (token && (await this.healthy(port))) {
         this.sessionToken = token;
         this.healthySince = Date.now();
@@ -359,13 +361,7 @@ export class HubSupervisor {
     this.sessionToken = null;
     if (!record) return;
     try {
-      if (await processMatches(record.pid, this.deps.marker, [], this.x)) {
-        await this.x.signal(record.pid, record.pid, "SIGTERM");
-        if (!(await waitForExit(record.pid, 10_000, 200, this.x))) {
-          await this.x.signal(record.pid, record.pid, "SIGKILL");
-          await waitForExit(record.pid, 5_000, 200, this.x);
-        }
-      }
+      if (await processMatches(record.pid, this.deps.marker, [], this.x)) await this.endProcess(record.pid);
     } catch (error) {
       this.record = record;
       this.sessionToken = sessionToken;
@@ -375,12 +371,39 @@ export class HubSupervisor {
     await this.deps.persist(null).catch(() => undefined);
   }
 
+  /** SIGTERM, then SIGKILL when it does not end. */
+  private async endProcess(pid: number): Promise<void> {
+    await this.x.signal(pid, pid, "SIGTERM");
+    if (await waitForExit(pid, 10_000, 200, this.x)) return;
+    await this.x.signal(pid, pid, "SIGKILL");
+    await waitForExit(pid, 5_000, 200, this.x);
+  }
+
+  /** Stop the hubs of this appdir whose start got no answer (only the state file each one wrote names them), and drop those files. */
+  private async reapStrays(): Promise<void> {
+    for (const name of await this.x.list(this.deps.hubStateDir)) {
+      if (!/^server-\d+\.json$/.test(name)) continue;
+      const pid = (await this.readState(name))?.pid;
+      if (typeof pid === "number" && (await processMatches(pid, this.deps.marker, [this.launcher], this.x))) {
+        this.deps.logger.warn(`[devices] stopping a stray device hub (pid ${pid})`);
+        await this.endProcess(pid);
+      }
+      await this.x.remove(join(this.deps.hubStateDir, name));
+    }
+  }
+
+  /** The token a hub published, when it is this record's; rejects when the machine cannot be read. */
   private async readToken(record: HubRecord): Promise<string | null> {
+    const state = await this.readState(`server-${record.port}.json`);
+    return state?.pid === record.pid && typeof state.token === "string" && state.token.length > 0 ? state.token : null;
+  }
+
+  /** What a hub wrote in its state dir, or null when there is no such file or it is not JSON. */
+  private async readState(name: string): Promise<{ pid?: unknown; token?: unknown } | null> {
+    const text = await this.x.readText(join(this.deps.hubStateDir, name));
+    if (text === null) return null;
     try {
-      const text = await this.x.readText(join(this.deps.hubStateDir, `server-${record.port}.json`));
-      if (text === null) return null;
-      const state = JSON.parse(text) as { pid?: unknown; token?: unknown };
-      return state.pid === record.pid && typeof state.token === "string" && state.token.length > 0 ? state.token : null;
+      return JSON.parse(text) as { pid?: unknown; token?: unknown } | null;
     } catch {
       return null;
     }

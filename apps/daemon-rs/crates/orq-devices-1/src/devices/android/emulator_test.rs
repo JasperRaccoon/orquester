@@ -156,6 +156,10 @@ pub struct Machine {
     pub on_spawn: Option<Box<dyn Fn(&Machine, DetachedSpawn) -> i64>>,
     /// Its processes cannot be read or signalled.
     pub unreachable: Cell<bool>,
+    /// The answer of a `spawn_detached` that started its program got lost.
+    pub spawn_unanswered: Cell<bool>,
+    /// Its files cannot be read.
+    pub files_unreadable: Cell<bool>,
 }
 impl Machine {
     fn reach(&self) -> rt::Result<()> {
@@ -184,9 +188,13 @@ impl DeviceExecutor for Machine {
         unreachable!()
     }
     async fn spawn_detached(&self, _: &str, _: &[String], options: DetachedSpawn) -> rt::Result<i64> {
-        Ok((self.on_spawn.as_ref().unwrap())(self, options))
+        let pid = (self.on_spawn.as_ref().unwrap())(self, options);
+        if self.spawn_unanswered.get() { Err(Error::new("node did not start in the box: no answer")) } else { Ok(pid) }
     }
     async fn read_text(&self, path: &str) -> rt::Result<Option<String>> {
+        if self.files_unreadable.get() {
+            return Err(Error::new("reading the box failed: no answer"));
+        }
         Ok(self.files.borrow().get(path).cloned())
     }
     async fn write_text(&self, _: &str, _: &str, _: Option<u32>) -> rt::Result<()> {
@@ -198,14 +206,15 @@ impl DeviceExecutor for Machine {
     async fn mkdir(&self, _: &str, _: Option<u32>) -> rt::Result<()> {
         unreachable!()
     }
-    async fn remove(&self, _: &str) -> rt::Result<()> {
-        unreachable!()
+    async fn remove(&self, path: &str) -> rt::Result<()> {
+        self.files.borrow_mut().remove(path);
+        Ok(())
     }
     async fn rename(&self, _: &str, _: &str) -> rt::Result<()> {
         unreachable!()
     }
-    async fn list(&self, _: &str) -> rt::Result<Vec<String>> {
-        unreachable!()
+    async fn list(&self, path: &str) -> rt::Result<Vec<String>> {
+        Ok(self.files.borrow().keys().filter_map(|file| file.strip_prefix(path)?.strip_prefix('/').map(String::from)).collect())
     }
     async fn proc_stats(&self) -> rt::Result<Vec<ProcStat>> {
         Ok(self.procs.borrow().iter().map(|proc| proc.stat.clone()).collect())

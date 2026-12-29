@@ -180,6 +180,34 @@ async fn a_hub_whose_start_could_not_be_followed_is_stopped_first() {
     hub.detach();
 }
 
+/// hub: a hub that started without telling its pid is stopped before another one starts
+#[rt::test]
+async fn a_hub_that_started_without_telling_its_pid_is_stopped_first() {
+    let (machine, hub, _server) = hub_machine(&Rc::default()).await;
+    machine.spawn_unanswered.set(true);
+    assert!(hub.start().await.unwrap_err().message().contains("did not start"));
+    assert_eq!(running(&machine), [1001]);
+    machine.spawn_unanswered.set(false);
+    hub.start().await.unwrap();
+    assert_eq!(running(&machine), [1002]);
+    hub.detach();
+}
+
+/// hub: a machine lost while the hub's token is read fails the reattach, and a later one keeps the hub
+#[rt::test]
+async fn a_machine_lost_while_the_token_is_read_fails_the_reattach() {
+    let (machine, hub, _server) = hub_machine(&Rc::default()).await;
+    hub.start().await.unwrap();
+    let record = hub.current().unwrap();
+    hub.forget().await.unwrap();
+    machine.files_unreadable.set(true);
+    assert!(hub.attach(record.clone()).await.unwrap_err().message().contains("no answer"));
+    machine.files_unreadable.set(false);
+    assert!(hub.attach(record).await.unwrap());
+    assert_eq!(running(&machine), [1001]);
+    hub.detach();
+}
+
 /// hub: a recorded hub that no longer answers is stopped before another one starts
 #[rt::test]
 async fn a_recorded_hub_that_no_longer_answers_is_stopped_first() {
