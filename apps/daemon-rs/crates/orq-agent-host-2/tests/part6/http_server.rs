@@ -1250,15 +1250,13 @@ async fn confirm_only_answers_a_child_the_host_holds_and_never_creates_one() {
     assert_eq!((absent.status, absent.code()), (404, "THREAD_NOT_FOUND"));
     assert_eq!(h.get(&agent_host_routes::read("fork-child-3")).await.status, 404, "nothing was created");
 
-    // Two forks of one child at once: one `thread.created`, both answered with it.
-    let post = |body: Value| {
-        let (socket_path, fork) = (h.socket_path(), fork.clone());
-        rt::spawn(async move { call(&socket_path, "POST", &fork, TOKEN, Some(body)).await.status })
-    };
-    let (one, two) = (post(body.clone()), post(body));
-    assert_eq!([one.await, two.await], [200, 200]);
-    let created = |event: &&Rc<DomainEvent>| rt::json::to_value(&***event)["type"] == "thread.created";
-    assert_eq!(h.host.store.logs.borrow()["fork-child-3"].iter().filter(created).count(), 1);
+    // Two forks of one child at once: one `thread.created`, both answered with it. Straight at the orchestrator, where they overlap; over the
+    // socket the first is done before the second arrives.
+    let cut = || h.host.orchestrator.fork_thread(&parent_id, serde_json::from_value(body.clone()).unwrap());
+    let (one, two) = (cut(), cut());
+    assert_eq!([one.await.unwrap().head.id.as_str(), two.await.unwrap().head.id.as_str()], ["fork-child-3", "fork-child-3"]);
+    let created = h.host.store.logs.borrow()["fork-child-3"].iter().filter(|event| rt::json::to_value(&***event)["type"] == "thread.created").count();
+    assert_eq!(created, 1);
     assert_eq!(h.thread("fork-child-3").await["head"]["lineage"]["parentThreadId"], json!(parent_id));
     let confirmed = h.post(&fork, confirm).await;
     assert_eq!(confirmed.status, 200);

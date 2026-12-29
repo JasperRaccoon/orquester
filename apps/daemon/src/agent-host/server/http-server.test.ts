@@ -1492,7 +1492,7 @@ describe("agent host server — thread lineage's fork route", () => {
       title: "Fork",
       refId: "claude",
       accountId: "acc1",
-      home: "account",
+      home: "account" as const,
       modelSelection: undefined,
       runtimeMode: undefined,
       fork: {}
@@ -1502,12 +1502,13 @@ describe("agent host server — thread lineage's fork route", () => {
     assert.equal((absent.body as { error: { code: string } }).error.code, "THREAD_NOT_FOUND");
     assert.equal((await h.call("GET", agentHostRoutes.read("fork-child-3"))).status, 404, "nothing was created");
 
-    // Two forks of one child at once: one `thread.created`, both answered with it.
-    const [one, two] = await Promise.all([
-      h.call("POST", agentHostRoutes.forkThread(parentId), body),
-      h.call("POST", agentHostRoutes.forkThread(parentId), body)
+    // Two forks of one child at once: one `thread.created`, both answered with it. Straight at the
+    // orchestrator, where they overlap; over the socket the first is done before the second arrives.
+    const forks = await Promise.all([
+      h.host.orchestrator.forkThread(parentId, body),
+      h.host.orchestrator.forkThread(parentId, body)
     ]);
-    assert.deepEqual([one.status, two.status], [200, 200]);
+    assert.deepEqual(forks.map((fork) => fork.head.id), ["fork-child-3", "fork-child-3"]);
     const log = h.host.store.logs.get("fork-child-3") ?? [];
     assert.equal(log.filter((event) => event.type === "thread.created").length, 1);
     const read = await h.call("GET", agentHostRoutes.read("fork-child-3"));
