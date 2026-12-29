@@ -249,6 +249,8 @@ pub struct FakeMacBox {
     pub archive_listing: RefCell<FakeArchiveListing>,
     /// Hold every `simslim on` until released (tests of preemption); `None`: answer at once.
     pub hold_slim: RefCell<Option<Promise<()>>>,
+    /// Hold every `simctl bootstatus` until released; `None`: answer at once.
+    pub hold_boot_status: RefCell<Option<Promise<()>>>,
     /// Finite commands that have not exited, by pid.
     pending_commands: RefCell<IndexMap<i64, Promise<()>>>,
     /// The connection's `on_status`.
@@ -288,6 +290,7 @@ impl FakeMacBox {
             fail_next: RefCell::default(),
             archive_listing: RefCell::default(),
             hold_slim: RefCell::default(),
+            hold_boot_status: RefCell::default(),
             pending_commands: RefCell::default(),
             status: Emitter::default(),
             next_pid: Cell::new(5000),
@@ -517,7 +520,19 @@ impl FakeMacBox {
             }
         } else if command == "xcrun" && arg(0) == "simctl" {
             self.log(format!("simctl {}", args[1..].join(" ")));
-            self.simctl(&args[1..]).end(&proc);
+            let held = self.hold_boot_status.borrow().clone().filter(|_| arg(1) == "bootstatus");
+            if let Some(held) = held {
+                let (this, proc, args) = (self.rc(), proc.clone(), args[1..].to_vec());
+                rt::spawn(async move {
+                    held.await;
+                    if !proc.killed() {
+                        this.simctl(&args).end(&proc);
+                    }
+                })
+                .detach();
+            } else {
+                self.simctl(&args[1..]).end(&proc);
+            }
         } else if arg(0) == "-e" && arg(1) == AGENT_DEVICE_START_SCRIPT {
             self.log("agent-device-start");
             self.agent_running.set(true);

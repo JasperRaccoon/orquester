@@ -483,6 +483,27 @@ async fn stopped_while_it_prepares_ends_the_prepare_and_leaves_no_helper_forward
     assert!(error.message().contains("no longer a device host"), "{error}");
 }
 
+/// stopped while it warms the runner, ends the warm-up: nothing starts agent-device again
+#[rt::test(paused)]
+async fn stopped_while_it_warms_the_runner_ends_the_warm_up_nothing_starts_agent_device_again() {
+    let setup = Setup::new(FakeMacBoxOptions::default());
+    let host = setup.own();
+    let release = Deferred::new();
+    *setup.mac.hold_boot_status.borrow_mut() = Some(release.promise());
+    host.ensure_ready(&signal(), Rc::new(|_| ()), None).await.unwrap();
+    until(|| setup.log_has(|line| line.starts_with("simctl bootstatus ")), "the warm-up's simulator boot").await;
+    let stopping = host.clone();
+    let stopped = rt::spawn(async move { stopping.stop_helpers().await.unwrap() });
+    turn().await;
+    release.resolve(());
+    stopped.await;
+    setup.mac.drain().await;
+    let log = setup.mac.log.borrow();
+    let agent_device: Vec<&String> = log.iter().filter(|line| line.starts_with("agent-device ")).collect();
+    assert!(matches!(&agent_device[..], [stop] if stop.starts_with("agent-device daemon stop ")), "{agent_device:?}");
+    assert_eq!(setup.mac.sims.borrow().len(), 0);
+}
+
 /// drains near its box's time limit
 #[rt::test(paused)]
 async fn drains_near_its_boxs_time_limit() {

@@ -213,7 +213,7 @@ export class BoxDeviceHost implements DeviceHost {
   private localCli: string | null = null;
   private checkedAt: string | null = null;
   private preparing: Promise<void> | null = null;
-  /** Aborts the prepare in progress ({@link stopPreparing}). */
+  /** Aborts the prepare in progress and the runner warm-up ({@link stopPreparing}). */
   private prepareAbort = new AbortController();
   private readonly progressListeners = new Set<(progress: DeviceHostProgress) => void>();
   private warming: Promise<void> | null = null;
@@ -435,7 +435,10 @@ export class BoxDeviceHost implements DeviceHost {
     return onProgress ? run.finally(() => this.progressListeners.delete(onProgress)) : run;
   }
 
-  /** End the prepare in progress (it rejects with `CANCELLED`) and wait for it: what it started is then known, and can be stopped. */
+  /**
+   * End the runner warm-up and the prepare in progress (it rejects with `CANCELLED`), and wait for the
+   * prepare: what it started is then known, and can be stopped.
+   */
   private async stopPreparing(): Promise<void> {
     this.prepareAbort.abort(new DeviceError("CANCELLED", `${this.label} was stopped while it was being prepared.`));
     this.prepareAbort = new AbortController();
@@ -704,7 +707,7 @@ export class BoxDeviceHost implements DeviceHost {
    */
   private startWarm(link: BoxConnection): void {
     if (this.warmed || this.warming) return;
-    this.warming = this.warmRunner(link)
+    this.warming = this.warmRunner(link, this.prepareAbort.signal)
       .then(
         () => {
           this.warmed = true;
@@ -717,7 +720,7 @@ export class BoxDeviceHost implements DeviceHost {
       });
   }
 
-  private async warmRunner(link: BoxConnection): Promise<void> {
+  private async warmRunner(link: BoxConnection, stopped: AbortSignal): Promise<void> {
     const probe = this.probe;
     if (!probe?.nodePath) return;
     const layout = this.layout(link);
@@ -730,16 +733,18 @@ export class BoxDeviceHost implements DeviceHost {
     const restored =
       this.kind === "box" &&
       (await link.request("fs.stat", { path: posix.join(link.sys.home, APPLE_RUNNER_BUILD_DIR) }).catch(() => null))?.kind === "dir";
-    if (!restored) await this.buildRunner(link, probe, layout);
+    if (!restored) await this.buildRunner(link, probe, layout, stopped);
     await link.writeFile(marker, `${built}\n`, { mode: 0o600 });
   }
 
-  private async buildRunner(link: BoxConnection, probe: RemoteProbe, layout: RemoteLayout): Promise<void> {
-    const signal = AbortSignal.timeout(TIMING.warmMs);
+  private async buildRunner(link: BoxConnection, probe: RemoteProbe, layout: RemoteLayout, stopped: AbortSignal): Promise<void> {
+    const signal = AbortSignal.any([AbortSignal.timeout(TIMING.warmMs), stopped]);
     const catalog = parseSimCatalog((await this.simctl(link, ["list", "-j", "devicetypes", "runtimes"], signal)).stdout);
     const target = newestIphoneTarget(catalog);
     if (!target) throw new Error("no iOS runtime with an iPhone simulator");
-    const udid = (await this.simctl(link, ["create", WARM_SIM_NAME, target.deviceTypeId, target.runtimeId], signal)).stdout.trim();
+    signal.throwIfAborted();
+    // Not aborted: only its answer names the simulator to delete.
+    const udid = (await this.simctl(link, ["create", WARM_SIM_NAME, target.deviceTypeId, target.runtimeId])).stdout.trim();
     try {
       await this.simctl(link, ["boot", udid], signal);
       await this.simctl(link, ["bootstatus", udid, "-b"], signal, TIMING.bootStatusMs);
@@ -1130,6 +1135,8 @@ export class BoxDeviceHost implements DeviceHost {
     const link = this.deps.connection();
     const probe = this.probe;
     this.simPool?.stop();
+    // Its commands would start the agent-device daemon again.
+    await this.warming;
     await this.deps.directGate?.stop();
     await this.closeHub();
     await this.closeAgent();

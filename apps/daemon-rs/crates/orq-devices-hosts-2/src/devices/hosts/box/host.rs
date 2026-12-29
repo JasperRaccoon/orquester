@@ -207,7 +207,7 @@ pub struct BoxDeviceHost {
     local_cli: RefCell<Option<String>>,
     checked_at: RefCell<Option<String>>,
     preparing: RefCell<Option<Promise<rt::Result<()>>>>,
-    /// Aborts the prepare in progress ([`Self::stop_preparing`]).
+    /// Aborts the prepare in progress and the runner warm-up ([`Self::stop_preparing`]).
     prepare_abort: RefCell<AbortController>,
     progress_listeners: RefCell<Vec<ProgressFn>>,
     warming: RefCell<Option<Promise<()>>>,
@@ -354,7 +354,8 @@ impl BoxDeviceHost {
         preparing
     }
 
-    /// End the prepare in progress (it fails with `CANCELLED`) and wait for it: what it started is then known, and can be stopped.
+    /// End the runner warm-up and the prepare in progress (it fails with `CANCELLED`), and wait for the prepare: what it started is
+    /// then known, and can be stopped.
     async fn stop_preparing(&self) {
         let message = format!("{} was stopped while it was being prepared.", self.deps.label);
         let abort = self.prepare_abort.take();
@@ -379,6 +380,11 @@ impl BoxDeviceHost {
         let link = (self.deps.connection)();
         let probe = self.probe.borrow().clone();
         self.with_pool(|pool| pool.stop());
+        // Its commands would start the agent-device daemon again.
+        let warming = self.warming.borrow().clone();
+        if let Some(warming) = warming {
+            warming.await;
+        }
         if let Some(gate) = &self.deps.direct_gate {
             gate.stop().await;
         }
@@ -1072,9 +1078,9 @@ impl BoxDeviceHost {
         if self.warmed.get() || self.warming.borrow().is_some() {
             return;
         }
-        let (this, link) = (self.rc(), link.clone());
+        let (this, link, stopped) = (self.rc(), link.clone(), self.prepare_abort.borrow().signal());
         let warming = rt::spawn(async move {
-            match this.warm_runner(&*link).await {
+            match this.warm_runner(&*link, &stopped).await {
                 Ok(()) => this.warmed.set(true),
                 Err(error) => this.warn(format!("warming agent-device on {} failed", this.id), error.message()),
             }
@@ -1086,7 +1092,7 @@ impl BoxDeviceHost {
         }
     }
 
-    async fn warm_runner(&self, link: &dyn BoxConnection) -> rt::Result<()> {
+    async fn warm_runner(&self, link: &dyn BoxConnection, stopped: &AbortSignal) -> rt::Result<()> {
         let probe = self.probe.borrow().clone();
         let Some((probe, node)) = probe.as_ref().and_then(|probe| Some((probe, probe.node_path.as_deref()?))) else { return Ok(()) };
         let layout = self.layout(link);
@@ -1106,17 +1112,19 @@ impl BoxDeviceHost {
             restored = stat.ok().flatten().is_some_and(|stat| stat.kind == BoxFsKind::Dir);
         }
         if !restored {
-            self.build_runner(link, probe, node, &layout).await?;
+            self.build_runner(link, probe, node, &layout, stopped).await?;
         }
         link.write_file(&marker, format!("{built}\n").into(), BoxWriteFileOptions { mode: Some(0o600), mkdirs: None }).await
     }
 
-    async fn build_runner(&self, link: &dyn BoxConnection, probe: &RemoteProbe, node: &str, layout: &RemoteLayout) -> rt::Result<()> {
-        let signal = AbortSignal::timeout(TIMING.warm_ms);
+    async fn build_runner(&self, link: &dyn BoxConnection, probe: &RemoteProbe, node: &str, layout: &RemoteLayout, stopped: &AbortSignal) -> rt::Result<()> {
+        let signal = AbortSignal::any(&[AbortSignal::timeout(TIMING.warm_ms), stopped.clone()]);
         let catalog = self.sim_catalog(link, &signal).await?;
         let target = newest_iphone_target(&catalog).ok_or_else(|| Error::new("no iOS runtime with an iPhone simulator"))?;
         let create = ["create", WARM_SIM_NAME, &target.device_type_id, &target.runtime_id];
-        let created = self.simctl(link, &create, Some(&signal), TIMING.command_ms).await?;
+        signal.throw_if_aborted()?;
+        // Not aborted: only its answer names the simulator to delete.
+        let created = self.simctl(link, &create, None, TIMING.command_ms).await?;
         let udid = str16::trim(&created.stdout);
         let warmed = self.open_settings(link, probe, node, layout, udid, &signal).await;
         let _ = self.delete_simulator(link, udid, &AbortSignal::timeout(TIMING.command_ms)).await;

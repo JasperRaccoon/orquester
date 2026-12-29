@@ -340,6 +340,20 @@ describe("BoxDeviceHost", () => {
     await assert.rejects(host.ensureReady(new AbortController().signal, () => undefined), /no longer a device host/);
   });
 
+  it("stopped while it warms the runner, ends the warm-up: nothing starts agent-device again", async () => {
+    const host = makeHost({ kind: "byo", label: "Studio (your Mac)", record: () => boxRecord({ provider: "byo", purpose: "machine" }) });
+    let release!: () => void;
+    box.holdBootStatus = new Promise((resolve) => (release = resolve));
+    await host.ensureReady(new AbortController().signal, () => undefined);
+    await until(() => box.log.some((line) => line.startsWith("simctl bootstatus ")), "the warm-up's simulator boot");
+    const stopped = host.stopHelpers();
+    release();
+    await stopped;
+    await box.drain();
+    assert.deepEqual(box.log.filter((line) => line.startsWith("agent-device ")).map((line) => line.split(" ").slice(1, 3).join(" ")), ["daemon stop"]);
+    assert.equal(box.sims.size, 0);
+  });
+
   it("drains near its box's time limit", () => {
     const host = makeHost({ record: () => boxRecord({ deadlineAt: "2026-10-27T11:10:00.000Z" }) });
     assert.deepEqual(host.pool(), { draining: true, drainReason: "deadline", warm: false, idleSince: null });

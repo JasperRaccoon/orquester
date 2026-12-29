@@ -159,6 +159,8 @@ export class FakeMacBox {
   };
   /** Hold every `simslim on` until released (tests of preemption); null: answer at once. */
   holdSlim: Promise<void> | null = null;
+  /** Hold every `simctl bootstatus` until released; null: answer at once. */
+  holdBootStatus: Promise<void> | null = null;
   private readonly status = new EventEmitter();
   private nextPid = 5000;
   private nextUdid = 1;
@@ -333,8 +335,12 @@ export class FakeMacBox {
       }
       if (options.command === "xcrun" && args[0] === "simctl") {
         box.log.push(`simctl ${args.slice(1).join(" ")}`);
-        const result = box.simctl(args.slice(1));
-        proc.finish(result.code, result.stdout ?? "", result.stderr ?? "");
+        const answer = () => {
+          const result = box.simctl(args.slice(1));
+          proc.finish(result.code, result.stdout ?? "", result.stderr ?? "");
+        };
+        if (args[1] === "bootstatus" && box.holdBootStatus) void box.holdBootStatus.then(() => (proc.killed ? undefined : answer()));
+        else answer();
         return proc;
       }
       if (args[0] === "-e" && args[1] === AGENT_DEVICE_START_SCRIPT) {
