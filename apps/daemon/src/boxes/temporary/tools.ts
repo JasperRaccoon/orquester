@@ -1815,7 +1815,10 @@ function abortWith(signal: AbortSignal | undefined, fn: () => void): void {
   else signal.addEventListener("abort", fn, { once: true });
 }
 
-/** How a `tar` ended (event `ended`; a box's link drop ends its with SIGHUP): its exit code and the start of its stderr (for the message). */
+/**
+ * A `tar`'s exit code and the start of its stderr (for the message). `ended` is the event that ends it: a child's `close`, a
+ * box process's `exit` (a link drop ends that one with SIGHUP).
+ */
 function tarExit(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tar: { once(event: string, listener: (...args: any[]) => void): unknown },
