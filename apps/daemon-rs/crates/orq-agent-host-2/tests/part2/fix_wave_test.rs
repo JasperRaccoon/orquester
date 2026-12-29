@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/orchestration/fix-wave.test.ts
 //!
-//! Regression tests. Each one fails against the code as it was before its fix.
+//! Orchestrator regressions: cold load, failed sends, deletion, watchdog, payload slimming, plans, attachment caps, reverts.
 use crate::assert_matches_re;
 use crate::support::{activities, command, count_calls, head_of, ingest, runtime_event, text};
 use orq_agent_host_1::agent_host::services::{AttachmentPutInput, ThreadStore};
@@ -130,7 +130,7 @@ async fn a_failed_send_turn_settles_the_session() {
     host.stop().await.unwrap();
 }
 
-/// deleting a thread frees what the host held for it — delivers the terminal deletion event to subscribers
+/// deleting a thread tells its open streams — delivers the terminal deletion event to subscribers
 #[rt::test]
 async fn deleting_a_thread_delivers_the_terminal_event() {
     let host = host();
@@ -257,8 +257,7 @@ async fn a_small_image_that_is_really_a_large_file_is_refused() {
     host.stop().await.unwrap();
 }
 
-// on every path: the re-check used to live in the direct path only, so a turn queued behind a compaction and a message-mode answer's steer reached
-// the provider with a "small image" the file itself contradicted.
+// Every path to the provider re-checks the stored file's real size, not the size the client claimed.
 
 /// a turn queued behind a compaction
 #[rt::test]

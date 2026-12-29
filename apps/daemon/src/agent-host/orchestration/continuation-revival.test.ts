@@ -93,7 +93,7 @@ interface Scene {
 
 let eventSeq = 0;
 
-/** A host serving THREAD, consuming its adapter's events; `opts.turn` sends the first turn. */
+/** A host serving THREAD, consuming its adapter's events; an earlier host's store is passed with `create: false`. */
 async function serve(adapter: Claude, opts: { store?: FakeThreadStore; optIn?: boolean; create?: boolean } = {}): Promise<Scene> {
   const host = createTestHost({
     adapters: { [adapter.id]: adapter },
@@ -149,8 +149,8 @@ async function shutDown(scene: Scene): Promise<void> {
 }
 
 /** The next host's boot: reconcile, and what it sent THREAD. */
-async function boot(store: FakeThreadStore, adapter: Claude, optIn = true): Promise<{ next: Scene; sends: string[] }> {
-  const next = await serve(adapter, { store, optIn, create: false });
+async function boot(store: FakeThreadStore, adapter: Claude): Promise<{ next: Scene; sends: string[] }> {
+  const next = await serve(adapter, { store, create: false });
   await next.host.orchestrator.reconcile();
   await next.host.settle();
   return { next, sends: sendsOf(adapter) };
@@ -318,13 +318,14 @@ describe("work that outlives the stop is never counted as stopped (Grok's shells
     const { next, sends } = await boot(first.host.store, grok(2));
     assert.deepEqual(sends, []);
     // The timeline says it runs on, as Grok's own teardown would: never "stopped with the host".
-    const activities = (first.host.store.logs.get(THREAD) ?? []).flatMap((event) =>
-      event.type === "thread.activity-appended" ? [(event.payload as { activity: { activityKind?: string; kind?: string; summary?: string; payload?: Record<string, unknown> } }).activity] : []
-    );
-    const closer = activities.find((activity) => activity.activityKind === "task.completed" && activity.payload?.taskId === SHELL.taskId);
-    assert.equal(closer?.payload?.leftRunning, true, "the shell's closing row says it was left running");
+    const rows = activities(first.host.store);
+    const closer = rows
+      .filter((row) => row.activityKind === "task.completed")
+      .map((row) => row.payload as { taskId?: string; leftRunning?: boolean })
+      .find((payload) => payload.taskId === SHELL.taskId);
+    assert.equal(closer?.leftRunning, true, "the shell's closing row says it was left running");
     assert.ok(
-      !activities.some((activity) => /stopped with the agent host/.test(activity.summary ?? "")),
+      !rows.some((row) => /stopped with the agent host/.test(row.summary)),
       "no notice says it stopped"
     );
     await shutDown(next);

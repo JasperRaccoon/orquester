@@ -1,6 +1,6 @@
 /**
- * Regression tests. Each one fails against the code as it was
- * before its fix.
+ * Orchestrator regressions: cold load, failed sends, deletion, watchdog,
+ * payload slimming, plans, attachment caps, reverts.
  */
 
 import assert from "node:assert/strict";
@@ -186,7 +186,7 @@ describe("a failed sendTurn settles the session instead of leaving it starting",
   });
 });
 
-describe("deleting a thread frees what the host held for it", () => {
+describe("deleting a thread tells its open streams", () => {
   it("delivers the terminal deletion event to subscribers", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -317,30 +317,33 @@ describe("hasActionableProposedPlan means the LATEST plan is unimplemented", () 
   });
 });
 
+/** A stored attachment whose file is one byte over the image cap, as the client claims it: a small image. */
+async function oversizedImage(host: TestHost, dir: string, threadId: string) {
+  const big = join(dir, "big.png");
+  await writeFile(big, "");
+  await truncate(big, 10 * 1024 * 1024 + 1);
+  assert.ok((await stat(big)).size > 10 * 1024 * 1024);
+  const ref = await host.store.putAttachment({
+    threadId,
+    name: "big.png",
+    mimeType: "application/octet-stream",
+    sourcePath: big
+  });
+  return { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 };
+}
+
 describe("the image cap is re-checked against the stat'd file at dispatch", () => {
   it("refuses a 'small image' that is really a large file", async () => {
     const dir = await mkdtemp(join(tmpdir(), "agent-host-attach-"));
     try {
       const host = createTestHost();
       const threadId = await host.createThread();
-      const big = join(dir, "big.png");
-      await writeFile(big, "");
-      await truncate(big, 10 * 1024 * 1024 + 1);
-      assert.ok((await stat(big)).size > 10 * 1024 * 1024);
-      const ref = await host.store.putAttachment({
-        threadId,
-        name: "big.png",
-        mimeType: "application/octet-stream",
-        sourcePath: big
-      });
+      const image = await oversizedImage(host, dir, threadId);
 
       await host.orchestrator.command(threadId, "turn", {
         commandId: cmd(),
         input: "look",
-        // The client claims it is a small image; the file says otherwise.
-        attachments: [
-          { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 }
-        ]
+        attachments: [image]
       });
       await host.settle();
 
@@ -361,15 +364,7 @@ describe("the image cap is re-checked against the stat'd file at dispatch", () =
 });
 
 describe("the image cap on every path: a queued turn and a message-mode answer are re-checked too", () => {
-  // The re-check used to live in `decide("turn")`'s direct path only, so a
-  // turn queued behind a compaction and a message-mode answer's steer reached
-  // the provider with a "small image" the file itself contradicted.
-  const oversized = async (dir: string): Promise<string> => {
-    const big = join(dir, "big.png");
-    await writeFile(big, "");
-    await truncate(big, 10 * 1024 * 1024 + 1);
-    return big;
-  };
+  // Every path to the provider re-checks the stored file's real size, not the size the client claimed.
   const sendCount = (host: TestHost): number =>
     host.adapter.calls.filter((call) => call.kind === "sendTurn").length;
 
@@ -404,18 +399,11 @@ describe("the image cap on every path: a queued turn and a message-mode answer a
       await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
       await new Promise((resolve) => setImmediate(resolve));
 
-      const ref = await host.store.putAttachment({
-        threadId,
-        name: "big.png",
-        mimeType: "application/octet-stream",
-        sourcePath: await oversized(dir)
-      });
+      const image = await oversizedImage(host, dir, threadId);
       await host.orchestrator.command(threadId, "turn", {
         commandId: cmd(),
         input: "queued",
-        attachments: [
-          { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 }
-        ]
+        attachments: [image]
       });
       await new Promise((resolve) => setImmediate(resolve));
       release();
@@ -456,20 +444,13 @@ describe("the image cap on every path: a queued turn and a message-mode answer a
       await host.settle();
       const before = sendCount(host);
 
-      const ref = await host.store.putAttachment({
-        threadId,
-        name: "big.png",
-        mimeType: "application/octet-stream",
-        sourcePath: await oversized(dir)
-      });
+      const image = await oversizedImage(host, dir, threadId);
       await host.orchestrator.command(threadId, "answer", {
         commandId: cmd(),
         requestId: "codex-async:t:7",
         answers: { "Which branch?": "main" },
         attachmentsByQuestionId: {
-          "Which branch?": [
-            { type: "image", id: ref.id, name: "big.png", mimeType: "image/png", sizeBytes: 1_000 }
-          ]
+          "Which branch?": [image]
         }
       });
       await host.settle();
