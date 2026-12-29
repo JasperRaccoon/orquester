@@ -340,7 +340,11 @@ async fn of_two_test_runs_at_the_same_time_the_second_is_refused() {
     let h = Harness::new(Some("https://orq.example.test"), None).await;
     h.pick_account().await;
     let service = &h.test.service;
-    let mut starts = rt::promise::all_settled([service.start_blacksmith_test(), service.start_blacksmith_test()]).await;
+    let start = || {
+        let service = service.clone();
+        async move { service.start_blacksmith_test().await }
+    };
+    let mut starts = rt::promise::all_settled([start(), start()]).await;
     let (second, first) = (starts.pop().unwrap(), starts.pop().unwrap());
     first.unwrap();
     assert_eq!(second.err().expect("a refusal").message(), "A test run is already in progress.");
