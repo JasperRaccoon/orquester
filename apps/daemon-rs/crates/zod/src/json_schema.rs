@@ -1,6 +1,5 @@
 //! `zodToJsonSchema`. Port of zod-to-json-schema 3.25 with the options the daemon and the MCP SDK pass; its target is
 //! JSON Schema draft 7 (`jsonSchema7`) and every other option has the package's default.
-use crate::formats::{CIDR_V4, CIDR_V6, JWT};
 use crate::parse::parsed_type;
 use crate::schema::{ArrayDef, Check, Format, IpVersion, Kind, NumberCheck, ObjectDef, Schema, StringCheck, UnknownKeys};
 use rt::json::{self, Map, Value};
@@ -370,39 +369,12 @@ fn string_format(out: &mut Json, format: &Format) {
         Format::Uuid => named("uuid"),
         Format::Datetime { .. } => named("date-time"),
         Format::Date => named("date"),
-        Format::Time { .. } => named("time"),
-        Format::Duration => named("duration"),
         Format::Ip(version) => {
             if *version != Some(IpVersion::V6) {
                 named("ipv4");
             }
             if *version != Some(IpVersion::V4) {
                 named("ipv6");
-            }
-        }
-        Format::Base64 => {
-            out.insert("contentEncoding".into(), "base64".into());
-        }
-        // The same text as zod's own pattern, but for the `i` flag these are written without.
-        _ => {
-            let mut pattern = |source: &str| add(out, "pattern", "allOf", source.into());
-            match format {
-                Format::Cuid => pattern(r"^[cC][^\s-]{8,}$"),
-                Format::Cuid2 => pattern("^[0-9a-z]+$"),
-                Format::Ulid => pattern("^[0-9A-HJKMNP-TV-Z]{26}$"),
-                Format::Nanoid => pattern("^[a-zA-Z0-9_-]{21}$"),
-                Format::Base64url => pattern("^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$"),
-                Format::Jwt(_) => pattern(JWT),
-                Format::Emoji => pattern(r"^(\p{Extended_Pictographic}|\p{Emoji_Component})+$"),
-                Format::Cidr(version) => {
-                    if *version != Some(IpVersion::V6) {
-                        pattern(CIDR_V4);
-                    }
-                    if *version != Some(IpVersion::V4) {
-                        pattern(CIDR_V6);
-                    }
-                }
-                _ => {}
             }
         }
     }

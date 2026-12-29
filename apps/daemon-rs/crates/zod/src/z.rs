@@ -140,10 +140,6 @@ pub fn optional(schema: Schema) -> Schema {
 pub fn nullable(schema: Schema) -> Schema {
     Kind::Nullable(schema).into()
 }
-/// `z.pipeline(a, b)`.
-pub fn pipeline(from: Schema, to: Schema) -> Schema {
-    from.pipe(to)
-}
 /// `z.preprocess((value) => …, schema)`: `value` is raw input, `undefined` included.
 pub fn preprocess<R: Into<Val>>(f: impl Fn(Val) -> R + 'static, schema: Schema) -> Schema {
     preprocess_ctx(move |v, _| f(v), schema)

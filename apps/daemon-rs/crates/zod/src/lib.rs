@@ -43,7 +43,7 @@ pub mod z;
 
 pub use error::{ErrorMap, ErrorMapCtx, FlattenedError, IssueData, PathSegment, ZodError, ZodIssue, ZodIssueCode, default_error_map, path_join, set_error_map};
 pub use json_schema::{JsonSchemaOptions, PipeStrategy, RefStrategy, zod_to_json_schema};
-pub use schema::{CatchCtx, DatetimeOptions, IpVersion, ParseParams, RefineMessage, RefinementCtx, Schema, UnknownKeys, ZodParams, ZodRawShape, ZodTypeAny};
+pub use schema::{CatchCtx, DatetimeOptions, IpVersion, ParseParams, RefineMessage, RefinementCtx, Schema, ZodParams, ZodRawShape, ZodTypeAny};
 pub use val::{Input, NEVER, Never, Num, UNDEFINED, Val};
 
 /// Declares module-level schemas (`const fooSchema = …`): `schema! { pub static FOO_SCHEMA = z::string(); }`. Built at

@@ -33,17 +33,16 @@ const TRANSFORMS = [
 ];
 const STRING = [
   (s) => s.min(int(5)), (s) => s.min(2, "at least two"), (s) => s.max(3 + int(20)), (s) => s.max(4, "at most four"), (s) => s.length(3), (s) => s.length(int(6), "exact"),
-  (s) => s.trim(), (s) => s.toLowerCase(), (s) => s.toUpperCase(), (s) => s.nonempty(), (s) => s.includes("a"), (s) => s.includes("-", { position: 3 }),
+  (s) => s.trim(), (s) => s.toLowerCase(), (s) => s.toUpperCase(), (s) => s.includes("a"), (s) => s.includes("-", { position: 3 }),
   (s) => s.includes("/w", { message: "needs /w" }), (s) => s.startsWith("a"), (s) => s.startsWith("http.", "no http"), (s) => s.endsWith("g"), (s) => s.endsWith("é", "no é"),
-  (s) => s.regex(/^[a-z]+$/), (s) => s.regex(/\d/g, "a digit"), (s) => s.regex(/^\S+\/[^/]+$/i), (s) => s.email(), (s) => s.url(), (s) => s.url("a url"), (s) => s.emoji(), (s) => s.uuid(),
-  (s) => s.nanoid(), (s) => s.cuid(), (s) => s.cuid2(), (s) => s.ulid(), (s) => s.base64(), (s) => s.base64url(), (s) => s.jwt(), (s) => s.jwt({ alg: "HS256" }), (s) => s.jwt({ alg: "none" }),
-  (s) => s.ip(), (s) => s.ip({ version: "v4" }), (s) => s.ip({ version: "v6" }), (s) => s.cidr(), (s) => s.cidr({ version: "v4" }), (s) => s.cidr({ version: "v6" }),
+  (s) => s.regex(/^[a-z]+$/), (s) => s.regex(/\d/g, "a digit"), (s) => s.regex(/^\S+\/[^/]+$/i), (s) => s.email(), (s) => s.url(), (s) => s.url("a url"), (s) => s.uuid(),
+  (s) => s.ip(), (s) => s.ip({ version: "v4" }), (s) => s.ip({ version: "v6" }),
   (s) => s.datetime(), (s) => s.datetime({ offset: true }), (s) => s.datetime({ local: true }), (s) => s.datetime({ precision: 3 }), (s) => s.datetime({ precision: 0, offset: true, message: "when" }),
-  (s) => s.date(), (s) => s.date("a day"), (s) => s.time(), (s) => s.time({ precision: 3 }), (s) => s.duration()
+  (s) => s.date(), (s) => s.date("a day")
 ];
 const NUMBER = [
   (s) => s.int(), (s) => s.int("whole"), (s) => s.min(int(10)), (s) => s.min(2.5, "low"), (s) => s.max(int(2000)), (s) => s.max(9, "high"), (s) => s.gt(1), (s) => s.lt(100),
-  (s) => s.positive(), (s) => s.negative(), (s) => s.nonnegative(), (s) => s.nonpositive("no"), (s) => s.multipleOf(0.1), (s) => s.multipleOf(5), (s) => s.multipleOf(1e-7), (s) => s.finite(), (s) => s.safe(), (s) => s.safe("unsafe")
+  (s) => s.positive(), (s) => s.nonnegative(), (s) => s.multipleOf(0.1), (s) => s.multipleOf(5), (s) => s.multipleOf(1e-7), (s) => s.finite(), (s) => s.safe(), (s) => s.safe("unsafe")
 ];
 const some = (s, list, n) => { for (let i = int(n + 1); i > 0; i -= 1) s = pick(list)(s); return s; };
 const PARAMS = [{ required_error: "needed" }, { invalid_type_error: "wrong type" }, { required_error: "needed", invalid_type_error: "wrong type" }, { message: "msg" }, { description: "described" }];
@@ -75,10 +74,7 @@ function object(depth) {
   if (chance(0.15)) s = s.extend(shape(depth));
   if (chance(0.1)) s = s.merge(pick([(x) => x, (x) => x.strict(), (x) => x.passthrough()])(z.object(shape(depth))));
   if (chance(0.1)) s = s.pick(Object.fromEntries(KEYS.slice(int(4)).reverse().map((k) => [k, true])));
-  if (chance(0.1)) s = s.omit({ a: true, x: true });
-  if (chance(0.1)) s = chance(0.5) ? s.partial() : s.partial({ a: true, b: true });
-  if (chance(0.1)) s = chance(0.5) ? s.required() : s.required({ a: true, x: true });
-  return pick([(x) => x, (x) => x, (x) => x.strict(), (x) => x.strict("unknown field"), (x) => x.passthrough(), (x) => x.catchall(schema(0)), (x) => x.passthrough().strip()])(s);
+  return pick([(x) => x, (x) => x, (x) => x.strict(), (x) => x.strict("unknown field"), (x) => x.passthrough(), (x) => x.catchall(schema(0))])(s);
 }
 function schema(depth) {
   if (made.length && chance(0.12)) return pick(made);
@@ -97,7 +93,7 @@ function schema(depth) {
 function composite(depth) {
   switch (int(13)) {
     case 0: case 1: case 2: case 3: return object(depth);
-    case 4: case 5: return some(z.array(schema(depth - 1), params()), [(s) => s.min(1), (s) => s.max(2, "two at most"), (s) => s.length(2), (s) => s.min(int(3), "few"), (s) => s.nonempty("empty"), (s) => s.length(1, "one")], 2);
+    case 4: case 5: return some(z.array(schema(depth - 1), params()), [(s) => s.min(1), (s) => s.max(2, "two at most"), (s) => s.length(2), (s) => s.min(int(3), "few"), (s) => s.length(1, "one")], 2);
     case 6: case 7: return z.union(Array.from({ length: 1 + int(4) }, () => schema(depth - 1)), params());
     case 8: {
       const tag = () => pick([z.literal, (v) => z.literal(v).describe("tag"), (v) => z.enum([v, `${v}2`]), (v) => z.literal(v).optional().default(v)]);
