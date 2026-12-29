@@ -9,7 +9,7 @@
 //! events per second per message. The timer is a real one rather than flush-on-next-delta, so a model that stops mid-paragraph still
 //! delivers within one window.
 use indexmap::IndexMap;
-use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::split_buffered_text;
+use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::{has_renderable_text, split_buffered_text};
 use rt::str16;
 use rt::time::{Timer, set_timeout};
 use std::cell::RefCell;
@@ -85,9 +85,9 @@ impl DeltaBufferSet {
     pub fn new(options: DeltaBufferSetOptions) -> Self {
         Self { shared: Rc::new(Shared { options, buffers: RefCell::default() }) }
     }
-    /// Whether anything is buffered under `key`.
-    pub fn has(&self, key: &str) -> bool {
-        self.shared.buffers.borrow().entries.contains_key(key)
+    /// Whether anything but blank text is buffered under `key`.
+    pub fn has_text(&self, key: &str) -> bool {
+        has_renderable_text(self.shared.buffers.borrow().entries.get(key).map(|entry| entry.text.as_str()))
     }
     /// Every buffered key, oldest first.
     pub fn keys(&self) -> Vec<String> {
@@ -142,8 +142,7 @@ impl DeltaBufferSet {
     }
     /// [`Self::take`], but blank text stays buffered and answers `None`.
     pub fn take_text(&self, key: &str) -> Option<BufferFlush> {
-        let blank = self.shared.buffers.borrow().entries.get(key).is_none_or(|entry| str16::trim(&entry.text).is_empty());
-        if blank { None } else { self.take(key) }
+        if self.has_text(key) { self.take(key) } else { None }
     }
     /// Drop a key's buffer without delivering it.
     pub fn discard(&self, key: &str) {

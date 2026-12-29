@@ -16,7 +16,7 @@
  * flush-on-next-delta, so a model that stops mid-paragraph still delivers within one window.*
  */
 
-import { splitBufferedText } from "./text-boundary.ts";
+import { hasRenderableText, splitBufferedText } from "./text-boundary.ts";
 
 /** Flush every 250 ms … */
 const BATCH_INTERVAL_MS = 250;
@@ -67,8 +67,9 @@ export class DeltaBufferSet {
     this.#onTimerFlush = options.onTimerFlush;
   }
 
-  has(key: string): boolean {
-    return this.#entries.has(key);
+  /** Whether anything but blank text is buffered under `key`. */
+  hasText(key: string): boolean {
+    return hasRenderableText(this.#entries.get(key)?.text);
   }
 
   keys(): string[] {
@@ -131,8 +132,7 @@ export class DeltaBufferSet {
 
   /** {@link take}, but blank text stays buffered and answers `null`. */
   takeText(key: string): BufferFlush | null {
-    const blank = (this.#entries.get(key)?.text ?? "").trim().length === 0;
-    return blank ? null : this.take(key);
+    return this.hasText(key) ? this.take(key) : null;
   }
 
   /** Drop a key's buffer without delivering it. */

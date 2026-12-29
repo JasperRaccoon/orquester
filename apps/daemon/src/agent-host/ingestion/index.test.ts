@@ -505,6 +505,59 @@ describe("mandatory flush points", () => {
     ]);
   });
 
+  for (const [itemType, streamKind, role] of [
+    ["assistant_message", "assistant_text", "assistant"],
+    ["reasoning", "reasoning_text", "reasoning"]
+  ] as const) {
+    it(`a ${itemType} that streamed only blank text takes its completion's text`, async () => {
+      for (const ids of [{ turnId: "turn-1", itemId: "item-1" }, { itemId: "item-1" }]) {
+        const { ingestion, sink } = harness();
+        await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta: "\n" }, ids));
+        await ingestion.drain();
+        await ingestion.ingest(runtimeEvent("item.completed", { itemType, detail: "The whole text." }, ids));
+        await ingestion.drain();
+        assert.deepEqual(
+          sink.messages().map(({ payload }) => [payload.role, payload.text, payload.streaming]),
+          [
+            [role, "The whole text.", true],
+            [role, "", false]
+          ]
+        );
+      }
+    });
+
+    it(`a ${itemType} split by a prompt does not repeat its text for a blank remainder`, async () => {
+      const { ingestion, sink } = harness();
+      const turn = { turnId: "turn-1", itemId: "item-1" };
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta: "The whole text." }, turn));
+      await ingestion.ingest(
+        runtimeEvent(
+          "request.opened",
+          { requestType: "command_execution_approval", dismissible: false },
+          { turnId: "turn-1", requestId: "req-1" }
+        )
+      );
+      await ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta: "\n" }, turn));
+      await ingestion.ingest(runtimeEvent("item.completed", { itemType, detail: "The whole text.\n" }, turn));
+      await ingestion.drain();
+      assert.equal(sink.messages().map((event) => event.payload.text).join(""), "The whole text.");
+    });
+  }
+
+  it("a turnless reasoning summary that stayed blank does not repeat the raw trace", async () => {
+    const { ingestion, sink } = harness();
+    const item = { itemId: "item-1" };
+    const say = (streamKind: "reasoning_text" | "reasoning_summary_text", delta: string) =>
+      ingestion.ingest(runtimeEvent("content.delta", { streamKind, delta }, item));
+    await say("reasoning_summary_text", "\n");
+    await say("reasoning_text", "The whole text.");
+    await ingestion.ingest(
+      runtimeEvent("item.completed", { itemType: "reasoning", detail: "The whole text." }, item)
+    );
+    await ingestion.drain();
+    assert.equal(sink.messages().map((event) => event.payload.text).join(""), "The whole text.");
+  });
+
   it("a tool item.started closes the active reasoning segment", async () => {
     const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };

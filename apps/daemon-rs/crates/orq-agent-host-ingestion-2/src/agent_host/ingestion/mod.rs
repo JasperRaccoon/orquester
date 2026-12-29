@@ -156,6 +156,9 @@ struct SegmentState {
     base_key: String,
     next_segment_index: i64,
     active_message_id: Option<String>,
+    /// Whether text of these segments reached the log: an assistant item's, or for reasoning, whose segments run on across items, the
+    /// author's in the turn.
+    delivered: bool,
 }
 
 /// A turn being REPLAYED from the provider's transcript: the stamp its `turn.started` carried, the first user message it appended and
@@ -420,12 +423,20 @@ fn remember_message(state: &ThreadState, turn_id: Option<&str>, message_id: &str
     }
 }
 
-/// An assistant message of a live turn reached the log with text. Kept past `finalize_message` on purpose: see
+/// A message of a live turn reached the log with text. Kept past `finalize_message` on purpose: see [`SegmentState::delivered`] and
 /// [`ThreadData::turn_delivered_message_ids`].
 fn note_delivered(data: &mut ThreadData, turn_id: Option<&str>, message_id: &str) {
-    let Some(turn_id) = turn_id.filter(|_| message_stream_role_of(message_id) == MessageStreamRole::Assistant) else {
+    let Some(turn_id) = turn_id else {
         return;
     };
+    let role = message_stream_role_of(message_id);
+    let key = segment_key(turn_id, role, data.message_agent.get(message_id).map(String::as_str));
+    if let Some(segment) = data.segments.get_mut(&key) {
+        segment.delivered = true;
+    }
+    if role != MessageStreamRole::Assistant {
+        return;
+    }
     data.turn_delivered_message_ids.entry(turn_id.to_owned()).or_default().insert(message_id.to_owned());
 }
 
@@ -450,16 +461,17 @@ fn forget_message(state: &ThreadState, turn_id: Option<&str>, message_id: &str) 
 fn start_segment(state: &ThreadState, turn_id: &str, base_key: &str, role: MessageStreamRole, agent_id: Option<&str>) -> String {
     let key = segment_key(turn_id, role, agent_id);
     let mut data = state.data();
-    let (segment_index, next_segment_index) = match data.segments.get(&key) {
+    let (segment_index, next_segment_index, delivered) = match data.segments.get(&key) {
         // Reasoning never resets the index on a new base key: one item can stream a summary and a raw trace, and summary → raw → summary
         // would otherwise reuse the id of the first, finished block.
         Some(existing) if existing.base_key == base_key || role == MessageStreamRole::Reasoning => {
-            (existing.next_segment_index, existing.next_segment_index + 1)
+            (existing.next_segment_index, existing.next_segment_index + 1, existing.delivered)
         }
-        _ => (0, 1),
+        _ => (0, 1, false),
     };
     let message_id = segment_message_id(base_key, segment_index, role);
-    data.segments.insert(key, SegmentState { base_key: base_key.to_owned(), next_segment_index, active_message_id: Some(message_id.clone()) });
+    let segment = SegmentState { base_key: base_key.to_owned(), next_segment_index, active_message_id: Some(message_id.clone()), delivered };
+    data.segments.insert(key, segment);
     message_id
 }
 
@@ -775,7 +787,7 @@ impl HostIngestion {
         let agent_id = state.data().message_agent.get(message_id).cloned();
         let opened_at = buffered.as_ref().map_or(input.occurred_at, |flush| flush.opened_at.as_str());
         let text = match &buffered {
-            Some(flush) if !flush.text.is_empty() => flush.text.as_str(),
+            Some(flush) if has_renderable_text(Some(&flush.text)) => flush.text.as_str(),
             _ => input.fallback_text.filter(|text| has_renderable_text(Some(text))).unwrap_or(""),
         };
         let (reasoning_kind, message_kind) = message_kind_fields(state, message_id, role);
@@ -1365,18 +1377,17 @@ impl HostIngestion {
     ) {
         let owner = owner_of(event);
         let detail = payload.detail.as_deref().filter(|detail| has_renderable_text(Some(detail)));
-        if let Some(active) = active_segment_id(state, turn_id, MessageStreamRole::Reasoning, owner) {
-            // The item detail is a whole-block snapshot, so it may only stand in for deltas that never arrived. Appending it to a streamed
-            // block would print the reasoning twice.
-            let streamed = state.data().projected.contains(&active) || state.messages.has(&active);
+        let segment = state.data().segments.get(&segment_key(turn_id, MessageStreamRole::Reasoning, owner)).cloned();
+        let active = segment.as_ref().and_then(|segment| segment.active_message_id.as_deref());
+        // The item detail is a whole-block snapshot, so it may only stand in for text that never arrived. Appending it to a trace this author
+        // already streamed in the turn would print the reasoning twice.
+        let streamed = segment.as_ref().is_some_and(|segment| segment.delivered) || active.is_some_and(|active| state.messages.has_text(active));
+        if active.is_some() {
             let close = Close { fallback_text: detail.filter(|_| !streamed), ..Close::new(Some(event), now) };
             self.finalize_segment(thread_id, state, turn_id, MessageStreamRole::Reasoning, close, owner);
             return;
         }
-        // Segment state outlives a closed block, so its presence means this turn already streamed a trace (this author's) and the snapshot
-        // would duplicate it.
-        let already_streamed = state.data().segments.contains_key(&segment_key(turn_id, MessageStreamRole::Reasoning, owner));
-        let Some(detail) = detail.filter(|_| !already_streamed) else {
+        let Some(detail) = detail.filter(|_| !streamed) else {
             return;
         };
         // A provider can report a whole block at once without streaming it. The id is derived from the item so a repeated completion rewrites
@@ -1407,14 +1418,17 @@ impl HostIngestion {
     ) {
         let owner = owner_of(event);
         self.finalize_segment(thread_id, state, turn_id, MessageStreamRole::Reasoning, Close::new(Some(event), now), owner);
-        let active = active_segment_id(state, turn_id, MessageStreamRole::Assistant, owner);
+        let segment = state.data().segments.get(&segment_key(turn_id, MessageStreamRole::Assistant, owner)).cloned();
+        let active = segment.as_ref().and_then(|segment| segment.active_message_id.clone());
         let is_active = active.is_some();
-        let message_id = active.unwrap_or_else(|| segment_message_id(&segment_base_key_from_event(event), 0, MessageStreamRole::Assistant));
+        let base_key = segment_base_key_from_event(event);
+        let message_id = active.unwrap_or_else(|| segment_message_id(&base_key, 0, MessageStreamRole::Assistant));
         let text = assistant_completion_text(payload);
         // `projected` forgets a message the moment a prompt finalises it, so the turn's own delivered record is asked too: a completion
         // arriving after a prompt closed its message must write nothing (the prompt already sent the close) rather than append its text a
-        // second time.
-        let streamed = state.messages.has(&message_id) || {
+        // second time. A prompt splits an item into several messages, so what its earlier ones delivered counts too.
+        let item_delivered = segment.is_some_and(|segment| segment.delivered && (is_active || segment.base_key == base_key));
+        let streamed = item_delivered || state.messages.has_text(&message_id) || {
             let data = state.data();
             data.projected.contains(&message_id)
                 || data.turn_delivered_message_ids.get(turn_id).is_some_and(|delivered| delivered.contains(&message_id))
@@ -1424,7 +1438,7 @@ impl HostIngestion {
             return;
         }
         remember_message(state, Some(turn_id), &message_id, owner);
-        // The completion's text is a whole-message snapshot: it may only stand in for deltas that never arrived, or the text prints twice.
+        // The completion's text is a whole-message snapshot: it may only stand in for text that never arrived, or it prints twice.
         let close = Close { fallback_text: text.filter(|_| !streamed), ..Close::new(Some(event), now) };
         if is_active {
             self.finalize_segment(thread_id, state, turn_id, MessageStreamRole::Assistant, close, owner);
@@ -1448,14 +1462,16 @@ impl HostIngestion {
             let id = segment_message_id(&segment_base_key_from_event(event), 0, MessageStreamRole::Assistant);
             (vec![id], assistant_completion_text(payload))
         };
+        // Reasoning has two possible messages and one text, so what either streamed counts for both, and the text stands in once.
+        let streamed = message_ids.iter().any(|id| state.data().projected.contains(id) || state.messages.has_text(id));
+        let mut fallback_text = text.filter(|_| !streamed);
         for message_id in message_ids {
             // Turnless only: the same id inside a turn is that turn's segment, and the turn's own close paths own it.
             let turnless = matches!(state.data().message_turn.get(&message_id), Some(None));
             if !turnless {
                 continue;
             }
-            let streamed = state.data().projected.contains(&message_id) || state.messages.has(&message_id);
-            let close = Close { fallback_text: text.filter(|_| !streamed), ..Close::new(Some(event), now) };
+            let close = Close { fallback_text: fallback_text.take(), ..Close::new(Some(event), now) };
             self.finalize_message(thread_id, state, &message_id, None, close);
         }
         if let Some(item_id) = event.item_id.as_deref().filter(|_| payload.item_type == CanonicalItemType::AssistantMessage) {

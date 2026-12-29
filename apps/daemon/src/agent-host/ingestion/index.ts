@@ -155,6 +155,11 @@ interface SegmentState {
   baseKey: string;
   nextSegmentIndex: number;
   activeMessageId: string | null;
+  /**
+   * Whether text of these segments reached the log: an assistant item's, or for
+   * reasoning, whose segments run on across items, the author's in the turn.
+   */
+  delivered: boolean;
 }
 
 interface AssistantItemPhase {
@@ -695,11 +700,22 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   }
 
   /**
-   * An assistant message of a live turn reached the log with text. Kept past
-   * `finalizeMessage` on purpose — see `turnDeliveredMessageIds`.
+   * A message of a live turn reached the log with text. Kept past
+   * `finalizeMessage` on purpose — see `SegmentState.delivered` and
+   * `turnDeliveredMessageIds`.
    */
   function noteDelivered(state: ThreadState, turnId: string | null, messageId: string): void {
-    if (turnId === null || messageStreamRoleOf(messageId) !== "assistant") {
+    if (turnId === null) {
+      return;
+    }
+    const role = messageStreamRoleOf(messageId);
+    const segment = state.segments.get(
+      segmentKey(turnId, role, state.messageAgent.get(messageId))
+    );
+    if (segment !== undefined) {
+      segment.delivered = true;
+    }
+    if (role !== "assistant") {
       return;
     }
     const delivered = state.turnDeliveredMessageIds.get(turnId) ?? new Set<string>();
@@ -739,7 +755,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       next = {
         baseKey,
         nextSegmentIndex: 1,
-        activeMessageId: segmentMessageId(baseKey, 0, role)
+        activeMessageId: segmentMessageId(baseKey, 0, role),
+        delivered: false
       };
     } else {
       // Reasoning never resets the index on a new base key: one item can
@@ -750,7 +767,8 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       next = {
         baseKey,
         nextSegmentIndex: reuseIndex ? existing.nextSegmentIndex + 1 : 1,
-        activeMessageId: segmentMessageId(baseKey, segmentIndex, role)
+        activeMessageId: segmentMessageId(baseKey, segmentIndex, role),
+        delivered: reuseIndex && existing.delivered
       };
     }
     state.segments.set(key, next);
@@ -810,7 +828,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     const agentId = state.messageAgent.get(messageId);
     const owner = agentId !== undefined ? { agentId } : {};
     const text =
-      buffered !== null && buffered.text.length > 0
+      buffered !== null && hasRenderableText(buffered.text)
         ? buffered.text
         : hasRenderableText(input.fallbackText)
           ? input.fallbackText!
@@ -1651,11 +1669,13 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     const ownerFields = owner !== undefined ? { agentId: owner } : {};
     const active = activeSegmentId(state, turnId, "reasoning", owner);
     const detail = event.payload.detail;
+    // The item detail is a whole-block snapshot, so it may only stand in for
+    // text that never arrived. Appending it to a trace this author already
+    // streamed in the turn would print the reasoning twice.
+    const streamed =
+      state.segments.get(segmentKey(turnId, "reasoning", owner))?.delivered === true ||
+      (active !== null && state.messages.hasText(active));
     if (active !== null) {
-      // The item detail is a whole-block snapshot, so it may only stand in for
-      // deltas that never arrived. Appending it to a streamed block would
-      // print the reasoning twice.
-      const streamed = state.projected.has(active) || state.messages.has(active);
       finalizeSegment(
         threadId,
         state,
@@ -1670,11 +1690,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       );
       return;
     }
-    // Segment state outlives a closed block, so its presence means this turn
-    // already streamed a trace — this author's — and the snapshot would
-    // duplicate it.
-    const alreadyStreamed = state.segments.has(segmentKey(turnId, "reasoning", owner));
-    if (alreadyStreamed || !hasRenderableText(detail)) {
+    if (streamed || !hasRenderableText(detail)) {
       return;
     }
     // A provider can report a whole block at once without streaming it. The id
@@ -1721,8 +1737,10 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       { cause: event, occurredAt: now },
       owner
     );
-    const active = activeSegmentId(state, turnId, "assistant", owner);
-    const messageId = active ?? segmentMessageId(segmentBaseKeyFromEvent(event), 0, "assistant");
+    const segment = state.segments.get(segmentKey(turnId, "assistant", owner));
+    const active = segment?.activeMessageId ?? null;
+    const baseKey = segmentBaseKeyFromEvent(event);
+    const messageId = active ?? segmentMessageId(baseKey, 0, "assistant");
     // A `detail` that IS Codex's phase marker is metadata, not the message
     // body, so it alone is dropped: `data.text` is always text, and it wins
     // where an adapter elides `detail` for the label.
@@ -1732,10 +1750,12 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     // `projected` forgets a message the moment a prompt finalises it, so the
     // turn's own delivered record is asked too: a completion arriving after a
     // prompt closed its message must write nothing — the prompt already sent
-    // the close — rather than append its text a second time.
+    // the close — rather than append its text a second time. A prompt splits an
+    // item into several messages, so what its earlier ones delivered counts too.
     const streamed =
       state.projected.has(messageId) ||
-      state.messages.has(messageId) ||
+      state.messages.hasText(messageId) ||
+      (segment?.delivered === true && (active !== null || segment.baseKey === baseKey)) ||
       (state.turnDeliveredMessageIds.get(turnId)?.has(messageId) ?? false);
     if (active === null && !streamed && !hasRenderableText(text)) {
       // Nothing to complete: no stream ever opened and the completion is empty.
@@ -1746,7 +1766,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       cause: event,
       occurredAt: now,
       // The completion's text is a whole-message snapshot: it may only stand
-      // in for deltas that never arrived, or the text prints twice.
+      // in for text that never arrived, or it prints twice.
       ...(!streamed && hasRenderableText(text) ? { fallbackText: text } : {})
     };
     if (active !== null) {
@@ -1791,18 +1811,25 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       : historicalItemText(
           assistantPhase(event.payload).detailIsMarker ? { data: event.payload.data } : event.payload
         );
+    // Reasoning has two possible messages and one text, so what either streamed
+    // counts for both, and the text stands in once.
+    let fallbackText =
+      hasRenderableText(text) &&
+      !messageIds.some((id) => state.projected.has(id) || state.messages.hasText(id))
+        ? text
+        : undefined;
     for (const messageId of messageIds) {
       // Turnless only: the same id inside a turn is that turn's segment, and
       // the turn's own close paths own it.
       if (!state.messageTurn.has(messageId) || state.messageTurn.get(messageId) !== null) {
         continue;
       }
-      const streamed = state.projected.has(messageId) || state.messages.has(messageId);
       finalizeMessage(threadId, state, messageId, null, {
         cause: event,
         occurredAt: now,
-        ...(!streamed && hasRenderableText(text) ? { fallbackText: text } : {})
+        ...(fallbackText !== undefined ? { fallbackText } : {})
       });
+      fallbackText = undefined;
     }
     if (!reasoning && event.itemId !== undefined) {
       forgetAssistantPhase(state, event.itemId);

@@ -377,6 +377,49 @@ async fn the_prompt_closed_record_is_per_turn() {
     assert_eq!(h.texts(), [row("assistant:item-1", "turn two", true), row("assistant:item-1", "", false)]);
 }
 
+const TEXT_ITEMS: [(&str, &str, &str); 2] =
+    [("assistant_message", "assistant_text", "assistant:item-1"), ("reasoning", "reasoning_text", "reasoning:raw:item-1")];
+
+/// "a ${itemType} that streamed only blank text takes its completion's text"
+#[rt::test(paused)]
+async fn an_item_that_streamed_only_blank_text_takes_its_completions_text() {
+    for (item_type, stream_kind, message_id) in TEXT_ITEMS {
+        for ids in [item("turn-1", "item-1"), turnless("item-1")] {
+            let h = harness();
+            h.delta(stream_kind, "\n", ids.clone()).await;
+            h.drain().await;
+            h.ingest("item.completed", json!({ "itemType": item_type, "detail": "The whole text." }), ids).await;
+            h.drain().await;
+            assert_eq!(h.texts(), [row(message_id, "The whole text.", true), row(message_id, "", false)]);
+        }
+    }
+}
+
+/// "a ${itemType} split by a prompt does not repeat its text for a blank remainder"
+#[rt::test(paused)]
+async fn an_item_split_by_a_prompt_does_not_repeat_its_text_for_a_blank_remainder() {
+    for (item_type, stream_kind, _) in TEXT_ITEMS {
+        let h = harness();
+        h.delta(stream_kind, "The whole text.", item("turn-1", "item-1")).await;
+        h.ingest("request.opened", approval(), request("req-1", turn("turn-1"))).await;
+        h.delta(stream_kind, "\n", item("turn-1", "item-1")).await;
+        h.ingest("item.completed", json!({ "itemType": item_type, "detail": "The whole text.\n" }), item("turn-1", "item-1")).await;
+        h.drain().await;
+        assert_eq!(h.joined(), "The whole text.");
+    }
+}
+
+/// "a turnless reasoning summary that stayed blank does not repeat the raw trace"
+#[rt::test(paused)]
+async fn a_turnless_reasoning_summary_that_stayed_blank_does_not_repeat_the_raw_trace() {
+    let h = harness();
+    h.delta("reasoning_summary_text", "\n", turnless("item-1")).await;
+    h.delta("reasoning_text", "The whole text.", turnless("item-1")).await;
+    h.ingest("item.completed", json!({ "itemType": "reasoning", "detail": "The whole text." }), turnless("item-1")).await;
+    h.drain().await;
+    assert_eq!(h.joined(), "The whole text.");
+}
+
 /// "a tool item.started closes the active reasoning segment"
 #[rt::test(paused)]
 async fn a_tool_item_started_closes_the_active_reasoning_segment() {
