@@ -31,11 +31,9 @@ async function readWorkspace(api: DaemonApi, workspace: string): Promise<{ proje
 
 /**
  * The workspace's git identity as a list may show it: label, login, provider — never a key, key path or token.
- * The daemon row's own `gitAccount` wins when it carries one; else `gitAccountId` is joined with `/api/accounts`.
- * `null`: no binding, or an account that no longer exists.
+ * `gitAccountId` is joined with `/api/accounts`; `null`: no binding, or an account that no longer exists.
  */
 export function workspaceGitAccount(ws: WorkspaceSummary, accounts: readonly AccountSummary[]): WorkspaceGitAccount | null {
-  if (ws.gitAccount) return { label: ws.gitAccount.label, login: ws.gitAccount.login, provider: ws.gitAccount.provider };
   const account = ws.gitAccountId ? accounts.find((a) => a.id === ws.gitAccountId) : undefined;
   return account ? { label: account.label, login: account.login, provider: account.provider } : null;
 }
@@ -47,10 +45,28 @@ interface ProjectRow { workspace: string; name: string; path: string; isArchived
  * a chat below Full access only its own workspace — another one only when it names it (`workspace`, carded by its
  * scope) — and the rest as `excludedWorkspaces` counts. A chat with no project has no own workspace.
  */
-function seesWorkspace(caller: ToolCaller, workspace: string, named: string | undefined): boolean {
+function seesWorkspace(caller: ToolCaller, workspace: string): boolean {
   if (caller.kind === "external" || caller.runtimeMode === "full-access") return true;
-  if (named !== undefined) return workspace === named;
   return caller.projectPath !== "" && workspace === caller.workspace;
+}
+
+/**
+ * list_projects' result with the rows (in list order) that fit it: the last ones are left out, `truncated` and `omitted`
+ * saying so. A row is counted with its comma, a workspace's first row with that workspace's own entry too.
+ */
+function fitProjects<T extends { workspaces: { name: string }[] }>(rows: readonly ProjectRow[], result: (rows: readonly ProjectRow[]) => T): T {
+  const whole = result(rows);
+  if (resultBytes(whole) <= MAX_RESULT_BYTES) return whole;
+  const workspaceBytes = new Map(whole.workspaces.map((ws) => [ws.name, resultBytes(ws) + 1]));
+  let used = resultBytes(result([]));
+  let kept = 0;
+  for (const row of rows) {
+    used += resultBytes(row) + 1 + (workspaceBytes.get(row.workspace) ?? 0);
+    if (used > MAX_RESULT_BYTES) break;
+    workspaceBytes.delete(row.workspace);
+    kept += 1;
+  }
+  return result(rows.slice(0, kept));
 }
 
 const listProjects = defineTool({
@@ -72,21 +88,19 @@ const listProjects = defineTool({
    */
   async scope(args, { api, caller }) {
     const none = { projects: [], sessions: [], reads: "metadata" as const, writes: false, causesTurnIn: [] };
-    if (caller.kind === "external" || caller.runtimeMode === "full-access" || args.workspace === undefined) return none;
-    if (caller.projectPath !== "" && args.workspace === caller.workspace) return none;
+    if (args.workspace === undefined || seesWorkspace(caller, args.workspace)) return none;
     const read = await readWorkspace(api, args.workspace);
     // An unknown or unreadable workspace reveals nothing here; `run` refuses or warns as for anyone.
     if ("warning" in read) return none;
     return { ...none, projects: read.projects.filter((p) => args.includeArchived || !p.isArchived).map((p) => p.path) };
   },
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const [workspacesRes, recentRes, sessions, accountsRes] = await Promise.all([api.request("GET", "/api/workspaces"), api.request("GET", "/api/projects/recent"), listSessions(api), api.request("GET", "/api/accounts")]);
     const workspaces = expectOk<WorkspaceSummary[]>(workspacesRes);
     // Recency only orders the list: without it the list is alphabetical, not a failure.
     const recent = recentRes.status < 400 ? (recentRes.body as RecentProjectSummary[]) : [];
-    // Git identities only label the list: without the accounts store each reads as its row's own (or null).
+    // Git identities only label the list: without the accounts store each reads as null.
     const accounts = accountsRes.status < 400 && Array.isArray(accountsRes.body) ? (accountsRes.body as AccountSummary[]) : [];
     const warnings: string[] = [];
     if (args.workspace !== undefined) {
@@ -95,9 +109,9 @@ const listProjects = defineTool({
       if (named.isArchived && !args.includeArchived) warnings.push(`Workspace "${named.name}" is archived; pass includeArchived: true to list its projects.`);
     }
     const shownArchive = (ws: WorkspaceSummary) => !ws.isArchived || args.includeArchived;
-    const listed = workspaces.filter((ws) => (args.workspace === undefined || ws.name === args.workspace) && shownArchive(ws) && seesWorkspace(caller, ws.name, args.workspace));
+    const listed = workspaces.filter((ws) => (args.workspace === undefined ? seesWorkspace(caller, ws.name) : ws.name === args.workspace) && shownArchive(ws));
     const excluded = args.workspace === undefined
-      ? workspaces.filter((ws) => shownArchive(ws) && !seesWorkspace(caller, ws.name, undefined))
+      ? workspaces.filter((ws) => shownArchive(ws) && !seesWorkspace(caller, ws.name))
         .map((ws) => ({ workspace: ws.name, projectCount: Math.max(0, ws.projectCount - (args.includeArchived ? 0 : ws.archivedProjectCount ?? 0)) }))
       : [];
     const reads = await Promise.all(listed.map((ws) => readWorkspace(api, ws.name)));
@@ -135,9 +149,12 @@ const listProjects = defineTool({
       if (a.lastInteractedAt !== b.lastInteractedAt) { if (!a.lastInteractedAt) return 1; if (!b.lastInteractedAt) return -1; return a.lastInteractedAt < b.lastInteractedAt ? 1 : -1; }
       return `${a.workspace}/${a.name}`.localeCompare(`${b.workspace}/${b.name}`);
     });
-    const shown = new Set(projects.map((row) => row.workspace));
-    const workspaceRows = listed.filter((ws) => shown.has(ws.name)).map((ws) => ({ name: ws.name, ...(ws.isArchived ? { isArchived: true } : {}), gitAccount: workspaceGitAccount(ws, accounts) }));
-    return { projects, workspaces: workspaceRows, ...(excluded.length ? { excludedWorkspaces: excluded } : {}), ...(warnings.length ? { warnings } : {}) };
+    return fitProjects(projects, (rows) => {
+      const shown = new Set(rows.map((row) => row.workspace));
+      const workspaceRows = listed.filter((ws) => shown.has(ws.name)).map((ws) => ({ name: ws.name, ...(ws.isArchived ? { isArchived: true } : {}), gitAccount: workspaceGitAccount(ws, accounts) }));
+      const omitted = projects.length - rows.length;
+      return { projects: rows, workspaces: workspaceRows, ...(omitted > 0 ? { truncated: true, omitted } : {}), ...(excluded.length ? { excludedWorkspaces: excluded } : {}), ...(warnings.length ? { warnings } : {}) };
+    });
   }
 });
 
@@ -188,18 +205,13 @@ const listAgents = defineTool({
   tier: "read",
   scope: async () => ({ projects: [], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] }),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     if (args.model !== undefined && args.agent === undefined) throw new ToolError("INVALID_ARGUMENT", "model needs agent: a model is looked up in one agent's catalogue — list_agents {agent, model}.");
     const includeLegacy = args.includeLegacy || args.includeLegacyModels === true;
     const profiles = await profilesFrame(api);
-    if (caller.kind === "external") {
-      const frame = { permissionModes: PERMISSION_MODES, ...profiles.frame };
-      const agents = await agentCatalog(api, { ...args, includeLegacyModels: includeLegacy }, MAX_RESULT_BYTES - resultBytes(frame) - 12);
-      return { agents, ...frame, ...profiles.narrowed(args.agent, agents) };
-    }
-    const frame = { thisThread: await thisThread(api, caller), allowedRuntimeModes: runtimeModesUpTo(caller.runtimeMode), permissionModes: PERMISSION_MODES, ...profiles.frame };
-    const agents = await agentCatalog(api, { ...args, includeLegacyModels: includeLegacy }, MAX_RESULT_BYTES - resultBytes(frame) - 12, chatAgentView);
+    const chat = caller.kind === "thread" ? { thisThread: await thisThread(api, caller), allowedRuntimeModes: runtimeModesUpTo(caller.runtimeMode) } : undefined;
+    const frame = { ...chat, permissionModes: PERMISSION_MODES, ...profiles.frame };
+    const agents = await agentCatalog(api, { ...args, includeLegacyModels: includeLegacy }, MAX_RESULT_BYTES - resultBytes(frame) - 12, chat && chatAgentView);
     return { agents, ...frame, ...profiles.narrowed(args.agent, agents) };
   }
 });
@@ -286,7 +298,6 @@ const listConversations = defineTool({
   tier: "read",
   scope: async (args, ctx) => ({ projects: [(await conversationsProject(args.project, ctx)).path], sessions: [], reads: "metadata", writes: false, causesTurnIn: [] }),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, ctx) {
     const { api } = ctx;
     const project = await conversationsProject(args.project, ctx);

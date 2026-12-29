@@ -311,7 +311,7 @@ async fn an_empty_filter_is_refused() {
     }
 }
 
-// Late fixes: list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap.
+// list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap.
 
 /// A select option; the second value is its default.
 fn select(id: &str, label: &str, values: &[&str], description: Option<&str>) -> Value {
@@ -496,6 +496,31 @@ async fn list_agents_one_model() {
     assert!(tool("list_agents").input["model"].safe_parse(&json!("")).is_err(), "an empty model is refused like an empty agent");
 }
 
+/// list_projects keeps within the result cap: the last projects are left out with their workspaces, and truncated/omitted say how many
+#[rt::test]
+async fn list_projects_keeps_within_the_cap() {
+    let names: Vec<String> = (0..150).map(|i| format!("workspace-{i:03}")).collect();
+    let api = listing(names.iter().map(|name| workspace(name, 4)).collect());
+    let recent = json!([{ "path": "/w/workspace-149/p3", "lastInteractedAt": stamp(5), "interactionCount": 1 }]);
+    api.serve("GET", "/api/projects/recent", 200, recent);
+    let mut order = vec!["/w/workspace-149/p3".to_owned()];
+    for name in &names {
+        let row = |i: usize| with(project(name, &format!("p{i}")), json!({ "repoId": format!("github.com/acme/{name}-p{i}") }));
+        serve_projects(&api, name, (0..4).map(row).collect::<Vec<_>>());
+        order.extend((0..4).map(|i| format!("/w/{name}/p{i}")));
+    }
+    let listed = projects(&api, json!({ "includeArchived": false })).await;
+    let size = bytes(&listed);
+    assert!(size <= 60_000 && size > 59_000, "{size} bytes");
+    let paths = pluck(&listed["projects"], "path");
+    assert_eq!(paths, order[..paths.len()]);
+    assert_eq!((&listed["truncated"], &listed["omitted"]), (&json!(true), &json!(600 - paths.len())));
+    let mut shown = pluck(&listed["projects"], "workspace");
+    shown.sort();
+    shown.dedup();
+    assert_eq!(pluck(&listed["workspaces"], "name"), shown);
+}
+
 /// list_conversations keeps within the result cap: 200 long rows lose the oldest ones, and truncated/omitted say how many
 #[rt::test]
 async fn list_conversations_keeps_within_the_cap() {
@@ -545,7 +570,7 @@ async fn list_conversations_a_disabled_agent_cannot_resume() {
     assert_eq!(codex["conversations"], json!([row]));
 }
 
-// Unified MCP: repoId, git accounts, chat current/sameRepo; the picker view; chat views
+// repoId, git accounts, chat current/sameRepo; the picker view; chat views
 
 /// list_projects: repoId per project, each workspace's git account joined from /api/accounts (label, login, provider only), query filter
 #[rt::test]
@@ -584,11 +609,6 @@ async fn list_projects_git_accounts_and_query() {
     names.sort();
     assert_eq!(names, ["orq", "orquester", "orquester-3"]);
     assert_eq!(pluck(&filtered["workspaces"], "name"), ["acme", "solo"], "only workspaces with a listed project");
-    // A daemon row that already carries gitAccount is taken as it is (never a key from anywhere).
-    let bitbucket = json!({ "label": "Bitbucket", "login": "jb", "provider": "bitbucket-cloud" });
-    api.serve("GET", "/api/workspaces", 200, json!([with(workspace("free", 1), json!({ "gitAccount": bitbucket }))]));
-    let listed = projects(&api, json!({ "includeArchived": false })).await;
-    assert_eq!(listed["workspaces"], json!([{ "name": "free", "gitAccount": bitbucket }]));
 }
 
 /// list_projects for a chat: `current` marks its project and `sameRepo` every other clone of its repository, in any workspace
@@ -672,7 +692,7 @@ async fn list_agents_is_the_pickers_view() {
     let claude = find(&listed["agents"], "id", "claude");
     assert_eq!(claude["catalogueLoading"], true, "a ready provider with no models is still loading");
     assert_eq!(pluck(&listed["permissionModes"], "label"), ["Supervised", "Accept edits", "Auto", "Full access"]);
-    // Legacy: listed only with includeLegacy (or the old includeLegacyModels), always marked; found when named.
+    // Legacy: listed only with includeLegacy (or the old includeLegacyModels), always marked.
     for flag in ["includeLegacy", "includeLegacyModels"] {
         let all = agents(&picker_api(), json!({ flag: true })).await;
         let models = &find(&all["agents"], "id", "codex")["models"];
@@ -680,9 +700,6 @@ async fn list_agents_is_the_pickers_view() {
         let expected = [json!(["gpt-5.5", true, false]), json!(["gpt-6-sol", false, true]), json!(["openai/gpt-6-luna", false, false])];
         assert_eq!(shown, expected, "{flag}");
     }
-    let named = agents(&picker_api(), json!({ "agent": "codex", "model": "gpt-5.5" })).await;
-    let [model] = first_models(&named) else { panic!("one model") };
-    assert_eq!((&model["slug"], &model["isLegacy"]), (&json!("gpt-5.5"), &json!(true)));
     // query: slug, name, chip label or sub-provider.
     for (query, slugs) in [
         ("sol", &["gpt-6-sol"][..]),

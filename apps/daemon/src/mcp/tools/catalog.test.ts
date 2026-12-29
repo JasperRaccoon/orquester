@@ -205,7 +205,7 @@ test("an empty filter is refused like any unknown one, never read as \"no filter
   }
 });
 
-// ---- Late fixes: list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap. ----
+// ---- list_agents and list_conversations bound themselves under ok()'s 60 000-byte cap. ----
 
 type ListedModel = { slug: string; isDefault: boolean; isLegacy?: boolean; options?: unknown[]; optionsOmitted?: true };
 type ListedAgent = { id: string; models: ListedModel[]; modelsTruncated?: true; modelCount?: number; [key: string]: unknown };
@@ -309,6 +309,22 @@ test("list_agents {agent, model}: one model with its full options; a model needs
   assert.equal((def.input as Record<string, { safeParse(v: unknown): { success: boolean } }>).model!.safeParse("").success, false, "an empty model is refused like an empty agent");
 });
 
+test("list_projects keeps within the result cap: the last projects are left out with their workspaces, and truncated/omitted say how many", async () => {
+  const names = Array.from({ length: 150 }, (_, i) => `workspace-${String(i).padStart(3, "0")}`);
+  const api = new FakeDaemonApi()
+    .on("GET", "/api/workspaces", { status: 200, body: names.map((name) => ({ name, path: `/w/${name}`, projectCount: 4 })) })
+    .on("GET", "/api/projects/recent", { status: 200, body: [{ path: "/w/workspace-149/p3", lastInteractedAt: stamp(5), interactionCount: 1 }] })
+    .on("GET", "/api/sessions", { status: 200, body: [] });
+  for (const name of names) api.on("GET", `/api/workspaces/${name}/projects`, { status: 200, body: [0, 1, 2, 3].map((i) => ({ name: `p${i}`, workspace: name, path: `/w/${name}/p${i}`, repoId: `github.com/acme/${name}-p${i}` })) });
+  const order = ["/w/workspace-149/p3", ...names.flatMap((name) => [0, 1, 2, 3].map((i) => `/w/${name}/p${i}`)).slice(0, -1)];
+  const r = await tool("list_projects").run({ includeArchived: false }, ctx(api));
+  const rows = r.projects as { workspace: string; path: string }[];
+  assert.ok(resultBytes(r) <= 60_000 && resultBytes(r) > 59_000, `${resultBytes(r)} bytes`);
+  assert.deepEqual(rows.map((p) => p.path), order.slice(0, rows.length));
+  assert.deepEqual([r.truncated, r.omitted], [true, 600 - rows.length]);
+  assert.deepEqual((r.workspaces as { name: string }[]).map((w) => w.name), [...new Set(rows.map((p) => p.workspace))].sort());
+});
+
 test("list_conversations keeps within the result cap: 200 long rows lose the oldest ones, and truncated/omitted say how many", async (t) => {
   const api = await projectApi(t);
   const long = (i: number) => `会話 ${i} ${"長いタイトルの説明".repeat(9)}`.slice(0, 80);
@@ -322,7 +338,6 @@ test("list_conversations keeps within the result cap: 200 long rows lose the old
   assert.deepEqual(ok(r).structuredContent, r);
   assert.ok(rows.length > 50 && rows.length < 200, `${rows.length} rows`);
   assert.deepEqual(r, { conversations: conversations.slice(0, rows.length).map(projected), truncated: true, omitted: 200 - rows.length }, "the newest rows, in order");
-  // Tight: the next-oldest row would not have fitted.
   // A list that fits is returned as before, unflagged.
   assert.deepEqual(await tool("list_conversations").run({ project: "acme/api", limit: 20 }, ctx(api)), { conversations: conversations.slice(0, 20).map(projected) });
 });
@@ -340,7 +355,7 @@ test("list_conversations: a row is resumable only through an ENABLED chat agent,
   assert.deepEqual((await tool("list_conversations").run({ project: "acme/api", agent: "codex", limit: 20 }, ctx(api))).conversations, [{ id: "s1", agent: "codex", title: "Codex chat", updatedAt: stamp(3), home: "system", resumable: false }]);
 });
 
-// ---- Unified MCP: repoId, git accounts, chat current/sameRepo; the picker view; chat views ----
+// ---- repoId, git accounts, chat current/sameRepo; the picker view; chat views ----
 
 test("list_projects: repoId per project, each workspace's git account joined from /api/accounts (label, login, provider only), query filter", async () => {
   const account = { id: "acct-1", label: "Work GitHub", provider: "github", login: "jasper", githubLogin: "jasper", host: "github.com", gitName: "J", gitEmail: "j@x.io", publicKey: "ssh-ed25519 AAAA", repoAccess: true, createdAt: stamp(0) };
@@ -366,9 +381,6 @@ test("list_projects: repoId per project, each workspace's git account joined fro
   const filtered = await tool("list_projects").run({ query: "ORQ", includeArchived: false }, ctx(api));
   assert.deepEqual((filtered.projects as { name: string }[]).map((p) => p.name).sort(), ["orq", "orquester", "orquester-3"]);
   assert.deepEqual((filtered.workspaces as { name: string }[]).map((w) => w.name), ["acme", "solo"], "only workspaces with a listed project");
-  // A daemon row that already carries gitAccount is taken as it is (never a key from anywhere).
-  api.on("GET", "/api/workspaces", { status: 200, body: [{ name: "free", path: "/w/free", projectCount: 1, gitAccount: { label: "Bitbucket", login: "jb", provider: "bitbucket-cloud" } }] });
-  assert.deepEqual((await tool("list_projects").run({ includeArchived: false }, ctx(api))).workspaces, [{ name: "free", gitAccount: { label: "Bitbucket", login: "jb", provider: "bitbucket-cloud" } }]);
 });
 
 test("list_projects for a chat: `current` marks its project and `sameRepo` every other clone of its repository, in any workspace", async () => {
@@ -429,13 +441,11 @@ test("list_agents is the composer picker's view: the launch default (never a leg
   assert.equal(view.catalogueLoading, false);
   assert.equal((listed.agents as (ListedAgent & { catalogueLoading: boolean })[]).find((a) => a.id === "claude")!.catalogueLoading, true, "a ready provider with no models is still loading");
   assert.deepEqual((listed.permissionModes as { id: string; label: string }[]).map((m) => m.label), ["Supervised", "Accept edits", "Auto", "Full access"]);
-  // Legacy: listed only with includeLegacy (or the old includeLegacyModels), always marked; found when named.
+  // Legacy: listed only with includeLegacy (or the old includeLegacyModels), always marked.
   for (const flag of [{ includeLegacy: true }, { includeLegacyModels: true }]) {
     const all = codex(await tool("list_agents").run(flag, ctx(pickerApi())));
     assert.deepEqual(all.models.map((m) => [m.slug, m.isLegacy === true, m.isDefault]), [["gpt-5.5", true, false], ["gpt-6-sol", false, true], ["openai/gpt-6-luna", false, false]]);
   }
-  const named = codex(await tool("list_agents").run({ agent: "codex", model: "gpt-5.5" }, ctx(pickerApi())));
-  assert.deepEqual(named.models.map((m) => [m.slug, m.isLegacy]), [["gpt-5.5", true]]);
   // query: slug, name, chip label or sub-provider.
   for (const [query, slugs] of [["sol", ["gpt-6-sol"]], ["openrouter", ["openai/gpt-6-luna"]], ["GPT-6", ["gpt-6-sol", "openai/gpt-6-luna"]]] as const) {
     const r = await tool("list_agents").run({ query }, ctx(pickerApi()));

@@ -2,7 +2,7 @@
 //!
 //! Catalog family module `catalog` (Discovery:
 //! list_projects, list_agents, list_conversations).
-use super::{named_or_own_project, object, object_of, set, spread, tolerate_rows, tool_error, with_query};
+use super::{object, object_of, set, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
 use orq_api_5::api_pkg::{
     AccountSummary, AgentConversationHome, AgentConversationSummary, AgentConversationsResponse, ProjectSummary, RecentProjectSummary, ToolsetId, WorkspaceGitAccount,
@@ -12,14 +12,15 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODE_HINTS, RUNTIME_MOD
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, result_bytes};
+use orq_mcp_2::mcp::addressing::named_or_own_project;
 use orq_mcp_3::mcp::agents::{
     AgentModelView, AgentView, ListedAgentView, LoadAgentsOptions, find_agent, find_model, fit_agent_views, load_agents, name_list,
 };
 use orq_mcp_4::mcp::profiles::{ProfileRow, load_profiles, profile_listing};
 use orq_mcp_4::mcp::reads::{list_sessions, read_thread_head};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolCaller,
-    ToolResultKind, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolCaller, ToolSpec,
+    define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::runtime_modes_up_to;
 use rt::json::{self, Map, Value};
@@ -30,7 +31,7 @@ use rt::{Result, console, intl, sort};
 use serde::Deserialize;
 use serde_json::json;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use zod::z;
 
@@ -55,39 +56,21 @@ async fn read_workspace(api: &dyn DaemonApi, workspace: &str) -> std::result::Re
     })
 }
 
-/// The workspace's git identity as a list may show it: label, login, provider, never a key, key path or token. The daemon row's
-/// own `git_account` wins when it carries one; else `git_account_id` is joined with `/api/accounts`. `None`: no binding, or an
-/// account that no longer exists.
+/// The workspace's git identity as a list may show it: label, login, provider, never a key, key path or token. `git_account_id` is
+/// joined with `/api/accounts`; `None`: no binding, or an account that no longer exists.
 pub fn workspace_git_account(ws: &WorkspaceSummary, accounts: &[AccountSummary]) -> Option<WorkspaceGitAccount> {
-    if let Some(Some(account)) = &ws.git_account {
-        return Some(account.clone());
-    }
     let id = json::non_empty(ws.git_account_id.as_ref().and_then(Option::as_deref))?;
     let account = accounts.iter().find(|account| account.id == id)?;
     Some(WorkspaceGitAccount { label: account.label.clone(), login: account.login.clone(), provider: account.provider })
 }
 
-/// Whether a caller sees everything: an external one, or a Full-access chat.
-fn sees_all(caller: &ToolCaller) -> bool {
-    caller.thread().is_none_or(|caller| caller.runtime_mode == RuntimeMode::FullAccess)
-}
-
-/// Whether `workspace` is the chat's own; a chat with no project has none.
-fn is_own_workspace(caller: &ThreadCaller, workspace: &str) -> bool {
-    !caller.project_path.is_empty() && workspace == caller.workspace
-}
-
 /// Which workspaces a caller sees whole: an external or Full-access caller every one; a chat below
 /// Full access only its own workspace (another one only when it names it, `workspace`, carded by its scope) and the rest as
-/// `excludedWorkspaces` counts.
-fn sees_workspace(caller: &ToolCaller, workspace: &str, named: Option<&str>) -> bool {
-    match caller.thread() {
-        Some(caller) if caller.runtime_mode != RuntimeMode::FullAccess => match named {
-            Some(named) => workspace == named,
-            None => is_own_workspace(caller, workspace),
-        },
-        _ => true,
-    }
+/// `excludedWorkspaces` counts. A chat with no project has no own workspace.
+fn sees_workspace(caller: &ToolCaller, workspace: &str) -> bool {
+    caller.thread().is_none_or(|caller| {
+        caller.runtime_mode == RuntimeMode::FullAccess || (!caller.project_path.is_empty() && workspace == caller.workspace)
+    })
 }
 
 #[derive(Deserialize)]
@@ -102,10 +85,7 @@ struct ProjectsArgs {
 /// projects: their paths are the targets, so the gate raises the cross-workspace metadata card.
 async fn projects_scope(args: ProjectsArgs, ctx: ScopeContext) -> Result<ScopeClaim> {
     let none = ScopeClaim { reads: ScopeReads::Metadata, ..Default::default() };
-    let (Some(caller), Some(workspace)) = (ctx.caller.thread(), &args.workspace) else { return Ok(none) };
-    if sees_all(&ctx.caller) || is_own_workspace(caller, workspace) {
-        return Ok(none);
-    }
+    let Some(workspace) = args.workspace.as_ref().filter(|workspace| !sees_workspace(&ctx.caller, workspace)) else { return Ok(none) };
     // An unknown or unreadable workspace reveals nothing here; `run` refuses or warns as for anyone.
     let Ok(projects) = read_workspace(&*ctx.api, workspace).await else { return Ok(none) };
     let listed = projects.into_iter().filter(|project| args.include_archived || project.is_archived != Some(true));
@@ -133,6 +113,28 @@ fn compare_rows(a: &ProjectRow, b: &ProjectRow) -> Ordering {
     }
 }
 
+/// list_projects' result (`result(rows, omitted)`) with the rows, in list order, that fit it: the last ones are left out, `truncated`
+/// and `omitted` saying so. A row is counted with its comma, a workspace's first row with that workspace's own entry too.
+fn fit_projects(rows: &[ProjectRow], result: impl Fn(&[ProjectRow], usize) -> Map<String, Value>) -> Map<String, Value> {
+    let whole = result(rows, 0);
+    if result_bytes(&whole) <= MAX_RESULT_BYTES {
+        return whole;
+    }
+    let workspaces = whole["workspaces"].as_array().into_iter().flatten();
+    let mut workspace_bytes: HashMap<&str, i64> =
+        workspaces.filter_map(|entry| Some((json::get_str(entry, &["name"])?, result_bytes(entry) + 1))).collect();
+    let mut used = result_bytes(&result(&[], rows.len()));
+    let mut kept = 0;
+    for project in rows {
+        used += result_bytes(&project.row) + 1 + workspace_bytes.remove(project.workspace.as_str()).unwrap_or(0);
+        if used > MAX_RESULT_BYTES {
+            break;
+        }
+        kept += 1;
+    }
+    result(&rows[..kept], rows.len() - kept)
+}
+
 async fn run_projects(args: ProjectsArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let (api, caller) = (&*ctx.api, &ctx.caller);
     let get = |path: &'static str| api.request(DaemonMethod::Get, path, DaemonRequestOptions::default());
@@ -144,7 +146,7 @@ async fn run_projects(args: ProjectsArgs, ctx: CallContext) -> Result<Map<String
     let workspaces: Vec<WorkspaceSummary> = expect_ok(workspaces)?;
     // Recency only orders the list: without it the list is alphabetical, not a failure.
     let recent: Vec<RecentProjectSummary> = if recent.status < 400 { json::from_value(recent.body)? } else { vec![] };
-    // Git identities only label the list: without the accounts store each reads as its row's own (or null).
+    // Git identities only label the list: without the accounts store each reads as null.
     let accounts: Vec<AccountSummary> = if accounts.status < 400 && accounts.body.is_array() { json::from_value(accounts.body)? } else { vec![] };
     let named = args.workspace.as_deref();
     let mut warnings: Vec<String> = Vec::new();
@@ -160,11 +162,11 @@ async fn run_projects(args: ProjectsArgs, ctx: CallContext) -> Result<Map<String
     let shown_archive = |ws: &WorkspaceSummary| ws.is_archived != Some(true) || args.include_archived;
     let listed: Vec<&WorkspaceSummary> = workspaces
         .iter()
-        .filter(|ws| named.is_none_or(|named| ws.name == named) && shown_archive(ws) && sees_workspace(caller, &ws.name, named))
+        .filter(|ws| named.map_or_else(|| sees_workspace(caller, &ws.name), |named| ws.name == named) && shown_archive(ws))
         .collect();
     let excluded: Vec<Value> = workspaces
         .iter()
-        .filter(|ws| named.is_none() && shown_archive(ws) && !sees_workspace(caller, &ws.name, None))
+        .filter(|ws| named.is_none() && shown_archive(ws) && !sees_workspace(caller, &ws.name))
         .map(|ws| {
             let archived = if args.include_archived { 0 } else { ws.archived_project_count.unwrap_or(0) };
             json!({ "workspace": ws.name, "projectCount": (ws.project_count - archived).max(0) })
@@ -222,28 +224,31 @@ async fn run_projects(args: ProjectsArgs, ctx: CallContext) -> Result<Map<String
         }
     }
     sort::sort_by(&mut projects, compare_rows);
-    let shown: HashSet<&str> = projects.iter().map(|project| project.workspace.as_str()).collect();
-    let workspace_rows: Vec<Value> = listed
-        .iter()
-        .filter(|ws| shown.contains(ws.name.as_str()))
-        .map(|ws| {
+    Ok(fit_projects(&projects, |rows, omitted| {
+        let shown: HashSet<&str> = rows.iter().map(|project| project.workspace.as_str()).collect();
+        let workspace_row = |ws: &WorkspaceSummary| {
             let mut row = object(json!({ "name": ws.name }));
             if ws.is_archived == Some(true) {
                 set(&mut row, "isArchived", true);
             }
             set(&mut row, "gitAccount", workspace_git_account(ws, &accounts));
-            row.into()
-        })
-        .collect();
-    let rows: Vec<&Map<String, Value>> = projects.iter().map(|project| &project.row).collect();
-    let mut result = object(json!({ "projects": rows, "workspaces": workspace_rows }));
-    if !excluded.is_empty() {
-        set(&mut result, "excludedWorkspaces", excluded);
-    }
-    if !warnings.is_empty() {
-        set(&mut result, "warnings", warnings);
-    }
-    Ok(result)
+            row
+        };
+        let workspace_rows: Vec<_> = listed.iter().filter(|ws| shown.contains(ws.name.as_str())).map(|ws| workspace_row(ws)).collect();
+        let rows: Vec<_> = rows.iter().map(|project| &project.row).collect();
+        let mut result = object(json!({ "projects": rows, "workspaces": workspace_rows }));
+        if omitted > 0 {
+            set(&mut result, "truncated", true);
+            set(&mut result, "omitted", omitted);
+        }
+        if !excluded.is_empty() {
+            set(&mut result, "excludedWorkspaces", &excluded);
+        }
+        if !warnings.is_empty() {
+            set(&mut result, "warnings", &warnings);
+        }
+        result
+    }))
 }
 
 fn list_projects() -> AnyOrquesterTool {
@@ -260,7 +265,6 @@ fn list_projects() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let note = "`current`: this chat's project; `sameRepo`: its clones. Below Full access other workspaces are only counted.";
     define_tool(OrquesterTool::new(spec, projects_scope, run_projects).with_chat_note(note))
@@ -339,17 +343,17 @@ async fn run_agents(args: AgentsArgs, ctx: CallContext) -> Result<Map<String, Va
     let mut frame = Map::new();
     if let Some(caller) = ctx.caller.thread() {
         set(&mut frame, "thisThread", this_thread(api, caller).await?);
-        set(&mut frame, "allowedRuntimeModes", runtime_modes_up_to(caller.runtime_mode.as_str()));
+        set(&mut frame, "allowedRuntimeModes", runtime_modes_up_to(caller.runtime_mode));
     }
     set(&mut frame, "permissionModes", permission_modes());
-    spread(&mut frame, profiles.frame(None));
+    frame.extend(profiles.frame(None));
     let view: Option<AgentViewFn> = if ctx.caller.is_external() { None } else { Some(&chat_agent_view) };
     let agents = agent_catalog(api, &args, MAX_RESULT_BYTES - result_bytes(&frame) - 12, view).await?;
     let adapter = agents.first().filter(|_| args.agent.is_some()).and_then(|agent| agent.get("adapter")).and_then(Value::as_str);
     let narrowed = adapter.map(|adapter| profiles.frame(Some(adapter))).unwrap_or_default();
     let mut result = object(json!({ "agents": agents }));
-    spread(&mut result, frame);
-    spread(&mut result, narrowed);
+    result.extend(frame);
+    result.extend(narrowed);
     Ok(result)
 }
 
@@ -369,7 +373,6 @@ fn list_agents_tool() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |_args: AgentsArgs, _ctx: ScopeContext| Ok(ScopeClaim { reads: ScopeReads::Metadata, ..Default::default() });
     let note = "`thisThread`: this chat's settings, inherited by same-agent chats you open; `allowedRuntimeModes`: modes those may take.";
@@ -534,7 +537,6 @@ fn list_conversations() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: ConversationsArgs, ctx: ScopeContext| {
         let project = named_or_own_project(args.project.as_deref(), &ctx).await?;
