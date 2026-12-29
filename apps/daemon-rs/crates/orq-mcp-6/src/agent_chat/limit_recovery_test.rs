@@ -544,6 +544,21 @@ async fn a_chat_with_a_vm_fails_over_to_an_account_the_vm_has() {
     assert_eq!(h.account().as_deref(), Some("acc3"));
 }
 
+/// a moved chat whose VM cannot use its new account keeps the resume at the reset
+#[rt::test]
+async fn a_moved_chat_whose_vm_cannot_use_its_new_account_keeps_the_resume_at_the_reset() {
+    let h = failover();
+    h.switches_apply();
+    h.api.turn_answer.replace(refusal(503, "HOST_UNAVAILABLE", "restarting"));
+    h.report(Some(notice())).await;
+    h.api.turn_answer.replace(super::support::ok(9));
+    h.has_a_vm(|_| false);
+    h.advance(30_000).await;
+    assert_eq!(h.api.turns().len(), 1);
+    h.advance(HOUR + MARGIN).await;
+    assert_eq!(h.api.turns()[1]["commandId"], format!("limit-resume:s1:turn-1:{}", T0 + HOUR));
+}
+
 /// manual switch and resume now: idempotent by the client's command id, refused when nothing is limited
 #[rt::test]
 async fn manual_switch_and_resume_now() {

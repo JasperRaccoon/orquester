@@ -401,6 +401,19 @@ test("a chat with a VM fails over by itself to an account that VM already has", 
   assert.equal(h.chat.get("s1")?.accountId, "acc3");
 });
 
+test("a moved chat whose VM cannot use its new account keeps the resume at the reset", async () => {
+  const h = harness({ prefs: { switchAccount: true } });
+  h.api.onAccount = (accountId) => h.chat.setAccount("s1", { accountId, home: "account" });
+  h.api.turnAnswer = { status: 503, body: { error: { code: "HOST_UNAVAILABLE", message: "restarting" } } };
+  await report(h, notice());
+  h.api.turnAnswer = { status: 200, body: { seq: 9 } };
+  h.api.boxesOfChat = () => [{ boxId: "box-1", label: "p", usesAccount: () => false }];
+  await advance(h, 30_000);
+  assert.equal(h.api.turns().length, 1);
+  await advance(h, HOUR + USAGE_LIMIT_RESUME_MARGIN_MS);
+  assert.equal(h.api.turns()[1]?.commandId, `limit-resume:s1:turn-1:${T0 + HOUR}`);
+});
+
 test("manual switch and resume now: idempotent by the client's command id, refused when nothing is limited", async () => {
   const h = harness();
   await assert.rejects(h.recovery.resumeNow("s1", "c0"), /not stopped on a usage limit/);

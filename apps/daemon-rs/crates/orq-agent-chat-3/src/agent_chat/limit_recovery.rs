@@ -890,6 +890,7 @@ impl ChatLimitRecovery {
             }
         };
         if automatic && !self.box_allows(&tab, &target) {
+            self.schedule(id, &before);
             return Ok(FailoverOutcome { switched: false, decision, reason: Some(BOX_ACCOUNT_REFUSAL.to_owned()) });
         }
         self.forget(id);

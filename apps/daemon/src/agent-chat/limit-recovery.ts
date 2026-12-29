@@ -808,7 +808,10 @@ export class ChatLimitRecovery {
       target = decision.chosen?.accountId;
       if (target === undefined) return { switched: false, decision, reason: noCandidateReason(decision, this.opts.clock.now()) };
     }
-    if (input.automatic && !this.boxAllows(tab, target)) return { switched: false, ...(decision ? { decision } : {}), reason: BOX_ACCOUNT_REFUSAL };
+    if (input.automatic && !this.boxAllows(tab, target)) {
+      this.schedule(id, before);
+      return { switched: false, ...(decision ? { decision } : {}), reason: BOX_ACCOUNT_REFUSAL };
+    }
     this.forget(id);
     const state: ChatUsageLimitState = {
       ...before,
