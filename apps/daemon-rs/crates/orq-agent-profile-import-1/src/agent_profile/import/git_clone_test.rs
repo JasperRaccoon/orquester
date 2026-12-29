@@ -1,16 +1,7 @@
 //! TS covers this module from `import.test.ts` (its store's crate); the outcomes here are what the TS module answers.
 use super::*;
-use rt::process::{ExecFileOptions, exec_file};
+use orq_agent_profile_infra_1::agent_profile::testing::git;
 use rt::testing::{TempDir, temp_dir};
-
-async fn git(cwd: &str, args: &[&str]) {
-    let config = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main"];
-    let mut env = rt::env::all();
-    env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
-    env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
-    let options = ExecFileOptions { cwd: Some(cwd.into()), env: Some(env), ..ExecFileOptions::default() };
-    exec_file("git", &[&config[..], args].concat(), options).await.unwrap();
-}
 
 /// A bare repository's `file://` URL: `skill.md`, a symlink, a symlink with an odd name.
 async fn bare_repo(dir: &TempDir) -> String {

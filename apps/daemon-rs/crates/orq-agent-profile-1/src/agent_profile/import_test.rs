@@ -3,12 +3,12 @@ use super::*;
 use AgentProfileAgentId::{Claude, Codex, Grok, Opencode};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::git_clone;
 use orq_agent_profile_import_1::agent_profile::import::zip_testing::{ZipEntrySpec, make_zip, zipped};
+use orq_agent_profile_infra_1::agent_profile::testing::git;
 use orq_agent_profile_infra_2::agent_profile::infra::{frontmatter_from_json, frontmatter_to_json};
 use rt::fs::{CpOptions, FileTime, sync};
 use rt::json::Value;
 use rt::path::dirname;
-use rt::process::{ExecFileOptions, exec_file};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, temp_dir, write as put};
 use serde_json::json;
 
 // Scratch space, a fixture tree
@@ -72,11 +72,6 @@ fn scratch(setup: Setup) -> Scratch {
         ..ProfileImportStoreOptions::new(dir.clone(), existing, Rc::new(Quiet))
     });
     Scratch { root, dir, clock, clones, store, _temp: temp }
-}
-
-fn put(path: &str, text: &str) {
-    sync::mkdir(&dirname(path), MkdirOptions::RECURSIVE).unwrap();
-    sync::write_file(path, text).unwrap();
 }
 
 fn link(target: &str, path: &str) {
@@ -453,15 +448,6 @@ async fn open_imports_are_capped() {
 }
 
 // Real git against a local bare repository
-
-async fn git(cwd: &str, args: &[&str]) {
-    let config = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main"];
-    let mut env = rt::env::all();
-    env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
-    env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
-    let options = ExecFileOptions { cwd: Some(cwd.into()), env: Some(env), ..ExecFileOptions::default() };
-    exec_file("git", &[&config[..], args].concat(), options).await.unwrap();
-}
 
 /// real git: a shallow clone of a local bare repo, symlinks refused, subfolder selected
 #[rt::test]

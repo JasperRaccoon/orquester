@@ -7,6 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import type { SecretFilesChangedPayload, SecretVaultDetail } from "@orquester/api";
 import { SecretFilesError, SecretFilesService, type SecretFilesProject } from "./service.ts";
+import { REPO, WS } from "./test-fakes.ts";
 import { SecretVaultStore } from "./vault-store.ts";
 
 // End to end over the REAL vault store, on-disk helpers and git, in temp dirs: clones of one repo
@@ -14,8 +15,6 @@ import { SecretVaultStore } from "./vault-store.ts";
 // flagged. Watchers are a no-op and timers never fire: every pass here is driven explicitly.
 
 const run = promisify(execFile);
-const WS = "acme";
-const REPO = "github.com/acme/engine";
 const quiet = { warn: () => {}, error: () => {} };
 
 async function gitClone(path: string): Promise<void> {

@@ -18,7 +18,9 @@ use rt::abort::{AbortSignal, node_abort_error};
 use rt::console::Logger;
 use rt::date::{self, Date};
 use rt::events::Subscription;
-use rt::{Promise, crypto, json, path, sort, spawn};
+use rt::json::{self, Value};
+use rt::{Promise, crypto, path, sort, spawn};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -494,6 +496,11 @@ impl SecretFilesTimers for FakeTimers {
 
 pub const WS: &str = "acme";
 pub const REPO: &str = "github.com/acme/engine";
+
+/// `{ workspace: WS, repoKey: REPO, …fields }`.
+pub fn of_vault(fields: Value) -> Value {
+    json::with(json!({ "workspace": WS, "repoKey": REPO }), fields)
+}
 
 /// The root of the clone `name` in [`WS`].
 pub fn root(name: &str) -> String {

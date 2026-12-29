@@ -66,12 +66,6 @@ fn last_vault(h: &Harness) -> SecretVaultDetail {
     h.events.borrow().iter().rev().find_map(vault).expect("no vault event")
 }
 
-/// `{ workspace: WS, repoKey: REPO, …fields }`.
-fn of_vault(fields: Value) -> Value {
-    let mut request = json!({ "workspace": WS, "repoKey": REPO });
-    json::spread(request.as_object_mut().unwrap(), &fields);
-    request
-}
 fn from_clone(path: &str, project_path: &str) -> Value {
     json!({ "path": path, "source": { "projectPath": project_path } })
 }

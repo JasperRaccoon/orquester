@@ -14,9 +14,20 @@ use orq_api_5::api_pkg::{
     ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind,
 };
 use rt::{Deferred, LocalBoxFuture, Promise, fs, os, path, str16};
+use rt::process::{ExecFileOptions, exec_file};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
+
+/// `git args…` in `cwd`, without the user's own config.
+pub async fn git(cwd: &str, args: &[&str]) {
+    let config = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main"];
+    let mut env = rt::env::all();
+    env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+    env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+    let options = ExecFileOptions { cwd: Some(cwd.into()), env: Some(env), ..ExecFileOptions::default() };
+    exec_file("git", &[&config[..], args].concat(), options).await.unwrap();
+}
 
 /// An editable user item. TS's `patch` argument is a struct update: `ProfileItem { id, ..fake_item(kind, name) }`.
 pub fn fake_item(kind: ProfileItemKind, name: &str) -> ProfileItem {

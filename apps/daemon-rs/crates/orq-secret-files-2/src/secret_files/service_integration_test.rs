@@ -4,15 +4,13 @@
 //! from one updates the others, a clone with its own copy stays flagged. Watchers are a no-op and timers never fire: every pass
 //! here is driven explicitly.
 use super::*;
+use crate::secret_files::test_fakes::{REPO, WS, of_vault};
 use orq_api_5::api_pkg::SecretFileCompare;
 use orq_secret_files_1::secret_files::vault_store::SecretVaultStoreOptions;
 use rt::console::silent;
 use rt::process::{ExecFileOptions, exec_file};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
-
-const WS: &str = "acme";
-const REPO: &str = "github.com/acme/engine";
 
 async fn git(cwd: &str, args: &[&str]) {
     exec_file("git", args, ExecFileOptions { cwd: Some(cwd.into()), ..Default::default() }).await.unwrap();
@@ -116,12 +114,6 @@ impl Host {
         service.idle().await;
         (service, events)
     }
-}
-
-fn of_vault(fields: Value) -> Value {
-    let mut request = json!({ "workspace": WS, "repoKey": REPO });
-    json::spread(request.as_object_mut().unwrap(), &fields);
-    request
 }
 
 /// two clones stay in sync through setup and push; a modified third stays flagged; git-tracked copies are refused
