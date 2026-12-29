@@ -290,7 +290,6 @@ impl BoxProviderAdapter for CloudriftAdapter {
         };
         // A public IP where every candidate DC has one; outbound works either way.
         let public_ip = datacenters.iter().all(|dc| json::get_bool(variant, &["ip_availability_per_dc", dc, "public_ips"]) == Some(true));
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
 
         // One attempt: rent has no idempotency key, a retry could rent twice.
         let data = call(
@@ -307,7 +306,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 },
                 "with_public_ip": public_ip,
                 "name": request.name,
-                "tags": [format!("{TAG_PREFIX}{box_id}")],
+                "tags": [format!("{TAG_PREFIX}{}", request.box_id)],
             })),
             options,
             Extra { attempts: Some(1), timeout_ms: Some(90_000) },

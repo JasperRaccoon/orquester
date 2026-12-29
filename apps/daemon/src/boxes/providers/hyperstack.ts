@@ -262,7 +262,6 @@ export const hyperstackAdapter: BoxProviderAdapter = {
   },
 
   async create(credentials, request, options): Promise<ProviderCreateResult> {
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
     const [flavorResponse, prices, imageResponse] = await Promise.all([
       providerRequest<{ data?: Array<{ flavors?: HsFlavor[] }> }>(
         PROVIDER,
@@ -321,7 +320,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
             assign_floating_ip: true,
             create_bootable_volume: false,
             user_data: request.bootstrap.cloudInit,
-            labels: [`${LABEL_PREFIX}${boxId}`]
+            labels: [`${LABEL_PREFIX}${request.boxId}`]
           },
           attempts: 1,
           timeoutMs: 90_000

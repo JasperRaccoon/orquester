@@ -254,7 +254,6 @@ export const cloudriftAdapter: BoxProviderAdapter = {
     if (!imageUrl) throw new Error(`${PROVIDER}: no NVIDIA Ubuntu image fits ${type.name}`);
     // A public IP where every candidate DC has one; outbound works either way.
     const publicIp = datacenters.every((dc) => variant.ip_availability_per_dc?.[dc]?.public_ips === true);
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
 
     // One attempt: rent has no idempotency key, a retry could rent twice.
     const { data } = await call<{ instance_ids?: string[] }>(
@@ -271,7 +270,7 @@ export const cloudriftAdapter: BoxProviderAdapter = {
         },
         with_public_ip: publicIp,
         name: request.name,
-        tags: [`${TAG_PREFIX}${boxId}`]
+        tags: [`${TAG_PREFIX}${request.boxId}`]
       },
       options,
       { attempts: 1, timeoutMs: 90_000 }

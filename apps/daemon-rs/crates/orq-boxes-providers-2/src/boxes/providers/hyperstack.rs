@@ -325,7 +325,6 @@ impl BoxProviderAdapter for HyperstackAdapter {
         request: &ProviderCreateRequest,
         options: &ProviderCallOptions,
     ) -> Result<ProviderCreateResult> {
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
         let region = encode_uri_component(&request.region);
         let (flavor_data, prices, image_data) = try_join!(
             reading(credentials, format!("/core/flavors?region={region}"), options),
@@ -385,7 +384,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
                 "assign_floating_ip": true,
                 "create_bootable_volume": false,
                 "user_data": request.bootstrap.cloud_init,
-                "labels": [format!("{LABEL_PREFIX}{box_id}")],
+                "labels": [format!("{LABEL_PREFIX}{}", request.box_id)],
             })),
             attempts: Some(1),
             timeout_ms: Some(90_000),
