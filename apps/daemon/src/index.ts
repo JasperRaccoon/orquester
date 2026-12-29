@@ -3330,9 +3330,10 @@ export function createServer(
   // they're shared across every client connected to it. Editable on any transport.
   app.get("/api/config/app", async (): Promise<AppConfig> => readAppConfigFile(resolved.appConfigFile));
 
-  app.put("/api/config/app", (request, reply): Promise<AppConfig | void> =>
+  app.put("/api/config/app", async (request, reply): Promise<AppConfig | void> => {
     // Read, merge and write in one queue: of two saves at once, the second merges onto the first.
-    queueAppConfigWrite(async () => {
+    // The reply is sent outside it: awaiting a reply waits for its client.
+    const saved = await queueAppConfigWrite(async (): Promise<AppConfig | undefined> => {
       const current = await readAppConfigFile(resolved.appConfigFile);
       // The file as written, unknown fields included; a missing or unreadable one is the defaults.
       let raw: unknown = current;
@@ -3347,7 +3348,7 @@ export function createServer(
         // (`applyAppConfigUpdate`): an older client's `{agents}` lacks newer fields.
         update = applyAppConfigUpdate(raw, request.body);
       } catch {
-        return reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid app config." });
+        return undefined;
       }
       // A write the disk refuses is a 500 with its reason, not the client's mistake.
       await writeJsonFile(resolved.appConfigFile, update.stored);
@@ -3383,8 +3384,9 @@ export function createServer(
         void services.agentSsh?.setIncludeEnabled(merged.agents.sshConfigInclude);
       }
       return merged;
-    })
-  );
+    });
+    return saved ?? reply.code(400).send({ code: "INVALID_CONFIG", message: "Invalid app config." });
+  });
 
   app.get(
     "/api/config/remotes",
