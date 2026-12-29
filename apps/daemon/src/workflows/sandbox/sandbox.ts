@@ -21,7 +21,7 @@
 // enforces the deadline itself; `wait()` only backs it up, well past the runner's own grace.
 
 import { spawn as spawnChild, type ChildProcess } from "node:child_process";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +38,7 @@ import type {
   WorkflowLogger
 } from "../contracts.ts";
 import { buildSandboxEnv, defaultSandboxTmpDir } from "./env.ts";
+import { fileSize } from "./log-reader.ts";
 import { isSameProcessAlive, readStarttime, signalGroupIfOurs } from "./proc.ts";
 
 const SANDBOX_RUNNER_PATH = fileURLToPath(new URL("./runner.mjs", import.meta.url));
@@ -97,14 +98,6 @@ async function readJson(path: string): Promise<unknown> {
     return JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch {
     return undefined;
-  }
-}
-
-async function fileSize(path: string): Promise<number> {
-  try {
-    return (await stat(path)).size;
-  } catch {
-    return 0;
   }
 }
 

@@ -26,6 +26,7 @@ use super::proc::{is_same_process_alive, read_starttime, signal_group_if_ours};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::WORKFLOW_LIMITS;
 use orq_config_3::config_pkg::ShellKind;
+use orq_root_3::workflows::sandbox::log_reader::file_size;
 use orq_workflows_1::workflows::contracts::{
     Clock, ClockTimer, SandboxExit, SandboxHandle, SandboxKind, SandboxResult, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, WorkflowLogger,
 };
@@ -91,10 +92,6 @@ async fn write_json_atomic(path: &str, value: &(impl Serialize + ?Sized)) -> Res
 /// `None` for a file that is missing, unreadable or not JSON.
 async fn read_json(path: &str) -> Option<Value> {
     json::parse(&fs::read_file_to_string(path).await.ok()?).ok()
-}
-
-async fn file_size(path: &str) -> i64 {
-    fs::stat(path).await.map_or(0, |stats| stats.size)
 }
 
 /// The result shape the executors read out of `result.json`; `None` for anything else.

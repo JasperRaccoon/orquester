@@ -9,7 +9,7 @@
 // last `maxSecretBytes - 1` bytes at its end — possibly the first half of a secret still being
 // written — and an incomplete trailing UTF-8 sequence are held back for the next read.
 
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 
 import { secretPlaceholder, type SecretMatch, type SecretRedactor } from "./redact.ts";
 
@@ -27,6 +27,15 @@ export interface LogWindow {
 export interface ReadLogWindowOptions {
   /** The file may still grow: hold back a possible secret prefix / partial character at its end. */
   holdTail?: boolean;
+}
+
+/** A log's size in bytes; 0 when it cannot be read. */
+export async function fileSize(path: string): Promise<number> {
+  try {
+    return (await stat(path)).size;
+  } catch {
+    return 0;
+  }
 }
 
 const DEFAULT_WINDOW_BYTES = 256 * 1024;

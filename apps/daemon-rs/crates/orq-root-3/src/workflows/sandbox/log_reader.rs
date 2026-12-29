@@ -38,6 +38,11 @@ pub struct ReadLogWindowOptions {
     pub hold_tail: bool,
 }
 
+/// A log's size in bytes; 0 when it cannot be read.
+pub async fn file_size(path: &str) -> i64 {
+    rt::fs::stat(path).await.map_or(0, |stats| stats.size)
+}
+
 const DEFAULT_WINDOW_BYTES: i64 = 256 * 1024;
 
 fn is_continuation(byte: Option<&u8>) -> bool {

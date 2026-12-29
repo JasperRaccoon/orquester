@@ -2,26 +2,17 @@
 // it only through `env`, whose values are templates (secrets allowed). Exit 0 = success. The output
 // is `{stdout, stderr, exitCode}`: each stream's tail within half the output cap, redacted.
 
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { WORKFLOW_LIMITS } from "@orquester/api";
 
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
-import { readLogWindow } from "../sandbox/log-reader.ts";
+import { fileSize, readLogWindow } from "../sandbox/log-reader.ts";
 import { createRedactor } from "../sandbox/redact.ts";
 import { tailUtf8 } from "../run-context.ts";
 import { describeDuration, runSandboxAttempt } from "./process.ts";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-async function fileSize(path: string): Promise<number> {
-  try {
-    return (await stat(path)).size;
-  } catch {
-    return 0;
-  }
-}
 
 interface Tail {
   text: string;

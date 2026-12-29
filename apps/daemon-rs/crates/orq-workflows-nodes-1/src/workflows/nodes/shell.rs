@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType};
 use orq_config_3::config_pkg::ShellBlockConfig;
 use orq_root_3::workflows::nodes::process::{ProcessOutcome, Spawnable, describe_duration, run_sandbox_attempt};
-use orq_root_3::workflows::sandbox::log_reader::{ReadLogWindowOptions, read_log_window};
+use orq_root_3::workflows::sandbox::log_reader::{ReadLogWindowOptions, file_size, read_log_window};
 use orq_root_3::workflows::sandbox::redact::create_redactor;
 use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult, SandboxKind, WaitingOn};
 use orq_workflows_2::workflows::run_context::tail_utf8;
@@ -23,10 +23,6 @@ const TAIL_BYTES: usize = {
     let half = (MAX_OUTPUT_BYTES / 2).saturating_sub(4096);
     if half > 1024 { half } else { 1024 }
 };
-
-async fn file_size(path: &str) -> i64 {
-    rt::fs::stat(path).await.map_or(0, |stat| stat.size)
-}
 
 #[derive(Clone)]
 struct Tail {
