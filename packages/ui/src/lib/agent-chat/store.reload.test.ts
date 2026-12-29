@@ -313,7 +313,7 @@ describe("a reload never loses or duplicates a message", () => {
   });
 
   it("gives several stale sends back in the order they were sent, ahead of what the draft holds", async () => {
-    local.set(DRAFTS_KEY, JSON.stringify({ A: { text: "typed after", attachments: [], context: [] } }));
+    local.set(DRAFTS_KEY, JSON.stringify({ A: { text: "typed after", attachments: [] } }));
     left([
       sendLeft({ commandId: "first", sentAt: NOW - OUTBOX_REPLAY_MAX_AGE_MS - 2, turn: { input: "first" } }),
       sendLeft({ commandId: "second", sentAt: NOW - OUTBOX_REPLAY_MAX_AGE_MS - 1, turn: { input: "second" } })
@@ -846,6 +846,27 @@ describe("a reload never loses or duplicates a message", () => {
     assert.deepEqual(host.attempts.map((attempt) => attempt.name), ["turn", "interrupt"]);
     assert.equal(thread.getState().draft.text, "one\n\ntwo");
     assert.deepEqual(thread.getState().slice.queue, []);
+    assert.equal(stored(), null);
+  });
+
+  it("a Stop while a composer send is re-posted returns it to the draft with no banner, posting it no more", async () => {
+    left([sendLeft()]);
+    const host = fakeHost();
+    const thread = open("A", host);
+    await flush();
+    host.attempts[0]!.fail(new AgentChatCommandError(503, "HOST_UNAVAILABLE", "The agent host is restarting."));
+    await settle();
+    const stopping = thread.getState().actions.interrupt();
+    await settle();
+    mock.timers.tick(1_000);
+    await settle();
+    host.attempts[1]!.answer();
+    await stopping;
+
+    assert.deepEqual(host.attempts.map((attempt) => attempt.name), ["turn", "interrupt"]);
+    assert.equal(thread.getState().draft.text, "deploy the fix");
+    assert.equal(thread.getState().slice.errorBanner, null);
+    assert.equal(isComposerSending("A"), false);
     assert.equal(stored(), null);
   });
 

@@ -778,7 +778,7 @@ export interface AgentChatActions {
   /**
    * `/turn`. Starts a turn, or steers the active one. Kept in the tab's
    * outbox until it settles, so a reload mid-send re-posts it under the same
-   * `commandId`.
+   * `commandId`. A Stop ends its retries: it then rejects, with no banner.
    */
   sendTurn(input: {
     text: string;
@@ -894,7 +894,7 @@ export interface AgentChatActions {
   /** Return one queued message to the composer. */
   returnQueuedToComposer(id: string): void;
   /** Put a message that never went out (a cancelled scheduled prompt) back into the composer. */
-  returnToComposer(message: Pick<QueuedComposerMessage, "text" | "attachments" | "context">): void;
+  returnToComposer(message: Pick<QueuedComposerMessage, "text" | "attachments">): void;
   /** Interrupting returns EVERY queued message to the composer. */
   drainQueueToComposer(): void;
 

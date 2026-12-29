@@ -500,7 +500,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   const editScheduledPrompt = React.useCallback(
     (prompt: ScheduledPrompt) => {
       flushSync(() =>
-        actions.returnToComposer({ text: prompt.input, attachments: prompt.attachments ?? [], context: prompt.context ?? [] })
+        actions.returnToComposer({ text: prompt.input, attachments: prompt.attachments ?? [] })
       );
       focusComposer(sessionId);
     },

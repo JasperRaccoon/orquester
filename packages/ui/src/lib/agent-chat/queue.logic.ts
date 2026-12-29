@@ -20,7 +20,7 @@
  * Three guards are load-bearing:
  * 1. a message on its way when the user presses Stop is never posted again —
  *    otherwise Stop is followed by a queued message starting a new turn
- *    (`stopQueuedSends`, `composer-sends.ts`);
+ *    (`stopSends`, `composer-sends.ts`);
  * 2. a failed send is re-inserted at the front with `holdUntilUserAction`, so
  *    nothing overtakes it ({@link holdAtFront});
  * 3. nothing flushes while an approval or a question is pending

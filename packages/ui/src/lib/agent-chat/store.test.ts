@@ -350,10 +350,9 @@ describe("commands", () => {
  */
 describe("rewindTo", () => {
   const attachment = { type: "file" as const, id: "/att/notes", name: "notes.txt", sizeBytes: 12 };
-  const chip = { kind: "file", label: "src/a.ts", ref: "/w/p/src/a.ts" };
   const REWOUND_TEXT = "second — try it the other way";
 
-  /** Two turns; the second prompt carries an attachment and a context chip. */
+  /** Two turns; the second prompt carries an attachment. */
   const conversation = () => {
     const kept = [
       message("user", "first", { id: "u1", createdAt: stamp(1) }),
@@ -363,8 +362,7 @@ describe("rewindTo", () => {
       message("user", REWOUND_TEXT, {
         id: "u2",
         createdAt: stamp(3),
-        attachments: [attachment],
-        context: [chip]
+        attachments: [attachment]
       }),
       message("assistant", "two", { id: "a2", turnId: "t2", createdAt: stamp(4) })
     ];
@@ -412,7 +410,6 @@ describe("rewindTo", () => {
     assert.equal(state().reverting, false);
     assert.equal(state().draft.text, REWOUND_TEXT, "back in the composer for editing");
     assert.deepEqual(state().draft.attachments, [attachment], "its attachment chip too");
-    assert.deepEqual(state().draft.context, [chip]);
   });
 
   it("settles at once when the truncation was folded before the command answered", async () => {
@@ -643,8 +640,7 @@ describe("the persisted composer draft", () => {
     const { api, state } = await store("draft-1");
     api.getState().actions.saveDraft({
       text: "half a thought",
-      attachments: [attachment],
-      context: []
+      attachments: [attachment]
     });
     assert.equal(state().draft.text, "half a thought");
     assert.equal(persisted()["draft-1"]?.text, "half a thought");
@@ -653,7 +649,7 @@ describe("the persisted composer draft", () => {
 
   it("seeds a fresh store from storage — which is what a reload is", async () => {
     backing.set(DRAFTS_KEY, JSON.stringify({
-      "draft-2": { text: "typed, never sent", attachments: [attachment], context: [] }
+      "draft-2": { text: "typed, never sent", attachments: [attachment] }
     }));
     const { state } = await store("draft-2");
     assert.equal(state().draft.text, "typed, never sent");
@@ -666,12 +662,12 @@ describe("the persisted composer draft", () => {
 
   it("drops the entry when the draft is cleared, so a sent message never returns", async () => {
     backing.set(DRAFTS_KEY, JSON.stringify({
-      "draft-3": { text: "about to be sent", attachments: [], context: [] }
+      "draft-3": { text: "about to be sent", attachments: [] }
     }));
     const { api, state } = await store("draft-3");
     assert.equal(state().draft.text, "about to be sent");
 
-    api.getState().actions.saveDraft({ text: "", attachments: [], context: [] });
+    api.getState().actions.saveDraft({ text: "", attachments: [] });
     assert.equal(state().draft.text, "");
     assert.equal(persisted()["draft-3"], undefined);
   });
@@ -685,8 +681,8 @@ describe("the persisted composer draft", () => {
   describe("rewritten from outside the composer", () => {
     it("with no slice open, lands in storage, where the thread's next slice seeds from, and moves no other thread's draft", async () => {
       backing.set(DRAFTS_KEY, JSON.stringify({
-        A: { text: "typed since", attachments: [attachment], context: [] },
-        B: { text: "b's own", attachments: [], context: [] }
+        A: { text: "typed since", attachments: [attachment] },
+        B: { text: "b's own", attachments: [] }
       }));
 
       updateThreadDraft("A", (draft) => ({ ...draft, text: `sent, and failed\n\n${draft.text}` }));
@@ -702,9 +698,9 @@ describe("the persisted composer draft", () => {
       const deps = { transport: fakeTransport().transport };
       // A slice keeps its own copy of the draft in memory, seeded from storage.
       const live = retainThreadStore("A", deps);
-      live.getState().actions.saveDraft({ text: "typed since", attachments: [], context: [] });
+      live.getState().actions.saveDraft({ text: "typed since", attachments: [] });
       const other = retainThreadStore("B", deps);
-      other.getState().actions.saveDraft({ text: "b's own", attachments: [], context: [] });
+      other.getState().actions.saveDraft({ text: "b's own", attachments: [] });
 
       updateThreadDraft("A", (draft) => ({ ...draft, text: `sent, and failed\n\n${draft.text}` }));
 
@@ -984,8 +980,30 @@ describe("a send outlives its store generation", () => {
     assert.equal(second.getState().slice.errorBanner, null);
   });
 
+  it("a Stop while a composer send waits to retry, or while its compaction runs, posts nothing after the interrupt and fails the send without a banner", async () => {
+    for (const compactFirst of [false, true]) {
+      const { transport, attempts } = gatedTransport();
+      const { getState } = createThreadStore("A", { transport });
+      await flush();
+      const failed = assert.rejects(getState().actions.sendTurn({ text: "deploy the fix", compactFirst }), /^Error: Stopped before/);
+      await settle();
+      attempts[0]!.fail(restarting());
+      await settle();
+
+      const stopping = getState().actions.interrupt();
+      await settle();
+      mock.timers.tick(1_000);
+      await settle();
+      assert.deepEqual(attempts.map((attempt) => attempt.name), [compactFirst ? "compact" : "turn", "interrupt"]);
+      attempts[1]!.answer();
+      await stopping;
+      await failed;
+      assert.equal(getState().slice.errorBanner, null);
+    }
+  });
+
   it("with no live generation, a queued send that fails after the teardown goes back to the persisted draft", async () => {
-    backing.set(DRAFTS_KEY, JSON.stringify({ Q: { text: "typed since", attachments: [], context: [] } }));
+    backing.set(DRAFTS_KEY, JSON.stringify({ Q: { text: "typed since", attachments: [] } }));
     const { transport, attempts } = gatedTransport();
     const deps = { transport };
     const first = retainThreadStore("Q", deps);
@@ -1024,7 +1042,7 @@ describe("a send outlives its store generation", () => {
     // is back — typing — before the host answers it.
     tearDown("W");
     const second = retainThreadStore("W", deps);
-    second.getState().actions.saveDraft({ text: "typed since", attachments: [], context: [] });
+    second.getState().actions.saveDraft({ text: "typed since", attachments: [] });
 
     attempts[0]!.answer();
     await rewinding;

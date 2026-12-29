@@ -20,7 +20,6 @@ import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-
 export interface ComposerDraft {
   text: string;
   attachments: AttachmentRef[];
-  context: ComposerContextRecord[];
   /**
    * Passages quoted from the agent's replies, in the order they were added.
    * Absent when there are none, so a draft without quotes keeps the shape an
@@ -55,13 +54,12 @@ export const MAX_COMPOSER_QUOTES = 20;
  */
 export const MAX_COMPOSER_QUOTE_CHARS = 50_000;
 
-export const EMPTY_DRAFT: ComposerDraft = { text: "", attachments: [], context: [] };
+export const EMPTY_DRAFT: ComposerDraft = { text: "", attachments: [] };
 
 function draftIsEmpty(draft: ComposerDraft): boolean {
   return (
     draft.text.trim().length === 0 &&
     draft.attachments.length === 0 &&
-    draft.context.length === 0 &&
     (draft.quotes?.length ?? 0) === 0
   );
 }
@@ -189,7 +187,6 @@ export function parsePersistedDrafts(raw: string | null): Record<string, Compose
     result[sessionId] = {
       text: record.text,
       attachments: parsePersistedAttachmentRefs(record.attachments),
-      context: parsePersistedContextRecords(record.context),
       ...(quotes.length > 0 ? { quotes } : {})
     };
   }

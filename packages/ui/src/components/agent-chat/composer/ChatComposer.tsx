@@ -485,7 +485,6 @@ function ChatComposerView({
     const next = composerDraftToPersist({
       text: draft.text,
       attachments: draft.attachments,
-      context: [],
       quotes: draft.quotes
     });
     if (persistedDraftsEqual(next, storeDraftRef.current)) {

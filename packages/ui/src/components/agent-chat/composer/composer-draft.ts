@@ -10,8 +10,8 @@
  * translations between them and the policy for *when* the write happens:
  *
  *  - {@link composerDraftToPersist} — a live draft narrowed to what can
- *    outlive the component: text, the refs of the attachments whose bytes are
- *    already on the daemon, and the carried context records.
+ *    outlive the component: text, quotes and the refs of the attachments whose
+ *    bytes are already on the daemon.
  *  - {@link loadComposerDraft} — a persisted draft turned back into chips.
  *  - {@link persistedDraftAfterSend} — a failed send put back into a persisted
  *    draft, when no composer shows the thread it was sent from any more.
@@ -31,7 +31,7 @@
  * decided here.
  */
 
-import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
+import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import {
   attachmentPathOf,
@@ -87,23 +87,17 @@ function persistableAttachmentRefs(
 export function composerDraftToPersist(input: {
   text: string;
   attachments: readonly PersistableAttachment[];
-  context: readonly ComposerContextRecord[];
   quotes?: readonly ComposerQuote[];
 }): ComposerDraft {
   return {
     text: input.text,
     attachments: persistableAttachmentRefs(input.attachments),
-    context: [...input.context],
     ...(input.quotes && input.quotes.length > 0 ? { quotes: [...input.quotes] } : {})
   };
 }
 
 function sameAttachment(a: AttachmentRef, b: AttachmentRef): boolean {
   return a.id === b.id && a.type === b.type && a.name === b.name;
-}
-
-function sameContext(a: ComposerContextRecord, b: ComposerContextRecord): boolean {
-  return a.kind === b.kind && a.label === b.label && a.ref === b.ref;
 }
 
 /**
@@ -118,9 +112,7 @@ export function persistedDraftsEqual(a: ComposerDraft, b: ComposerDraft): boolea
   return (
     a.text === b.text &&
     a.attachments.length === b.attachments.length &&
-    a.context.length === b.context.length &&
     a.attachments.every((ref, index) => sameAttachment(ref, b.attachments[index]!)) &&
-    a.context.every((record, index) => sameContext(record, b.context[index]!)) &&
     quotesEqual(a.quotes, b.quotes)
   );
 }
@@ -129,7 +121,6 @@ export function persistedDraftsEqual(a: ComposerDraft, b: ComposerDraft): boolea
 export interface LoadedComposerDraft {
   text: string;
   attachments: StagedAttachment[];
-  context: ComposerContextRecord[];
   quotes: ComposerQuote[];
 }
 
@@ -177,7 +168,6 @@ export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft
   return {
     text: persisted.text,
     attachments,
-    context: [...persisted.context],
     quotes: [...(persisted.quotes ?? [])]
   };
 }
@@ -191,9 +181,8 @@ export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft
  * composer mount loads it ({@link loadComposerDraft}), then `draftAfterSend`
  * puts the send's text and chips back ahead of what it already held — what
  * was typed there since stays, behind them — and the result is narrowed back
- * for storage ({@link composerDraftToPersist}) with the draft's context
- * records as they were, and the quotes the send carried ahead of any the
- * draft holds (`mergeQuotes`). `null` when the send gives nothing back: a
+ * for storage ({@link composerDraftToPersist}) with the quotes the send
+ * carried ahead of any the draft holds (`mergeQuotes`). `null` when the send gives nothing back: a
  * refusal, or a failed Implement.
  */
 export function persistedDraftAfterSend(input: {
@@ -211,7 +200,6 @@ export function persistedDraftAfterSend(input: {
   return composerDraftToPersist({
     text: next.text,
     attachments: next.attachments,
-    context: loaded.context,
     quotes: mergeQuotes(input.quotes ?? [], loaded.quotes)
   });
 }
@@ -307,8 +295,7 @@ function withPathsAppended(text: string, refs: readonly AttachmentRef[]): string
  * into the text as its path. So no file of the message is dropped here, the
  * count included, nor later: the next mount stages every ref this merge wrote
  * ({@link loadComposerDraft}), and the send gate holds a draft over the attachment limit.
- * The draft's own refs are kept as they are, and the message's context records
- * ride along after the draft's.
+ * The draft's own refs are kept as they are.
  */
 export function persistedDraftAfterReturn(input: {
   persisted: ComposerDraft;
@@ -322,7 +309,6 @@ export function persistedDraftAfterReturn(input: {
   return {
     text: withPathsAppended(next.text, next.unstaged),
     attachments: persistableAttachmentRefs(next.attachments),
-    context: [...input.persisted.context, ...input.message.context],
     ...(quotes.length > 0 ? { quotes } : {})
   };
 }

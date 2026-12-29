@@ -15,7 +15,7 @@ it("a reset forgets preferences and sign-in, and keeps unsent drafts and queued 
   localStorage.setItem("orquester:theme", "a payload that breaks the app");
   localStorage.setItem("orquester.session:https://orq.example.com", "token");
   sessionStorage.setItem("orquester:view", "x");
-  writePersistedDrafts({ "chat-1": { text: "half-written", attachments: [], context: [] } });
+  writePersistedDrafts({ "chat-1": { text: "half-written", attachments: [] } });
   writeOutboxQueue("chat-1", [
     {
       id: "q-1",

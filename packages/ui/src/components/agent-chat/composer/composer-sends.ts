@@ -98,23 +98,21 @@ export function isQueuedSendInFlight(sessionId: string): boolean {
   return queuedSends.has(sessionId);
 }
 
-const queuedStops = new Map<string, number>();
+const stops = new Map<string, number>();
 
 /**
- * Stop, for the queued sends of this thread already on their way, from any
- * generation: one that fails after this goes back to the composer instead of
- * being posted again, which would start a new turn behind the Stop.
+ * Stop, for every send of this thread already on its way, from any generation:
+ * one that fails after this goes back to the composer instead of being posted
+ * again, which would start a new turn behind the Stop.
  */
-export function stopQueuedSends(sessionId: string): void {
-  queuedStops.set(sessionId, queuedSendStops(sessionId) + 1);
+export function stopSends(sessionId: string): void {
+  stops.set(sessionId, (stops.get(sessionId) ?? 0) + 1);
 }
 
-/**
- * How many Stops this thread's queued sends have seen. A send compares it with
- * the count it left the queue under.
- */
-export function queuedSendStops(sessionId: string): number {
-  return queuedStops.get(sessionId) ?? 0;
+/** Taken as a send leaves: true once a Stop has reached the thread since. */
+export function sendStopCheck(sessionId: string): () => boolean {
+  const left = stops.get(sessionId);
+  return () => stops.get(sessionId) !== left;
 }
 
 /** Hear which thread's queued send opened or settled. Returns the unsubscribe. */

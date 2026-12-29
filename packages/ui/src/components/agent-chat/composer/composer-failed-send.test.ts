@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
+import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import { mapStorage } from "../../../lib/agent-chat/test-helpers";
 import { registerComposerHandle } from "./composer-bridge";
@@ -44,7 +44,6 @@ const PASTED: AttachmentRef = {
   mimeType: "image/png",
   sizeBytes: 12
 };
-const CONTEXT: ComposerContextRecord = { kind: "file", label: "src/index.ts", ref: "/w/p/src/index.ts" };
 
 /** A chip as the sending composer staged it: keyed per pick, uploaded, ready. */
 function chip(ref: AttachmentRef, mimeType: string): StagedAttachment {
@@ -66,14 +65,13 @@ const FAILED: FailedSendRestore<StagedAttachment> = {
 };
 
 /** What A's draft held when the send settled, and B's. */
-const A_BEFORE = { text: "typed since, see [Image #1]", attachments: [PASTED], context: [CONTEXT] };
-const B_BEFORE = { text: "b's own", attachments: [], context: [] };
+const A_BEFORE = { text: "typed since, see [Image #1]", attachments: [PASTED] };
+const B_BEFORE = { text: "b's own", attachments: [] };
 
 /** A's draft once the send is back in it: ahead of what it held, `[Image #N]` following its image. */
 const A_RESTORED = {
   text: "compare [Image #1] with the report\n\ntyped since, see [Image #2]",
-  attachments: [SHOT, REPORT, PASTED],
-  context: [CONTEXT]
+  attachments: [SHOT, REPORT, PASTED]
 };
 
 describe("a send that did not go out comes back to the thread it was sent from", () => {
@@ -208,7 +206,7 @@ describe("a send that did not go out comes back to the thread it was sent from",
 
   it("a quoted send comes back with its quotes as quotes, ahead of any quoted meanwhile", () => {
     backing = new Map([[DRAFTS_KEY, JSON.stringify({
-      A: { text: "typed meanwhile", attachments: [], context: [], quotes: [{ id: "q-later", text: "quoted meanwhile" }] }
+      A: { text: "typed meanwhile", attachments: [], quotes: [{ id: "q-later", text: "quoted meanwhile" }] }
     })]]);
     const quoted: FailedSendRestore<StagedAttachment> = {
       outcome: { kind: "failed", text: "is this right?", notice: "Could not send the message." },
@@ -221,7 +219,6 @@ describe("a send that did not go out comes back to the thread it was sent from",
     assert.deepEqual(persisted().A, {
       text: "is this right?\n\ntyped meanwhile",
       attachments: [],
-      context: [],
       quotes: [
         { id: "q-sent", text: "the passage it asked about" },
         { id: "q-later", text: "quoted meanwhile" }

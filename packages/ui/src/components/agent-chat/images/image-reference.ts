@@ -43,6 +43,6 @@ export async function attachImageAsReference(input: {
     insertComposerText(input.sessionId, composerTextForDelivery({ text: "", attachments: [ref] }), "append");
     return;
   }
-  const message = { text: "", attachments: [ref], context: [] };
+  const message = { text: "", attachments: [ref] };
   updateThreadDraft(input.sessionId, (draft) => persistedDraftAfterReturn({ persisted: draft, message }));
 }

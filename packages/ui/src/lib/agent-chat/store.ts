@@ -160,8 +160,8 @@ import {
   beginComposerSend,
   beginQueuedSend,
   isQueuedSendInFlight,
-  queuedSendStops,
-  stopQueuedSends,
+  sendStopCheck,
+  stopSends,
   subscribeQueuedSends
 } from "../../components/agent-chat/composer/composer-sends";
 import type { FailedSendRestore } from "../../components/agent-chat/composer/composer-submission";
@@ -700,6 +700,9 @@ const STALE_SEND_NOTICE =
 const QUEUE_AWAY_NOTICE =
   "These queued messages were last on screen more than ten minutes ago, so they wait for Send now instead of going out by themselves.";
 
+/** Why a send comes back after a Stop: its last post failed or never went out, and none follows. */
+const SEND_STOPPED_NOTICE = "Stopped before this message was confirmed sent.";
+
 /** A send a reload left behind that did not go through on its re-post: said as such, then why. */
 const repostFailedNotice = (reason: string): string =>
   `This message was on its way when the page reloaded, and it did not go through: ${reason}`;
@@ -1080,11 +1083,10 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * queued message returned by an interrupt while the user is on another tab
      * must not be lost, and two live drafts would disagree.
      */
-    const appendToDraft = (message: QueuedComposerMessage): void => {
+    const appendToDraft = (message: Pick<QueuedComposerMessage, "text" | "attachments">): void => {
       const returned: ComposerDraft = {
         text: message.text,
-        attachments: message.attachments,
-        context: message.context
+        attachments: message.attachments
       };
       const unstaged = returnComposerMessage(sessionId, returned);
       if (unstaged !== null) {
@@ -1189,15 +1191,22 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * the thread took it over), whichever composer shows it, so none offers
      * the message to send again; one the host refuses comes back as any failed
      * send does — saying it dates from before the reload — before the thread
-     * stops reading "Sending".
+     * stops reading "Sending". After a Stop it is not posted (again), and comes
+     * back with no banner.
      */
-    const replaySend = async (entry: OutboxSend, settleSending: () => void): Promise<void> => {
+    const replaySend = async (
+      entry: OutboxSend,
+      settleSending: () => void,
+      stopped: () => boolean
+    ): Promise<void> => {
       try {
-        await command("turn", entry.turn, entry.commandId);
+        if (stopped()) throw new Error(SEND_STOPPED_NOTICE);
+        await command("turn", entry.turn, entry.commandId, { quiet: stopped, abandoned: stopped });
       } catch (error) {
-        const notice = repostFailedNotice(errorMessage(error));
+        const wasStopped = stopped();
+        const notice = wasStopped ? SEND_STOPPED_NOTICE : repostFailedNotice(errorMessage(error));
         if (entry.generatedPrompt !== true) restoreSend(entry.turn, notice);
-        showBanner(notice);
+        if (!wasStopped) showBanner(notice);
       } finally {
         removeOutboxEntry(entry.commandId);
         settleSending();
@@ -1244,8 +1253,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       describe: (reason: string) => string = (reason) => reason
     ): Promise<void> => {
       const settleQueued = beginQueuedSend(sessionId);
-      const stops = queuedSendStops(sessionId);
-      const stopped = (): boolean => queuedSendStops(sessionId) !== stops;
+      const stopped = sendStopCheck(sessionId);
       try {
         await command(
           "turn",
@@ -1301,8 +1309,8 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
      * A queued one the host refuses is held right behind the last message the
      * run has held so far (`placed`: the stale ones held when the thread took
      * the leftovers over, then each failure), in post order, ahead of the
-     * rest; after a Stop, the queued ones not posted yet go back to the
-     * composer instead. One step going wrong never strands the others: each runs on its
+     * rest; after a Stop, the ones not posted yet go back to the composer
+     * instead. One step going wrong never strands the others: each runs on its
      * own, and every "Sending" the run opened is settled when it ends.
      */
     const replayInOrder = async (
@@ -1310,7 +1318,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       placed: Set<string>
     ): Promise<void> => {
       const settleQueue = beginQueuedSend(sessionId);
-      const stops = queuedSendStops(sessionId);
+      const stopped = sendStopCheck(sessionId);
       const sending = new Map<OutboxSend, () => void>();
       for (const entry of ordered) {
         if (entry.kind === "send") sending.set(entry, beginComposerSend(sessionId));
@@ -1319,10 +1327,10 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         for (const entry of ordered) {
           try {
             if (entry.kind === "send") {
-              await replaySend(entry, sending.get(entry)!);
+              await replaySend(entry, sending.get(entry)!, stopped);
               continue;
             }
-            if (queuedSendStops(sessionId) !== stops) {
+            if (stopped()) {
               appendToDraft(entry.message);
               removeOutboxEntry(entry.message.commandId);
               continue;
@@ -1622,6 +1630,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
             : {})
         };
         const commandId = randomId();
+        const stopped = sendStopCheck(sessionId);
         // In the tab's outbox from before its first post until it settles:
         // `submit` already cleared the draft, so after a reload this is the
         // one copy of the message — re-posted under this id, which the host's
@@ -1634,10 +1643,20 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
           ...(input.generatedPrompt === true ? { generatedPrompt: true } : {})
         });
         try {
-          await sendAfterCompaction(input.compactFirst === true, () => command("compact", {}), () =>
-            command("turn", turn, commandId, { quiet: (error) => !closed && isFenceRefusal(error) })
+          await sendAfterCompaction(
+            input.compactFirst === true,
+            () => command("compact", {}, randomId(), { quiet: stopped, abandoned: stopped }),
+            async () => {
+              if (stopped()) throw new Error(SEND_STOPPED_NOTICE);
+              await command("turn", turn, commandId, {
+                quiet: (error) => stopped() || (!closed && isFenceRefusal(error)),
+                abandoned: stopped
+              });
+            }
           );
         } catch (error) {
+          // Its caller puts the message back into the draft, as after any failed send.
+          if (stopped()) throw new Error(SEND_STOPPED_NOTICE);
           // Posted just before the fence went up, or before this client heard
           // of it: refused, never landed. Queued rather than given back to the
           // draft with an error, and the queue waits for the next frame.
@@ -1742,8 +1761,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // worked is the very fold that removes the message.
         const rewound = {
           text: target.text,
-          attachments: [...(target.attachments ?? [])],
-          context: [...(target.context ?? [])]
+          attachments: [...(target.attachments ?? [])]
         };
         const knownFailureIds = revertFailureIds(entries);
         // Inert for the WHOLE rewind, not just the post. The host answers
@@ -1766,14 +1784,7 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
         // rewound one the user asked back would be lost for good. After
         // `reverting` clears, not inside the `try`: an inert composer cannot
         // take the caret.
-        appendToDraft({
-          id: randomId(),
-          ...rewound,
-          interactionMode: get().slice.interactionMode,
-          queuedAfterToolActivityId: null,
-          holdUntilUserAction: false,
-          queuedAt: new Date().toISOString()
-        });
+        appendToDraft(rewound);
       },
 
       async compact() {
@@ -1927,21 +1938,12 @@ export function createThreadStore(sessionId: string, deps: ThreadStoreDeps): Thr
       },
 
       returnToComposer(message) {
-        appendToDraft({
-          id: randomId(),
-          text: message.text,
-          attachments: message.attachments,
-          context: message.context,
-          interactionMode: get().slice.interactionMode,
-          queuedAfterToolActivityId: null,
-          holdUntilUserAction: false,
-          queuedAt: new Date(clock()).toISOString()
-        });
+        appendToDraft(message);
       },
 
       drainQueueToComposer() {
         // Also when nothing is queued: the one message there was may be on its way.
-        stopQueuedSends(sessionId);
+        stopSends(sessionId);
         const result = drainQueue(get().queue);
         if (result.messages.length === 0) {
           return;
