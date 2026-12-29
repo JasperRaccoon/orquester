@@ -1366,6 +1366,7 @@
    "apps/daemon/src/device-link.ts",
    "apps/daemon/src/grok-device-auth.ts",
    "apps/daemon/src/model-proxy-retirement.ts",
+   "apps/daemon/src/usage-claude.testing.ts",
    "apps/daemon/src/usage-parse.ts",
    "apps/daemon/src/usage-sources.ts",
    "apps/daemon/src/usage-state.ts"

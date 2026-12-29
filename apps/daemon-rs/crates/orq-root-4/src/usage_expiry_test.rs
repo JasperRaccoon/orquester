@@ -1,14 +1,9 @@
 //! Port of apps/daemon/src/usage-expiry.test.ts
+use crate::usage_claude_testing::claude_usage_fixture;
 use crate::usage_parse::{ClaudeCreds, parse_claude_usage};
-use crate::usage_sources::{ClaudeSourceOptions, ClaudeUsageSource, create_claude_source};
 use orq_api_5::api_pkg::UsageWindow;
 use rt::date;
-use rt::fetch::{FetchOverrideGuard, Response, fetch_fn, override_fetch};
-use rt::json::Value;
-use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
-use std::cell::Cell;
-use std::rc::Rc;
 
 const HOUR: i64 = 3_600_000;
 fn start() -> i64 {
@@ -16,35 +11,6 @@ fn start() -> i64 {
 }
 fn percent(window: &Option<UsageWindow>) -> Option<f64> {
     window.as_ref().map(|window| window.percent)
-}
-
-/// A signed-in Claude home whose token expires 90 minutes in, an endpoint that always gives one answer, and a clock.
-struct Fixture {
-    source: Rc<ClaudeUsageSource>,
-    clock: Rc<Cell<i64>>,
-    fetches: Rc<Cell<usize>>,
-    _fetch: FetchOverrideGuard,
-    _homes: (TempDir, TempDir),
-}
-fn fixture(body: Value) -> Fixture {
-    let (claude_home, userhome) = (temp_dir("orq-usage-expiry-"), temp_dir("orq-usage-expiry-home-"));
-    let creds = json!({ "claudeAiOauth": { "accessToken": "tok", "expiresAt": start() + 90 * 60_000, "subscriptionType": "max" } });
-    claude_home.write(".credentials.json", creds.to_string());
-    let (clock, fetches) = (Rc::new(Cell::new(start())), Rc::new(Cell::new(0)));
-    let (now, count) = (clock.clone(), fetches.clone());
-    let fetch = override_fetch(fetch_fn(move |_, _| {
-        count.set(count.get() + 1);
-        let response = Response::from_json(&body, 200);
-        async move { response }
-    }));
-    let source = create_claude_source(ClaudeSourceOptions {
-        userhome: userhome.path().into(),
-        now: Rc::new(move || now.get()),
-        claude_home: Some(claude_home.path().into()),
-        logger: None,
-        state: None,
-    });
-    Fixture { source, clock, fetches, _fetch: fetch, _homes: (claude_home, userhome) }
 }
 
 /// parseClaudeUsage drops a window whose reset time has already passed
@@ -63,7 +29,7 @@ fn a_window_already_reset_is_dropped() {
 #[rt::test]
 async fn an_expired_token_serves_only_live_windows() {
     // The weekly window resets 1h after the fetch, the session window 4h after.
-    let f = fixture(json!({
+    let f = claude_usage_fixture(start(), json!({
         "five_hour": { "utilization": 50, "resets_at": date::iso(start() + 4 * HOUR) },
         "seven_day": { "utilization": 100, "resets_at": date::iso(start() + HOUR) }
     }));
@@ -85,7 +51,7 @@ async fn an_expired_token_serves_only_live_windows() {
 #[rt::test]
 async fn a_refilled_session_window_reads_zero() {
     // The session window resets 1h after the fetch; the burnt weekly one 3 days after.
-    let f = fixture(json!({
+    let f = claude_usage_fixture(start(), json!({
         "five_hour": { "utilization": 31, "resets_at": date::iso(start() + HOUR) },
         "seven_day": { "utilization": 100, "resets_at": date::iso(start() + 72 * HOUR) }
     }));
@@ -103,7 +69,7 @@ async fn a_refilled_session_window_reads_zero() {
 /// a source that never read a 5h window still serves none
 #[rt::test]
 async fn a_window_never_read_is_not_made_up() {
-    let f = fixture(json!({ "seven_day": { "utilization": 40, "resets_at": date::iso(start() + 72 * HOUR) } }));
+    let f = claude_usage_fixture(start(), json!({ "seven_day": { "utilization": 40, "resets_at": date::iso(start() + 72 * HOUR) } }));
     f.source.read().await.unwrap();
     f.clock.set(start() + 24 * HOUR);
     let served = f.source.read().await.unwrap().unwrap();

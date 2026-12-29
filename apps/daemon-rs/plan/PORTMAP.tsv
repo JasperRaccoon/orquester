@@ -766,6 +766,7 @@ apps/daemon/src/codex-device-auth.ts	orq-root-4	src/codex_device_auth.rs
 apps/daemon/src/device-link.ts	orq-root-4	src/device_link.rs
 apps/daemon/src/grok-device-auth.ts	orq-root-4	src/grok_device_auth.rs
 apps/daemon/src/model-proxy-retirement.ts	orq-root-4	src/model_proxy_retirement.rs
+apps/daemon/src/usage-claude.testing.ts	orq-root-4	src/usage_claude_testing.rs
 apps/daemon/src/usage-parse.ts	orq-root-4	src/usage_parse.rs
 apps/daemon/src/usage-sources.ts	orq-root-4	src/usage_sources.rs
 apps/daemon/src/usage-state.ts	orq-root-4	src/usage_state.rs
