@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { oneLine } from "@orquester/api";
 
 /**
  * The body as hashed for dedup and the embedding cache: NFC, trimmed, every whitespace run
  * collapsed to one space. The stored body stays verbatim.
  */
 export function normalizeKnowledgeBody(body: string): string {
-  return body.normalize("NFC").trim().replace(/\s+/g, " ");
+  return oneLine(body.normalize("NFC"));
 }
 
 /** sha256 hex of {@link normalizeKnowledgeBody}. */

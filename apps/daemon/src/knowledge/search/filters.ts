@@ -6,6 +6,7 @@
 
 import { KNOWLEDGE_FILTER_MAX_VALUES, type KnowledgeEntryMeta, type KnowledgeSearchFilters } from "@orquester/api";
 import { KnowledgeError } from "../store/errors.ts";
+import { oneLine } from "./text.ts";
 
 /** A validated, normalized filter set; `null` fields are not filtered on. */
 export interface KnowledgeEntryFilter {
@@ -32,9 +33,9 @@ const NO_FILTER: KnowledgeEntryFilter = Object.freeze({
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 const YEAR = /^\d{4}$/;
 
-const normalizeKind = (value: string): string => value.replace(/\s+/g, " ").trim().toLowerCase();
+const normalizeKind = (value: string): string => oneLine(value).toLowerCase();
 /** An author display name or a handle, as compared: lowercase, whitespace collapsed, leading "@"s dropped. */
-export const normalizeAuthor = (value: string): string => value.replace(/\s+/g, " ").trim().replace(/^@+/, "").toLowerCase();
+export const normalizeAuthor = (value: string): string => oneLine(value).replace(/^@+/, "").toLowerCase();
 
 function list(values: readonly string[] | undefined, what: string, normalize: (value: string) => string, check?: (value: string) => boolean): ReadonlySet<string> | null {
   if (values === undefined) return null;

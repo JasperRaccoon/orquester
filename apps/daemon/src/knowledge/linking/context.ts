@@ -31,6 +31,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { knowledgeWorkerTextSize, type KnowledgeConceptRef } from "@orquester/api";
 import type { KnowledgeStorePort, KnowledgeVectorIndex } from "../ports.ts";
+import { dot } from "../search/concept-vectors.ts";
 import { oneLine } from "../search/text.ts";
 import type { InboxTaskEnvelope } from "./inbox.ts";
 import { MYKG_CHUNK_TOKENS } from "./mykg-config.ts";
@@ -113,9 +114,8 @@ export function nearestNeighbours(index: KnowledgeVectorIndex, entryId: string, 
     if (id === entryId || !accept(id)) continue;
     const other = index.entryVector(id);
     if (!other || other.length !== vector.length) continue;
-    let dot = 0;
-    for (let d = 0; d < vector.length; d += 1) dot += vector[d]! * other[d]!;
-    if (dot >= minimum) out.push({ entryId: id, similarity: dot });
+    const similarity = dot(vector, other);
+    if (similarity >= minimum) out.push({ entryId: id, similarity });
   }
   out.sort((a, b) => b.similarity - a.similarity || (a.entryId < b.entryId ? -1 : 1));
   return out.slice(0, k);

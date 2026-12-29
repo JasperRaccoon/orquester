@@ -1,4 +1,4 @@
-import type { KnowledgeEntryMeta, KnowledgeEntrySource } from "@orquester/api";
+import { oneLine, type KnowledgeEntryMeta, type KnowledgeEntrySource } from "@orquester/api";
 import { KNOWLEDGE_ENTRY_FRONTMATTER_KEYS, knowledgeEntryFrontmatterSchema } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 import { parseDocument, stringify } from "yaml";
@@ -125,7 +125,7 @@ export function renderMykgInput(meta: Pick<KnowledgeEntryMeta, "author" | "handl
   if (meta.kind.trim()) parts.push(meta.kind.trim());
   if (meta.postedAt?.trim()) parts.push(meta.postedAt.trim());
   const header = parts.join(" · ");
-  const title = meta.title.replace(/\s+/g, " ").trim();
+  const title = oneLine(meta.title);
   const sections = [header, title ? `# ${title}` : "", body.replace(/\s+$/, "")].filter((part) => part.length > 0);
   return `${sections.join("\n\n")}\n`;
 }

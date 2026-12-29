@@ -16,6 +16,7 @@
 
 import type { KnowledgeVectorIndex } from "../ports.ts";
 import { TopSimilarities } from "./similarity.ts";
+import { oneLine } from "./text.ts";
 
 export interface KnowledgeLinkGapPair {
   /** Sorted: `a` < `b`. */
@@ -53,7 +54,7 @@ const HUB_MARGIN = 0.025;
 
 /** A concept as link gaps compare it: by name, without case, accents or spacing. */
 export function linkGapConceptKey(concept: { name: string }): string {
-  return concept.name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+  return oneLine(concept.name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase());
 }
 
 export async function findLinkGaps(options: FindLinkGapsOptions): Promise<KnowledgeLinkGapPair[]> {
