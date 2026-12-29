@@ -16,6 +16,7 @@
 
 import { isAbsolute, join, relative } from "node:path";
 import { GROK_AUTH_PATH_ENV, GROK_PROFILE_ENV } from "../../agent-isolation/grok.ts";
+import type { ProfileLaunchContribution } from "../launch.ts";
 
 /** The part of the launch context (`../launch.ts` `ProfileLaunchContext`) Grok reads; registered in `profileLaunchContributors`. */
 export interface GrokLaunchContributionContext {
@@ -24,12 +25,7 @@ export interface GrokLaunchContributionContext {
   accountHome: string | null;
 }
 
-export interface GrokLaunchContribution {
-  env: Record<string, string>;
-  homePath: string;
-}
-
-export function grokProfileLaunchContribution(ctx: GrokLaunchContributionContext): GrokLaunchContribution {
+export function grokProfileLaunchContribution(ctx: GrokLaunchContributionContext): ProfileLaunchContribution {
   const home = ctx.profile.preparedDir;
   const accountHome = ctx.accountHome;
   if (accountHome === null || accountHome.length === 0 || !isAbsolute(accountHome)) {

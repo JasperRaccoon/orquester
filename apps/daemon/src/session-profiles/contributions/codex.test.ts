@@ -13,8 +13,8 @@ after(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 
-/** A published Codex version dir: its manifest and (unless `seeded: false`) its state DB. */
-async function prepared(seeded = true): Promise<string> {
+/** A published Codex version dir: its manifest and its state DB. */
+async function prepared(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "codex-contribution-"));
   roots.push(root);
   const dir = join(root, "prepared", "p1", "codex", "acc-1", "v-1");
@@ -28,7 +28,7 @@ async function prepared(seeded = true): Promise<string> {
     preparedAt: "2026-10-18T00:00:00.000Z",
     agentSection: { stateDbFile: CODEX_STATE_DB_FILE }
   });
-  if (seeded) await writeFile(join(dir, CODEX_STATE_DB_FILE), "");
+  await writeFile(join(dir, CODEX_STATE_DB_FILE), "");
   return dir;
 }
 
