@@ -17,7 +17,7 @@ use indexmap::IndexSet;
 use orq_api_5::api_pkg::{BoxDestroyedReason, BoxErrorCode, BoxProviderId, BoxPurpose, ProjectSummary, RepoVisibility, project_box_info};
 use orq_config_3::config_pkg::{StoredBox, is_valid_name};
 use orq_root_3::workflows::git_remote::{clone_ref_problem, strip_url_credentials};
-use orq_root_4::boxes::service::errors::BoxError;
+use orq_root_4::boxes::service::errors::{BoxError, invalid};
 use orq_root_4::boxes::service::registry::{PROJECT_DELETED_FIELD, StoreBoxRegistry, project_deleted};
 use orq_root_4::boxes::service::store::BoxStore;
 use orq_root_5::repo_id::{normalize_git_url, remote_repo_fields};
@@ -57,10 +57,6 @@ pub struct BoxProjectsDeps {
     /// Epoch ms.
     pub now: Rc<dyn Fn() -> i64>,
     pub lease_machine: LeaseMachine,
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 /// [`invalid`] for a name that is taken.

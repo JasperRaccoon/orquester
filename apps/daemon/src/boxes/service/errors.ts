@@ -14,6 +14,11 @@ export class BoxError extends Error {
   }
 }
 
+/** The refusal while the plugin is off. */
+export function boxesDisabled(): BoxError {
+  return new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+}
+
 /** One line from an unknown thrown value, for a `stateReason` or a setup step message. */
 export function errorLine(error: unknown): string {
   const fallback = "Unknown error";

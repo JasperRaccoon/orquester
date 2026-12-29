@@ -30,7 +30,7 @@ use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::{
 };
 use orq_config_3::config_pkg::{StoredBox, StoredBoxSetupStep};
 use orq_root_4::boxes::service::box_exec::{BoxCommandSpec, BoxSetupLog, RunBoxCommandOptions, run_box_command};
-use orq_root_4::boxes::service::errors::{BoxError, BoxServiceErrorCode, error_line};
+use orq_root_4::boxes::service::errors::{BoxError, BoxServiceErrorCode, boxes_disabled, error_line, invalid};
 use orq_root_4::boxes::service::registry::PROJECT_DELETED_FIELD;
 use orq_root_4::boxes::service::store::BoxStore;
 use orq_root_4::boxes::service::summary::{SETUP_STEP_LABELS, initial_stored_setup};
@@ -185,10 +185,6 @@ impl PairingThrottle {
     }
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
-}
-
 /// A checked `name`; `None` is absent.
 fn machine_name(value: Option<&Value>) -> Result<String> {
     let Some(value) = value.and_then(Value::as_str) else { return Err(invalid("Give the machine a name.")) };
@@ -296,7 +292,7 @@ impl ByoMachines {
     /// had just been spent; no code exists. The caller runs the script on the machine over SSH (stdin only) and calls [`Self::remove`] when that failed.
     pub async fn add_for_ssh(&self, request: ByoSshPairingRequest) -> Result<ByoSshPairing> {
         if !(self.deps.enabled)() {
-            return Err(BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.").into());
+            return Err(boxes_disabled());
         }
         let name = machine_name(Some(&request.name.into()))?;
         let daemon_url = normalize_daemon_url(&request.daemon_url)?;

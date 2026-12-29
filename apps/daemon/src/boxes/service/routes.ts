@@ -28,7 +28,7 @@ import {
   boxRoutes
 } from "@orquester/api";
 
-import { BoxError } from "./errors.ts";
+import { BoxError, boxesDisabled } from "./errors.ts";
 import type { BoxService } from "./index.ts";
 
 /** Answer a thrown error: a `BoxError` verbatim, an account/git error (`status`) as `ACCOUNT_ERROR`, anything else 500. */
@@ -44,11 +44,10 @@ export function sendBoxError(reply: FastifyReply, error: unknown): FastifyReply 
 }
 
 export function registerBoxRoutes(app: FastifyInstance, service: BoxService): void {
-  const disabled = () => new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
   /** A route that changes something or spends money: refused while the plugin is off. */
   const guarded = <T>(run: () => Promise<T>) => async (_request: unknown, reply: FastifyReply): Promise<T | FastifyReply> => {
     try {
-      if (!service.enabled()) throw disabled();
+      if (!service.enabled()) throw boxesDisabled();
       return await run();
     } catch (error) {
       return sendBoxError(reply, error);
@@ -64,7 +63,7 @@ export function registerBoxRoutes(app: FastifyInstance, service: BoxService): vo
   /** A guarded route whose work continues in the background: 202 with no body. */
   const accepted = (run: () => Promise<void>) => async (_request: unknown, reply: FastifyReply): Promise<FastifyReply> => {
     try {
-      if (!service.enabled()) throw disabled();
+      if (!service.enabled()) throw boxesDisabled();
       await run();
       return reply.code(202).send();
     } catch (error) {

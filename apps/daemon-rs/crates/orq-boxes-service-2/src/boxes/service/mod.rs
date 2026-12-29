@@ -21,7 +21,7 @@ use orq_boxes_service_1::boxes::service::settings::{BoxSettings, BoxSettingsDeps
 use orq_boxes_service_1::boxes::tailscale::local::{DaemonHttpAddress, LocalTailscale};
 use orq_config_3::config_pkg::StoredBox;
 use orq_root_4::boxes::service::box_exec::BoxSetupLog;
-use orq_root_4::boxes::service::errors::{BoxServiceErrorCode, error_line};
+use orq_root_4::boxes::service::errors::{BoxServiceErrorCode, boxes_disabled, error_line, invalid};
 use orq_root_4::boxes::service::registry::{StoreBoxRegistry, project_deleted};
 use orq_root_4::boxes::service::store::{BlacksmithSettingsRecord, BoxStore, BoxStoreOptions, SectionChange};
 use orq_root_4::boxes::service::summary::{boxes_totals, is_active_record, utc_month_start};
@@ -149,14 +149,6 @@ pub struct BoxService {
     unsubscribers: RefCell<Vec<Subscription>>,
     blacksmith_testing: Cell<bool>,
     background: RefCell<Vec<(u64, Promise<()>)>>,
-}
-
-fn disabled() -> Error {
-    BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.").into()
-}
-
-fn invalid(message: &str) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 /// One line, cut to [`MAX_PURPOSE_NOTE`].
@@ -317,7 +309,7 @@ impl BoxService {
     /// arrive as registry changes).
     pub async fn start_temporary_box(&self, request: CreateTemporaryBoxRequest) -> Result<BoxSummary> {
         if !self.enabled.get() {
-            return Err(disabled());
+            return Err(boxes_disabled());
         }
         if request.thread_id.as_deref() == Some("") {
             return Err(invalid("`threadId` must be the chat's id."));
@@ -380,7 +372,7 @@ impl BoxService {
     /// once the record exists.
     pub async fn start_device_host_box(&self, request: CreateDeviceHostBoxRequest) -> Result<BoxSummary> {
         if !self.enabled.get() {
-            return Err(disabled());
+            return Err(boxes_disabled());
         }
         if request.provider == BoxProviderId::Byo {
             return Err(invalid("Your own machines become device hosts from their own row, not by renting."));
@@ -465,7 +457,7 @@ impl BoxService {
     /// Start the Blacksmith device-cache workflow for one OS (the device service's "Warm caches"); resolves its run id. Bills the org for the run.
     pub async fn dispatch_device_cache_warm(&self, request: &DeviceCacheWarmRequest) -> Result<DeviceCacheWarmRun> {
         if !self.enabled.get() {
-            return Err(disabled());
+            return Err(boxes_disabled());
         }
         self.settings.dispatch_device_cache_warm(request).await
     }

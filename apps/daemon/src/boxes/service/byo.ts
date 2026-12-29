@@ -40,7 +40,7 @@ import type { BoxHub } from "../contracts.ts";
 import { hashSecret, secretMatches } from "../hub/auth.ts";
 import { BYO_REGION, byoMachineIdle } from "../providers/byo.ts";
 import { runBoxCommand, type BoxSetupLog } from "./box-exec.ts";
-import { BoxError, errorLine } from "./errors.ts";
+import { BoxError, boxesDisabled, errorLine } from "./errors.ts";
 import { newBoxId, type BoxClock, type BoxLifecycle, type StoredBoxProject } from "./lifecycle.ts";
 import { PROJECT_DELETED_FIELD } from "./registry.ts";
 import type { BoxSettings } from "./settings.ts";
@@ -221,7 +221,7 @@ export class ByoMachines {
    * that failed.
    */
   async addForSsh(request: ByoSshPairingRequest): Promise<ByoSshPairing> {
-    if (!this.deps.enabled()) throw new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+    if (!this.deps.enabled()) throw boxesDisabled();
     const name = machineName(request.name);
     const daemonUrl = normalizeDaemonUrl(request.daemonUrl);
     const id = await this.insertPairingRecord(request.kind, name, request.connectRoute, "Pairing over SSH: installing orq-agent…");

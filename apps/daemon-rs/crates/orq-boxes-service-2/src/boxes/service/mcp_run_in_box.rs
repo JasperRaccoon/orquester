@@ -9,9 +9,9 @@
 use super::routes::send_box_error;
 use fastify::{Fastify, Payload};
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::{AgentProfileAgentId, BoxErrorCode, BoxMcpRunInBoxEntry, BoxMcpRunInBoxResponse, SetBoxMcpRunInBoxRequest, box_routes};
+use orq_api_5::api_pkg::{AgentProfileAgentId, BoxMcpRunInBoxEntry, BoxMcpRunInBoxResponse, SetBoxMcpRunInBoxRequest, box_routes};
 use orq_config_3::config_pkg::{run_in_box_server_names, with_run_in_box};
-use orq_root_4::boxes::service::errors::BoxError;
+use orq_root_4::boxes::service::errors::{boxes_disabled, invalid};
 use rt::console::Logger;
 use rt::{LocalBoxFuture, Promise, Result, json, str16};
 use serde_json::{Map, Value};
@@ -113,12 +113,11 @@ pub fn register_box_mcp_run_in_box_routes(app: &Fastify, deps: BoxMcpRunInBoxDep
         let (deps, writes) = (deps.clone(), writes.clone());
         async move {
             if !(deps.enabled)() {
-                let error = BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.");
-                return send_box_error(&reply, &error.into());
+                return send_box_error(&reply, &boxes_disabled());
             }
             let Some(body) = request.body_value().as_ref().and_then(parse_set_run_in_box) else {
                 let message = "Send `{ agent, name, runInBox }` for a Claude, Codex or Grok MCP server.";
-                return send_box_error(&reply, &BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into());
+                return send_box_error(&reply, &invalid(message));
             };
             let previous: Promise<Result<()>> = writes.borrow().clone();
             let writer = deps.clone();

@@ -74,6 +74,16 @@ impl ErrorClass for BoxError {
     }
 }
 
+/// The refusal of what the request asks (400).
+pub fn invalid(message: impl Into<String>) -> Error {
+    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
+}
+
+/// The refusal while the plugin is off.
+pub fn boxes_disabled() -> Error {
+    BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.").into()
+}
+
 /// One line from a thrown value, for a `stateReason` or a setup step message; "Unknown error" when it says nothing.
 pub fn error_line(error: &Error) -> String {
     let line = error.message().split('\n').map(str16::trim).find(|part| !part.is_empty()).unwrap_or("Unknown error");

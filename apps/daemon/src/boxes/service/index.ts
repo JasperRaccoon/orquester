@@ -37,7 +37,7 @@ import type { DeviceCacheWarmRequest, DeviceCacheWarmRun, DeviceCacheWarmStatus 
 import type { DaemonHttpAddress, LocalTailscale } from "../tailscale/local.ts";
 import { BoxSetupLog } from "./box-exec.ts";
 import { ByoMachines } from "./byo.ts";
-import { BoxError, errorLine } from "./errors.ts";
+import { BoxError, boxesDisabled, errorLine } from "./errors.ts";
 import { BoxLifecycle, systemClock, type BoxAgentClis, type BoxClock, type BoxGitAccess, type DeviceHostPreparer, type ManagedAgentHome } from "./lifecycle.ts";
 import { resolvePlacement, type Placement } from "./placement.ts";
 import { BoxProjects } from "./projects.ts";
@@ -316,7 +316,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
   };
 
   const startDeviceHostBox = async (request: CreateDeviceHostBoxRequest): Promise<BoxSummary> => {
-    if (!enabled) throw new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+    if (!enabled) throw boxesDisabled();
     if (request.provider === "byo") throw new BoxError(400, "BOX_INVALID_REQUEST", "Your own machines become device hosts from their own row, not by renting.");
     const placement = await resolvePlacement(settings, {
       kind: request.kind,
@@ -335,7 +335,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
   };
 
   const startTemporaryBox = async (request: CreateTemporaryBoxRequest): Promise<BoxSummary> => {
-    if (!enabled) throw new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+    if (!enabled) throw boxesDisabled();
     if (request.threadId !== null && (typeof request.threadId !== "string" || request.threadId.length === 0)) {
       throw new BoxError(400, "BOX_INVALID_REQUEST", "`threadId` must be the chat's id.");
     }
@@ -469,7 +469,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
     },
 
     async dispatchDeviceCacheWarm(request) {
-      if (!enabled) throw new BoxError(409, "BOXES_DISABLED", "Ephemeral AI VMs is turned off in Settings → Plugins.");
+      if (!enabled) throw boxesDisabled();
       return settings.dispatchDeviceCacheWarm(request);
     },
 

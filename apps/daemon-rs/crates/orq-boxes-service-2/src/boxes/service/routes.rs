@@ -11,7 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_boxes_1::boxes::contracts::BoxRegistry;
 use orq_boxes_service_1::boxes::service::settings::MachineAllowed;
 use orq_config_3::config_pkg::MachineCapability;
-use orq_root_4::boxes::service::errors::BoxError;
+use orq_root_4::boxes::service::errors::{BoxError, boxes_disabled};
 use rt::{Error, Result};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -40,14 +40,10 @@ fn answer<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
     }
 }
 
-fn disabled() -> Error {
-    BoxError::new(409, BoxErrorCode::BoxesDisabled, "Ephemeral AI VMs is turned off in Settings → Plugins.").into()
-}
-
 /// A route that changes something or spends money: refused while the plugin is off (`run` is then never polled).
 async fn guarded<T: Serialize>(service: &BoxService, reply: &Reply, run: impl Future<Output = Result<T>>) -> Result<Payload> {
     if !service.enabled() {
-        return send_box_error(reply, &disabled());
+        return send_box_error(reply, &boxes_disabled());
     }
     answer(reply, run.await)
 }
@@ -55,7 +51,7 @@ async fn guarded<T: Serialize>(service: &BoxService, reply: &Reply, run: impl Fu
 /// A guarded route whose work continues in the background: 202 with no body.
 async fn accepted(service: &BoxService, reply: &Reply, run: impl Future<Output = Result<()>>) -> Result<Payload> {
     if !service.enabled() {
-        return send_box_error(reply, &disabled());
+        return send_box_error(reply, &boxes_disabled());
     }
     match run.await {
         Ok(()) => reply.code(202).send(Payload::Undefined),

@@ -19,7 +19,7 @@ use orq_boxes_1::boxes::contracts::{BoxProviderAdapter, BoxProviderRegistry, Pro
 use orq_boxes_providers_2::boxes::providers::blacksmith::{DeviceCacheWarmRequest, DeviceCacheWarmRun, DeviceCacheWarmStatus};
 use orq_boxes_providers_2::boxes::providers::byo::byo_offers;
 use orq_config_3::config_pkg::{BoxConnectionLastCheck, StoredBox};
-use orq_root_4::boxes::service::errors::{BoxError, error_line};
+use orq_root_4::boxes::service::errors::{BoxError, error_line, invalid};
 use orq_root_4::boxes::service::store::{BlacksmithSettingsRecord, BoxStore, SectionChange, TailscaleSecrets};
 use orq_root_4::boxes::service::summary::is_active_record;
 use rt::abort::AbortSignal;
@@ -208,10 +208,6 @@ fn filled(value: Option<String>) -> Option<String> {
 
 fn key_hint(value: Option<&str>) -> Option<String> {
     value.filter(|value| str16::len(value) >= 8).map(|value| str16::slice_from(value, -4).into_owned())
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 fn not_configured(message: &str) -> Error {

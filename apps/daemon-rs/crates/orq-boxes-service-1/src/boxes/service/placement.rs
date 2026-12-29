@@ -5,7 +5,7 @@
 use super::settings::BoxSettings;
 use orq_api_5::api_pkg::{BOX_KIND_LABELS, BoxErrorCode, BoxKind, BoxProviderId, BoxRegionOffer, BoxSizeOffer};
 use orq_boxes_1::boxes::contracts::BoxProviderAdapter;
-use orq_root_4::boxes::service::errors::BoxError;
+use orq_root_4::boxes::service::errors::{BoxError, invalid};
 use rt::{Error, Result, num, sort, str16};
 use serde_json::Value;
 use std::rc::Rc;
@@ -34,10 +34,6 @@ pub struct Placement {
     pub region: BoxRegionOffer,
     pub image: Option<String>,
     pub lifetime_minutes: Option<i64>,
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    BoxError::new(400, BoxErrorCode::BoxInvalidRequest, message).into()
 }
 
 fn optional_id<'v>(value: &'v Value, name: &str) -> Result<Option<&'v str>> {
