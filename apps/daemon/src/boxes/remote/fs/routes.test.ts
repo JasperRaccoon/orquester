@@ -507,6 +507,14 @@ test("GET /api/fs/download streams a file and zips a folder in the box", async (
   assert.ok(listing.includes("pkg/notes/readme.txt"));
 });
 
+test("GET /api/fs/download: a box zip tool that fails after its last byte fails the transfer", async (t) => {
+  const path = await pathWith(t, ["sleep"]);
+  await writeFile(join(path, "bsdtar"), "#!/bin/sh\nprintf PK\nexec 1>&-\nsleep 0.2\nexit 1\n", { mode: 0o755 });
+  const h = await harness(t, { env: { PATH: path } });
+  await h.put("pkg/a.txt", "a");
+  await assert.rejects(h.inject({ method: "GET", url: `/api/fs/download?path=${q(join(h.projectPath, "pkg"))}` }));
+});
+
 // --- archive, parquet, capabilities -----------------------------------------------------
 
 test("GET /api/fs/archive lists an archive with the box's tool", { skip: !onPath("zip") }, async (t) => {
@@ -527,6 +535,17 @@ test("GET /api/fs/archive lists an archive with the box's tool", { skip: !onPath
   const unsupported = (await none.inject({ method: "GET", url: `/api/fs/archive?path=${q(join(none.projectPath, "x.zip"))}` })).json() as FsArchiveResponse;
   assert.equal(unsupported.supported, false);
   assert.match(unsupported.reason ?? "", /box/);
+});
+
+test("GET /api/fs/archive lists the files in a compressed tar, not the tar 7-Zip sees", { skip: !onPath("tar") || !onPath("gzip") }, async (t) => {
+  // A box with 7-Zip and GNU tar, as a provisioned one has: no bsdtar.
+  const path = await pathWith(t, ["tar", "gzip"]);
+  await writeFile(join(path, "7z"), "#!/bin/sh\nprintf 'Path = pack.tar\\nSize = 10240\\n'\n", { mode: 0o755 });
+  const h = await harness(t, { env: { PATH: path } });
+  await h.put("pack/a file.txt", "abc");
+  execFileSync("tar", ["-czf", "pack.tar.gz", "pack"], { cwd: h.local() });
+  const body = (await h.inject({ method: "GET", url: `/api/fs/archive?path=${q(join(h.projectPath, "pack.tar.gz"))}` })).json() as FsArchiveResponse;
+  assert.deepEqual(body.entries, [{ name: "pack/", size: 0, dir: true }, { name: "pack/a file.txt", size: 3, dir: false }], body.reason);
 });
 
 test("GET /api/fs/parquet reads a window through ranged box reads", async (t) => {

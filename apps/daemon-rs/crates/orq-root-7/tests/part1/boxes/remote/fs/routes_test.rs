@@ -563,6 +563,19 @@ async fn get_fs_download_streams_a_file_and_zips_a_folder_in_the_box() {
     h.app.close().await.unwrap();
 }
 
+/// GET /api/fs/download: a box zip tool that fails after its last byte fails the transfer
+#[rt::test]
+async fn a_box_zip_tool_that_fails_after_its_last_byte_fails_the_transfer() {
+    let (h, path) = harness_with_tools(&["sleep"]).await;
+    let tool = path.join("bsdtar");
+    fs::write_file(&tool, "#!/bin/sh\nprintf PK\nexec 1>&-\nsleep 0.2\nexit 1\n").await.unwrap();
+    fs::chmod(&tool, 0o755).await.unwrap();
+    h.put("pkg/a.txt", "a").await;
+    let folder = h.app.inject(Inject::get(format!("/api/fs/download?path={}", q(&h.host("pkg"))))).await;
+    assert!(folder.is_err());
+    h.app.close().await.unwrap();
+}
+
 // --- archive, parquet, capabilities ---
 
 /// GET /api/fs/archive lists an archive with the box's tool
@@ -593,6 +606,25 @@ async fn get_fs_archive_lists_an_archive_with_the_boxs_tool() {
     assert!(unsupported["reason"].as_str().unwrap().contains("box"));
     h.app.close().await.unwrap();
     none.app.close().await.unwrap();
+}
+
+/// GET /api/fs/archive lists the files in a compressed tar, not the tar 7-Zip sees
+#[rt::test]
+async fn get_fs_archive_lists_the_files_in_a_compressed_tar() {
+    if !on_path("tar") || !on_path("gzip") {
+        return;
+    }
+    // A box with 7-Zip and GNU tar, as a provisioned one has: no bsdtar.
+    let (h, path) = harness_with_tools(&["tar", "gzip"]).await;
+    let tool = path.join("7z");
+    fs::write_file(&tool, "#!/bin/sh\nprintf 'Path = pack.tar\\nSize = 10240\\n'\n").await.unwrap();
+    fs::chmod(&tool, 0o755).await.unwrap();
+    h.put("pack/a file.txt", "abc").await;
+    run("tar", &["-czf", "pack.tar.gz", "pack"], &h.box_project);
+    let body = json_of(&h.get("/api/fs/archive", &h.host("pack.tar.gz"), "").await);
+    let expected = json!([{ "name": "pack/", "size": 0, "dir": true }, { "name": "pack/a file.txt", "size": 3, "dir": false }]);
+    assert_eq!(body["entries"], expected, "{}", body["reason"]);
+    h.app.close().await.unwrap();
 }
 
 /// GET /api/fs/parquet reads a window through ranged box reads

@@ -14,7 +14,7 @@
 //! and must stay inside the project's folder (also realpath'd in the box); the folder itself must be inside the daemon's `fsRoot`
 //! (checked on the host, where its stub is). Every path in and out is a host path; Windows boxes map both ways (`paths.rs`), error
 //! messages included.
-use crate::boxes::remote::fs::archive::{archive_tool_of, list_box_archive_entries, spawn_box_dir_zip, zip_tool_of};
+use crate::boxes::remote::fs::archive::{list_box_archive_entries, spawn_box_dir_zip, zip_tool_of};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
@@ -440,7 +440,7 @@ async fn capabilities(cx: &RouteContext) -> Result<Payload> {
     cx.reply.send_json(&FsCapabilitiesResponse {
         folder_zip: zip.is_some(),
         zip_tool: zip.map(|zip| zip.bin),
-        archive_tool: Some(archive_tool_of(&tools).map(|tool| tool.bin)),
+        archive_tool: Some(tools.seven_zip.or(tools.bsdtar)),
         regex_search: Some(tools.rg),
     })
 }
@@ -486,7 +486,7 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
                 ],
             )?;
             // As on the host: a failed or killed zip tool means a truncated zip, so the transfer must fail visibly.
-            child.stdout().pipe(response);
+            child.stdout().pipe_no_end(response);
             child.stderr().resume();
             // The process, until it ended.
             let running = Rc::new(RefCell::new(Some(child.clone())));
@@ -495,11 +495,16 @@ async fn download(cx: &RouteContext) -> Result<Payload> {
                 ended.take();
                 failed.destroy();
             });
-            let (failed, ended) = (response.clone(), running.clone());
+            let (answer, ended, stdout) = (response.clone(), running.clone(), child.stdout());
             child.on_exit(move |code, _| {
                 ended.take();
                 if code != Some(0) {
-                    failed.destroy();
+                    answer.destroy();
+                } else if stdout.readable_ended() {
+                    answer.end();
+                } else {
+                    let answer = answer.clone();
+                    stdout.once_end(move || answer.end());
                 }
             });
             response.on_close(move || {

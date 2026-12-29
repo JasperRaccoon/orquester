@@ -264,6 +264,8 @@ pub struct BoxTools {
     pub git: bool,
     /// libarchive's bsdtar (macOS and Windows ship it as `tar`), or `None`.
     pub bsdtar: Option<String>,
+    /// GNU tar, as `tar` (Linux).
+    pub gnu_tar: bool,
     pub zip: bool,
     /// `7z`, `7zz` or `7za`, or `None`.
     pub seven_zip: Option<String>,
@@ -358,6 +360,7 @@ async fn probe_tools(fs: &BoxProjectFs) -> Result<BoxTools> {
         rg: found.contains("rg"),
         git: found.contains("git"),
         bsdtar: bsdtar.map(str::to_owned),
+        gnu_tar: os == BoxOs::Linux && found.contains("tar"),
         zip: found.contains("zip"),
         seven_zip: seven_zip.map(str::to_owned),
     })

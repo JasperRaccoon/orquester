@@ -55,7 +55,7 @@ import {
   uploadTempPath
 } from "../../../upload-stream.ts";
 import type { BoxRegistry } from "../../contracts.ts";
-import { archiveToolOf, listBoxArchiveEntries, spawnBoxDirZip, zipToolOf } from "./archive.ts";
+import { listBoxArchiveEntries, spawnBoxDirZip, zipToolOf } from "./archive.ts";
 import { BoxFsUnavailableError, errnoOf, fsError } from "./errors.ts";
 import { boxTools } from "./exec.ts";
 import { locateProjectFs, type BoxProjectFs } from "./project-fs.ts";
@@ -351,7 +351,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
           const response: FsCapabilitiesResponse = {
             folderZip: zip !== null,
             zipTool: zip?.bin ?? null,
-            archiveTool: archiveToolOf(tools)?.bin ?? null,
+            archiveTool: tools.sevenZip ?? tools.bsdtar,
             regexSearch: tools.rg
           };
           await reply.send(response);
@@ -423,11 +423,13 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
             "cache-control": "no-cache"
           });
           // As on the host: a failed or killed zip tool means a truncated zip, so the transfer must fail visibly.
-          child.stdout.pipe(reply.raw);
+          child.stdout.pipe(reply.raw, { end: false });
           child.stderr.resume();
           child.on("error", () => reply.raw.destroy());
           child.on("exit", (code) => {
             if (code !== 0) reply.raw.destroy();
+            else if (child.stdout.readableEnded) reply.raw.end();
+            else child.stdout.once("end", () => reply.raw.end());
           });
           reply.raw.on("close", () => child.kill());
           return;

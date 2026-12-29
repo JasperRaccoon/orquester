@@ -84,7 +84,6 @@ export function boxSearchSpawn(fs: BoxProjectFs): SearchSpawn {
 
 export interface BoxCommandResult {
   code: number | null;
-  signal: string | null;
   stdout: Buffer;
   /** At most 8 KiB. */
   stderr: string;
@@ -96,7 +95,7 @@ export interface BoxCommandResult {
 /**
  * Run one command in the box to completion, collecting stdout (bounded) and the
  * start of stderr. A spawn failure rejects; a non-zero exit resolves. `signal`
- * and `timeoutMs` kill the process (and resolve with `signal` set).
+ * and `timeoutMs` kill the process, which resolves too, as does a lost link (`code` null).
  */
 export function runBoxCommand(
   fs: BoxProjectFs,
@@ -108,7 +107,6 @@ export function runBoxCommand(
     signal?: AbortSignal;
     timeoutMs?: number;
     maxStdoutBytes?: number;
-    stdin?: string;
   }
 ): Promise<BoxCommandResult> {
   return new Promise((resolve, reject) => {
@@ -176,15 +174,13 @@ export function runBoxCommand(
       cleanup();
       resolve({
         code,
-        signal: proc.signalCode,
         stdout: Buffer.concat(chunks),
         stderr: stderr.slice(0, 8192),
         overflow,
         timedOut
       });
     });
-    if (options.stdin !== undefined) proc.stdin.end(options.stdin);
-    else proc.stdin.end();
+    proc.stdin.end();
   });
 }
 
@@ -197,6 +193,8 @@ export interface BoxTools {
   git: boolean;
   /** libarchive's bsdtar (macOS and Windows ship it as `tar`), or null. */
   bsdtar: string | null;
+  /** GNU tar, as `tar` (Linux). */
+  gnuTar: boolean;
   zip: boolean;
   /** `7z`, `7zz` or `7za`, or null. */
   sevenZip: string | null;
@@ -223,7 +221,7 @@ function complete(tools: BoxTools): boolean {
   return tools.rg && tools.git && tools.bsdtar !== null && tools.sevenZip !== null;
 }
 
-/** The tools the box has, probed once per link (misses re-probed after 30 s). */
+/** The tools the box has, probed once per link (misses re-probed after 30 s). A probe that was cut off rejects and is not kept. */
 export async function boxTools(fs: BoxProjectFs): Promise<BoxTools> {
   const cached = probes.get(fs.connection);
   if (cached instanceof Promise) return cached;
@@ -253,6 +251,10 @@ async function probeTools(fs: BoxProjectFs): Promise<BoxTools> {
           maxStdoutBytes: 64 * 1024
         })
       : await runBoxCommand(fs, { command: "/bin/sh", args: ["-c", POSIX_PROBE], timeoutMs: 15_000, maxStdoutBytes: 64 * 1024 });
+  // Its output says nothing about the tools it did not get to.
+  if (result.code === null || result.timedOut) {
+    throw fs.connection.connected ? new Error("The tools of the project's box could not be listed. Try again.") : fs.notConnected();
+  }
   const found = new Set(
     result.stdout
       .toString("utf8")
@@ -263,5 +265,5 @@ async function probeTools(fs: BoxProjectFs): Promise<BoxTools> {
   // GNU tar (Linux) writes no zip; the `tar` of macOS and Windows is bsdtar.
   const bsdtar = found.has("bsdtar") ? "bsdtar" : os !== "linux" && found.has("tar") ? "tar" : null;
   const sevenZip = (["7z", "7zz", "7za"] as const).find((bin) => found.has(bin)) ?? null;
-  return { rg: found.has("rg"), git: found.has("git"), bsdtar, zip: found.has("zip"), sevenZip };
+  return { rg: found.has("rg"), git: found.has("git"), bsdtar, gnuTar: os === "linux" && found.has("tar"), zip: found.has("zip"), sevenZip };
 }
