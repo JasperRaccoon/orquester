@@ -1,5 +1,5 @@
 //! The routes other modules own over the shared services (to-dos, saved prompts, identities, plugins, workflows, profiles, …) and Web Push.
-use super::{answer, body, end, filled, no_method, on, refuse, text, words};
+use super::{answer, body, end, filled, on, refuse, text, words};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply};
@@ -50,12 +50,12 @@ fn todo_error(reply: &Reply, error: &Error) -> Result<Payload> {
     refuse(reply, status, "TODO_ERROR", error.message())
 }
 
-/// `body[name]` of a to-do, which must be a string when it is there (`undefined`: not given). TS's `.trim()` throws for anything else.
+/// `body[name]` of a to-do, which must be a string when it is there (`undefined`: not given).
 fn todo_text(body: &Value, name: &str) -> Result<Option<String>> {
     match body.get(name) {
         None => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.clone())),
-        value => Err(no_method(&format!("patch.{name}.trim"), value)),
+        Some(_) => Err(TodoError::new(400, format!("{name} must be a string")).into()),
     }
 }
 

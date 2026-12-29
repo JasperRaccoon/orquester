@@ -133,6 +133,9 @@ export class TodoListManager {
     this.assertWritable();
     const record = this.todos.get(id);
     if (!record) throw new TodoError(404, "todo not found");
+    for (const key of ["name", "body"] as const) {
+      if (patch[key] !== undefined && typeof patch[key] !== "string") throw new TodoError(400, `${key} must be a string`);
+    }
     if (patch.name !== undefined) record.name = patch.name.trim() || "Untitled";
     if (patch.body !== undefined) record.body = patch.body;
     record.updatedAt = new Date().toISOString();

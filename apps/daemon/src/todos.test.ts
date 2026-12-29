@@ -51,6 +51,18 @@ test("a list this build cannot read does not hide the others, and every rewrite 
   assert.deepEqual(JSON.parse(await readFile(indexPath, "utf8")), { version: 1, todos: [record("a"), newer], theme: "kept" });
 });
 
+test("a change whose name or body is no text is refused and changes nothing", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "todos-odd-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const todos = new TodoListManager(join(dir, "todos.json"), { warn() {} });
+  const made = await todos.create("project", "/w/acme/api", "plan");
+  const before = { ...made };
+  for (const key of ["name", "body"]) {
+    await assert.rejects(todos.update(made.id, { [key]: 5 }), { name: "TodoError", status: 400, message: `${key} must be a string` });
+  }
+  assert.deepEqual(todos.get(made.id), before);
+});
+
 test("an index that does not parse is moved aside before the first change is written", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "todos-corrupt-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

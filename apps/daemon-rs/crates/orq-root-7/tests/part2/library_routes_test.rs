@@ -44,6 +44,8 @@ async fn the_to_do_routes_answer_the_services_status_under_one_code() {
     assert_eq!(made["name"], "Untitled");
     // An absent name keeps the one there is; a blank body is a body.
     let url = format!("{TODOS}/{}", made["id"].as_str().unwrap());
+    // todos.test.ts: "a change whose name or body is no text is refused and changes nothing".
+    assert_refused(&send(&app, "PUT", &url, json!({ "body": 5 })).await, 400, "TODO_ERROR", "body must be a string");
     let kept = send(&app, "PUT", &url, json!({ "body": "" })).await;
     assert_eq!((kept.status_code, &body(&kept)["name"]), (200, &json!("Untitled")));
     assert_eq!(call(&app, "DELETE", &url).await.status_code, 204);
