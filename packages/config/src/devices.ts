@@ -407,19 +407,18 @@ export function createDefaultDevicesSettingsFile(): DevicesSettingsFile {
  * instead of writing defaults over it.
  */
 export function parseDevicesSettingsFile(raw: unknown): DevicesSettingsFile {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     throw new Error("Not a devices settings file (the file is not a JSON object)");
   }
-  const record = raw as Record<string, unknown>;
-  if (record.version !== undefined && record.version !== DEVICES_SETTINGS_VERSION) {
-    throw new Error(`Not a version-${DEVICES_SETTINGS_VERSION} devices settings file (version ${JSON.stringify(record.version)})`);
+  if (raw.version !== undefined && raw.version !== DEVICES_SETTINGS_VERSION) {
+    throw new Error(`Not a version-${DEVICES_SETTINGS_VERSION} devices settings file (version ${JSON.stringify(raw.version)})`);
   }
-  const extra = Object.fromEntries(Object.entries(record).filter(([key]) => key !== "version" && key !== "settings"));
-  const research = isRecord(record.settings) && isRecord(record.settings.research) ? record.settings.research : null;
+  const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "version" && key !== "settings"));
+  const research = isRecord(raw.settings) && isRecord(raw.settings.research) ? raw.settings.research : null;
   const dropped = splitVphoneHosts(research?.vphoneHosts).dropped;
   return {
     version: DEVICES_SETTINGS_VERSION,
-    settings: readDevicesSettings(record.settings),
+    settings: readDevicesSettings(raw.settings),
     extra,
     ...(Object.keys(dropped).length > 0 ? { droppedVphoneHosts: dropped } : {})
   };
@@ -666,14 +665,13 @@ const POOL_KEYS = ["version", "rentals", "learnedCapacity", "drainingHostIds", "
 
 /** Tolerant read of `device-pool.json`; the OUTER shape throws (not an object, another version), like the other device stores. */
 export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Not a device pool file (the file is not a JSON object)");
-  const record = raw as Record<string, unknown>;
-  if (record.version !== undefined && record.version !== DEVICE_POOL_STATE_VERSION) {
-    throw new Error(`Not a version-${DEVICE_POOL_STATE_VERSION} device pool file (version ${JSON.stringify(record.version)})`);
+  if (!isRecord(raw)) throw new Error("Not a device pool file (the file is not a JSON object)");
+  if (raw.version !== undefined && raw.version !== DEVICE_POOL_STATE_VERSION) {
+    throw new Error(`Not a version-${DEVICE_POOL_STATE_VERSION} device pool file (version ${JSON.stringify(raw.version)})`);
   }
-  const rentals = entries(record.rentals, devicePoolRentalSchema);
-  const learned = entries(record.learnedCapacity, deviceLearnedCapacitySchema);
-  const cacheRaw = record.cache !== null && typeof record.cache === "object" && !Array.isArray(record.cache) ? (record.cache as Record<string, unknown>) : {};
+  const rentals = entries(raw.rentals, devicePoolRentalSchema);
+  const learned = entries(raw.learnedCapacity, deviceLearnedCapacitySchema);
+  const cacheRaw = isRecord(raw.cache) ? raw.cache : {};
   const cache: DevicePoolState["cache"] = { ...cacheRaw };
   const unreadableCache: Record<string, unknown> = {};
   for (const os of ["linux", "macos"] as const) {
@@ -685,7 +683,7 @@ export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
       delete cache[os];
     }
   }
-  const draining = Array.isArray(record.drainingHostIds) ? record.drainingHostIds.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
+  const draining = Array.isArray(raw.drainingHostIds) ? raw.drainingHostIds.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
   return {
     version: DEVICE_POOL_STATE_VERSION,
     state: {
@@ -695,7 +693,7 @@ export function parseDevicePoolStateFile(raw: unknown): DevicePoolStateFile {
       cache
     },
     rejected: { rentals: rentals.rejected, learnedCapacity: learned.rejected, ...(Object.keys(unreadableCache).length > 0 ? { cache: unreadableCache } : {}) },
-    extra: Object.fromEntries(Object.entries(record).filter(([key]) => !POOL_KEYS.includes(key)))
+    extra: Object.fromEntries(Object.entries(raw).filter(([key]) => !POOL_KEYS.includes(key)))
   };
 }
 

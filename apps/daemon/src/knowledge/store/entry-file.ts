@@ -68,7 +68,7 @@ export function parseEntryFile(text: string, expectedId: string): ParsedEntryFil
   const doc = parseDocument(yamlText, { uniqueKeys: true, prettyErrors: false });
   if (doc.errors.length > 0) throw new Error(`frontmatter is not valid YAML (${doc.errors[0]!.message.split("\n")[0]})`);
   const raw: unknown = doc.toJS();
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("frontmatter is not a mapping");
+  if (!isRecord(raw)) throw new Error("frontmatter is not a mapping");
   const parsed = knowledgeEntryFrontmatterSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];

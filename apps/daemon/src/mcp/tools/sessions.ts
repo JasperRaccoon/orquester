@@ -116,7 +116,7 @@ function sameSelection(a: ResolvedSelection, b: ModelSelection): boolean {
 /** An error's detail as fields to merge into ours: an object's own fields; anything else rides as `cause`. */
 function detailFields(detail: unknown): Record<string, unknown> {
   if (detail === undefined) return {};
-  return detail !== null && typeof detail === "object" && !Array.isArray(detail) ? { ...(detail as Record<string, unknown>) } : { cause: detail };
+  return isRecord(detail) ? { ...detail } : { cause: detail };
 }
 
 // ---------------------------------------------------------------------------

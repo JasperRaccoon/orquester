@@ -269,15 +269,11 @@ export function readSkillOverridesFromSettings(
   contents: string
 ): ReadonlyMap<string, SkillOverride> | undefined {
   const parsed = parseLenientJson(contents);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const overrides = (parsed as { skillOverrides?: unknown }).skillOverrides;
-  if (overrides === null || typeof overrides !== "object" || Array.isArray(overrides)) {
-    return undefined;
-  }
+  if (!isRecord(parsed)) return undefined;
+  const overrides = parsed.skillOverrides;
+  if (!isRecord(overrides)) return undefined;
   const result = new Map<string, SkillOverride>();
-  for (const [name, value] of Object.entries(overrides as Record<string, unknown>)) {
+  for (const [name, value] of Object.entries(overrides)) {
     const override = typeof value === "string" ? SKILL_OVERRIDES.get(value) : undefined;
     if (override === undefined) {
       // One bad entry drops the whole file's overrides, as the CLI does.
@@ -325,15 +321,11 @@ export function readEnabledPluginsFromSettings(
   contents: string
 ): ReadonlyMap<string, boolean | null> | undefined {
   const parsed = parseLenientJson(contents);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const enabled = (parsed as { enabledPlugins?: unknown }).enabledPlugins;
-  if (enabled === null || typeof enabled !== "object" || Array.isArray(enabled)) {
-    return undefined;
-  }
+  if (!isRecord(parsed)) return undefined;
+  const enabled = parsed.enabledPlugins;
+  if (!isRecord(enabled)) return undefined;
   const result = new Map<string, boolean | null>();
-  for (const [key, value] of Object.entries(enabled as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(enabled)) {
     result.set(key, typeof value === "boolean" ? value : null);
   }
   return result;
@@ -441,15 +433,14 @@ const INSTALL_SCOPES: ReadonlySet<string> = new Set(["user", "project", "local",
 
 /** One `installed_plugins.json` record, or null for one that does not read. */
 function installedPluginOf(value: unknown): InstalledPlugin | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.scope !== "string" || !INSTALL_SCOPES.has(record.scope)) return null;
-  if (typeof record.installPath !== "string" || record.installPath.length === 0) return null;
+  if (!isRecord(value)) return null;
+  if (typeof value.scope !== "string" || !INSTALL_SCOPES.has(value.scope)) return null;
+  if (typeof value.installPath !== "string" || value.installPath.length === 0) return null;
   const projectPath =
-    typeof record.projectPath === "string" && record.projectPath.length > 0 ? record.projectPath : undefined;
+    typeof value.projectPath === "string" && value.projectPath.length > 0 ? value.projectPath : undefined;
   return {
-    scope: record.scope as InstalledPlugin["scope"],
-    installPath: record.installPath,
+    scope: value.scope as InstalledPlugin["scope"],
+    installPath: value.installPath,
     ...(projectPath !== undefined ? { projectPath } : {})
   };
 }

@@ -730,9 +730,7 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
         return refuseChat(reply, "ITEM_NOT_FOUND", "No such MCP app request.");
       }
       if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
-      const body = request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
-        ? (request.body as Record<string, unknown>)
-        : {};
+      const body = isRecord(request.body) ? request.body : {};
       return forwardJson(
         deps,
         reply,

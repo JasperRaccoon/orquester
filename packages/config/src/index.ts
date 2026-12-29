@@ -1189,7 +1189,7 @@ export function normalizeUsageModelId(value: unknown): string | null {
 }
 
 const plainRecord = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+  isRecord(value) ? { ...value } : {};
 
 /** Tolerant read: a malformed entry is left out of the prices on its own, never the whole file. */
 export function parseUsagePricingFile(raw: unknown): UsagePricingFile {
@@ -1414,8 +1414,8 @@ const autoCompactLimitsSchema = z
   .transform((adapters) => {
     const out: Record<string, Record<string, number>> = {};
     for (const [adapter, models] of Object.entries(adapters)) {
-      if (typeof models !== "object" || models === null || Array.isArray(models)) continue;
-      const limits = Object.entries(models as Record<string, unknown>).filter(
+      if (!isRecord(models)) continue;
+      const limits = Object.entries(models).filter(
         (entry): entry is [string, number] => Number.isSafeInteger(entry[1]) && (entry[1] as number) >= AUTO_COMPACT_MIN_TOKENS
       );
       if (limits.length > 0) out[adapter] = Object.fromEntries(limits);
@@ -1968,17 +1968,16 @@ export interface StoredKnowledgeSettings {
  */
 export function storedKnowledgeSettings(state: PluginState): StoredKnowledgeSettings {
   const raw = state.settings;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
-  const record = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return {};
   const out: StoredKnowledgeSettings = {};
   const nullableString = (value: unknown): value is string | null =>
     value === null || (typeof value === "string" && value.trim() !== "");
-  if (nullableString(record.accountId)) out.accountId = record.accountId;
-  const accountPolicy = readAccountPolicy(record.accountPolicy);
+  if (nullableString(raw.accountId)) out.accountId = raw.accountId;
+  const accountPolicy = readAccountPolicy(raw.accountPolicy);
   if (accountPolicy) out.accountPolicy = accountPolicy;
-  if (nullableString(record.model)) out.model = record.model;
-  if (typeof record.concurrency === "number" && Number.isInteger(record.concurrency)) out.concurrency = record.concurrency;
-  if (typeof record.relink === "boolean") out.relink = record.relink;
+  if (nullableString(raw.model)) out.model = raw.model;
+  if (typeof raw.concurrency === "number" && Number.isInteger(raw.concurrency)) out.concurrency = raw.concurrency;
+  if (typeof raw.relink === "boolean") out.relink = raw.relink;
   return out;
 }
 
@@ -2018,14 +2017,12 @@ export function isSafeGptImageFolder(folder: unknown): folder is string {
  */
 export function storedGptImageSettings(state: Pick<PluginState, "settings">): StoredGptImageSettings {
   const raw = state.settings;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
-  const record = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return {};
   const out: StoredGptImageSettings = {};
-  if (typeof record.account === "string" && record.account.trim() !== "" && record.account.length <= 200) out.account = record.account;
-  const saveTo = record.saveTo;
-  if (typeof saveTo === "object" && saveTo !== null && !Array.isArray(saveTo)) {
-    const kind = (saveTo as Record<string, unknown>).kind;
-    const folder = (saveTo as Record<string, unknown>).folder;
+  if (typeof raw.account === "string" && raw.account.trim() !== "" && raw.account.length <= 200) out.account = raw.account;
+  const saveTo = raw.saveTo;
+  if (isRecord(saveTo)) {
+    const { kind, folder } = saveTo;
     if (kind === "chat") out.saveTo = { kind: "chat" };
     else if (kind === "project") out.saveTo = isSafeGptImageFolder(folder) ? { kind: "project", folder } : { kind: "project" };
   }
@@ -2613,17 +2610,16 @@ export interface MergeOutbox {
  * instead of overwriting it.
  */
 export function parseMergeOutbox(value: unknown): MergeOutbox {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error("Not a merge outbox (not an object)");
   }
-  const record = value as Record<string, unknown>;
-  if (record.version !== undefined && record.version !== 1) {
-    throw new Error(`Not a version-1 merge outbox (version ${JSON.stringify(record.version)})`);
+  if (value.version !== undefined && value.version !== 1) {
+    throw new Error(`Not a version-1 merge outbox (version ${JSON.stringify(value.version)})`);
   }
-  if (record.entries !== undefined && !Array.isArray(record.entries)) {
+  if (value.entries !== undefined && !Array.isArray(value.entries)) {
     throw new Error("Not a merge outbox (entries is not a list)");
   }
-  const raw = (record.entries as unknown[] | undefined) ?? [];
+  const raw = (value.entries as unknown[] | undefined) ?? [];
   const entries: MergeOutboxEntry[] = [];
   const unreadable: unknown[] = [];
   for (const entry of raw) {
@@ -2631,7 +2627,7 @@ export function parseMergeOutbox(value: unknown): MergeOutbox {
     if (parsed.success) entries.push(parsed.data);
     else unreadable.push(entry);
   }
-  const extra = Object.fromEntries(Object.entries(record).filter(([key]) => key !== "version" && key !== "entries"));
+  const extra = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "version" && key !== "entries"));
   return { entries, unreadable, extra };
 }
 
@@ -2823,15 +2819,14 @@ export function createDefaultReplyOutbox(): ReplyOutbox {
  * list) so the caller moves it aside instead of overwriting it.
  */
 export function parseReplyOutbox(value: unknown): ReplyOutbox {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error("Not a reply outbox (not an object)");
   }
-  const record = value as Record<string, unknown>;
-  if (record.version !== undefined && record.version !== 1) {
-    throw new Error(`Not a version-1 reply outbox (version ${JSON.stringify(record.version)})`);
+  if (value.version !== undefined && value.version !== 1) {
+    throw new Error(`Not a version-1 reply outbox (version ${JSON.stringify(value.version)})`);
   }
   for (const key of ["subscriptions", "deliveries", "attentionNotices"] as const) {
-    if (record[key] !== undefined && !Array.isArray(record[key])) {
+    if (value[key] !== undefined && !Array.isArray(value[key])) {
       throw new Error(`Not a reply outbox (${key} is not a list)`);
     }
   }
@@ -2851,11 +2846,11 @@ export function parseReplyOutbox(value: unknown): ReplyOutbox {
     }
     return { good, bad };
   };
-  const subscriptions = read(record.subscriptions, replySubscriptionSchema);
-  const deliveries = read(record.deliveries, replyDeliverySchema);
-  const notices = record.attentionNotices === undefined ? null : read(record.attentionNotices, replyAttentionNoticeSchema);
+  const subscriptions = read(value.subscriptions, replySubscriptionSchema);
+  const deliveries = read(value.deliveries, replyDeliverySchema);
+  const notices = value.attentionNotices === undefined ? null : read(value.attentionNotices, replyAttentionNoticeSchema);
   const extra = Object.fromEntries(
-    Object.entries(record).filter(
+    Object.entries(value).filter(
       ([key]) => key !== "version" && key !== "subscriptions" && key !== "deliveries" && key !== "attentionNotices"
     )
   );
