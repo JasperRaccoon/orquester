@@ -120,10 +120,25 @@ async fn project_entries_of_the_cwd_and_its_ancestors_below_the_home() {
     dir.write("home/work/proj/.claude/commands/git/x.md", "x");
     let sub = dir.join("home/work/proj/sub");
     sync::mkdir(&sub, rt::fs::MkdirOptions::RECURSIVE).unwrap();
-    assert_eq!(claude_project_entry_names(&sub, &dir.join("home"), None).await, ["git:x", "proj-skill", "above"]);
+    assert_eq!(claude_project_entry_names(&sub, &dir.join("home"), None).await, ["git:x", "above", "proj-skill"]);
     dir.write("home/work/proj/.git/HEAD", "");
     let of_the_checkout = claude_project_entry_names(&sub, &dir.join("home"), None).await;
     assert_eq!(of_the_checkout, ["git:x", "proj-skill"], "a checkout's root ends the walk");
+}
+
+/// project entries of a linked worktree: the main checkout's skills or commands where its root has none
+#[rt::test]
+async fn project_entries_of_a_linked_worktree() {
+    let dir = root();
+    let worktree = dir.join("wt");
+    dir.write("wt/.git", format!("gitdir: {}\n", dir.join("main/.git/worktrees/wt")));
+    dir.write("main/.git/worktrees/wt/commondir", "../..\n");
+    dir.write("main/.git/worktrees/wt/gitdir", format!("{worktree}/.git\n"));
+    dir.write("main/.claude/skills/main-skill/SKILL.md", skill(None));
+    dir.write("main/.claude/commands/main-command.md", "x");
+    assert_eq!(claude_project_entry_names(&worktree, "/none", None).await, ["main-command", "main-skill"]);
+    sync::mkdir(&dir.join("wt/.claude/skills"), rt::fs::MkdirOptions::RECURSIVE).unwrap();
+    assert_eq!(claude_project_entry_names(&worktree, "/none", None).await, ["main-command"]);
 }
 
 /// project MCP: every `.mcp.json` from the cwd up, the nearest definition winning
@@ -203,7 +218,7 @@ async fn command_names_order_depth_and_what_is_skipped() {
     assert_eq!(claude_command_names_in(&c, Some(0), None).await, ["_z", "10", "9", "a", "b", "B", "é", "lnk"]);
 }
 
-/// MCP servers: only object values, in JS key order; names every object inherits are never taken from a project's file
+/// MCP servers: only object values, in JS key order; `__proto__` never becomes one
 #[rt::test]
 async fn mcp_servers_of_odd_documents() {
     let names = |text: &str| mcp_servers_of(rt::json::parse(text).unwrap().as_object()).into_keys().collect::<Vec<_>>();
@@ -216,7 +231,7 @@ async fn mcp_servers_of_odd_documents() {
     dir.write("q/.mcp.json", r#"{"toString":{"c":1},"__proto__":{"y":1},"z":{"n":1},"5":{}}"#);
     dir.write(".mcp.json", r#"{"mcpServers":{"z":{"n":2},"3":{},"constructor":{}}}"#);
     let servers = claude_project_mcp_servers(&dir.join("q"), None).await;
-    assert_eq!(servers.keys().collect::<Vec<_>>(), ["3", "5", "z"]);
+    assert_eq!(servers.keys().collect::<Vec<_>>(), ["3", "5", "toString", "z", "constructor"]);
     assert_eq!(servers.get("z"), Some(&doc(json!({ "n": 1 }))));
 }
 

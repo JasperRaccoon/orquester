@@ -18,6 +18,15 @@ fn home_dir() -> TempDir {
     root
 }
 
+/// Makes `worktree` a linked worktree of the repository at `repo`, as git records one, and answers both paths.
+fn link_worktree(root: &TempDir) -> (String, String) {
+    let (repo, worktree) = (root.join("repo"), root.join("worktree"));
+    root.write("worktree/.git", format!("gitdir: {repo}/.git/worktrees/wt\n"));
+    root.write("repo/.git/worktrees/wt/commondir", "../..\n");
+    root.write("repo/.git/worktrees/wt/gitdir", format!("{worktree}/.git\n"));
+    (repo, worktree)
+}
+
 /// TS `before`: a config dir (`config`) and a project (`project`).
 fn fixture() -> TempDir {
     let root = home_dir();
@@ -126,6 +135,22 @@ async fn reads_flat_lists_and_descriptions_that_span_lines() {
     assert_eq!(skills[0].user_invocable, Some(false), "the keys after the list are read");
 }
 
+/// "reads a frontmatter value without its comment, and a '#' inside quotes as text"
+#[rt::test]
+async fn reads_a_frontmatter_value_without_its_comment() {
+    let root = home_dir();
+    let skill = |name: &str, frontmatter: &str| write_skill(&root, "config/skills", name, &format!("---\n{frontmatter}\n---"));
+    skill("double", "description: \"Fix\n  #12 # now\" # why\n  # more");
+    skill("flag", "description: Ship C# # soon\ndisable-model-invocation: true # the user starts it");
+    skill("plain", "description: Ship # one\n  # two\n  it # three");
+    skill("single", "description: 'It''s #1' # why");
+
+    let skills = discover(&root.join("config"), None).await;
+    let listed: Vec<_> = skills.iter().map(|skill| (skill.name.as_str(), skill.description.as_deref().unwrap())).collect();
+    assert_eq!(listed, [("double", "Fix #12 # now"), ("flag", "Ship C#"), ("plain", "Ship it"), ("single", "It''s #1")]);
+    assert_eq!(skills[1].user_invocation_only, Some(true));
+}
+
 /// "lists the project skills of the cwd's ancestors below the home, the nearest copy winning"
 #[rt::test]
 async fn lists_the_project_skills_of_the_cwds_ancestors_below_the_home() {
@@ -139,6 +164,19 @@ async fn lists_the_project_skills_of_the_cwds_ancestors_below_the_home() {
     assert_eq!(names(&skills), ["both", "release"]);
     assert_eq!(skills[0].description.as_deref(), Some("Near"));
     assert!(skills.iter().all(|skill| skill.scope == Some(SkillScope::Project)));
+}
+
+/// "lists the main checkout's project skills in a linked worktree whose root has no `.claude/skills`"
+#[rt::test]
+async fn lists_the_main_checkouts_project_skills_in_a_linked_worktree() {
+    let root = home_dir();
+    link_worktree(&root);
+    write_skill(&root, "repo/.claude/skills", "main-skill", "---\n---");
+    write_skill(&root, "worktree/sub/.claude/skills", "sub-skill", "---\n---");
+    let (config, cwd) = (root.join("nope"), root.join("worktree/sub"));
+    assert_eq!(names(&discover(&config, Some(&cwd)).await), ["main-skill", "sub-skill"]);
+    write_skill(&root, "worktree/.claude/skills", "own-skill", "---\n---");
+    assert_eq!(names(&discover(&config, Some(&cwd)).await), ["own-skill", "sub-skill"]);
 }
 
 /// "an Agent Profile chat lists the project's skill, whatever the user's skills and settings say of that name"
@@ -327,10 +365,7 @@ async fn lists_a_plugin_once_and_a_project_install_only_in_its_project() {
 #[rt::test]
 async fn applies_a_project_install_to_a_linked_worktree() {
     let root = home_dir();
-    let (repo, worktree) = (root.join("repo"), root.join("worktree"));
-    root.write("worktree/.git", format!("gitdir: {repo}/.git/worktrees/wt\n"));
-    root.write("repo/.git/worktrees/wt/commondir", "../..\n");
-    root.write("repo/.git/worktrees/wt/gitdir", format!("{worktree}/.git\n"));
+    let (repo, worktree) = link_worktree(&root);
     let plugin = write_plugin(&root, "cache/wt", Some(r#"{"name":"wt"}"#), &[("s", "---\n---")]);
     let install = json!({ "scope": "local", "installPath": plugin, "projectPath": repo });
     let config = account(&root, "plugins", json!({ "wt@m": [install] }), json!({ "wt@m": true }));

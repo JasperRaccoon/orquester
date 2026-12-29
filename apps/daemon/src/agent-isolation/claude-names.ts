@@ -22,7 +22,9 @@
  *   paths REPLACE `commands/` (a file path is one command named by its stem).
  * - Project skills and commands come from `.claude/` of the cwd and every
  *   ancestor below the user's home (the home itself is the user scope), up to
- *   the root of the cwd's git checkout (2.1.354).
+ *   the root of the cwd's git checkout (2.1.354). For a linked worktree whose
+ *   root has no `.claude/skills`, the main checkout's is read as well; the same
+ *   goes for `.claude/commands`, each on its own.
  * - Project `.mcp.json` files are read from the cwd up to `/` (the home
  *   included); the nearest definition of a name wins. In an SDK session they
  *   load without an approval prompt, minus `disabledMcpjsonServers`.
@@ -35,7 +37,8 @@
  * No dynamic `import()`: the agent host imports this module.
  */
 
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isRecord } from "@orquester/config/json";
 import { parseMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
 import { HostProjectFs, type ProjectFs, type ProjectFsDirEntry } from "../boxes/remote/fs/project-fs.ts";
@@ -234,7 +237,7 @@ export async function claudePluginEntryIds(root: string, pluginName: string, man
  * `cwd` and each ancestor, nearest first, up to the root of its git checkout and always
  * stopping BELOW `home` (whose `.claude` is the user scope).
  */
-export async function claudeProjectDirs(cwd: string, home: string, fs: ClaudeNamesFs = HOST_FS): Promise<string[]> {
+async function claudeProjectDirs(cwd: string, home: string, fs: ClaudeNamesFs): Promise<string[]> {
   const dirs: string[] = [];
   const stop = resolve(home);
   for (let dir = resolve(cwd); dir !== stop; dir = dirname(dir)) {
@@ -244,17 +247,65 @@ export async function claudeProjectDirs(cwd: string, home: string, fs: ClaudeNam
   return dirs;
 }
 
+/** A small file's trimmed text; `""` when it does not read. */
+async function trimmedText(file: string): Promise<string> {
+  return (await readText(file, HOST_FS).catch(() => "")).trim();
+}
+
+// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
+/**
+ * The main checkout of the git checkout at `root`: `root` itself, unless it is a linked worktree
+ * (a `.git` FILE pointing at `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it).
+ */
+export async function claudeMainCheckout(root: string): Promise<string> {
+  const gitFile = await trimmedText(join(root, ".git"));
+  if (!gitFile.startsWith("gitdir:")) return root;
+  const gitDirectory = resolve(root, gitFile.slice("gitdir:".length).trim());
+  const commonFile = await trimmedText(join(gitDirectory, "commondir"));
+  const worktreeFile = await trimmedText(join(gitDirectory, "gitdir"));
+  if (!commonFile || !worktreeFile) return root;
+  const commonDirectory = resolve(gitDirectory, commonFile);
+  const backlink = await realpath(resolve(gitDirectory, worktreeFile)).catch(() => null);
+  const worktreeGit = await realpath(join(root, ".git")).catch(() => null);
+  if (dirname(gitDirectory) !== join(commonDirectory, "worktrees") || backlink === null || backlink !== worktreeGit) {
+    return root;
+  }
+  return basename(commonDirectory) === ".git" ? dirname(commonDirectory) : commonDirectory;
+}
+
+/**
+ * The `.claude/<kind>` directories a session in `cwd` loads as project scope, nearest first: those
+ * of its {@link claudeProjectDirs}, then the main checkout's when the cwd's checkout is a linked
+ * worktree whose root has none. A box's worktree names its git directory by a box path, so there
+ * (`fs`) the main checkout is not looked for.
+ */
+export async function claudeProjectEntryDirs(
+  cwd: string,
+  home: string,
+  kind: "skills" | "commands",
+  fs: ClaudeNamesFs = HOST_FS
+): Promise<string[]> {
+  const dirs = await claudeProjectDirs(cwd, home, fs);
+  const root = dirs.at(-1);
+  if (root !== undefined && fs === HOST_FS && !(await isDir(join(root, ".claude", kind), fs))) {
+    const main = await claudeMainCheckout(root);
+    if (main !== root) dirs.push(main);
+  }
+  return dirs.map((dir) => join(dir, ".claude", kind));
+}
+
 /**
  * The project's own skill and command names, as Claude would list them for
- * a session in `cwd`: `.claude/skills` and `.claude/commands` of each of
- * its {@link claudeProjectDirs}.
+ * a session in `cwd`: those of its {@link claudeProjectEntryDirs}.
  * `fs`: where the project's files are (a box project's box).
  */
 export async function claudeProjectEntryNames(cwd: string, home: string, fs: ClaudeNamesFs = HOST_FS): Promise<string[]> {
   const names: string[] = [];
-  for (const dir of await claudeProjectDirs(cwd, home, fs)) {
-    names.push(...(await claudeCommandNamesIn(join(dir, ".claude", "commands"), undefined, fs)));
-    names.push(...(await claudeSkillNamesIn(join(dir, ".claude", "skills"), fs)));
+  for (const dir of await claudeProjectEntryDirs(cwd, home, "commands", fs)) {
+    names.push(...(await claudeCommandNamesIn(dir, undefined, fs)));
+  }
+  for (const dir of await claudeProjectEntryDirs(cwd, home, "skills", fs)) {
+    names.push(...(await claudeSkillNamesIn(dir, fs)));
   }
   return unique(names);
 }
@@ -269,7 +320,7 @@ export async function claudeProjectMcpServers(cwd: string, fs: ClaudeNamesFs = H
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     const servers = mcpServersOf(await readJsonObject(join(dir, ".mcp.json"), fs));
     for (const [name, def] of Object.entries(servers)) {
-      if (!(name in found)) found[name] = def;
+      if (!Object.hasOwn(found, name)) found[name] = def;
     }
     if (dirname(dir) === dir) break;
   }

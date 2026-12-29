@@ -111,9 +111,22 @@ describe("Claude names (as observed on Claude Code 2.1.285)", () => {
     await write(join(project, ".claude", "skills", "proj-skill", "SKILL.md"), skill());
     await write(join(project, ".claude", "commands", "git", "x.md"), "x");
     await mkdir(join(project, "sub"), { recursive: true });
-    assert.deepEqual(await claudeProjectEntryNames(join(project, "sub"), home), ["git:x", "proj-skill", "above"]);
+    assert.deepEqual(await claudeProjectEntryNames(join(project, "sub"), home), ["git:x", "above", "proj-skill"]);
     await mkdir(join(project, ".git"));
     assert.deepEqual(await claudeProjectEntryNames(join(project, "sub"), home), ["git:x", "proj-skill"], "a checkout's root ends the walk");
+  });
+
+  it("project entries of a linked worktree: the main checkout's skills or commands where its root has none", async () => {
+    const dir = await root();
+    const [main, worktree, gitDir] = [join(dir, "main"), join(dir, "wt"), join(dir, "main", ".git", "worktrees", "wt")];
+    await write(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+    await write(join(gitDir, "commondir"), "../..\n");
+    await write(join(gitDir, "gitdir"), `${join(worktree, ".git")}\n`);
+    await write(join(main, ".claude", "skills", "main-skill", "SKILL.md"), skill());
+    await write(join(main, ".claude", "commands", "main-command.md"), "x");
+    assert.deepEqual(await claudeProjectEntryNames(worktree, "/none"), ["main-command", "main-skill"]);
+    await mkdir(join(worktree, ".claude", "skills"), { recursive: true });
+    assert.deepEqual(await claudeProjectEntryNames(worktree, "/none"), ["main-command"]);
   });
 
   it("project MCP: every `.mcp.json` from the cwd up, the nearest definition winning", async () => {

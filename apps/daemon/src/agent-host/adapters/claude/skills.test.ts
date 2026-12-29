@@ -41,6 +41,16 @@ async function writeSkill(
   await fs.writeFile(nodePath.join(skillDir, "SKILL.md"), `${frontmatter}\n${body}\n`, "utf8");
 }
 
+/** Makes `worktree` a linked worktree of the repository at `repo`, as git records one. */
+async function linkWorktree(repo: string, worktree: string): Promise<void> {
+  const gitDir = nodePath.join(repo, ".git", "worktrees", "wt");
+  await fs.mkdir(gitDir, { recursive: true });
+  await fs.mkdir(worktree, { recursive: true });
+  await fs.writeFile(nodePath.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+  await fs.writeFile(nodePath.join(gitDir, "commondir"), "../..\n");
+  await fs.writeFile(nodePath.join(gitDir, "gitdir"), `${nodePath.join(worktree, ".git")}\n`);
+}
+
 before(async () => {
   root = await fs.mkdtemp(nodePath.join(nodeOs.tmpdir(), "orq-claude-skills-"));
   // The walk for project skills stops below the home, so what lies above the fixtures is never read.
@@ -177,6 +187,28 @@ describe("claude skills — filesystem discovery", () => {
     assert.equal(skills[0]?.userInvocable, false, "the keys after the list are read");
   });
 
+  it("reads a frontmatter value without its comment, and a '#' inside quotes as text", async () => {
+    const config = nodePath.join(root, "yaml-comments");
+    const skill = (name: string, frontmatter: string): Promise<void> =>
+      writeSkill(nodePath.join(config, "skills"), name, `---\n${frontmatter}\n---`);
+    await skill("double", 'description: "Fix\n  #12 # now" # why\n  # more');
+    await skill("flag", "description: Ship C# # soon\ndisable-model-invocation: true # the user starts it");
+    await skill("plain", "description: Ship # one\n  # two\n  it # three");
+    await skill("single", "description: 'It''s #1' # why");
+
+    const skills = await discoverClaudeSkills({ configDir: config });
+    assert.deepEqual(
+      skills.map((entry) => [entry.name, entry.description]),
+      [
+        ["double", "Fix #12 # now"],
+        ["flag", "Ship C#"],
+        ["plain", "Ship it"],
+        ["single", "It''s #1"]
+      ]
+    );
+    assert.equal(skills[1]?.userInvocationOnly, true);
+  });
+
   it("lists the project skills of the cwd's ancestors below the home, the nearest copy winning", async () => {
     const project = nodePath.join(root, "workspace", "project");
     const skillsOf = (dir: string): string => nodePath.join(dir, ".claude", "skills");
@@ -190,6 +222,21 @@ describe("claude skills — filesystem discovery", () => {
       skills.map((skill) => [skill.name, skill.scope, skill.description]),
       [["both", "project", "Near"], ["release", "project", undefined]]
     );
+  });
+
+  it("lists the main checkout's project skills in a linked worktree whose root has no `.claude/skills`", async () => {
+    const repo = nodePath.join(root, "skills-repo");
+    const worktree = nodePath.join(root, "skills-worktree");
+    await linkWorktree(repo, worktree);
+    const cwd = nodePath.join(worktree, "sub");
+    await writeSkill(nodePath.join(repo, ".claude", "skills"), "main-skill", "---\n---");
+    await writeSkill(nodePath.join(cwd, ".claude", "skills"), "sub-skill", "---\n---");
+    const list = async (): Promise<string[]> =>
+      (await discoverClaudeSkills({ configDir: nodePath.join(root, "nope"), cwd })).map((skill) => skill.name);
+
+    assert.deepEqual(await list(), ["main-skill", "sub-skill"]);
+    await writeSkill(nodePath.join(worktree, ".claude", "skills"), "own-skill", "---\n---");
+    assert.deepEqual(await list(), ["own-skill", "sub-skill"]);
   });
 
   it("an Agent Profile chat lists the project's skill, whatever the user's skills and settings say of that name", async () => {
@@ -423,12 +470,7 @@ describe("claude skills — installed plugins", () => {
   it("applies a project install to a linked worktree of the same repository", async () => {
     const repo = nodePath.join(root, "plugins-e-repo");
     const worktree = nodePath.join(root, "plugins-e-worktree");
-    const gitDir = nodePath.join(repo, ".git", "worktrees", "wt");
-    await fs.mkdir(gitDir, { recursive: true });
-    await fs.mkdir(worktree, { recursive: true });
-    await fs.writeFile(nodePath.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
-    await fs.writeFile(nodePath.join(gitDir, "commondir"), "../..\n");
-    await fs.writeFile(nodePath.join(gitDir, "gitdir"), `${nodePath.join(worktree, ".git")}\n`);
+    await linkWorktree(repo, worktree);
     const plugin = await writePlugin(nodePath.join(root, "plugin-cache-e", "wt"), '{"name":"wt"}', { s: "---\n---" });
     const config = await account(
       "plugins-e",

@@ -15,7 +15,8 @@
 //! - A plugin's `plugin.json` `skills` paths ADD to `skills/`; its `commands` paths REPLACE `commands/` (a file path is one command
 //!   named by its stem).
 //! - Project skills and commands come from `.claude/` of the cwd and every ancestor below the user's home (the home itself is the
-//!   user scope), up to the root of the cwd's git checkout (2.1.354).
+//!   user scope), up to the root of the cwd's git checkout (2.1.354). For a linked worktree whose root has no `.claude/skills`, the main
+//!   checkout's is read as well; the same goes for `.claude/commands`, each on its own.
 //! - Project `.mcp.json` files are read from the cwd up to `/` (the home included); the nearest definition of a name wins. In an SDK
 //!   session they load without an approval prompt, minus `disabledMcpjsonServers`.
 //!
@@ -25,12 +26,11 @@
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, parse_markdown_document};
-use orq_agent_profile_infra_1::agent_profile::infra::names::is_inherited_key;
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
     BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
 };
 use rt::json::{self, Map, Value};
-use rt::path::{SEP, dirname, is_absolute, join, resolve};
+use rt::path::{SEP, basename, dirname, is_absolute, join, resolve};
 use rt::stream::Bytes;
 use rt::{LocalBoxFuture, Result, intl, sort, str16};
 
@@ -289,13 +289,13 @@ pub async fn claude_plugin_entry_ids(root: &str, plugin_name: &str, manifest: Op
 
 /// `cwd` and each ancestor, nearest first, up to the root of its git checkout and always stopping BELOW `home` (whose `.claude` is the
 /// user scope).
-pub async fn claude_project_dirs(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
+async fn claude_project_dirs(cwd: &str, home: &str, fs: &dyn ClaudeNamesFs) -> Vec<String> {
     let mut dirs = Vec::new();
     let stop = resolve(&[home]);
     let mut dir = resolve(&[cwd]);
     while dir != stop {
         let parent = dirname(&dir);
-        let is_last = parent == dir || kind_of(&join(&[&dir, ".git"]), or_host(fs)).await.is_some();
+        let is_last = parent == dir || kind_of(&join(&[&dir, ".git"]), fs).await.is_some();
         dirs.push(std::mem::replace(&mut dir, parent));
         if is_last {
             break;
@@ -304,13 +304,58 @@ pub async fn claude_project_dirs(cwd: &str, home: &str, fs: Option<&dyn ClaudeNa
     dirs
 }
 
-/// The project's own skill and command names, as Claude would list them for a session in `cwd`: `.claude/skills` and
-/// `.claude/commands` of each of its [`claude_project_dirs`]. `fs`: where the project's files are (a box project's box).
+/// A small file's trimmed text; empty when it does not read.
+async fn trimmed_text(file: &str) -> String {
+    str16::trim(&read_text(file, or_host(None)).await.unwrap_or_default()).to_owned()
+}
+
+/// The main checkout of the git checkout at `root`: `root` itself, unless it is a linked worktree (a `.git` FILE pointing at
+/// `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it).
+// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
+pub async fn claude_main_checkout(root: &str) -> String {
+    linked_main_checkout(root).await.unwrap_or_else(|| root.to_owned())
+}
+
+async fn linked_main_checkout(root: &str) -> Option<String> {
+    let git_file = trimmed_text(&join(&[root, ".git"])).await;
+    let git_directory = resolve(&[root, str16::trim(git_file.strip_prefix("gitdir:")?)]);
+    let common_file = trimmed_text(&join(&[&git_directory, "commondir"])).await;
+    let worktree_file = trimmed_text(&join(&[&git_directory, "gitdir"])).await;
+    if common_file.is_empty() || worktree_file.is_empty() {
+        return None;
+    }
+    let common_directory = resolve(&[&git_directory, &common_file]);
+    let backlink = rt::fs::realpath(&resolve(&[&git_directory, &worktree_file])).await.ok()?;
+    let worktree_git = rt::fs::realpath(&join(&[root, ".git"])).await.ok()?;
+    if dirname(&git_directory) != join(&[&common_directory, "worktrees"]) || backlink != worktree_git {
+        return None;
+    }
+    Some(if basename(&common_directory) == ".git" { dirname(&common_directory) } else { common_directory })
+}
+
+/// The `.claude/<kind>` directories (`skills` or `commands`) a session in `cwd` loads as project scope, nearest first: those of its
+/// `claude_project_dirs`, then the main checkout's when the cwd's checkout is a linked worktree whose root has none. A box's worktree
+/// names its git directory by a box path, so there (`fs`) the main checkout is not looked for.
+pub async fn claude_project_entry_dirs(cwd: &str, home: &str, kind: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
+    let mut dirs = claude_project_dirs(cwd, home, or_host(fs)).await;
+    if let Some(root) = dirs.last()
+        && fs.is_none()
+        && !is_dir(&join(&[root, ".claude", kind]), or_host(fs)).await
+    {
+        dirs.extend(linked_main_checkout(root).await);
+    }
+    dirs.iter().map(|dir| join(&[dir, ".claude", kind])).collect()
+}
+
+/// The project's own skill and command names, as Claude would list them for a session in `cwd`: those of its
+/// [`claude_project_entry_dirs`]. `fs`: where the project's files are (a box project's box).
 pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
     let mut names = Vec::new();
-    for dir in claude_project_dirs(cwd, home, fs).await {
-        names.extend(claude_command_names_in(&join(&[&dir, ".claude", "commands"]), None, fs).await);
-        names.extend(claude_skill_names_in(&join(&[&dir, ".claude", "skills"]), fs).await);
+    for dir in claude_project_entry_dirs(cwd, home, "commands", fs).await {
+        names.extend(claude_command_names_in(&dir, None, fs).await);
+    }
+    for dir in claude_project_entry_dirs(cwd, home, "skills", fs).await {
+        names.extend(claude_skill_names_in(&dir, fs).await);
     }
     unique(names)
 }
@@ -332,8 +377,7 @@ pub async fn claude_project_mcp_servers(cwd: &str, fs: Option<&dyn ClaudeNamesFs
     loop {
         let doc = read_json_object(&join(&[&dir, ".mcp.json"]), fs).await;
         for (name, def) in mcp_servers_of(doc.as_ref()) {
-            // TS asks `name in found`, which is also true of what every object inherits.
-            if !is_inherited_key(&name) && !found.contains_key(&name) {
+            if !found.contains_key(&name) {
                 found.insert(name, Value::Object(def));
             }
         }

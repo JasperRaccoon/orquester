@@ -9,7 +9,7 @@
  * Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope),
  * `.claude/skills` of the cwd and of each ancestor up to its git checkout's
  * root and below the user's home (project scope, nearest first; see
- * {@link claudeProjectDirs}) and each enabled installed plugin
+ * {@link claudeProjectEntryDirs}) and each enabled installed plugin
  * (`plugin:skill`, see {@link discoverPluginSkillRoots}), one directory per
  * skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a
  * name collision, matching the CLI. `.agents/skills` is a Codex location and is
@@ -30,9 +30,10 @@ import { parse, type ParseError } from "jsonc-parser";
 import { isRecord } from "@orquester/config/json";
 
 import {
+  claudeMainCheckout,
   claudePluginNameOf,
   claudePluginSkillName,
-  claudeProjectDirs,
+  claudeProjectEntryDirs,
   readClaudePluginManifest,
   readJsonObject
 } from "../../../agent-isolation/claude-names.ts";
@@ -110,8 +111,12 @@ function foldLines(text: string): string {
 function scalarText(inline: string, continuation: readonly string[]): string {
   const block = /^([|>])[-+0-9]*(?:\s+#.*)?$/.exec(inline.trim());
   if (block === null) {
-    const plain = continuation.filter((line) => !line.trimStart().startsWith("#"));
-    return unquote(foldLines([inline, ...plain].map((line) => line.trim()).join("\n")));
+    const lines = [inline, ...continuation].map((line) => line.trim());
+    // Inside quotes a `#` is text; after the closing one it starts a comment.
+    const quoted = /^(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*')(?=$|\s+#)/.exec(foldLines(lines.join("\n")).trim());
+    if (quoted !== null) return unquote(quoted[0]);
+    const plain = lines.filter((line, index) => index === 0 || !line.startsWith("#"));
+    return unquote(foldLines(plain.map((line) => line.replace(/(?:^|\s)#.*$/, "").trimEnd()).join("\n")));
   }
   const spaces = (line: string): number => line.length - line.replace(/^ +/, "").length;
   const indent = spaces(continuation.find((line) => line.trim().length > 0) ?? "");
@@ -381,33 +386,14 @@ function expandHomePath(value: string): string {
   return value;
 }
 
-// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
 /**
  * The repository a plugin install record of `cwd` belongs to. Claude shares
  * project-scoped plugin installs across linked worktrees, so a linked
- * worktree (a `.git` FILE pointing at `<common>/worktrees/<name>`, whose
- * `gitdir` backlink comes back to it) answers its common repository's root.
+ * worktree answers its main checkout.
  */
 async function findPluginRepositoryRoot(cwd: string): Promise<string | undefined> {
   const root = await findRepositoryRoot(cwd);
-  if (root === undefined) return undefined;
-  const gitFile = ((await readFileOrUndefined(nodePath.join(root, ".git"))) ?? "").trim();
-  if (!gitFile.startsWith("gitdir:")) return root;
-  const gitDirectory = nodePath.resolve(root, gitFile.slice("gitdir:".length).trim());
-  const commonFile = ((await readFileOrUndefined(nodePath.join(gitDirectory, "commondir"))) ?? "").trim();
-  const worktreeFile = ((await readFileOrUndefined(nodePath.join(gitDirectory, "gitdir"))) ?? "").trim();
-  if (!commonFile || !worktreeFile) return root;
-  const commonDirectory = nodePath.resolve(gitDirectory, commonFile);
-  const backlink = await realPathOrUndefined(nodePath.resolve(gitDirectory, worktreeFile));
-  const worktreeGit = await realPathOrUndefined(nodePath.join(root, ".git"));
-  if (
-    nodePath.dirname(gitDirectory) !== nodePath.join(commonDirectory, "worktrees") ||
-    backlink === undefined ||
-    backlink !== worktreeGit
-  ) {
-    return root;
-  }
-  return nodePath.basename(commonDirectory) === ".git" ? nodePath.dirname(commonDirectory) : commonDirectory;
+  return root === undefined ? undefined : claudeMainCheckout(root);
 }
 
 interface InstalledPlugin {
@@ -600,10 +586,10 @@ export async function discoverClaudeSkills(
     ...(loadsUserScope ? { configDir: input.configDir } : {}),
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {})
   });
-  const projectDirs = input.cwd ? await claudeProjectDirs(input.cwd, nodeOs.homedir()) : [];
+  const projectDirs = input.cwd ? await claudeProjectEntryDirs(input.cwd, nodeOs.homedir(), "skills") : [];
   const roots: ClaudeSkillRoot[] = [
     ...(loadsUserScope ? [{ directory: nodePath.join(input.configDir, "skills"), scope: "user" as const }] : []),
-    ...projectDirs.map((dir) => ({ directory: nodePath.join(dir, ".claude", "skills"), scope: "project" as const })),
+    ...projectDirs.map((directory) => ({ directory, scope: "project" as const })),
     ...(input.pluginDirs !== undefined
       ? await pluginDirSkillRoots(input.pluginDirs)
       : await discoverPluginSkillRoots({

@@ -6,7 +6,7 @@
 //! line-scanner over the frontmatter keys this file actually reads.
 //!
 //! Claude Code loads skills from `<CLAUDE_CONFIG_DIR>/skills` (user scope), `.claude/skills` of the cwd and of each ancestor up to
-//! its git checkout's root and below the user's home (project scope, nearest first; see [`claude_project_dirs`]) and each enabled
+//! its git checkout's root and below the user's home (project scope, nearest first; see [`claude_project_entry_dirs`]) and each enabled
 //! installed plugin (`plugin:skill`), one directory per skill with a `SKILL.md` carrying YAML frontmatter. The user root wins on a name
 //! collision, matching the CLI. `.agents/skills` is a Codex location and is deliberately NOT scanned: verified against the CLI, a
 //! skill that lives only there is answered with `Unknown command`.
@@ -16,7 +16,8 @@
 use super::skill_dispatch::SKILL_MENTION_PATTERN;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_isolation_1::agent_isolation::claude_names::{
-    claude_plugin_name_of, claude_plugin_skill_name, claude_project_dirs, read_claude_plugin_manifest, read_json_object,
+    claude_main_checkout, claude_plugin_name_of, claude_plugin_skill_name, claude_project_entry_dirs, read_claude_plugin_manifest,
+    read_json_object,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{Skill, SkillScope};
 use rt::json::{self, Map, Value};
@@ -74,9 +75,17 @@ fn fold_lines(text: &str) -> String {
 /// The text of a scalar: what follows its key on the line, and the indented lines below.
 fn scalar_text(inline: &str, continuation: &[&str]) -> String {
     let Some(block) = rt::re!(r"^([|>])[-+0-9]*(?:\s+#.*)?$").exec(str16::trim(inline)) else {
-        let plain = continuation.iter().copied().filter(|line| !str16::trim_start(line).starts_with('#'));
-        let lines: Vec<&str> = std::iter::once(inline).chain(plain).map(str16::trim).collect();
-        return unquote(&fold_lines(&lines.join("\n"))).to_owned();
+        let mut lines: Vec<&str> = std::iter::once(inline).chain(continuation.iter().copied()).map(str16::trim).collect();
+        // Inside quotes a `#` is text; after the closing one it starts a comment.
+        let folded = fold_lines(&lines.join("\n"));
+        let quoted = rt::re!(r#"^(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*')(?=$|\s+#)"#).exec(str16::trim(&folded));
+        if let Some(quoted) = quoted {
+            return unquote(quoted.str(0)).to_owned();
+        }
+        let first = lines.remove(0);
+        let plain = std::iter::once(first).chain(lines.into_iter().filter(|line| !line.starts_with('#')));
+        let plain: Vec<String> = plain.map(|line| str16::trim_end(&rt::re!(r"(?:^|\s)#.*$").replace(line, "")).to_owned()).collect();
+        return unquote(&fold_lines(&plain.join("\n"))).to_owned();
     };
     let spaces = |line: &str| line.len() - line.trim_start_matches(' ').len();
     let indent = continuation.iter().find(|line| !str16::trim(line).is_empty()).map_or(0, |line| spaces(line));
@@ -277,29 +286,9 @@ fn expand_home_path(value: &str) -> String {
 }
 
 /// The repository a plugin install record of `cwd` belongs to. Claude shares project-scoped plugin installs across linked worktrees,
-/// so a linked worktree (a `.git` FILE pointing at `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it) answers its
-/// common repository's root.
-// Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
+/// so a linked worktree answers its main checkout.
 async fn find_plugin_repository_root(cwd: &str) -> Option<String> {
-    let root = find_repository_root(cwd).await?;
-    let git_file = read_file_or_none(&join(&[&root, ".git"])).await.unwrap_or_default();
-    let Some(git_directory) = str16::trim(&git_file).strip_prefix("gitdir:") else {
-        return Some(root);
-    };
-    let git_directory = resolve(&[&root, str16::trim(git_directory)]);
-    let common_file = read_file_or_none(&join(&[&git_directory, "commondir"])).await.unwrap_or_default();
-    let worktree_file = read_file_or_none(&join(&[&git_directory, "gitdir"])).await.unwrap_or_default();
-    let (common_file, worktree_file) = (str16::trim(&common_file), str16::trim(&worktree_file));
-    if common_file.is_empty() || worktree_file.is_empty() {
-        return Some(root);
-    }
-    let common_directory = resolve(&[&git_directory, common_file]);
-    let backlink = real_path_or_none(&resolve(&[&git_directory, worktree_file])).await;
-    let worktree_git = real_path_or_none(&join(&[&root, ".git"])).await;
-    if dirname(&git_directory) != join(&[&common_directory, "worktrees"]) || backlink.is_none() || backlink != worktree_git {
-        return Some(root);
-    }
-    Some(if basename(&common_directory) == ".git" { dirname(&common_directory) } else { common_directory })
+    Some(claude_main_checkout(&find_repository_root(cwd).await?).await)
 }
 
 struct InstalledPlugin<'v> {
@@ -489,8 +478,8 @@ pub async fn discover_claude_skills(input: DiscoverClaudeSkillsInput) -> Vec<Ski
     let mut roots: Vec<ClaudeSkillRoot> =
         user_dir.map(|dir| root(join(&[dir, "skills"]), SkillScope::User)).into_iter().collect();
     if let Some(cwd) = json::non_empty(input.cwd.as_deref()) {
-        let project_dirs = claude_project_dirs(cwd, &os::homedir(), None).await;
-        roots.extend(project_dirs.iter().map(|dir| root(join(&[dir, ".claude", "skills"]), SkillScope::Project)));
+        let project_dirs = claude_project_entry_dirs(cwd, &os::homedir(), "skills", None).await;
+        roots.extend(project_dirs.into_iter().map(|dir| root(dir, SkillScope::Project)));
     }
     roots.extend(match &input.plugin_dirs {
         Some(plugin_dirs) => plugin_dir_skill_roots(plugin_dirs).await,
