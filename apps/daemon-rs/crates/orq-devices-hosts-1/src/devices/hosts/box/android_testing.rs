@@ -287,7 +287,6 @@ pub async fn create_fake_linux_box(options: FakeLinuxBoxOptions) -> rt::Result<F
         "user=orquester".to_owned(),
         format!("node={node}"),
         format!("node_version={}", node_version()),
-        "npm=".to_owned(),
         format!("kvm={}", options.kvm.unwrap_or(FakeBoxKvm::Direct)),
         format!("ffmpeg={}", options.ffmpeg.unwrap_or(FakeBoxFfmpeg::Libx264)),
         "java=1".to_owned(),

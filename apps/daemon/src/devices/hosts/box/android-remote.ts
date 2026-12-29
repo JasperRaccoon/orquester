@@ -20,6 +20,7 @@ import { localCapacity } from "../../android/capacity.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import type { KvmProbe } from "../../android/readiness.ts";
 import { type AvdMarker, avdDir, profileHash } from "../../toolchain/android-sdk.ts";
+import { kilobytes } from "./remote.ts";
 import type { DeviceHostRentalSpec } from "./rental.ts";
 
 /** Where a Linux box keeps its device state: the device caches' dir on rented boxes, `~/.orquester/devices` on an owner's own machine. */
@@ -41,7 +42,6 @@ printf 'user=%s\\n' "$user"
 node=$(command -v node 2> /dev/null || true)
 printf 'node=%s\\n' "$node"
 if [ -n "$node" ]; then printf 'node_version=%s\\n' "$("$node" --version 2> /dev/null)"; fi
-printf 'npm=%s\\n' "$(command -v npm 2> /dev/null || true)"
 if [ ! -e /dev/kvm ]; then
   echo kvm=missing
 elif [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -108,7 +108,6 @@ export interface AndroidBoxProbe {
   nodePath: string | null;
   nodeVersion: string | null;
   nodeMajor: number | null;
-  npmPath: string | null;
   kvm: KvmProbe;
   ffmpeg: "libx264" | "no-libx264" | "missing";
   java: boolean;
@@ -183,7 +182,6 @@ export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
     nodePath: text("node"),
     nodeVersion,
     nodeMajor: Number.isFinite(major) ? major : null,
-    npmPath: text("npm"),
     kvm,
     ffmpeg: ffmpeg === "libx264" || ffmpeg === "no-libx264" ? ffmpeg : "missing",
     java: values.get("java") === "1",
@@ -202,11 +200,6 @@ export function parseAndroidProbe(stdout: string): AndroidBoxProbe {
       display: text("x_display") ? { display: text("x_display")!, xauthority: text("x_auth") } : null
     }
   };
-}
-
-function kilobytes(value: string | undefined): number | null {
-  const kb = Number(value);
-  return value !== undefined && value !== "" && Number.isFinite(kb) && kb >= 0 ? kb * 1024 : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -300,17 +293,19 @@ export function hostRenderProblem(surfaceFlingerDump: string, frameBytes: string
  * What an own Linux machine's probe found wrong for devices, each with its fix:
  * `/dev/kvm` closed to the account, or open only through the desktop login's ACL
  * (gone when nobody is logged in), and systemd linger off (orq-agent's user services, and the
- * emulators with them, stop at logout).
+ * emulators with them, stop at logout). root opens every device itself, and its orq-agent is a
+ * system service.
  */
 export function androidProbeProblems(probe: AndroidBoxProbe, machine: string): MachineProblem[] {
   const problems: MachineProblem[] = [];
+  const root = probe.user === "root";
   const kvmFix = `sudo usermod -aG kvm ${probe.user}, then log out and back in on ${machine} (or restart orq-agent there)`;
   if (probe.kvm.access === "denied") {
     problems.push({ code: "kvm-permission", message: `${machine} can't open /dev/kvm for ${probe.user}, so it can't run Android emulators.`, fix: kvmFix });
-  } else if (probe.kvm.access === "direct" && !probe.groups.includes("kvm") && probe.kvmMode !== null && !worldReadWrite(probe.kvmMode)) {
+  } else if (!root && probe.kvm.access === "direct" && !probe.groups.includes("kvm") && probe.kvmMode !== null && !worldReadWrite(probe.kvmMode)) {
     problems.push({ code: "kvm-permission", message: `${machine} opens /dev/kvm only while someone is logged in at its desktop: emulators stop working after logout.`, fix: kvmFix });
   }
-  if (probe.linger === false) {
+  if (!root && probe.linger === false) {
     problems.push({ code: "linger-off", message: `${machine} stops orq-agent and its emulators when ${probe.user} logs out (systemd linger is off).`, fix: `sudo loginctl enable-linger ${probe.user}` });
   }
   return problems;
@@ -394,8 +389,10 @@ export async function boxAvdState(x: DeviceExecutor, avdHome: string, profile: D
 }
 
 async function readMarker<T>(x: DeviceExecutor, path: string): Promise<Partial<T> | null> {
+  const text = await x.readText(path);
+  if (text === null) return null;
   try {
-    const value: unknown = JSON.parse((await x.readText(path)) ?? "");
+    const value: unknown = JSON.parse(text);
     return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Partial<T>) : null;
   } catch {
     return null;

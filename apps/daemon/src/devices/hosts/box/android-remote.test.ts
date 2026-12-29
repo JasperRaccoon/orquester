@@ -94,6 +94,10 @@ describe("an own Linux machine's probe problems", () => {
     assert.equal(problem?.code, "linger-off");
     assert.equal(problem?.fix, "sudo loginctl enable-linger jasper");
   });
+
+  it("names none for an orq-agent running as root: it needs no kvm group and no linger", () => {
+    assert.deepEqual(androidProbeProblems(probe(["user=root", "groups=root", "linger=0"]), "jasper"), []);
+  });
 });
 
 describe("a Linux host's capacity", () => {

@@ -43,7 +43,6 @@ printf 'user=%s\n' "$user"
 node=$(command -v node 2> /dev/null || true)
 printf 'node=%s\n' "$node"
 if [ -n "$node" ]; then printf 'node_version=%s\n' "$("$node" --version 2> /dev/null)"; fi
-printf 'npm=%s\n' "$(command -v npm 2> /dev/null || true)"
 if [ ! -e /dev/kvm ]; then
   echo kvm=missing
 elif [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -112,7 +111,6 @@ pub struct AndroidBoxProbe {
     pub node_path: Option<String>,
     pub node_version: Option<String>,
     pub node_major: Option<i64>,
-    pub npm_path: Option<String>,
     pub kvm: KvmProbe,
     pub ffmpeg: FfmpegProbe,
     pub java: bool,
@@ -207,7 +205,6 @@ pub fn parse_android_probe(stdout: &str) -> AndroidBoxProbe {
         node_path: text("node"),
         node_major: node_version.as_deref().and_then(version_major),
         node_version,
-        npm_path: text("npm"),
         kvm: match raw("kvm") {
             Some("direct") => KvmProbe::Direct,
             Some("sg") => KvmProbe::Sg,
@@ -332,23 +329,26 @@ pub fn host_render_problem(surface_flinger_dump: &str, frame_bytes: &str) -> Opt
 
 /// What an own Linux machine's probe found wrong for devices, each with its fix: `/dev/kvm` closed to
 /// the account, or open only through the desktop login's ACL (gone when nobody is logged in), and systemd linger off (orq-agent's
-/// user services, and the emulators with them, stop at logout). `machine`: its name.
+/// user services, and the emulators with them, stop at logout). root opens every device itself, and its orq-agent is a system
+/// service. `machine`: its name.
 pub fn android_probe_problems(probe: &AndroidBoxProbe, machine: &str) -> Vec<MachineProblem> {
     let user = &probe.user;
+    let root = user == "root";
     let problem = |code, message, fix| MachineProblem { code, machine_id: None, message, fix: Some(fix) };
     let kvm_fix = format!("sudo usermod -aG kvm {user}, then log out and back in on {machine} (or restart orq-agent there)");
     let mut problems = Vec::new();
     if matches!(probe.kvm, KvmProbe::Denied { .. }) {
         let message = format!("{machine} can't open /dev/kvm for {user}, so it can't run Android emulators.");
         problems.push(problem(MachineProblemCode::KvmPermission, message, kvm_fix));
-    } else if probe.kvm == KvmProbe::Direct
+    } else if !root
+        && probe.kvm == KvmProbe::Direct
         && !probe.groups.iter().any(|group| group == "kvm")
         && probe.kvm_mode.as_deref().is_some_and(|mode| !world_read_write(mode))
     {
         let message = format!("{machine} opens /dev/kvm only while someone is logged in at its desktop: emulators stop working after logout.");
         problems.push(problem(MachineProblemCode::KvmPermission, message, kvm_fix));
     }
-    if probe.linger == Some(false) {
+    if !root && probe.linger == Some(false) {
         let message = format!("{machine} stops orq-agent and its emulators when {user} logs out (systemd linger is off).");
         problems.push(problem(MachineProblemCode::LingerOff, message, format!("sudo loginctl enable-linger {user}")));
     }
@@ -447,11 +447,12 @@ pub struct BoxGolden {
 }
 
 /// A marker file's object; `None` when it is not one or cannot be read.
-async fn read_marker(x: &dyn DeviceExecutor, path: &str) -> Option<Map<String, Value>> {
-    match json::parse(&x.read_text(path).await.ok()??).ok()? {
-        Value::Object(marker) => Some(marker),
+async fn read_marker(x: &dyn DeviceExecutor, path: &str) -> rt::Result<Option<Map<String, Value>>> {
+    let text = x.read_text(path).await?;
+    Ok(match text.map(|text| json::parse(&text)) {
+        Some(Ok(Value::Object(marker))) => Some(marker),
         _ => None,
-    }
+    })
 }
 
 fn text_of<'a>(marker: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -465,7 +466,7 @@ pub async fn box_avd_state(x: &dyn DeviceExecutor, avd_home: &str, profile: &Dev
         return Ok(BoxAvdState::Missing);
     }
     // The device cache's AVDs carry the same marker as ours (its script makes them the same way), with `source: "cache"`.
-    let marker = read_marker(x, &posix::join(&[&dir, "orq-avd.json"])).await;
+    let marker = read_marker(x, &posix::join(&[&dir, "orq-avd.json"])).await?;
     let Some(marker) = marker.filter(|marker| text_of(marker, "configHash") == Some(&profile_hash(profile))) else { return Ok(BoxAvdState::Outdated) };
     Ok(if text_of(&marker, "source") == Some(ANDROID_CACHE_SOURCE) { BoxAvdState::Cache } else { BoxAvdState::Built })
 }
@@ -480,7 +481,7 @@ pub async fn box_golden(x: &dyn DeviceExecutor, avd_home: &str, profile: &Device
     if !x.exists(&posix::join(&[&dir, "snapshots", BOX_GOLDEN_SNAPSHOT, "snapshot.pb"])).await? {
         return Ok(None);
     }
-    let Some(marker) = read_marker(x, &posix::join(&[&dir, BOX_GOLDEN_MARKER])).await else { return Ok(None) };
+    let Some(marker) = read_marker(x, &posix::join(&[&dir, BOX_GOLDEN_MARKER])).await? else { return Ok(None) };
     let revision = match marker.get("emulatorRevision") {
         Some(Value::Null) => emulator_revision.is_none(),
         Some(Value::String(revision)) => emulator_revision == Some(revision),

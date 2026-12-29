@@ -120,6 +120,12 @@ fn names_linger_off() {
     assert_eq!(found[0].fix.as_deref(), Some("sudo loginctl enable-linger jasper"));
 }
 
+/// an own Linux machine's probe problems: names none for an orq-agent running as root: it needs no kvm group and no linger
+#[test]
+fn names_none_for_root() {
+    assert_eq!(android_probe_problems(&probe(&["user=root", "groups=root", "linger=0"]), "jasper"), []);
+}
+
 /// a Linux host's capacity: is the least of CPUs, memory, free disk and the hard cap
 #[test]
 fn capacity_is_the_least_of_cpus_memory_disk_and_cap() {

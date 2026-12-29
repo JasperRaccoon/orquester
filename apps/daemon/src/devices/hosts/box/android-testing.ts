@@ -216,7 +216,6 @@ export async function createFakeLinuxBox(options: FakeLinuxBoxOptions = {}): Pro
     "user=orquester",
     `node=${process.execPath}`,
     `node_version=${process.version}`,
-    "npm=",
     `kvm=${options.kvm ?? "direct"}`,
     `ffmpeg=${options.ffmpeg ?? "libx264"}`,
     "java=1",

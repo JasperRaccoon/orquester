@@ -59,7 +59,6 @@ printf 'user=%s\n' "$user"
 node=$(command -v node 2> /dev/null || true)
 printf 'node=%s\n' "$node"
 if [ -n "$node" ]; then printf 'node_version=%s\n' "$("$node" --version 2> /dev/null)"; fi
-printf 'npm=%s\n' "$(command -v npm 2> /dev/null || true)"
 printf 'hvf=%s\n' "$(sysctl -n kern.hv_support 2> /dev/null)"
 printf 'vm=%s\n' "$(sysctl -n kern.hv_vmm_present 2> /dev/null)"
 printf 'chip=%s\n' "$(sysctl -n machdep.cpu.brand_string 2> /dev/null)"
@@ -149,7 +148,6 @@ pub fn parse_mac_android_probe(stdout: &str) -> MacAndroidProbe {
             node_path: text("node"),
             node_major: node_version.as_deref().and_then(version_major),
             node_version,
-            npm_path: text("npm"),
             // The shared code's "hypervisor reachable": Hypervisor.framework needs no group or device node.
             kvm: if hvf && vm != Some(true) { KvmProbe::Direct } else { KvmProbe::Missing },
             ffmpeg: match raw("ffmpeg") {
