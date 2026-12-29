@@ -4,7 +4,8 @@
  * `--require-token`. It runs detached (output to `logs/hub.log`, the token redacted by
  * `hub-launcher.mjs`) so a daemon restart reattaches to it; its pid and port are in the host's
  * state file. Supervision polls (a reattached hub is not our child): a dead or unhealthy hub is
- * restarted with exponential backoff, reset after 60 s healthy.
+ * restarted with exponential backoff, reset after 60 s healthy. A machine that cannot be read says
+ * nothing about its hub: the hub stays recorded, and is stopped before another one starts.
  *
  * Capture sessions linger for minutes after the last viewer leaves (ffmpeg keeps re-encoding a
  * still screen) and the hub has no API to end one without killing the emulator, so the hub is
@@ -33,6 +34,8 @@ const HUB_BACKOFF_MAX_MS = 60_000;
 export const RECYCLE_IDLE_MS = 60_000;
 /** After the proxy reports the last viewer gone: a short grace for a reconnect (a reload, a tab switch). */
 export const RECYCLE_AFTER_LAST_VIEWER_MS = 15_000;
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export type HubStatus = "stopped" | "starting" | "running" | "failed";
 
@@ -112,14 +115,12 @@ export class HubSupervisor {
   private idleSince: number | null = null;
   private openViewers: number | null = null;
   private lastViewerLeftAt: number | null = null;
-  private readonly now: () => number;
   private readonly x: DeviceExecutor;
   private readonly launcher: string;
   /** The way to the hub's port (forwarded for a box). */
   private endpointValue: (HubEndpoint & { port: number }) | null = null;
 
   constructor(private readonly deps: HubDeps) {
-    this.now = Date.now;
     this.x = deps.executor ?? LOCAL_EXECUTOR;
     this.launcher = deps.launcher ?? HUB_LAUNCHER;
   }
@@ -151,7 +152,7 @@ export class HubSupervisor {
 
   /** A viewer is watching a device of this hub (the service's viewer signal). */
   noteViewer(): void {
-    this.lastViewerAt = this.now();
+    this.lastViewerAt = Date.now();
     this.idleSince = null;
   }
 
@@ -159,8 +160,8 @@ export class HubSupervisor {
   setViewers(count: number): void {
     const previous = this.openViewers;
     this.openViewers = Math.max(0, count);
-    if (this.openViewers > 0) this.lastViewerAt = this.now();
-    else if (previous === null || previous > 0) this.lastViewerLeftAt = this.now();
+    if (this.openViewers > 0) this.lastViewerAt = Date.now();
+    else if (previous === null || previous > 0) this.lastViewerLeftAt = Date.now();
   }
 
   /** Reattach to a recorded hub that is still ours and healthy; false when it is not. */
@@ -171,7 +172,7 @@ export class HubSupervisor {
     this.record = record;
     this.sessionToken = token;
     this.setStatus("running", null);
-    this.healthySince = this.now();
+    this.healthySince = Date.now();
     this.supervise();
     this.deps.logger.info(`[devices] reattached to the device hub (pid ${record.pid}, port ${record.port})`);
     return true;
@@ -259,14 +260,15 @@ export class HubSupervisor {
           await this.deps.persist(null).catch(() => undefined);
           this.fail("The device hub stopped; restarting it.");
         } else {
-          if (this.healthySince !== null && this.now() - this.healthySince >= HUB_HEALTHY_RESET_MS) this.failures = 0;
+          if (this.healthySince !== null && Date.now() - this.healthySince >= HUB_HEALTHY_RESET_MS) this.failures = 0;
           await this.maybeRecycle();
         }
       } else if (this.statusValue === "failed") {
         await this.spawnHub();
       }
     } catch (error) {
-      this.fail(error instanceof Error ? error.message : String(error));
+      // A failed start is counted by `spawnHub`; anything else is a machine that did not answer, asked again next tick.
+      if (this.statusValue === "running") this.deps.logger.warn(`[devices] the device hub could not be checked: ${errorText(error)}`);
     }
     this.schedule(this.statusValue === "failed" ? hubBackoffMs(this.failures) : HUB_TICK_MS);
   }
@@ -281,44 +283,49 @@ export class HubSupervisor {
     const record = this.record!;
     const captureChildren = descendantsOf(record.pid, await this.x.procStats()).length;
     const connections = establishedOnPort(await this.x.tcpRows(), record.port);
-    const now = this.now();
+    const now = Date.now();
     if (captureChildren === 0 || connections > 0) this.idleSince = null;
     else this.idleSince ??= now;
     const input = { captureChildren, connections, openViewers: this.openViewers, lastViewerLeftAt: this.lastViewerLeftAt, lastViewerAt: this.lastViewerAt, idleSince: this.idleSince, now };
     if (!shouldRecycle(input)) return;
     const since = this.lastViewerLeftAt ?? this.idleSince ?? now;
     this.deps.logger.info(`[devices] recycling the device hub: ${captureChildren} capture process(es) with no viewer for ${Math.round((now - since) / 1000)} s`);
-    this.idleSince = null;
-    this.lastViewerLeftAt = null;
     await this.kill();
     await this.spawnHub(record.port);
   }
 
+  /** Start a hub, once the recorded one is gone; a failure counts once towards the backoff. */
   private async spawnHub(preferredPort?: number): Promise<void> {
-    const cli = this.deps.cli();
-    if (!cli) {
-      this.fail("expo-device-hub is not installed.");
-      throw new Error("expo-device-hub is not installed.");
+    try {
+      await this.launch(preferredPort);
+    } catch (error) {
+      this.fail(errorText(error));
+      throw error;
     }
+  }
+
+  private async launch(preferredPort?: number): Promise<void> {
+    const cli = this.deps.cli();
+    if (!cli) throw new Error("expo-device-hub is not installed.");
     this.setStatus("starting", null);
+    await this.kill();
     const port = preferredPort !== undefined && (await this.x.isPortFree(preferredPort)) ? preferredPort : await this.x.pickFreePort();
     let pid: number;
     try {
       pid = await this.x.spawnDetached(this.deps.nodePath, [this.launcher, cli, ...hubArgs(port)], { env: this.deps.env, logPath: this.deps.logPath });
     } catch {
-      this.fail("The device hub did not start.");
       throw new Error("The device hub did not start.");
     }
-    const record: HubRecord = { pid, port, startedAt: new Date(this.now()).toISOString() };
+    const record: HubRecord = { pid, port, startedAt: new Date().toISOString() };
+    this.record = record;
     await this.deps.persist(record);
     const deadline = Date.now() + HUB_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
       if (!(await isProcessAlive(pid, this.x))) break;
       const token = await this.readToken(record);
       if (token && (await this.healthy(port))) {
-        this.record = record;
         this.sessionToken = token;
-        this.healthySince = this.now();
+        this.healthySince = Date.now();
         this.lastViewerAt = null;
         this.idleSince = null;
         this.openViewers = this.openViewers === null ? null : 0;
@@ -329,25 +336,31 @@ export class HubSupervisor {
       }
       await delay(250);
     }
-    await this.x.signal(pid, pid, "SIGKILL").catch(() => false);
+    await this.x.signal(pid, pid, "SIGKILL");
+    this.record = null;
     await this.closeEndpoint();
     await this.deps.persist(null).catch(() => undefined);
-    const message = `The device hub did not start (see ${this.deps.logPath}).`;
-    this.fail(message);
-    throw new Error(message);
+    throw new Error(`The device hub did not start (see ${this.deps.logPath}).`);
   }
 
+  /** Stop the recorded hub; it stays recorded when the machine cannot be asked. */
   private async kill(): Promise<void> {
-    const record = this.record;
+    const { record, sessionToken } = this;
     this.record = null;
     this.sessionToken = null;
     if (!record) return;
-    if (await processMatches(record.pid, this.deps.marker, [], this.x)) {
-      await this.x.signal(record.pid, record.pid, "SIGTERM");
-      if (!(await waitForExit(record.pid, 10_000, 200, this.x))) {
-        await this.x.signal(record.pid, record.pid, "SIGKILL");
-        await waitForExit(record.pid, 5_000, 200, this.x);
+    try {
+      if (await processMatches(record.pid, this.deps.marker, [], this.x)) {
+        await this.x.signal(record.pid, record.pid, "SIGTERM");
+        if (!(await waitForExit(record.pid, 10_000, 200, this.x))) {
+          await this.x.signal(record.pid, record.pid, "SIGKILL");
+          await waitForExit(record.pid, 5_000, 200, this.x);
+        }
       }
+    } catch (error) {
+      this.record = record;
+      this.sessionToken = sessionToken;
+      throw error;
     }
     await this.closeEndpoint();
     await this.deps.persist(null).catch(() => undefined);
