@@ -25,7 +25,6 @@ use orq_root_4::boxes::service::errors::{BoxServiceErrorCode, error_line};
 use orq_root_4::boxes::service::registry::{StoreBoxRegistry, project_deleted};
 use orq_root_4::boxes::service::store::{BlacksmithSettingsRecord, BoxStore, BoxStoreOptions, SectionChange};
 use orq_root_4::boxes::service::summary::{boxes_totals, is_active_record, utc_month_start};
-use rt::abort::AbortSignal;
 use rt::console::Logger;
 use rt::events::Subscription;
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, json, str16};
@@ -148,7 +147,7 @@ pub struct BoxService {
     device_host_preparer: Rc<RefCell<Option<DeviceHostPreparer>>>,
     machine_access: RefCell<Option<Rc<dyn MachineAccessPort>>>,
     unsubscribers: RefCell<Vec<Subscription>>,
-    blacksmith_test: RefCell<Option<Promise<()>>>,
+    blacksmith_testing: Cell<bool>,
     background: RefCell<Vec<(u64, Promise<()>)>>,
 }
 
@@ -207,6 +206,9 @@ impl BoxService {
     pub async fn start(self: &Rc<Self>) {
         self.store.load().await;
         self.prune_old_records().await;
+        if let Err(error) = self.settings.fail_interrupted_blacksmith_steps().await {
+            self.logger.warn(&format!("Could not reset the interrupted Blacksmith steps {}", error_line(&error)));
+        }
         let this = Rc::downgrade(self);
         let changed = self.registry.on_change(Rc::new(move |_| {
             let Some(this) = this.upgrade() else { return };
@@ -348,20 +350,10 @@ impl BoxService {
     fn shown(&self, record: &StoredBox, problem: &str) -> Result<BoxSummary> {
         self.registry.summarize(record).ok_or_else(|| BoxError::new(500, BoxServiceErrorCode::BoxesUnavailable, problem).into())
     }
-    /// Create a temporary box and resolve once it is ready (fails, torn down, when setup fails). Aborting destroys it.
-    pub async fn create_temporary_box(&self, request: CreateTemporaryBoxRequest, signal: Option<AbortSignal>) -> Result<BoxSummary> {
-        let throw_if_aborted = || signal.as_ref().map_or(Ok(()), AbortSignal::throw_if_aborted);
-        throw_if_aborted()?;
+    /// Create a temporary box and resolve once it is ready (fails, torn down, when setup fails).
+    pub async fn create_temporary_box(&self, request: CreateTemporaryBoxRequest) -> Result<BoxSummary> {
         let id = self.start_temporary_box(request).await?.id;
-        let aborting = signal.as_ref().map(|signal| {
-            let (lifecycle, id) = (self.lifecycle.clone(), id.clone());
-            signal.on_abort(move |_| lifecycle.destroy(&id, BoxDestroyedReason::Agent, None).detach())
-        });
         self.lifecycle.when_provisioned(&id).await;
-        if let (Some(signal), Some(listener)) = (&signal, aborting) {
-            signal.off(listener);
-        }
-        throw_if_aborted()?;
         let last = self.store.get(&id);
         match last.as_ref().filter(|last| last.state == "ready") {
             Some(ready) => self.shown(ready, "The new box's record cannot be shown."),
@@ -417,19 +409,22 @@ impl BoxService {
         if !self.settings.blacksmith_ready() {
             return Err(BoxError::new(409, BoxErrorCode::BoxProviderNotConfigured, "Finish the Blacksmith setup steps first.").into());
         }
-        if self.blacksmith_test.borrow().is_some() {
+        if self.blacksmith_testing.get() {
             return Err(BoxError::new(409, BoxErrorCode::BoxInvalidRequest, "A test run is already in progress.").into());
         }
-        self.test_step(BlacksmithSetupStepState::Running, "Starting a test macOS box…").await?;
+        self.blacksmith_testing.set(true);
+        if let Err(error) = self.test_step(BlacksmithSetupStepState::Running, "Starting a test macOS box…").await {
+            self.blacksmith_testing.set(false);
+            return Err(error);
+        }
         let done = Deferred::new();
-        self.blacksmith_test.replace(Some(done.promise()));
         let id = self.track(done.promise());
         let this = self.clone();
         rt::spawn(async move {
             if let Err(error) = this.run_blacksmith_test().await {
                 _ = this.test_step(BlacksmithSetupStepState::Failed, &error_line(&error)).await;
             }
-            this.blacksmith_test.replace(None);
+            this.blacksmith_testing.set(false);
             this.background.borrow_mut().retain(|(tracked, _)| *tracked != id);
             done.resolve(());
         })
@@ -450,7 +445,7 @@ impl BoxService {
             lifetime_minutes: 30,
             purpose_note: "Blacksmith setup test run".into(),
         };
-        let created = self.create_temporary_box(request, None).await?;
+        let created = self.create_temporary_box(request).await?;
         self.destroy_box(&created.id, BoxDestroyedReason::Deleted, None).await?;
         let at = rt::date::iso(self.clock.now());
         let tested = move |setup: &mut BlacksmithSettingsRecord| {
@@ -480,7 +475,7 @@ impl BoxService {
     }
     /// One reconcile pass now.
     pub async fn reconcile_now(&self) -> Result<()> {
-        self.reconciler.run_once().await.map(drop)
+        self.reconciler.run_once().await
     }
     /// Every background setup and destroy has finished (tests).
     pub async fn settled(&self) {
@@ -623,7 +618,7 @@ pub fn create_box_service(deps: BoxServiceDeps) -> Rc<BoxService> {
             device_host_preparer,
             machine_access: RefCell::default(),
             unsubscribers: RefCell::default(),
-            blacksmith_test: RefCell::default(),
+            blacksmith_testing: Cell::default(),
             background: RefCell::default(),
         }
     })

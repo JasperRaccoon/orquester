@@ -23,6 +23,7 @@ import {
   type BoxProviderId,
   type BoxSummary
 } from "@orquester/api";
+import type { StoredBox } from "@orquester/config";
 
 import type {
   BoxConfigSync,
@@ -38,7 +39,7 @@ import { BoxSetupLog } from "./box-exec.ts";
 import { ByoMachines } from "./byo.ts";
 import { BoxError, errorLine } from "./errors.ts";
 import { BoxLifecycle, systemClock, type BoxAgentClis, type BoxClock, type BoxGitAccess, type DeviceHostPreparer, type ManagedAgentHome } from "./lifecycle.ts";
-import { resolvePlacement } from "./placement.ts";
+import { resolvePlacement, type Placement } from "./placement.ts";
 import { BoxProjects } from "./projects.ts";
 import { BoxReconciler } from "./reconciler.ts";
 import { projectDeleted, StoreBoxRegistry } from "./registry.ts";
@@ -48,13 +49,9 @@ import { BoxSettings, type BlacksmithSetupDriver, type BoxHostingAccounts, type 
 import { BoxStore, type BoxRecordStore } from "./store.ts";
 import { boxesTotals, isActiveRecord, utcMonthStart } from "./summary.ts";
 
-export { BoxError } from "./errors.ts";
 export { sendBoxError } from "./routes.ts";
 export { isBoxLocation } from "./projects.ts";
-export type { BoxRecordStore } from "./store.ts";
-export type { BlacksmithCheck, BlacksmithSetupDriver, BoxHostingAccounts, TailscaleCredentials } from "./settings.ts";
-export type { BoxGitAccess, DeviceHostPreparer, ManagedAgentHome } from "./lifecycle.ts";
-export type { DeviceCacheWarmRequest, DeviceCacheWarmRun, DeviceCacheWarmStatus } from "../providers/blacksmith.ts";
+export type { DeviceHostPreparer } from "./lifecycle.ts";
 
 export interface BoxServiceDeps {
   baseDir: string;
@@ -142,8 +139,8 @@ export interface BoxService {
    * summary once the record exists (readiness and failure arrive as registry changes).
    */
   startTemporaryBox(request: CreateTemporaryBoxRequest): Promise<BoxSummary>;
-  /** Create a temporary box and resolve once it is ready (rejects, torn down, when setup fails). Aborting destroys it. */
-  createTemporaryBox(request: CreateTemporaryBoxRequest, signal?: AbortSignal): Promise<BoxSummary>;
+  /** Create a temporary box and resolve once it is ready (rejects, torn down, when setup fails). */
+  createTemporaryBox(request: CreateTemporaryBoxRequest): Promise<BoxSummary>;
   /** `message`: the destroyed box's reason line instead of the reason's own (a device host torn down for idleness). */
   destroyBox(boxId: string, reason: BoxDestroyedReason, message?: string): Promise<BoxSummary>;
   /**
@@ -265,7 +262,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
   });
 
   const unsubscribers: (() => void)[] = [];
-  let blacksmithTest: Promise<void> | null = null;
+  let blacksmithTesting = false;
   const background = new Set<Promise<unknown>>();
   let started = false;
 
@@ -283,6 +280,31 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
     publishProviders();
   };
 
+  /** The record's summary; a 500 saying `problem` when it has none. */
+  const shown = (record: StoredBox, problem: string): BoxSummary => {
+    const summary = registry.summarize(record);
+    if (!summary) throw new BoxError(500, "BOXES_UNAVAILABLE", problem);
+    return summary;
+  };
+
+  /** Create the box at `placement`, for a purpose other than a project. */
+  const rent = async (placement: Placement, use: { purpose: "temporary" | "device-host"; threadId: string | null; purposeNote: string | null }): Promise<BoxSummary> => {
+    const record = await lifecycle.create({
+      ...use,
+      kind: placement.kind,
+      provider: placement.adapter.id,
+      size: placement.size.id,
+      sizeLabel: placement.size.label,
+      region: placement.region.id,
+      regionLabel: placement.region.label,
+      image: placement.image,
+      hourlyUsd: placement.size.hourlyUsd,
+      lifetimeMinutes: placement.lifetimeMinutes,
+      project: null
+    });
+    return shown(record, "The new box's record cannot be shown.");
+  };
+
   const destroyBox = async (boxId: string, reason: BoxDestroyedReason, message?: string): Promise<BoxSummary> => {
     const existing = store.get(boxId);
     if (!existing) throw new BoxError(404, "BOX_NOT_FOUND", "No such box.");
@@ -290,10 +312,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
     if (existing.provider === "byo" && existing.purpose === "machine") {
       throw new BoxError(409, "BOX_INVALID_REQUEST", "This is one of your own machines: remove it from its row instead.");
     }
-    const record = await lifecycle.destroy(boxId, reason, message ?? null);
-    const summary = registry.summarize(record);
-    if (!summary) throw new BoxError(500, "BOXES_UNAVAILABLE", "The destroyed box's record cannot be shown.");
-    return summary;
+    return shown(await lifecycle.destroy(boxId, reason, message ?? null), "The destroyed box's record cannot be shown.");
   };
 
   const startDeviceHostBox = async (request: CreateDeviceHostBoxRequest): Promise<BoxSummary> => {
@@ -308,24 +327,11 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
       explicit: false,
       lifetimeRequired: true
     });
-    const record = await lifecycle.create({
+    return rent(placement, {
       purpose: "device-host",
-      kind: placement.kind,
-      provider: placement.adapter.id,
-      size: placement.size.id,
-      sizeLabel: placement.size.label,
-      region: placement.region.id,
-      regionLabel: placement.region.label,
-      image: placement.image,
-      hourlyUsd: placement.size.hourlyUsd,
-      lifetimeMinutes: placement.lifetimeMinutes,
-      project: null,
       threadId: null,
       purposeNote: request.purposeNote.trim().replace(/\s+/g, " ").slice(0, MAX_PURPOSE_NOTE) || null
     });
-    const summary = registry.summarize(record);
-    if (!summary) throw new BoxError(500, "BOXES_UNAVAILABLE", "The new box's record cannot be shown.");
-    return summary;
   };
 
   const startTemporaryBox = async (request: CreateTemporaryBoxRequest): Promise<BoxSummary> => {
@@ -352,46 +358,19 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
         purposeNote: note.slice(0, MAX_PURPOSE_NOTE),
         lifetimeMinutes: placement.lifetimeMinutes
       });
-      const summary = registry.summarize(leased);
-      if (!summary) throw new BoxError(500, "BOXES_UNAVAILABLE", "The machine's record cannot be shown.");
-      return summary;
+      return shown(leased, "The machine's record cannot be shown.");
     }
-    const record = await lifecycle.create({
-      purpose: "temporary",
-      kind: placement.kind,
-      provider: placement.adapter.id,
-      size: placement.size.id,
-      sizeLabel: placement.size.label,
-      region: placement.region.id,
-      regionLabel: placement.region.label,
-      image: placement.image,
-      hourlyUsd: placement.size.hourlyUsd,
-      lifetimeMinutes: placement.lifetimeMinutes,
-      project: null,
-      threadId: request.threadId,
-      purposeNote: note.slice(0, MAX_PURPOSE_NOTE)
-    });
-    const summary = registry.summarize(record);
-    if (!summary) throw new BoxError(500, "BOXES_UNAVAILABLE", "The new box's record cannot be shown.");
-    return summary;
+    return rent(placement, { purpose: "temporary", threadId: request.threadId, purposeNote: note.slice(0, MAX_PURPOSE_NOTE) });
   };
 
-  const createTemporaryBox = async (request: CreateTemporaryBoxRequest, signal?: AbortSignal): Promise<BoxSummary> => {
-    signal?.throwIfAborted();
+  const createTemporaryBox = async (request: CreateTemporaryBoxRequest): Promise<BoxSummary> => {
     const record = await startTemporaryBox(request);
-    const onAbort = () => void lifecycle.destroy(record.id, "agent").catch(() => undefined);
-    signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-      await lifecycle.whenProvisioned(record.id);
-    } finally {
-      signal?.removeEventListener("abort", onAbort);
-    }
-    signal?.throwIfAborted();
+    await lifecycle.whenProvisioned(record.id);
     const final = store.get(record.id);
     if (final?.state !== "ready") {
       throw new BoxError(502, "BOX_PROVIDER_ERROR", final?.stateReason ?? "The box could not be set up.");
     }
-    return registry.summarize(final)!;
+    return shown(final, "The new box's record cannot be shown.");
   };
 
   let machineAccess: Pick<MachineAccessPort, "allowsBox"> | null = null;
@@ -412,6 +391,7 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
     async start() {
       await store.load();
       await pruneOldRecords();
+      await settings.failInterruptedBlacksmithSteps().catch((error) => logger.warn("Could not reset the interrupted Blacksmith steps", errorLine(error)));
       unsubscribers.push(
         registry.onChange(() => {
           publishBoxes();
@@ -458,8 +438,14 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
 
     async startBlacksmithTest() {
       if (!settings.blacksmithReady()) throw new BoxError(409, "BOX_PROVIDER_NOT_CONFIGURED", "Finish the Blacksmith setup steps first.");
-      if (blacksmithTest) throw new BoxError(409, "BOX_INVALID_REQUEST", "A test run is already in progress.");
-      await settings.setBlacksmithStep("test", { state: "running", message: "Starting a test macOS box…", actionUrl: null });
+      if (blacksmithTesting) throw new BoxError(409, "BOX_INVALID_REQUEST", "A test run is already in progress.");
+      blacksmithTesting = true;
+      try {
+        await settings.setBlacksmithStep("test", { state: "running", message: "Starting a test macOS box…", actionUrl: null });
+      } catch (error) {
+        blacksmithTesting = false;
+        throw error;
+      }
       const run = (async () => {
         try {
           const box = await createTemporaryBox({
@@ -477,9 +463,8 @@ export function createBoxService(deps: BoxServiceDeps): BoxService {
           await settings.setBlacksmithStep("test", { state: "failed", message: errorLine(error), actionUrl: null }).catch(() => undefined);
         }
       })().finally(() => {
-        blacksmithTest = null;
+        blacksmithTesting = false;
       });
-      blacksmithTest = run;
       track(run);
     },
 
