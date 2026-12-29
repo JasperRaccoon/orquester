@@ -237,7 +237,7 @@ let gatesInFlight: Promise<void> | null = null;
 let gatesTouched: Set<string> | null = null;
 /** Deleted workflow ids. An id is never reused, so none of them may come back. */
 const tombstones = new Set<string>();
-/** Bumped by `markWorkflowsStale`: a load that crossed it stays stale. */
+/** Bumped by `markWorkflowsStale`: a load that crossed it may miss what the event stream did, and is asked again. */
 let staleEpoch = 0;
 let enabledSeq = 0;
 const enabledTokens = new Map<string, number>();
@@ -750,6 +750,7 @@ export function loadWorkflowRuns(
     } finally {
       if (runsInFlight.get(workflowId) === promise) runsInFlight.delete(workflowId);
     }
+    if (gen === generation && epoch !== staleEpoch && !tombstones.has(workflowId)) void loadWorkflowRuns(api, workflowId, { force: true });
   });
   runsInFlight.set(workflowId, promise);
   return promise;
@@ -826,7 +827,6 @@ export function loadWorkflowRun(api: WorkflowsApi, runId: string, options?: { fo
       if (runEdgesTouched.get(runId) === touched) runEdgesTouched.delete(runId);
       if (runInFlight.get(runId) === promise) runInFlight.delete(runId);
     }
-    // A reconnect while this was in flight: the answer may miss what the event stream did.
     if (gen === generation && epoch !== staleEpoch) void loadWorkflowRun(api, runId, { force: true });
   });
   runInFlight.set(runId, promise);
@@ -846,6 +846,7 @@ export function loadWorkflowSecrets(
   const held = getState().secrets[key];
   if (!options?.force && held?.status === "loaded" && !held.stale) return Promise.resolve();
   const gen = generation;
+  const epoch = staleEpoch;
   const hadRows = held?.status === "loaded";
   const setList = (list: WorkflowSecretsList) =>
     workflowsStore.setState((state) => ({ secrets: { ...state.secrets, [key]: list } }));
@@ -882,6 +883,7 @@ export function loadWorkflowSecrets(
     } finally {
       if (secretsInFlight.get(key) === promise) secretsInFlight.delete(key);
     }
+    if (gen === generation && epoch !== staleEpoch) void loadWorkflowSecrets(api, workflowId, { force: true });
   });
   secretsInFlight.set(key, promise);
   return promise;
@@ -902,6 +904,7 @@ export function loadWorkflowGates(api: WorkflowsApi, options?: { force?: boolean
   const held = getState().gatesLoad;
   if (!options?.force && held.status === "loaded" && !held.stale) return Promise.resolve();
   const gen = generation;
+  const epoch = staleEpoch;
   const touched = new Set<string>();
   gatesTouched = touched;
   const hadRows = held.status === "loaded";
@@ -932,6 +935,7 @@ export function loadWorkflowGates(api: WorkflowsApi, options?: { force?: boolean
       if (gatesTouched === touched) gatesTouched = null;
       if (gatesInFlight === promise) gatesInFlight = null;
     }
+    if (gen === generation && epoch !== staleEpoch) void loadWorkflowGates(api, { force: true });
   });
   gatesInFlight = promise;
   return promise;

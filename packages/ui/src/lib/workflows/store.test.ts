@@ -23,6 +23,7 @@ import {
   createWorkflow,
   deleteWorkflow,
   dismissWorkflowsNotice,
+  loadWorkflowGates,
   loadWorkflowRun,
   loadWorkflowRuns,
   loadWorkflows,
@@ -622,6 +623,30 @@ describe("runs", () => {
     assert.equal(state().runs.r7?.blocks.n1?.status, "succeeded");
     assert.equal(state().runs.r7?.stale, false);
   });
+
+  for (const [method, load] of [
+    ["listWorkflowRuns", (api: WorkflowsApi) => loadWorkflowRuns(api, "a")],
+    ["listWorkflowSecrets", (api: WorkflowsApi) => loadWorkflowSecrets(api, null)],
+    ["listWorkflowGates", (api: WorkflowsApi) => loadWorkflowGates(api)]
+  ] as const) {
+    it(`a ${method} answer that crossed a reconnect is asked again`, async () => {
+      const answer = deferred<{ runs: []; secrets: []; gates: []; before: null }>();
+      let calls = 0;
+      const api = Object.assign(new FakeApi(), {
+        [method]: () => {
+          calls += 1;
+          return answer.promise;
+        }
+      });
+      const loading = load(api);
+      await settle();
+      markWorkflowsStale();
+      answer.resolve({ runs: [], secrets: [], gates: [], before: null });
+      await loading;
+      await settle();
+      assert.equal(calls, 2);
+    });
+  }
 
   it("a loaded run carries its loop counters and its blocks' earlier passes", async () => {
     const api = new FakeApi();
