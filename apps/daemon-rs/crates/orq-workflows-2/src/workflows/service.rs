@@ -24,7 +24,7 @@
 //!
 //! In this port a request body is the JSON the client sent (as `apply_workflow_patch` and `create_workflow_from_request` take it), every
 //! refusal a `WorkflowError`.
-use super::errors::{WorkflowError, excerpt_max, invalid_request};
+use super::errors::{WorkflowError, invalid_request};
 use super::run_context::json_bytes;
 use super::secrets::WorkflowSecretsService;
 use indexmap::IndexMap;
@@ -134,7 +134,7 @@ impl Inner {
 
     async fn quarantine(&self, detail: &str) {
         let aside = format!("{}.corrupt-{}", self.file, date::now_iso().replace([':', '.'], "-"));
-        let detail = excerpt_max(detail, 300);
+        let detail = str16::excerpt(detail, 300);
         if let Err(error) = fs::rename(&self.file, &aside).await {
             let code = error.code().unwrap_or("unknown error");
             return self.block(format!("workflows.json is corrupt and could not be moved aside ({code})"), format!("{detail}; {error}"));

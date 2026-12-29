@@ -17,11 +17,6 @@ use rt::path::posix;
 use rt::stream::Bytes;
 use std::rc::Rc;
 
-fn is_inside(root: &str, child: &str) -> bool {
-    let relative = posix::relative(root, child);
-    relative.is_empty() || (relative != ".." && !relative.starts_with("../") && !posix::is_absolute(&relative))
-}
-
 fn same_file(a: Option<&ProjectFsStat>, b: &ProjectFsStat) -> bool {
     let Some(a) = a.filter(|a| a.kind == ProjectFsEntryKind::File) else { return false };
     match (&a.identity, &b.identity) {
@@ -64,7 +59,7 @@ impl BoxImageReader {
         let bytes = fs.read(real, ProjectFsBoundedReadOptions::new(limit + 1)).await?;
         let again = fs.realpath(real).await?;
         let after = fs.stat(real, ProjectFsStatOptions::LSTAT).await?;
-        Ok((again == real && is_inside(root, &again) && same_file(after.as_ref(), &before)).then_some(bytes))
+        Ok((again == real && posix::is_inside(root, &again) && same_file(after.as_ref(), &before)).then_some(bytes))
     }
 }
 #[async_trait(?Send)]

@@ -46,6 +46,7 @@ import {
 } from "@orquester/config";
 
 import { writeFileAtomic } from "../agent-hooks.ts";
+import { excerpt } from "../error-text.ts";
 import { GitService } from "../git.ts";
 import { repositoryKey, resolveProjectDirectory } from "../saved-prompts.ts";
 
@@ -92,10 +93,6 @@ const OWNER_ONLY = "Only you can change secrets and their allowed commands, in t
 
 function newId(prefix: "sec" | "cmd"): string {
   return `${prefix}_${randomBytes(12).toString("base64url")}`;
-}
-
-function excerpt(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
 function fieldsOf(input: unknown): Record<string, unknown> {

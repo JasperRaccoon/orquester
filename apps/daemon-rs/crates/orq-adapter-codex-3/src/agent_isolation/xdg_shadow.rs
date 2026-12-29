@@ -103,15 +103,10 @@ async fn canonical(path: &str) -> String {
     }
 }
 
-fn inside(child: &str, parent: &str) -> bool {
-    let rel = path::relative(parent, child);
-    rel.is_empty() || (!rel.starts_with("../") && rel != ".." && !path::is_absolute(&rel))
-}
-
 async fn assert_disjoint(real_config_home: &str, shadow_dir: &str) -> Result<()> {
     let real = canonical(real_config_home).await;
     let shadow = canonical(shadow_dir).await;
-    if inside(&shadow, &real) || inside(&real, &shadow) {
+    if path::is_inside(&real, &shadow) || path::is_inside(&shadow, &real) {
         return Err(Error::new(format!("The XDG shadow {shadow_dir} must not overlap the real config directory {real_config_home}.")));
     }
     Ok(())

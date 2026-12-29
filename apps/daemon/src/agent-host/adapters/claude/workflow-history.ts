@@ -21,6 +21,7 @@ import * as nodePath from "node:path";
 import { nonBlank, type RuntimeTaskStatus, type TaskRunHandles, type TaskWorkflowPhase } from "@orquester/api/agent-chat";
 import { asRecord } from "@orquester/config/json";
 
+import { isInside } from "../../../path-probes.ts";
 import {
   asCount,
   isSafeId,
@@ -106,11 +107,7 @@ async function readBounded(path: string, maxBytes: number, sessionDir: string, p
     const [projectsRoot, root, target] = await Promise.all([
       fs.realpath(projectsDir), fs.realpath(sessionDir), fs.realpath(path)
     ]);
-    const isContained = (parent: string, child: string): boolean => {
-      const relative = nodePath.relative(parent, child);
-      return relative !== ".." && !relative.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(relative);
-    };
-    if (!isContained(projectsRoot, root) || !isContained(root, target)) {
+    if (!isInside(projectsRoot, root) || !isInside(root, target)) {
       return undefined;
     }
     // Read the verified target through one handle. O_NOFOLLOW rejects a final

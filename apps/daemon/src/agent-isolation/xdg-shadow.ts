@@ -11,8 +11,8 @@
 
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readlink, realpath, rename, symlink, unlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { lexists } from "../path-probes.ts";
+import { isAbsolute, join, resolve } from "node:path";
+import { isInside, lexists } from "../path-probes.ts";
 
 export interface XdgShadowResult {
   /** Links created or retargeted by this call. */
@@ -106,15 +106,10 @@ async function canonical(path: string): Promise<string> {
   }
 }
 
-function inside(child: string, parent: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
-}
-
 async function assertDisjoint(realConfigHome: string, shadowDir: string): Promise<void> {
   const real = await canonical(realConfigHome);
   const shadow = await canonical(shadowDir);
-  if (inside(shadow, real) || inside(real, shadow)) {
+  if (isInside(real, shadow) || isInside(shadow, real)) {
     throw new Error(`The XDG shadow ${shadowDir} must not overlap the real config directory ${realConfigHome}.`);
   }
 }

@@ -59,8 +59,9 @@ import { parseWorkflowsFile } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
 import { writeFileAtomic } from "../agent-hooks.ts";
 import type { Broadcaster } from "../broadcaster.ts";
+import { excerpt } from "../error-text.ts";
 import type { WorkflowStore } from "./contracts.ts";
-import { excerpt, invalidRequest, WorkflowError, workflowNotFound } from "./errors.ts";
+import { invalidRequest, WorkflowError, workflowNotFound } from "./errors.ts";
 import { callersKey, WorkflowReferenceIndex } from "./reference-index.ts";
 import { jsonBytes } from "./run-context.ts";
 

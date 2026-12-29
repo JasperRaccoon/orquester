@@ -9,7 +9,7 @@
 //! `.corrupt-<stamp>` and the store starts empty; a file that cannot even be read, or a corrupt one that cannot be moved, is never written
 //! over, and every mutation answers 503 `WORKFLOWS_UNAVAILABLE`. Writes are chained and atomic, each serializing the map when it runs, and the
 //! mode is forced back to 0600 after every write.
-use super::errors::{WorkflowError, excerpt_max};
+use super::errors::WorkflowError;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{WorkflowErrorCode, WorkflowSecretName, WorkflowSecretScope, WorkflowSecretsChangedPayload};
 use orq_config_3::config_pkg::{
@@ -170,7 +170,7 @@ impl WorkflowSecretsService {
         if !WORKFLOW_SECRET_NAME_PATTERN.test(name) {
             return Err(invalid(format!(
                 "\"{}\" is not a valid secret name: an uppercase letter, then uppercase letters, digits or _ (at most 64).",
-                excerpt_max(name, 70)
+                str16::excerpt(name, 70)
             )));
         }
         if value.len() > WORKFLOW_SECRET_MAX_VALUE_BYTES {

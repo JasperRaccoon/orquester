@@ -394,11 +394,6 @@ pub fn check_start(body: &Value) -> Result<CheckedStart> {
     Ok(CheckedStart { names, command: command.to_owned(), machine_id, cwd, env, timeout_minutes })
 }
 
-fn is_inside(root: &str, path: &str) -> bool {
-    let rel = path::relative(root, path);
-    rel.is_empty() || !(rel == ".." || rel.starts_with("../") || path::is_absolute(&rel))
-}
-
 /// The daemon's environment without Orquester's own variables (tokens, paths of its appdir).
 fn default_host_env() -> Env {
     let own = rt::re!(r"^ORQUESTER_", "i");
@@ -846,7 +841,7 @@ impl SecretRuns {
             let Ok(real) = fs::realpath(&wanted).await else {
                 return Err(invalid("cwd does not exist."));
             };
-            if !is_inside(&root, &real) {
+            if !path::is_inside(&root, &real) {
                 return Err(invalid("On the Orquester host a run's cwd must be inside the chat's project."));
             }
             if !fs::stat(&real).await?.is_directory() {

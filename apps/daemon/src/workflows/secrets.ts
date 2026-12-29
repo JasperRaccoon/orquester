@@ -24,8 +24,9 @@ import {
   type WorkflowSecretsFile
 } from "@orquester/config";
 import { writeFileAtomic } from "../agent-hooks.ts";
+import { excerpt } from "../error-text.ts";
 import type { SecretStore } from "./contracts.ts";
-import { excerpt, WorkflowError } from "./errors.ts";
+import { WorkflowError } from "./errors.ts";
 import { MIN_REDACTED_SECRET_LENGTH } from "./sandbox/redact.ts";
 
 export interface WorkflowSecretsServiceOptions {

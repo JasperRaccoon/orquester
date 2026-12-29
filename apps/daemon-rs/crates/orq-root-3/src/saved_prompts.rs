@@ -17,7 +17,7 @@ use orq_workflows_1::workflows::reference_index::{WorkflowReferenceIndex, caller
 use rt::console::{Logger, console};
 use rt::events::Emitter;
 use rt::json::{self, Map, Value};
-use rt::path::{is_absolute, join, relative, resolve};
+use rt::path::{is_absolute, is_inside, join, resolve};
 use rt::{Error, ErrorClass, Promise, Result, date, fs, str16};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -609,7 +609,7 @@ pub async fn resolve_project_directory(value: &Value, check: ProjectDirectoryChe
     let Some(value) = value.as_str().filter(|value| is_absolute(value)) else {
         return Err(refuse(format!("projectPath must be an absolute project directory, or null for a global {owner}.")));
     };
-    let shown = excerpt(value, quote_max);
+    let shown = str16::excerpt(value, quote_max);
     let Some(described) = describe_project_path(&workspaces_dir, value) else {
         return Err(refuse(format!("projectPath must be a project directory, <workspaces>/<workspace>/<project>: {shown}")));
     };
@@ -783,12 +783,7 @@ fn invalid_project(message: impl Into<String>) -> Error {
 }
 
 fn not_found(id: &str) -> Error {
-    SavedPromptError::new(404, SavedPromptErrorCode::SavedPromptNotFound, format!("No saved prompt with id {}.", excerpt(id, 200))).into()
-}
-
-/// A user-supplied string quoted in an error message, bounded.
-fn excerpt(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64)) } else { value.to_owned() }
+    SavedPromptError::new(404, SavedPromptErrorCode::SavedPromptNotFound, format!("No saved prompt with id {}.", str16::excerpt(id, 200))).into()
 }
 
 /// The request body as a field bag. Every field is checked at runtime: it is JSON off the wire.
@@ -844,7 +839,7 @@ fn normalize_tags(value: &Value) -> Result<Vec<String>> {
             continue;
         }
         if str16::len(tag) > SAVED_PROMPT_TAG_MAX {
-            return Err(invalid(format!("Each tag must be at most {SAVED_PROMPT_TAG_MAX} characters: \"{}\".", excerpt(tag, 40))));
+            return Err(invalid(format!("Each tag must be at most {SAVED_PROMPT_TAG_MAX} characters: \"{}\".", str16::excerpt(tag, 40))));
         }
         if seen.insert(tag.to_lowercase()) {
             tags.push(tag.to_owned());
@@ -874,12 +869,6 @@ fn same_content(a: &SavedPrompt, b: &SavedPrompt) -> bool {
 /// The prompt's repository, unless it has none: `null`, absent or "".
 fn bound_to(prompt: &SavedPrompt) -> Option<&str> {
     prompt.repo_key.as_ref().and_then(Option::as_deref).filter(|key| !key.is_empty())
-}
-
-/// `path` is `root` or below it.
-fn is_inside(root: &str, path: &str) -> bool {
-    let rel = relative(root, path);
-    rel.is_empty() || !(rel == ".." || rel.starts_with("../") || is_absolute(&rel))
 }
 
 /// The right rail's library routes, `/api/saved-prompts` (channel "saved-prompts"). Both transports, like /api/todos (no secret is

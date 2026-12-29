@@ -118,18 +118,13 @@ fn parse_workflow_launch_text(text: &str) -> Option<WorkflowLaunchText> {
     Some(WorkflowLaunchText { task_id, run_id, summary: field(rt::re!(r"(?:^|\s)Summary:[ \t]*([^\n]+)")) })
 }
 
-fn is_contained(parent: &str, child: &str) -> bool {
-    let relative = path::relative(parent, child);
-    relative != ".." && !relative.starts_with("../") && !path::is_absolute(&relative)
-}
-
 async fn try_read_bounded(file: String, max_bytes: usize, session_dir: &str, projects_dir: &str) -> Result<Option<String>> {
     let paths = [projects_dir.to_owned(), session_dir.to_owned(), file];
     let real = rt::promise::all(paths.map(|path| async move { fs::realpath(&path).await })).await?;
     let [projects_root, root, target] = real.as_slice() else {
         return Ok(None);
     };
-    if !is_contained(projects_root, root) || !is_contained(root, target) {
+    if !path::is_inside(projects_root, root) || !path::is_inside(root, target) {
         return Ok(None);
     }
     // Read the verified target through one handle. O_NOFOLLOW rejects a final component swapped for a link between realpath and open.

@@ -88,13 +88,13 @@ import { isRecord } from "@orquester/config/json";
 import { USER_PRINCIPAL, type CallerPrincipal } from "@orquester/api/agent-chat";
 import type { ZodTypeAny } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { excerpt } from "../error-text.ts";
 import type { PersistedBlockState, ProjectOps, WorkflowEngine } from "./contracts.ts";
 import { previewExpressions, type ExpressionPreviewRun } from "./expression-preview.ts";
 import { isFinishedBlockStatus, WorkflowEngineError } from "./run-context.ts";
 import { GateRefusal } from "./gates/state.ts";
 import {
   engineUnavailable,
-  excerpt,
   invalidRequest,
   nodeNotFound,
   runNotFound,

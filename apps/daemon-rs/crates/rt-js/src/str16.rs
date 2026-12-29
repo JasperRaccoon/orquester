@@ -90,6 +90,10 @@ pub fn slice(s: &str, start: i64, end: i64) -> Cow<'_, str> {
     let n = len(s);
     cut(s, relative(start, n), relative(end, n))
 }
+/// A string from outside quoted in a message, bounded: at most `max` units, then `…`.
+pub fn excerpt(s: &str, max: usize) -> String {
+    if len(s) > max { format!("{}…", cut(s, 0, max)) } else { s.to_owned() }
+}
 /// `s.slice(start)`.
 pub fn slice_from(s: &str, start: i64) -> Cow<'_, str> {
     if start < 0 && s.len() as u64 <= start.unsigned_abs() {

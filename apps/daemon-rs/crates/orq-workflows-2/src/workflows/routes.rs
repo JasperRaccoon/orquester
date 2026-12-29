@@ -11,7 +11,7 @@
 //! The log route streams a block's stdout/stderr as plain text, ALWAYS through a redactor built from the workflow's secrets: `?follow=1`
 //! holds the reply open (hijacked, like `/events`) and writes each redacted chunk as the file grows until the block's log is no longer live
 //! or the client hangs up; without it one window is answered, its position in `X-Log-*` headers.
-use super::errors::{WorkflowError, engine_unavailable, excerpt, invalid_request, node_not_found, run_not_found, workflow_not_found};
+use super::errors::{WorkflowError, engine_unavailable, invalid_request, node_not_found, run_not_found, workflow_not_found};
 use super::expression_preview::{ExpressionPreviewInput, ExpressionPreviewRun, preview_expressions};
 use super::gates::state::GateRefusal;
 use super::loops::state::storage_attempt;
@@ -638,7 +638,7 @@ async fn preview_source(
     if let Some(run_id) = run_id {
         let Some(loaded) = load_preview_run(deps, run_id).await? else { return Err(run_not_found(run_id).into()) };
         if loaded.run.workflow_id != workflow.id {
-            let message = format!("Run {} is not a run of this workflow.", excerpt(run_id));
+            let message = format!("Run {} is not a run of this workflow.", str16::excerpt(run_id, 120));
             return Err(WorkflowError::new(404, WorkflowErrorCode::RunNotFound, message).into());
         }
         return Ok(Some(ExpressionPreviewRun { how: WorkflowExpressionPreviewRunSource::Requested, ..loaded }));
@@ -687,7 +687,7 @@ async fn expression_preview(deps: Deps, request: Request, _reply: Reply) -> Resu
         Some(wanted) => {
             let by_id = workflow.nodes.iter().find(|candidate| candidate.id == *wanted);
             let Some(node) = by_id.or_else(|| workflow.nodes.iter().find(|candidate| candidate.name == *wanted)) else {
-                let message = format!("The workflow has no block with id or name {}.", excerpt(wanted));
+                let message = format!("The workflow has no block with id or name {}.", str16::excerpt(wanted, 120));
                 return Err(WorkflowError::new(404, WorkflowErrorCode::NodeNotFound, message).into());
             };
             Some(node)

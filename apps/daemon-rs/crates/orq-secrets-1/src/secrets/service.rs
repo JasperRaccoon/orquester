@@ -113,9 +113,6 @@ fn new_id(prefix: &str) -> String {
 }
 
 /// The first `max` characters.
-fn excerpt(value: &str, max: usize) -> String {
-    if str16::len(value) > max { format!("{}…", str16::slice(value, 0, max as i64)) } else { value.to_owned() }
-}
 
 fn fields_of(input: &Value) -> Result<&Map<String, Value>> {
     input.as_object().ok_or_else(|| invalid("The request body must be a JSON object."))
@@ -142,7 +139,7 @@ fn check_value(value: Option<&Value>) -> Result<String> {
 fn check_name(value: Option<&Value>) -> Result<String> {
     let value = value.and_then(Value::as_str).ok_or_else(|| invalid("name must be a string."))?;
     match secret_name_problem(value) {
-        Some(problem) => Err(invalid(format!("{}: {problem}", excerpt(value, 70)))),
+        Some(problem) => Err(invalid(format!("{}: {problem}", str16::excerpt(value, 70)))),
         None => Ok(value.to_owned()),
     }
 }
@@ -378,7 +375,7 @@ impl SecretsService {
                 first(&|secret| secret.project_path.is_some() && repo_key(secret) == Some(key))
             };
             match of_folder().or_else(of_repo).or_else(|| first(&|secret| secret.project_path.is_none())) {
-                None => missing.push(excerpt(name, 70)),
+                None => missing.push(str16::excerpt(name, 70)),
                 Some(found) if !resolved.secrets.iter().any(|secret| secret.id == found.id) => {
                     resolved.secrets.push(found.clone());
                     resolved.values.insert(name.clone(), found.value.clone());

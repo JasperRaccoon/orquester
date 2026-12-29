@@ -65,7 +65,7 @@ import {
   type ProfileMutationResponse
 } from "@orquester/api";
 import type { Broadcaster } from "../broadcaster.ts";
-import { errorText } from "../error-text.ts";
+import { errorText, excerpt } from "../error-text.ts";
 import { KeyedQueue } from "../keyed-queue.ts";
 import type {
   AdapterMutationResult,
@@ -987,7 +987,7 @@ function compare(a: string, b: string): number {
 
 function assertAgent(agent: string): asserts agent is AgentProfileAgentId {
   if (!isAgentProfileAgentId(agent)) {
-    throw profileErrors.unknownAgent(excerpt(agent));
+    throw profileErrors.unknownAgent(excerpt(agent, 80));
   }
 }
 
@@ -1055,7 +1055,7 @@ function assertPortableReceivable(agent: AgentProfileAgentId, item: PortableItem
 
 function assertTransport(agent: AgentProfileAgentId, transport: string): void {
   if (!(MCP_TRANSPORTS[agent] as readonly string[]).includes(transport)) {
-    throw profileErrors.invalidItem(`${AGENT_PROFILE_AGENT_LABELS[agent]} does not support ${excerpt(transport)} MCP servers.`);
+    throw profileErrors.invalidItem(`${AGENT_PROFILE_AGENT_LABELS[agent]} does not support ${excerpt(transport, 80)} MCP servers.`);
   }
 }
 
@@ -1071,11 +1071,6 @@ function closeAll(handles: ProfileWatchHandle[]): void {
       // Already closed.
     }
   }
-}
-
-/** A user-supplied string quoted in a message, bounded. */
-function excerpt(value: string, max = 80): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
 /**

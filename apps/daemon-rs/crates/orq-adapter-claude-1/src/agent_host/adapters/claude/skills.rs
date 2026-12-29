@@ -20,7 +20,7 @@ use orq_agent_isolation_1::agent_isolation::claude_names::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{Skill, SkillScope};
 use rt::json::{self, Map, Value};
-use rt::path::{SEP, basename, dirname, is_absolute, join, relative, resolve};
+use rt::path::{basename, dirname, is_inside, join, resolve};
 use rt::{env, fs, intl, os, sort, str16};
 
 struct ClaudeSkillRoot {
@@ -266,11 +266,6 @@ async fn real_path_or_none(path: &str) -> Option<String> {
     fs::realpath(path).await.ok()
 }
 
-fn is_inside_directory(directory: &str, candidate: &str) -> bool {
-    let relative = relative(directory, candidate);
-    relative != ".." && !relative.starts_with(&format!("..{SEP}")) && !is_absolute(&relative)
-}
-
 fn expand_home_path(value: &str) -> String {
     if value == "~" {
         return os::homedir();
@@ -374,11 +369,11 @@ async fn plugin_skill_roots(install_path: &str, prefix: &str, declared: Option<&
     for relative in declared.unwrap_or_default() {
         let directory = resolve(&[install_path, relative]);
         let Some(canonical_install_path) =
-            canonical_install_path.as_deref().filter(|_| is_inside_directory(install_path, &directory))
+            canonical_install_path.as_deref().filter(|_| is_inside(install_path, &directory))
         else {
             continue;
         };
-        if real_path_or_none(&directory).await.is_some_and(|canonical| is_inside_directory(canonical_install_path, &canonical)) {
+        if real_path_or_none(&directory).await.is_some_and(|canonical| is_inside(canonical_install_path, &canonical)) {
             roots.push(root(directory));
         }
     }

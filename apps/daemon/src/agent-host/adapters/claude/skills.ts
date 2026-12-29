@@ -36,7 +36,7 @@ import {
   readClaudePluginManifest,
   readJsonObject
 } from "../../../agent-isolation/claude-names.ts";
-import { exists } from "../../../path-probes.ts";
+import { exists, isInside } from "../../../path-probes.ts";
 import { SKILL_MENTION_PATTERN } from "./skill-dispatch.ts";
 
 type ClaudeSkillScope = "user" | "project" | "plugin";
@@ -375,11 +375,6 @@ async function realPathOrUndefined(path: string): Promise<string | undefined> {
   }
 }
 
-function isInsideDirectory(directory: string, candidate: string): boolean {
-  const relative = nodePath.relative(directory, candidate);
-  return relative !== ".." && !relative.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(relative);
-}
-
 function expandHomePath(value: string): string {
   if (value === "~") return nodeOs.homedir();
   if (value.startsWith("~/")) return nodePath.join(nodeOs.homedir(), value.slice(2));
@@ -484,9 +479,9 @@ async function pluginSkillRoots(installPath: string, prefix: string, declared: s
   const canonicalInstallPath = await realPathOrUndefined(installPath);
   for (const relative of declared ?? []) {
     const directory = nodePath.resolve(installPath, relative);
-    if (canonicalInstallPath === undefined || !isInsideDirectory(installPath, directory)) continue;
+    if (canonicalInstallPath === undefined || !isInside(installPath, directory)) continue;
     const canonicalDirectory = await realPathOrUndefined(directory);
-    if (canonicalDirectory !== undefined && isInsideDirectory(canonicalInstallPath, canonicalDirectory)) {
+    if (canonicalDirectory !== undefined && isInside(canonicalInstallPath, canonicalDirectory)) {
       roots.push({ directory, scope: "plugin", prefix });
     }
   }

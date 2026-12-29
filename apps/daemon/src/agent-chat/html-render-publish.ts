@@ -28,6 +28,7 @@ import {
   readHtmlRenderReference,
   type HtmlRenderReference
 } from "@orquester/api/agent-chat";
+import { isInside } from "../path-probes.ts";
 
 const MIB = 1024 * 1024;
 /** One inlined image. */
@@ -222,12 +223,6 @@ function isImageBytes(bytes: Uint8Array): boolean {
     return true;
   }
   return hasSvgRoot(new TextDecoder().decode(bytes.subarray(0, 4096)));
-}
-
-/** Whether `child` is `root` or inside it (both already realpaths). */
-function isInside(root: string, child: string): boolean {
-  const relative = path.relative(root, child);
-  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 /**

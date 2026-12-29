@@ -11,7 +11,7 @@ pub const DELIMITER: char = ':';
 
 /// `path.posix`: this very module.
 pub mod posix {
-    pub use super::{DELIMITER, SEP, basename, basename_ext, dirname, extname, is_absolute, join, normalize, relative, resolve};
+    pub use super::{DELIMITER, SEP, basename, basename_ext, dirname, extname, is_absolute, is_inside, join, normalize, relative, resolve};
 }
 
 type IsSep = fn(u8) -> bool;
@@ -190,6 +190,11 @@ pub fn relative(from: &str, to: &str) -> String {
     let mut out = vec![".."; from.len() - common];
     out.extend(&to[common..]);
     out.join("/")
+}
+/// Whether `path` is `root` or below it, by their names alone: resolve links first where they matter.
+pub fn is_inside(root: &str, path: &str) -> bool {
+    let rel = relative(root, path);
+    rel != ".." && !rel.starts_with("../") && !is_absolute(&rel)
 }
 /// `path.dirname(p)`.
 pub fn dirname(path: &str) -> String {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFile, realpath, rename, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   type CreateSavedPromptRequest,
@@ -30,7 +30,9 @@ import { type SavedPromptsFile, parseSavedPromptsConfig } from "@orquester/confi
 import { assertInsideFsRoot } from "@orquester/config/fs";
 import { writeFileAtomic } from "./agent-hooks.ts";
 import type { Broadcaster } from "./broadcaster.ts";
+import { excerpt } from "./error-text.ts";
 import { GitService } from "./git.ts";
+import { isInside } from "./path-probes.ts";
 import { describeProjectPath } from "./recent-projects.ts";
 import { repoKeyOf } from "./workflows/git-remote/remote-url.ts";
 import { callersKey, type PromptUsesAnswer, type WorkflowReferenceIndex } from "./workflows/reference-index.ts";
@@ -438,7 +440,7 @@ export class SavedPromptsService {
   private require(id: string): SavedPrompt {
     const prompt = this.prompts.get(id);
     if (!prompt) {
-      throw new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(id)}.`);
+      throw new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(id, 200)}.`);
     }
     return prompt;
   }
@@ -752,7 +754,7 @@ export function registerSavedPromptRoutes(app: FastifyInstance, deps: SavedPromp
     async (request, reply): Promise<GetSavedPromptResponse | void> => {
       const prompt = service.get(request.params.id);
       if (!prompt) {
-        return savedPromptError(reply, new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(request.params.id)}.`));
+        return savedPromptError(reply, new SavedPromptError(404, "SAVED_PROMPT_NOT_FOUND", `No saved prompt with id ${excerpt(request.params.id, 200)}.`));
       }
       return listRow(prompt, uses());
     }
@@ -854,11 +856,6 @@ function invalid(message: string): SavedPromptError {
 
 function invalidProject(message: string): SavedPromptError {
   return new SavedPromptError(400, "INVALID_PROJECT_PATH", message);
-}
-
-/** A user-supplied string quoted in an error message, bounded. */
-function excerpt(value: string, max = 200): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
 /** The request body as a field bag. Every field is checked at runtime: it is JSON off the wire. */
@@ -963,10 +960,4 @@ function sameContent(a: SavedPrompt, b: SavedPrompt): boolean {
     a.tags.length === b.tags.length &&
     a.tags.every((tag, index) => tag === b.tags[index])
   );
-}
-
-/** `path` is `root` or below it. */
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }

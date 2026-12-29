@@ -242,12 +242,6 @@ fn is_image_bytes(bytes: &[u8]) -> bool {
     rt::buffer::TextDecoder::new().decode(&bytes[..bytes.len().min(4096)]).is_ok_and(|text| has_svg_root(&text))
 }
 
-/// Whether `child` is `root` or inside it (both already realpaths).
-fn is_inside(root: &str, child: &str) -> bool {
-    let relative = path::relative(root, child);
-    relative.is_empty() || (relative != ".." && !relative.starts_with("../") && !path::is_absolute(&relative))
-}
-
 /// Open `real` (a realpath already checked to sit inside `root`) for reading, and prove the descriptor is still that file inside
 /// `root`. Between the realpath and the open, a component of the path can be swapped for a symlink out of the project; so the last
 /// component is opened with `O_NOFOLLOW`, and the descriptor's own path (`/proc/self/fd`, where there is one) must still resolve
@@ -270,11 +264,11 @@ async fn holds_file_inside(handle: &FileHandle, real: &str, root: &str) -> rt::R
         return Ok(false);
     }
     if let Ok(fd_path) = fs::readlink(&format!("/proc/self/fd/{}", handle.fd())).await {
-        return Ok(is_inside(root, &fd_path));
+        return Ok(path::is_inside(root, &fd_path));
     }
     let again = fs::realpath(real).await?;
     let now = fs::stat(&again).await?;
-    Ok(is_inside(root, &again) && now.dev == info.dev && now.ino == info.ino)
+    Ok(path::is_inside(root, &again) && now.dev == info.dev && now.ino == info.ino)
 }
 
 /// At most `limit + 1` bytes from an open file: one past the limit tells "too large" from "exactly".
@@ -342,7 +336,7 @@ pub async fn inline_local_images(html: &str, sandbox_root: Option<&str>, images:
             missing.push(reference.to_owned());
             continue;
         };
-        if !sandbox_root.is_some_and(|root| is_inside(root, &real)) {
+        if !sandbox_root.is_some_and(|root| path::is_inside(root, &real)) {
             outside.push(reference.to_owned());
             continue;
         }

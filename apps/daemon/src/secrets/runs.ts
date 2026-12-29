@@ -24,7 +24,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 
 import {
   secretCommandProblem,
@@ -45,6 +45,7 @@ import {
 } from "@orquester/api";
 
 import type { BoxConnection, BoxProcess } from "../boxes/contracts.ts";
+import { isInside } from "../path-probes.ts";
 import { SecretsError, type SecretsService } from "./service.ts";
 
 /** How long a stopped run's processes get between SIGTERM and SIGKILL. */
@@ -295,11 +296,6 @@ export function checkStart(body: unknown): CheckedStart {
     throw invalid(`timeoutMinutes must be a whole number from 1 to ${SECRET_RUN_MAX_TIMEOUT_MINUTES}.`);
   }
   return { names, command: fields.command, machineId: machineId as string | null, cwd: cwd as string | null, env, timeoutMinutes: timeout };
-}
-
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }
 
 /** The daemon's environment without Orquester's own variables (tokens, paths of its appdir). */

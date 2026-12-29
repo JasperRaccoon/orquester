@@ -2,3 +2,8 @@
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** A string from outside quoted in a message, bounded. */
+export function excerpt(value: string, max = 120): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
