@@ -737,7 +737,7 @@ now depends on:
 
 **Every ordinary Bash call raises a `local_bash` task**, not just a `run_in_background` one — the
 foreground ones simply carry `is_backgrounded: false`. Surfacing those as tasks made every `ls`
-flash a roster row that read like a subagent (owner report, 2026-09-22). A foreground `local_bash`
+flash a roster row that read like a subagent. A foreground `local_bash`
 is the blocking tool call's own row and is not surfaced at all; a later
 `task_updated {patch: {is_backgrounded: true}}` (the user's Ctrl+B) promotes it, and *that* is
 where its roster life begins. `ambient` / `skip_transcript` tasks are likewise not activity — the
