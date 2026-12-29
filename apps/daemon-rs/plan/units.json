@@ -767,14 +767,12 @@
   "files": [
    "packages/api/src/workflows/index.ts",
    "packages/api/src/workflows/layout.ts",
-   "packages/api/src/workflows/outline.ts",
    "packages/api/src/workflows/patch.ts",
    "packages/api/src/workflows/prompt-safety.ts",
    "packages/api/src/workflows/triggers-text.ts"
   ],
   "tests": [
    "packages/api/src/workflows/guide.test.ts",
-   "packages/api/src/workflows/outline.test.ts",
    "packages/api/src/workflows/patch.test.ts",
    "packages/api/src/workflows/prompt-safety.test.ts",
    "packages/api/src/workflows/templates.test.ts",
@@ -1007,6 +1005,7 @@
    "apps/daemon/src/archive.test.ts",
    "apps/daemon/src/browser-pick.test.ts",
    "apps/daemon/src/browsers-close-for-project.test.ts",
+   "apps/daemon/src/browsers-index.test.ts",
    "apps/daemon/src/browsers-subscribe.test.ts",
    "apps/daemon/src/devtools.test.ts",
    "apps/daemon/src/search.test.ts",
@@ -3543,6 +3542,8 @@
    "apps/daemon/src/usage-tokens.bench.ts",
    "packages/api/src/agent-chat/message-liveness.test.ts",
    "packages/api/src/agent-chat/message-liveness.ts",
+   "packages/api/src/workflows/outline.test.ts",
+   "packages/api/src/workflows/outline.ts",
    "packages/api/src/workflows/templates.ts"
   ],
   "tests": []

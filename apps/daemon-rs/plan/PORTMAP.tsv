@@ -517,7 +517,6 @@ packages/api/src/knowledge.ts	orq-api-4	src/api_pkg/knowledge.rs
 packages/api/src/plugins.ts	orq-api-4	src/api_pkg/plugins.rs
 packages/api/src/workflows/index.ts	orq-api-workflows-5	src/api_pkg/workflows/mod.rs
 packages/api/src/workflows/layout.ts	orq-api-workflows-5	src/api_pkg/workflows/layout.rs
-packages/api/src/workflows/outline.ts	orq-api-workflows-5	src/api_pkg/workflows/outline.rs
 packages/api/src/workflows/patch.ts	orq-api-workflows-5	src/api_pkg/workflows/patch.rs
 packages/api/src/workflows/prompt-safety.ts	orq-api-workflows-5	src/api_pkg/workflows/prompt_safety.rs
 packages/api/src/workflows/triggers-text.ts	orq-api-workflows-5	src/api_pkg/workflows/triggers_text.rs

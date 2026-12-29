@@ -47,4 +47,38 @@ describe("buildStepOutline", () => {
     const outline = buildStepOutline(graph);
     assert.deepEqual(outline.map((item) => [item.kind, item.nodeId]), [["node", "t"], ["node", "fix"], ["node", "check"], ["node", "done"]]);
   });
+
+  it("rows carry their level, their handle and their join, a join after every branch that leads to it", () => {
+    const outline = buildStepOutline(
+      wf(
+        [["t", "trigger.manual"], ["if", "if"], ["a", "code"], ["b", "code"], ["m", "merge"], ["fail", "stop"], ["fix", "agent"]],
+        [
+          ["t", "if"],
+          ["if", "b", "false"],
+          ["if", "a", "true"],
+          ["a", "m"],
+          ["b", "m"],
+          ["a", "fail", "error"],
+          ["b", "fail", "error"],
+          ["m", "fix", "error"]
+        ]
+      )
+    );
+    const join = (key: string, nodeId: string, viaHandle: string, parentId: string) => ({
+      key, nodeId, depth: 2, kind: "join-ref", viaHandle, parentId, joinsNodeId: nodeId
+    });
+    assert.deepEqual(outline, [
+      { key: "node:t", nodeId: "t", depth: 0, kind: "node" },
+      { key: "node:if", nodeId: "if", depth: 0, kind: "node", viaHandle: "success", parentId: "t" },
+      { key: "node:a", nodeId: "a", depth: 1, kind: "node", viaHandle: "true", parentId: "if" },
+      join("join:a:success:m", "m", "success", "a"),
+      join("join:a:error:fail", "fail", "error", "a"),
+      { key: "node:b", nodeId: "b", depth: 1, kind: "node", viaHandle: "false", parentId: "if" },
+      join("join:b:success:m", "m", "success", "b"),
+      join("join:b:error:fail", "fail", "error", "b"),
+      { key: "node:m", nodeId: "m", depth: 0, kind: "node", joinOf: ["a", "b"] },
+      { key: "node:fix", nodeId: "fix", depth: 1, kind: "node", viaHandle: "error", parentId: "m" },
+      { key: "node:fail", nodeId: "fail", depth: 0, kind: "node", joinOf: ["a", "b"] }
+    ]);
+  });
 });
