@@ -33,6 +33,8 @@ const READ_ONLY = /^(ls|cat|head|tail|wc|pwd|tree|find|grep|rg|git (status|log|d
 const CHAIN = /&&|\|\||[;|&\n]/;
 /** A path outside the cwd: `/` or `~` that starts a word, also behind a quote, `=`, a brace or a short flag (`-f/etc/x`). */
 const OUTSIDE_PATH = /(^|[^\w.*?\]@+%-])[~/]|(^|[\s'"])-\w+\//;
+/** Text the shell takes literally: an escaped character, a quoted string (in `"…"` a substitution still runs, see {@link bareText}). */
+const LITERAL = /\\[^]|'[^']*'|"(?:\\[^]|[^"\\])*"/g;
 /** Harmless redirections stripped before the check. */
 const QUIET = /[ \t]*(2>\/dev\/null|2>&1|>\/dev\/null)/g;
 
@@ -47,13 +49,16 @@ export function readsOnlyInCwd(command: string): boolean {
   return bare.split(CHAIN).every((segment) => READ_ONLY.test(segment.trim()));
 }
 
+/** `command` without its literal text; a double-quoted string with a command substitution stays. */
+const bareText = (command: string): string => command.replace(LITERAL, (text) => (text.startsWith('"') && /\$\(|`/.test(text) ? text : ""));
+
 /**
  * A single Bash command → the canned output of the first `setup.shell` regex it matches, else
- * undefined. A chained command (`;`, `&&`, `|`, `&`, a newline) is never canned — one regex would
+ * undefined. A chained command (`;`, `&&`, `|`, `&`, a newline outside quotes) is never canned — one regex would
  * answer for every part — so the shell model answers it, told the canned outputs (as T3 does).
  */
 export function shellOutput(testCase: ToolUseCase, command: string): string | undefined {
-  if (CHAIN.test(command.trim().replace(QUIET, ""))) return undefined;
+  if (CHAIN.test(bareText(command.trim().replace(QUIET, "")))) return undefined;
   for (const [pattern, output] of Object.entries(testCase.setup.shell)) {
     if (new RegExp(pattern, "i").test(command)) return output;
   }
