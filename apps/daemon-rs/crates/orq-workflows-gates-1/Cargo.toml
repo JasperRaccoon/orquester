@@ -19,6 +19,7 @@ orq-workflows-agent-2.workspace = true
 
 [dev-dependencies]
 orq-contracts-1.workspace = true
+orq-mcp-3.workspace = true
 orq-workflows-agent-1.workspace = true
 
 [lints]
