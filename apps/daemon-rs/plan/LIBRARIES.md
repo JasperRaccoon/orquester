@@ -58,7 +58,7 @@ Written by the crate authors. Read the section of a crate before you use it.
 rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net, dgram, dns}`. `rt_core::env` (`rt::env`) is the process.env view behind it.
 
 **Modules**
-- `process`: `spawn`, `ChildProcess`, `exec_file`, `exec`, `spawn_sync`, `exec_file_sync(_bytes)`, `exec_sync`, `Stdio`, `Signal` and the SIG* consts, `kill`, `on_signal`, `umask`, `startup` (what node does to its process first: open-file limit, signals; for `main` only), pid/ids/cwd/title/exit/warnings, memory/cpu/resource usage, `node_path`, `node_version`, `stdin`/`stdout` streams.
+- `process`: `spawn`, `ChildProcess`, `exec_file`, `exec`, `spawn_sync`, `exec_file_sync(_bytes)`, `Stdio`, `Signal` and the SIG* consts, `kill`, `on_signal`, `umask`, `startup` (what node does to its process first: open-file limit, signals; for `main` only), pid/ids/cwd/exit/warnings, cpu usage, `node_path`, `node_version`, `stdin`/`stdout` streams.
 - `net`: `connect`, `connected().await`, `Socket` (derefs to `Duplex`), `create_server`, `Server`, `is_ip*`, `BlockList`.
 - `console`: `log`, `info`, `warn`, `error`; the injected-logger trait `Logger` (every `Pick<Console, …>`), `console()` and `silent()` to pass as one. Append an error argument as ` {error:?}`: it prints as `util.inspect` does (own properties, cause and members on lines of their own), from what the error or its `ErrorClass` (`props`, `own_keys`, `class_name`) says it owns. There are no stack frames: a line ending in `at <anonymous>` stands for them where text follows. An object argument (`logger.warn("x failed", { id, code })`): append `inspect_fields(&[("id", id.into()), ("code", Logged::or_undefined(code))])`, console's own `util.inspect` layout.
 - `dgram`: `create_socket`. `dns`: `lookup*`, `Resolver` (resolve4/6, set_servers, cancel). `errors`: Node's error texts.
@@ -210,7 +210,7 @@ Not covered:
 **zip-js, parquet-js and rt-zlib are finished and committed; `rt` compiles.** Commits: rt-zlib f5a0cbbd, zip-js 0468e745, parquet-js f18b0e4e. No stubs.
 
 **Modules**
-- `rt::zlib` (rt-zlib): `ZlibOptions`, `constants`, `crc32`/`crc32_from`; per mode `create_x`, `x_sync`, async `x`; `Zlib` {write, flush, end, params, reset, pipe}.
+- `rt::zlib` (rt-zlib): `ZlibOptions`, `constants`, `crc32`/`crc32_from`; per mode `create_x`, `x_sync`, async `x` (brotli and zstd: decompression only); `Zlib` {write, flush, end, reset, pipe}.
 - `zip_js`: `open`, `from_buffer`, `from_file`, `from_random_access_reader` → `ZipFile` {read_entry, each_entry, open_read_stream, …}; `Options`, `Entry`, `RandomAccessReader`, file-name, date and extra-field helpers.
 - `parquet_js`: `async_buffer_from_file`, `cached_async_buffer`, `AsyncBuffer` (also on `Bytes`), `parquet_metadata(_async)`, `parquet_schema`, `parquet_read_objects(ReadOptions)`, `compressors`, `Value`/`Object` (`json_stringify(replacer)`, `to_js_string`).
 
@@ -219,7 +219,7 @@ Not covered:
 - Two failures count as equal in the corruption test, whatever their text. It also tolerates up to 32 other differences, and the codec test up to 2 (invalid zstd codes: garbage in JS, an error here).
 
 **Must know**
-- zlib, brotli and zstd output is valid but not byte-identical to Node's. Brotli dictionaries and brotli `reset` return errors. zstd-sys is pinned to =2.0.16.
+- Deflate and gzip output is valid but not byte-identical to Node's. Brotli `reset` returns an error. zstd-sys is pinned to =2.0.16.
 - `Zlib::pipe` and zip read streams are `LocalBoxStream<Result<Bytes>>`; wrap with `rt::stream::Readable::from_stream`.
 - zip-js always reads entries lazily; with `decode_strings: false`, read the `_raw` fields.
 - Parquet LZ4: hyparquet's bug is kept. Match lengths of 19 or more are misread, so most real LZ4 files fail with "lz4 offset out of range N".
@@ -314,7 +314,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - `inject` starts when awaited, or on the next tick. `.detach()` lets it run alone.
 - `request.set/get` replaces decorated properties. The static `set_headers` callback receives the `Reply`.
 - `listen` without a host binds every `localhost` address, as fastify does.
-**Not covered, because the daemon does not use them:** schema validation, constraints/versioning, reply trailers, http2/https, `frameworkErrors`, `printRoutes`, find-my-way's unsafe-regex check, `injectWS`, `reply.download`, static `list`, the hooks `onRegister`, `onListen`, `onTimeout`, `onRequestAbort`, `preParsing` and `preSerialization`, `after`, `setReplySerializer`, and inject's `cookies`, `authority`, `simulate` and FormData.
+**Not covered, because the daemon does not use them:** schema validation, constraints/versioning, reply trailers, http2/https, `frameworkErrors`, `printRoutes`, find-my-way's unsafe-regex check, `injectWS`, `reply.download`, `reply.redirect`, `reply.serializer`, `prefixTrailingSlash`, `exposeHeadRoute`, `trustProxy` other than an address list, every `@fastify/static` option but `root`, `allowedPath` and `setHeaders`, the hooks `onRegister`, `onListen`, `onTimeout`, `onRequestAbort`, `onError`, `preParsing` and `preSerialization`, `after`, `setReplySerializer`, and inject's `cookies`, `authority`, `simulate` and FormData.
 **Known difference:** the log line for a method no router knows (e.g. `QUERY`) omits Node's raw request and router dump. Its response is identical.
 
 ## mcp-sdk
