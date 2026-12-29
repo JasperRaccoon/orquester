@@ -442,14 +442,6 @@ impl Fastify {
         let hook = changing(f);
         self.add_hook(move |h| h.life.on_send.push(hook.clone()))
     }
-    /// `addHook("onError", f)`: an error on its way to the error handler. `send` fails in here.
-    pub fn on_error<F>(&self, f: impl Fn(Request, Reply, Error) -> F + 'static) -> &Self
-    where
-        F: Future<Output = Result<()>> + 'static,
-    {
-        let hook: ErrorHook = Rc::new(move |request, reply, error| Box::pin(f(request, reply, error)));
-        self.add_hook(move |h| h.life.on_error.push(hook.clone()))
-    }
     /// `addHook("preClose", f)`: `close` was called and connections are still open. Runs once per scope that exists.
     pub fn pre_close<F>(&self, f: impl Fn(Fastify) -> F + 'static) -> &Self
     where

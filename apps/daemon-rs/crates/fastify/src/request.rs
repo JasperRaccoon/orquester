@@ -6,8 +6,6 @@ use crate::{Fastify, Level, Logger, Params, Query};
 use bytes::Bytes;
 use rt::http::{HttpHeaders, IncomingMessage, Socket};
 use rt::stream::Readable;
-use rt::Result;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -46,10 +44,6 @@ impl Body {
     /// The body of a `text/plain` request.
     pub fn text(&self) -> Option<&str> {
         if let Self::Text(t) = self { Some(t) } else { None }
-    }
-    /// The bytes of a `parseAs: "buffer"` parser.
-    pub fn buffer(&self) -> Option<&Bytes> {
-        if let Self::Buffer(b) = self { Some(b) } else { None }
     }
     /// The stream a parser handed on.
     pub fn stream(&self) -> Option<&Readable> {
@@ -112,7 +106,7 @@ pub(crate) struct Inner {
     id: String,
     pub context: RefCell<Rc<Context>>,
     params: Rc<Params>,
-    query: RefCell<Rc<Query>>,
+    query: Rc<Query>,
     raw: IncomingMessage,
     log: Logger,
     body: RefCell<Rc<Body>>,
@@ -136,7 +130,7 @@ impl Request {
             id,
             context: RefCell::new(context),
             params: Rc::new(params),
-            query: RefCell::new(Rc::new(query)),
+            query: Rc::new(query),
             raw,
             log,
             body: RefCell::default(),
@@ -147,10 +141,6 @@ impl Request {
     }
     pub(crate) fn context(&self) -> Rc<Context> {
         self.0.context.borrow().clone()
-    }
-    /// `a === b`.
-    pub fn is_same(&self, other: &Request) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
     }
     /// `request.id`: the `request-id` header, or `req-1`, `req-2`, … in base 36.
     pub fn id(&self) -> &str {
@@ -186,11 +176,7 @@ impl Request {
     }
     /// `request.query`.
     pub fn query(&self) -> Rc<Query> {
-        self.0.query.borrow().clone()
-    }
-    /// `request.query = query`.
-    pub fn set_query(&self, query: Query) {
-        *self.0.query.borrow_mut() = Rc::new(query);
+        self.0.query.clone()
     }
     /// `request.query[name]` when it is one string.
     pub fn query_str(&self, name: &str) -> Option<String> {
@@ -207,10 +193,6 @@ impl Request {
     /// `request.body` as JSON; `undefined`, bytes and streams are `None`.
     pub fn body_value(&self) -> Option<Value> {
         self.body().as_value().map(std::borrow::Cow::into_owned)
-    }
-    /// `request.body as T`: fails when it is not one.
-    pub fn body_as<T: DeserializeOwned>(&self) -> Result<T> {
-        rt::json::from_value(self.body_value().unwrap_or_default())
     }
     /// `request.headers`: lower-case names.
     pub fn headers(&self) -> Rc<HttpHeaders> {
@@ -277,11 +259,6 @@ impl Request {
     /// `request[name]`: `None` when it was never set, or holds something that is no `T`.
     pub fn get<T: Clone + 'static>(&self, name: &str) -> Option<T> {
         self.0.store.borrow().get(name)?.downcast_ref::<T>().cloned()
-    }
-    /// `request[name] = null`.
-    pub fn unset(&self, name: &str) {
-        let old = self.0.store.borrow_mut().remove(name);
-        drop(old);
     }
     /// What the body is read from.
     pub(crate) fn payload_stream(&self) -> Readable {

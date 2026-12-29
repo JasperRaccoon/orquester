@@ -44,7 +44,6 @@ errors! {
     fst_err_rep_already_sent(url, method) =
         500, "FST_ERR_REP_ALREADY_SENT", "Reply was already sent, did you forget to \"return reply\" in \"{url}\" ({method})?";
     /// `reply.send` in an `onError` hook.
-    fst_err_send_inside_onerr() = 500, "FST_ERR_SEND_INSIDE_ONERR", "You cannot use `send` inside the `onError` hook";
     /// `reply.code` with something that is no status.
     fst_err_bad_status_code(code) = 500, "FST_ERR_BAD_STATUS_CODE", "Called reply with an invalid status code: {code}";
     /// An object sent with a content type that is not JSON, or an error serializer that failed.

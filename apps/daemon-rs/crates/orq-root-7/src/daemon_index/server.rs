@@ -2,7 +2,7 @@
 use super::auth_gate::{self, AuthGate};
 use super::routes;
 use super::services::{Services, present};
-use fastify::{Fastify, FastifyOptions, Level, LogStream, LoggerOptions};
+use fastify::{Fastify, FastifyOptions, Level, LogStream, LoggerOptions, TrustProxy};
 use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_config_3::config_pkg::{ClientConfig, ConfigVars, DaemonConfig};
 use orq_root_2::devtools::redact_url_tokens;
@@ -179,7 +179,7 @@ pub fn create_server(
         // Remote requests arrive via Caddy on loopback, so trust ONLY the loopback hop: `request.ip()` is then the closest untrusted
         // address, the real client IP Caddy appended to X-Forwarded-For, which the per-IP login throttle keys on. The unix-socket
         // transport has no proxy.
-        trust_proxy: if options.mode == ServerMode::Remote { "127.0.0.1".into() } else { false.into() },
+        trust_proxy: if options.mode == ServerMode::Remote { "127.0.0.1".into() } else { TrustProxy::None },
         // The router's default (100) is shorter than an agent profile item id in its URL (`command%3A<64>%2F<64>`,
         // `plugin%3A<name>%40<marketplace>`): such a route would 404. Every handler bounds and validates its own parameters.
         max_param_length: 2048,

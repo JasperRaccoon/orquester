@@ -634,7 +634,8 @@ async fn a_reply_taken_over() {
         }
     };
     let (early, before, s) = (by_hand("early"), by_hand("before"), say.clone());
-    let options = RouteOptions::default().on_request(move |_, reply| std::future::ready(early(&reply)));
+    let mut options = RouteOptions::default();
+    options.hooks.on_request.push(handler(move |_, reply| std::future::ready(early(&reply))));
     app.get_with("/early", options, move |_, _| {
         s.say("not here");
         async { Ok(()) }

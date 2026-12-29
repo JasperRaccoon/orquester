@@ -1,7 +1,6 @@
 // What fastify answers, on the wire and to `inject`, and what it logs: node http.mjs
 import { writeFileSync } from "node:fs";
-import net from "node:net";
-import { apps, here } from "./apps.mjs";
+import { apps, exchange, here } from "./apps.mjs";
 
 const get = (path, more = "") => `GET ${path} HTTP/1.1\r\nHost: test.local:80\r\n${more}Connection: close\r\n\r\n`;
 const send = (method, path, type, body, more = "") =>
@@ -11,7 +10,7 @@ const chunked = (path, type, ...chunks) =>
 const utf8 = (text) => Buffer.from(text).toString("latin1");
 const json = "application/json";
 
-const replies = "object string html buffer null undefined number zero bool list empty stream stream-typed 204 204-body 304 304-body headers cookies header-again error error-422 error-status error-399 error-headers error-kept send-error type-error redirect redirect-301 redirect-code json-text json-object json-semicolon json-latin wrong-type wrong-number typed-null typed-buffer twice send-and-return hijack raw-end bad-code bad-header length serializer stream-fails call-not-found later get-headers"
+const replies = "object string html buffer null undefined number zero bool list empty stream stream-typed 204 204-body 304 304-body headers cookies header-again error error-422 error-status error-399 error-headers error-kept send-error type-error json-text json-object json-semicolon json-latin wrong-type wrong-number typed-null typed-buffer twice send-and-return hijack raw-end bad-code bad-header length stream-fails call-not-found later get-headers"
   .split(" ").map((p) => `/${p}`);
 const requests = {
   replies: [
@@ -50,14 +49,6 @@ const requests = {
   ]
 };
 
-const exchange = (port, text) => new Promise((resolve) => {
-  const socket = net.connect(port, "127.0.0.1");
-  const chunks = [];
-  socket.on("data", (c) => chunks.push(c));
-  socket.on("error", () => {});
-  socket.on("close", () => resolve(Buffer.concat(chunks).toString("latin1").replace(/\r\nDate: [^\r]*/g, "\r\nDate: now")));
-  socket.write(Buffer.from(text, "latin1"));
-});
 /** A raw request as `inject` takes it, when it can say it. */
 const asInject = (text) => {
   const [head, ...rest] = text.split("\r\n\r\n");

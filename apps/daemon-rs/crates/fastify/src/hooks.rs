@@ -16,8 +16,6 @@ pub type WsHandler = Rc<dyn Fn(WebSocket, Request) -> LocalBoxFuture<'static, Re
 pub type ErrorHandlerFn = Rc<dyn Fn(Error, Request, Reply) -> LocalBoxFuture<'static, Result<Payload>>>;
 /// `(request, reply, payload)`: `None` keeps the payload.
 pub type PayloadHook = Rc<dyn Fn(Request, Reply, Payload) -> LocalBoxFuture<'static, Result<Option<Payload>>>>;
-/// `(request, reply, error)`.
-pub type ErrorHook = Rc<dyn Fn(Request, Reply, Error) -> LocalBoxFuture<'static, Result<()>>>;
 /// An `onReady`, `preClose` or `onClose` hook.
 pub type AppHook = Rc<dyn Fn(crate::Fastify) -> LocalBoxFuture<'static, Result<()>>>;
 /// `onRoute`: may change the route before it is added.
@@ -71,7 +69,6 @@ pub struct LifecycleHooks {
     pub on_request: Vec<Hook>,
     pub pre_validation: Vec<Hook>,
     pub pre_handler: Vec<Hook>,
-    pub on_error: Vec<ErrorHook>,
     /// Before anything is sent; may change the payload.
     pub on_send: Vec<PayloadHook>,
     /// After everything was sent.
@@ -84,7 +81,6 @@ impl LifecycleHooks {
         all.on_request.extend(more.on_request.iter().cloned());
         all.pre_validation.extend(more.pre_validation.iter().cloned());
         all.pre_handler.extend(more.pre_handler.iter().cloned());
-        all.on_error.extend(more.on_error.iter().cloned());
         all.on_send.extend(more.on_send.iter().cloned());
         all.on_response.extend(more.on_response.iter().cloned());
         all

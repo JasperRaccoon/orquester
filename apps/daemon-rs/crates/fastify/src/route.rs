@@ -1,7 +1,7 @@
 //! What a route is declared with, and how it reaches the router (`lib/route.js`, `lib/headRoute.js`).
 use crate::context::Context;
 use crate::errors::*;
-use crate::hooks::{ErrorHandler, ErrorHandlerFn, Handler, LifecycleHooks, WsHandler, handler, payload_hook};
+use crate::hooks::{ErrorHandler, ErrorHandlerFn, Handler, LifecycleHooks, WsHandler, payload_hook};
 use crate::logger::Fields;
 use crate::{Fastify, Level, Payload, Reply, Request};
 use rt::Result;
@@ -15,18 +15,6 @@ pub(crate) const METHODS: [&str; 18] = [
     "SEARCH", "REPORT", "MKCALENDAR",
 ];
 
-/// Which paths `/` in a scope with a prefix answers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PrefixTrailingSlash {
-    /// `/prefix` and `/prefix/`.
-    #[default]
-    Both,
-    /// `/prefix/`.
-    Slash,
-    /// `/prefix`.
-    NoSlash,
-}
-
 /// The second argument of `app.get(path, options, handler)`: `RouteOptions { body_limit: Some(n), ..Default::default() }`.
 #[derive(Clone, Default)]
 pub struct RouteOptions {
@@ -37,32 +25,11 @@ pub struct RouteOptions {
     pub error_handler: Option<ErrorHandlerFn>,
     /// The route's own hooks; they run after the scope's ([`crate::handler`] boxes one).
     pub hooks: LifecycleHooks,
-    /// `exposeHeadRoute: false`: a GET without the HEAD that fastify adds.
-    pub no_head_route: bool,
-    pub prefix_trailing_slash: PrefixTrailingSlash,
 }
 impl RouteOptions {
     /// `{ bodyLimit }`.
     pub fn body_limit(bytes: i64) -> Self {
         Self { body_limit: Some(bytes), ..Default::default() }
-    }
-    /// `{ …, onRequest: f }`, after those it has.
-    pub fn on_request<F, R>(mut self, f: impl Fn(Request, Reply) -> F + 'static) -> Self
-    where
-        F: Future<Output = Result<R>> + 'static,
-        R: Into<Payload> + 'static,
-    {
-        self.hooks.on_request.push(handler(f));
-        self
-    }
-    /// `{ …, preHandler: f }`, after those it has.
-    pub fn pre_handler<F, R>(mut self, f: impl Fn(Request, Reply) -> F + 'static) -> Self
-    where
-        F: Future<Output = Result<R>> + 'static,
-        R: Into<Payload> + 'static,
-    {
-        self.hooks.pre_handler.push(handler(f));
-        self
     }
     /// `{ …, errorHandler: f }`.
     pub fn error_handler<F, R>(mut self, f: impl Fn(rt::Error, Request, Reply) -> F + 'static) -> Self
@@ -144,14 +111,8 @@ impl Fastify {
         let (path, prefix) = (std::mem::take(&mut route.url), self.prefix().to_string());
         let mut add = |path: &str, again: bool| self.add_path(&mut route, &given, &prefix, path, again, by_fastify);
         if path == "/" && !prefix.is_empty() && given.method.iter().any(|m| !m.eq_ignore_ascii_case("HEAD")) {
-            return match given.options.prefix_trailing_slash {
-                PrefixTrailingSlash::Slash => add("/", false),
-                PrefixTrailingSlash::NoSlash => add("", false),
-                PrefixTrailingSlash::Both => {
-                    add("", false)?;
-                    add("/", true)
-                }
-            };
+            add("", false)?;
+            return add("/", true);
         }
         // `/prefix/` and `/route` make `/prefix/route`.
         let path = path.strip_prefix('/').filter(|_| prefix.ends_with('/')).unwrap_or(&path);
@@ -222,7 +183,7 @@ impl Fastify {
             });
         })?;
         let given_has = |m: &str| given.method.iter().any(|x| x.eq_ignore_ascii_case(m));
-        if !given.options.no_head_route && given_has("GET") && !given_has("HEAD") && old_head.is_none() {
+        if given_has("GET") && !given_has("HEAD") && old_head.is_none() {
             let mut head = Route { method: vec!["HEAD".into()], url: path.into(), ..given.clone() };
             head.options.hooks.on_send.push(payload_hook(|_, reply, payload| head_on_send(reply, payload)));
             self.add_route(head, true)?;

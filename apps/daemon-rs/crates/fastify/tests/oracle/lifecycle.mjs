@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { once } from "node:events";
-import { Fastify, daemon, here, websocketPlugin } from "./apps.mjs";
+import { Fastify, daemon, exchange, here, websocketPlugin } from "./apps.mjs";
 const fp = createRequire(daemon.resolve("@fastify/websocket"))("fastify-plugin");
 const { WebSocket } = daemon("ws");
 
@@ -16,12 +16,6 @@ const told = (e) => (e ? `${e.name} ${e.code ?? "-"} ${e.message}` : "fine");
 const outcome = (promise) => promise.then(() => "fine", told);
 const thrown = (f) => { try { f(); return "fine"; } catch (e) { return told(e); } };
 const undated = (text) => text.replace(/\r\nDate: [^\r]*/g, "\r\nDate: now");
-const exchange = (port, text) => new Promise((resolve) => {
-  const socket = net.connect(port, "127.0.0.1");
-  const chunks = [];
-  socket.on("data", (c) => chunks.push(c)).on("error", () => {}).on("close", () => resolve(undated(Buffer.concat(chunks).toString("latin1"))));
-  socket.write(Buffer.from(text, "latin1"));
-});
 const get = (path, more = "") => `GET ${path} HTTP/1.1\r\nHost: a\r\n${more}\r\n`;
 const upgrade = (path, more = "") => get(path, `Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n${more}`);
 const local = (app) => app.listen({ port: 0, host: "127.0.0.1" });

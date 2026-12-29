@@ -162,10 +162,6 @@ impl Logger {
             res: i.res.clone(),
         })))
     }
-    /// `logger.isLevelEnabled(level)`.
-    pub fn is_level_enabled(&self, level: Level) -> bool {
-        self.0.as_ref().is_some_and(|i| level >= i.level)
-    }
     /// Whether there is a logger at all.
     pub(crate) fn exists(&self) -> bool {
         self.0.is_some()

@@ -1,5 +1,6 @@
 // The apps `src/golden_test.rs` declares again in Rust. `say(text)` records what ran, in its order.
 import { createRequire } from "node:module";
+import net from "node:net";
 import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,15 @@ export const daemon = createRequire(`${here}/../../../../../daemon/package.json`
 export const Fastify = daemon("fastify");
 export const websocketPlugin = daemon("@fastify/websocket");
 export const fastifyStatic = daemon("@fastify/static");
+/** Sends the bytes of `text`, and answers everything until the server closes. */
+export const exchange = (port, text) => new Promise((resolve) => {
+  const socket = net.connect(port, "127.0.0.1");
+  const chunks = [];
+  socket.on("data", (c) => chunks.push(c));
+  socket.on("error", () => {});
+  socket.on("close", () => resolve(Buffer.concat(chunks).toString("latin1").replace(/\r\nDate: [^\r]*/g, "\r\nDate: now")));
+  socket.write(Buffer.from(text, "latin1"));
+});
 const error = (message, props) => Object.assign(new Error(message), props);
 
 export const apps = {
@@ -42,9 +52,6 @@ export const apps = {
     app.get("/error-kept", async (_r, reply) => { reply.code(409).type("text/html"); throw new Error("conflict"); });
     app.get("/send-error", (_r, reply) => { reply.code(503).send(new Error("later")); });
     app.get("/type-error", async () => { throw new TypeError("not a thing"); });
-    app.get("/redirect", async (_r, reply) => reply.redirect("/else where"));
-    app.get("/redirect-301", async (_r, reply) => reply.redirect("/moved", 301));
-    app.get("/redirect-code", async (_r, reply) => reply.code(307).redirect("/kept"));
     app.get("/json-text", async (_r, reply) => reply.type("application/json").send('{"raw":1}'));
     app.get("/json-object", async (_r, reply) => reply.type("application/problem+json").send({ a: 1 }));
     app.get("/json-semicolon", async (_r, reply) => reply.type("application/json;").send({ a: 1 }));
@@ -60,13 +67,12 @@ export const apps = {
     app.get("/bad-code", async (_r, reply) => reply.code(999).send("never"));
     app.get("/bad-header", async (_r, reply) => reply.header("x-bad", "a\nb").send("never"));
     app.get("/length", async (_r, reply) => reply.header("content-length", "3").send("wrong"));
-    app.get("/serializer", async (_r, reply) => reply.type("text/yaml").serializer((o) => `a: ${o.a}`).send({ a: 5 }));
     app.get("/stream-fails", async () => new Readable({ read() { this.destroy(error("no disk", { statusCode: 507 })); } }));
     app.get("/call-not-found", (_r, reply) => { reply.callNotFound(); });
     app.get("/later", (_r, reply) => { setImmediate(() => reply.send({ later: true })); });
     app.get("/get-headers", async (_r, reply) => {
       reply.header("X-One", "1");
-      return { has: reply.hasHeader("x-one"), one: reply.getHeader("X-ONE"), none: reply.getHeader("no") ?? null, all: reply.getHeaders(), code: reply.statusCode, sent: reply.sent };
+      return { one: reply.getHeader("X-ONE"), none: reply.getHeader("no") ?? null, code: reply.statusCode, sent: reply.sent };
     });
     return app;
   },
@@ -127,7 +133,6 @@ export const apps = {
       reply.header("x-root", "1");
     });
     app.addHook("onResponse", async (_r, reply) => { say(`root onResponse ${reply.statusCode}`); });
-    app.addHook("onError", async (_r, _reply, error) => { say(`root onError ${error.message}`); });
     app.get("/plain", async () => "plain");
     app.post("/plain", async (request) => request.body);
     app.get("/own", {
@@ -163,7 +168,7 @@ export const apps = {
       }, { prefix: "/b" });
     }, { prefix: "/a" });
     app.register(async (scope) => {
-      scope.get("/", { prefixTrailingSlash: "slash" }, async () => "c with a slash");
+      scope.get("/", async () => "c root");
       scope.get("/late", async () => "late");
       scope.addHook("onRequest", async (_r, reply) => { say("c onRequest"); return reply.code(401).send("no"); });
     }, { prefix: "c" });

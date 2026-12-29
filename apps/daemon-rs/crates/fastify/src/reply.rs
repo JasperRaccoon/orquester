@@ -10,9 +10,6 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// `reply.serializer(fn)`: an object payload as the text to send.
-pub type Serializer = Rc<dyn Fn(&Value) -> Result<String>>;
-
 /// `kReplyNextErrorHandler`: who takes the next error.
 enum Next {
     /// The route's own handler.
@@ -28,13 +25,11 @@ pub(crate) struct Inner {
     request: Request,
     log: Logger,
     headers: RefCell<HttpHeaders>,
-    serializer: RefCell<Option<Serializer>>,
     has_status: Cell<bool>,
     is_error: Cell<bool>,
     hijacked: Cell<bool>,
     on_hijack: RefCell<Vec<Rc<dyn Fn()>>>,
     sending: Cell<bool>,
-    in_on_error: Cell<bool>,
     next: RefCell<Next>,
     /// What `code` threw: `send` fails with it, as the statement would have.
     thrown: RefCell<Option<Error>>,
@@ -57,13 +52,11 @@ impl Reply {
             request,
             log,
             headers: RefCell::default(),
-            serializer: RefCell::default(),
             has_status: Cell::new(false),
             is_error: Cell::new(false),
             hijacked: Cell::new(false),
             on_hijack: RefCell::default(),
             sending: Cell::new(false),
-            in_on_error: Cell::new(false),
             next: RefCell::new(Next::Unset),
             thrown: RefCell::default(),
             started: Cell::new(None),
@@ -112,10 +105,6 @@ impl Reply {
         }
         self
     }
-    /// `reply.status(status)`: the same.
-    pub fn status(&self, status: i64) -> &Self {
-        self.code(status)
-    }
     /// `reply.header(name, value)`: replaces, except `set-cookie`, which adds.
     pub fn header(&self, name: &str, value: impl Into<HeaderValue>) -> &Self {
         let (name, value) = (name.to_lowercase(), value.into());
@@ -139,16 +128,6 @@ impl Reply {
     pub fn get_header(&self, name: &str) -> Option<HeaderValue> {
         self.0.headers.borrow().value(&name.to_lowercase()).cloned().or_else(|| self.0.raw.get_header(name))
     }
-    /// `reply.getHeaders()`: those of `reply.raw` too.
-    pub fn get_headers(&self) -> HttpHeaders {
-        let mut all = self.0.raw.get_headers();
-        all.0.extend(self.0.headers.borrow().0.clone());
-        all
-    }
-    /// `reply.hasHeader(name)`.
-    pub fn has_header(&self, name: &str) -> bool {
-        self.get_header(name).is_some()
-    }
     /// `reply.removeHeader(name)`.
     pub fn remove_header(&self, name: &str) -> &Self {
         self.0.headers.borrow_mut().remove(&name.to_lowercase());
@@ -157,11 +136,6 @@ impl Reply {
     /// `reply.type(contentType)`.
     pub fn type_(&self, content_type: &str) -> &Self {
         self.0.headers.borrow_mut().set("content-type", content_type);
-        self
-    }
-    /// `reply.serializer(fn)`: instead of `JSON.stringify`, for this reply.
-    pub fn serializer(&self, f: impl Fn(&Value) -> Result<String> + 'static) -> &Self {
-        *self.0.serializer.borrow_mut() = Some(Rc::new(f));
         self
     }
     /// `reply.hijack()`: from here on the answer is written through `reply.raw`.
@@ -174,15 +148,6 @@ impl Reply {
     /// Runs `f` right after each `hijack()`: for code that would replace `reply.hijack` with its own.
     pub fn on_hijack(&self, f: impl Fn() + 'static) {
         self.0.on_hijack.borrow_mut().push(Rc::new(f));
-    }
-    /// `reply.redirect(url)`: 302, or the status set before.
-    pub fn redirect(&self, url: &str) -> Result<Payload> {
-        let code = if self.0.has_status.get() { self.status_code() } else { 302 };
-        self.redirect_with(url, code)
-    }
-    /// `reply.redirect(url, status)`.
-    pub fn redirect_with(&self, url: &str, status: i64) -> Result<Payload> {
-        self.header("location", url).code(status).send(())
     }
     /// `reply.send(payload)`, and `return reply.send(payload)` in one: `Ok(Payload::Reply)`. Fails where JavaScript
     /// throws: a header HTTP does not allow, a head sent already. A reply sent before is only logged.
@@ -265,9 +230,6 @@ impl Reply {
         if let Some(e) = i.thrown.take() {
             return Err(e);
         }
-        if i.in_on_error.get() {
-            return Err(fst_err_send_inside_onerr());
-        }
         if self.sent() {
             let e = fst_err_rep_already_sent(i.request.url(), i.request.method());
             i.log.warn_with(&e, None);
@@ -275,7 +237,7 @@ impl Reply {
         }
         i.is_error.set(false);
         let payload = match payload {
-            Payload::Error(e) => return self.on_error_hook(e, true),
+            Payload::Error(e) => return self.handle_error(e, true),
             Payload::Undefined | Payload::Reply | Payload::Pending => return self.on_send_hook(Payload::Undefined),
             Payload::Stream(_) => return self.on_send_hook(payload),
             p => p,
@@ -294,13 +256,6 @@ impl Reply {
             set("text/plain; charset=utf-8");
             return self.on_send_hook(payload);
         }
-        let own = i.serializer.borrow().clone();
-        if let Some(serialize) = own {
-            return match &payload {
-                Payload::Text(t) => self.on_send_hook(Payload::Text(serialize(&Value::from(t.as_str()))?)),
-                _ => self.serialize_and_send(payload),
-            };
-        }
         match content_type.as_deref() {
             None => set("application/json; charset=utf-8"),
             Some(kind) if !kind.contains("json") => return self.on_send_hook(payload),
@@ -310,7 +265,7 @@ impl Reply {
             }
             Some(_) => {}
         }
-        if let Payload::Text(_) = payload { self.on_send_hook(payload) } else { self.serialize_and_send(payload) }
+        self.on_send_hook(serialize(payload))
     }
     /// Runs the rest of a `send` that hooks may delay: its error is returned when none did.
     fn later(fut: impl Future<Output = Result<()>> + 'static) -> Result<()> {
@@ -323,24 +278,6 @@ impl Reply {
             }
         }
     }
-    fn serialize_and_send(&self, payload: Payload) -> Result<()> {
-        match self.serialize(payload) {
-            Ok(p) => self.on_send_hook(p),
-            Err(e) => self.on_error_hook(e, false),
-        }
-    }
-    /// `reply.serialize(payload)`.
-    fn serialize(&self, payload: Payload) -> Result<Payload> {
-        let own = self.0.serializer.borrow().clone();
-        Ok(Payload::Text(match (own, payload) {
-            (Some(f), p) => f(&p.to_value().unwrap_or_default())?,
-            (None, Payload::Serialized(t)) => t,
-            (None, Payload::Json(v)) => json::stringify(&v),
-            (None, Payload::Null) => "null".into(),
-            (None, Payload::Text(t)) => json::quote(&t),
-            (None, p) => return Ok(p),
-        }))
-    }
     fn on_send_hook(&self, payload: Payload) -> Result<()> {
         let hooks = self.0.request.context().hooks();
         if hooks.on_send.is_empty() {
@@ -350,7 +287,7 @@ impl Reply {
         Self::later(async move {
             match run_payload_hooks(&hooks.on_send, &this.0.request, &this, payload).await {
                 Ok(p) => this.on_send_end(p),
-                Err(e) => this.on_error_hook(e, false),
+                Err(e) => this.handle_error(e, false),
             }
         })
     }
@@ -425,7 +362,7 @@ impl Reply {
                 }
                 this.0.raw.destroy();
             } else {
-                report(this.on_error_hook(e, false));
+                report(this.handle_error(e, false));
             }
         });
         let (this, source) = (self.clone(), stream.downgrade());
@@ -455,26 +392,9 @@ impl Reply {
         Ok(())
     }
 
-    /// `onErrorHook(reply, error, cb)`; `through_hooks` is the `onSendHook` callback.
-    fn on_error_hook(&self, error: Error, through_hooks: bool) -> Result<()> {
-        let hooks = self.0.request.context().hooks();
-        if hooks.on_error.is_empty() || matches!(&*self.0.next.borrow(), Next::Handler(_) | Next::Exhausted) {
-            return self.handle_error(error, through_hooks);
-        }
-        self.0.in_on_error.set(true);
-        let this = self.clone();
-        Self::later(async move {
-            for hook in &hooks.on_error {
-                if hook(this.0.request.clone(), this.clone(), error.clone()).await.is_err() {
-                    break;
-                }
-            }
-            this.handle_error(error, through_hooks)
-        })
-    }
+    /// `handleError(reply, error, cb)`; `through_hooks` is the `onSendHook` callback.
     fn handle_error(&self, error: Error, through_hooks: bool) -> Result<()> {
         let i = &*self.0;
-        i.in_on_error.set(false);
         let next = std::mem::replace(&mut *i.next.borrow_mut(), Next::Raw);
         let handler = match next {
             Next::Unset => i.request.context().error_handler(),
@@ -573,6 +493,15 @@ impl Reply {
     }
 }
 
+/// `reply.serialize(payload)`: a text stays as it is.
+fn serialize(payload: Payload) -> Payload {
+    match payload {
+        Payload::Serialized(t) => Payload::Text(t),
+        Payload::Json(v) => Payload::Text(json::stringify(&v)),
+        Payload::Null => Payload::Text("null".into()),
+        p => p,
+    }
+}
 /// An error thrown where nobody catches it.
 pub(crate) fn report(result: Result<()>) {
     if let Err(e) = result {
