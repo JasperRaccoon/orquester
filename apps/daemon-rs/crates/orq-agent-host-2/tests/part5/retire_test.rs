@@ -334,9 +334,11 @@ async fn an_unretire_takes_every_released_thread_back() {
     assert_eq!(s.host.orchestrator.unretire().await.unwrap(), ["busy", "fleet", "idle", "waking"]);
     assert!(!s.host.orchestrator.is_retiring());
     assert_eq!(s.owned(), None);
+    let idle_sends = || calls(&s.adapter, ScriptedCallKind::SendTurn).iter().filter(|call| call.thread_id.as_deref() == Some("idle")).count();
+    let sent_before = idle_sends();
     let turn_id = s.turn_on("idle").await;
     s.end("idle", &turn_id).await;
-    assert!(calls(&s.adapter, ScriptedCallKind::SendTurn).iter().any(|call| call.thread_id.as_deref() == Some("idle")));
+    assert_eq!(idle_sends(), sent_before + 1);
     assert_eq!(create(&s.host, "fresh", "claude").await, "fresh", "creation is back");
     s.finish().await;
 }

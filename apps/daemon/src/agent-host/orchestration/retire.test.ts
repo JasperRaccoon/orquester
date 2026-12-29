@@ -24,7 +24,7 @@ import { AGENT_HOST_DEADLINES, DeadlineExceededError } from "../support/deadline
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
 import { isAgentChatCommandError } from "./errors.ts";
-import { createThreadOwnership, type ThreadOwnership } from "./ownership.ts";
+import { createThreadOwnership } from "./ownership.ts";
 import {
   createRecordingLogger,
   createScriptedAdapter,
@@ -92,7 +92,6 @@ const isCode = (code: string) => (error: unknown): boolean => isAgentChatCommand
 interface Scene {
   host: TestHost;
   adapter: ReturnType<typeof claude>;
-  ownership: ThreadOwnership;
   emit: ReturnType<typeof emitter>;
   /** At each `stopSession`: whether the thread was still owned. */
   stops: Array<{ threadId: string; ownedThen: boolean; endedByUser: boolean }>;
@@ -108,13 +107,10 @@ interface Scene {
  * `waking` idle with a finished subagent the provider has not woken the agent for yet, and `idle`
  * with a live provider session and nothing running.
  */
-async function scene(options: Omit<TestHostOptions, "adapters"> = {}): Promise<Scene> {
+async function scene(): Promise<Scene> {
   const adapter = claude();
-  const ownership = options.ownership ?? createThreadOwnership();
   const released: string[] = [];
   const host = createTestHost({
-    ...options,
-    ownership,
     adapters: { claude: adapter },
     onThreadReleased: (threadId) => released.push(threadId)
   });
@@ -165,7 +161,6 @@ async function scene(options: Omit<TestHostOptions, "adapters"> = {}): Promise<S
   return {
     host,
     adapter,
-    ownership,
     emit,
     stops,
     released,
@@ -260,19 +255,15 @@ describe("a retiring host releases each thread at its first idle moment", () => 
     const closing = new Promise<void>((resolve) => {
       closeSession = resolve;
     });
-    const stopSession = s.adapter.stopSession.bind(s.adapter);
-    s.adapter.stopSession = async (threadId, options) => {
-      await closing;
-      await stopSession(threadId, options);
-    };
     let reached!: () => void;
     const inClose = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    const held = s.adapter.stopSession;
+    const stopSession = s.adapter.stopSession.bind(s.adapter);
     s.adapter.stopSession = async (threadId, options) => {
       reached();
-      await held(threadId, options);
+      await closing;
+      await stopSession(threadId, options);
     };
     s.emit("busy", "turn.completed", { state: "completed" }, { turnId: "turn-1" });
     // The release has begun and sits in the session close.
@@ -282,7 +273,7 @@ describe("a retiring host releases each thread at its first idle moment", () => 
     void entering.catch(() => undefined).finally(() => {
       settled = true;
     });
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(settled, false, "the request waits for the release in flight");
     closeSession();
     await assert.rejects(entering, isCode("THREAD_NOT_OWNED"));
@@ -295,8 +286,10 @@ describe("a retiring host releases each thread at its first idle moment", () => 
     assert.deepEqual(await s.host.orchestrator.unretire(), ["busy", "fleet", "idle", "waking"]);
     assert.equal(s.host.orchestrator.isRetiring(), false);
     assert.equal(s.host.orchestrator.ownedThreadIds(), null);
+    const idleSends = (): number => s.adapter.calls.filter((call) => call.kind === "sendTurn" && call.threadId === "idle").length;
+    const sentBefore = idleSends();
     await s.end("idle", await s.turnOn("idle"));
-    assert.ok(s.adapter.calls.some((call) => call.kind === "sendTurn" && call.threadId === "idle" && call !== undefined));
+    assert.equal(idleSends(), sentBefore + 1);
     const created = await s.host.createThread({ threadId: "fresh", refId: "claude" });
     assert.equal(created, "fresh", "creation is back");
     await s.finish();
