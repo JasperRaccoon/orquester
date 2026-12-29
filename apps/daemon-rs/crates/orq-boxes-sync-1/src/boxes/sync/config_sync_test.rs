@@ -497,6 +497,15 @@ async fn host_edit_makes_stale() {
     let listed = sync.list_changes().await.unwrap();
     assert_eq!(listed.iter().find(|change| change.id == second.id).unwrap().state, BoxConfigChangeState::Stale);
     assert_eq!(read(&in_box), "host edit 2\n");
+
+    // Deleted in the box, then left half-edited on the host: approving never deletes the host's.
+    rm_tree(&f.on_box1(&[&f.home, "settings.json"]));
+    sync.turn_ended("b1", "t1").await.unwrap();
+    let deletion = f.pending_set();
+    let host_settings = join(&[&f.system, "settings.json"]);
+    put(&host_settings, "{\"env\": ");
+    assert_eq!(sync.decide(&deletion.id, BoxConfigChangeDecision::Approve).await.unwrap().state, BoxConfigChangeState::Stale);
+    assert_eq!(read(&host_settings), "{\"env\": ");
     sync.close().await.unwrap();
 }
 
@@ -728,6 +737,20 @@ async fn oversized_host_file_is_no_deletion() {
     sync.turn_ended("b1", "t1").await.unwrap();
     assert_eq!(read(&box_rules), "edited in the box\n");
     assert_eq!(f.published_count(), 0);
+    // Grown while its card waits: neither decision touches a copy, and the answer says why.
+    let settings = join(&[&f.home, ".claude.json"]);
+    let box_settings = f.box1.local(&settings);
+    let edited = json!({ "mcpServers": { "fs": { "command": "fs-mcp" } } }).to_string();
+    put(&box_settings, &edited);
+    sync.turn_ended("b1", "t2").await.unwrap();
+    let card = f.pending_set();
+    rt::fs::truncate(&settings, MAX_SYNC_FILE_BYTES + 1).await.unwrap();
+    for decision in [BoxConfigChangeDecision::Approve, BoxConfigChangeDecision::Deny] {
+        let error = sync.decide(&card.id, decision).await.unwrap_err();
+        let error = error.downcast_ref::<BoxSyncError>().unwrap();
+        assert!(error.message.contains("is larger than"), "{}", error.message);
+    }
+    assert_eq!(read(&box_settings), edited);
     sync.close().await.unwrap();
 }
 

@@ -377,6 +377,14 @@ test("a host edit of a pending file makes the set stale and the host wins", asyn
   const listed = (await sync.listChanges()).find((change) => change.id === second.id)!;
   assert.equal(listed.state, "stale");
   assert.equal(await readFile(join(boxHome, "CLAUDE.md"), "utf8"), "host edit 2\n");
+
+  // Deleted in the box, then left half-edited on the host: approving never deletes the host's.
+  await rm(join(boxHome, "settings.json"));
+  await sync.turnEnded("b1", "t1");
+  const deletion = pendingSet(f.published);
+  await put(join(f.system, "settings.json"), '{"env": ');
+  assert.equal((await sync.decide(deletion.id, "approve")).state, "stale");
+  assert.equal(await readFile(join(f.system, "settings.json"), "utf8"), '{"env": ');
   await sync.close();
 });
 
@@ -596,6 +604,18 @@ test("a host file that grows past the size cap keeps the box's copy", async (t) 
   await sync.turnEnded("b1", "t1");
   assert.equal(await readFile(boxRules, "utf8"), "edited in the box\n");
   assert.equal(f.published.length, 0);
+  // Grown while its card waits: neither decision touches a copy, and the answer says why.
+  const settings = join(f.home, ".claude.json");
+  const boxSettings = f.box1.local(settings);
+  const edited = JSON.stringify({ mcpServers: { fs: { command: "fs-mcp" } } });
+  await put(boxSettings, edited);
+  await sync.turnEnded("b1", "t2");
+  const card = pendingSet(f.published);
+  await truncate(settings, MAX_SYNC_FILE_BYTES + 1);
+  for (const decision of ["approve", "deny"] as const) {
+    await assert.rejects(sync.decide(card.id, decision), (error: unknown) => error instanceof BoxSyncError && error.message.includes("is larger than"));
+  }
+  assert.equal(await readFile(boxSettings, "utf8"), edited);
   await sync.close();
 });
 

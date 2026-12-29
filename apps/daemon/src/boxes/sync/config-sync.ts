@@ -456,7 +456,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
       });
   }
 
-  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409, or 500 when the host write failed) when it cannot be decided. */
+  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409, or 500 when a copy could not be read or the host write failed) when it cannot be decided. */
   async decide(id: string, decision: "approve" | "deny"): Promise<BoxConfigChangeSet> {
     await this.store.load();
     const found = this.store.get(id);
@@ -1570,11 +1570,16 @@ export class BoxConfigSyncService implements BoxConfigSync {
     for (const file of set.files) {
       const root = this.rootOf(runtime, file);
       if (!root) continue;
-      const seen = await this.observe(connection, root, file.path);
+      const seen = await this.observe(connection, root, file.path).catch((error: unknown) => {
+        if (!connection.connected) throw error;
+        // Neither side of the decision is safe without both copies (an unreadable host file, or one over the size limit).
+        throw new BoxSyncError("BOX_SYNC_FAILED", `Not decided: ${file.path}: ${error instanceof Error ? error.message : String(error)}`, 500);
+      });
       if (seen === null) continue; // no longer a synced path (rules or deny list): never applied
       const item = { file, root, seen };
-      // A host copy that is what the box has is approved as it is (an earlier try wrote it).
-      const applied = decision === "approve" && seen.hh === seen.bh;
+      // A host copy that is what the box has is approved as it is (an earlier try wrote it). A config
+      // that does not parse has no hash either, but it is there: not the box's deletion.
+      const applied = decision === "approve" && seen.hh === seen.bh && !seen.unsyncable;
       if (seen.hh !== (file.hostHash ?? null) && !applied) stale.push(item);
       else if (seen.bh === (file.boxHash ?? null)) items.push(item);
       // else: the box copy moved on since; a newer change covers it.

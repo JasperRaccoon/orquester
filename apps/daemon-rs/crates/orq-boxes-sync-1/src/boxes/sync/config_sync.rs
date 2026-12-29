@@ -490,8 +490,8 @@ impl BoxConfigSyncService {
         });
         Ok(changes)
     }
-    /// Approve or deny a pending set. Fails with a [`BoxSyncError`] (404 / 409, or 500 when the host write failed) when it cannot be decided. A
-    /// set whose host copy moved since is not a failure: it comes back `stale`.
+    /// Approve or deny a pending set. Fails with a [`BoxSyncError`] (404 / 409, or 500 when a copy could not be read or the host write failed)
+    /// when it cannot be decided. A set whose host copy moved since is not a failure: it comes back `stale`.
     pub async fn decide(&self, id: &str, decision: BoxConfigChangeDecision) -> Result<BoxConfigChangeSet> {
         self.store.load().await?;
         let found = self.store.get(id).ok_or_else(|| BoxSyncError::new("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404))?;
@@ -1958,9 +1958,18 @@ impl BoxConfigSyncService {
         for file in files {
             let Some(root) = self.root_of(runtime, &file) else { continue };
             // `None`: no longer a synced path (rules or deny list), never applied.
-            let Some(seen) = self.observe(connection, &root, &file.path).await? else { continue };
-            // A host copy that is what the box has is approved as it is (an earlier try wrote it).
-            let applied = decision == BoxConfigChangeDecision::Approve && seen.hh == seen.bh;
+            let seen = match self.observe(connection, &root, &file.path).await {
+                Ok(seen) => seen,
+                Err(error) if !connection.connected() => return Err(error),
+                // Neither side of the decision is safe without both copies (an unreadable host file, or one over the size limit).
+                Err(error) => {
+                    return Err(BoxSyncError::new("BOX_SYNC_FAILED", format!("Not decided: {}: {}", file.path, error.message()), 500).into());
+                }
+            };
+            let Some(seen) = seen else { continue };
+            // A host copy that is what the box has is approved as it is (an earlier try wrote it). A config that does not parse has no hash
+            // either, but it is there: not the box's deletion.
+            let applied = decision == BoxConfigChangeDecision::Approve && seen.hh == seen.bh && !seen.unsyncable;
             let (host_moved, box_same) = (seen.hh != file.host_hash.flatten() && !applied, seen.bh == file.box_hash.flatten());
             let item = Item { path: file.path, root, seen };
             if host_moved {
