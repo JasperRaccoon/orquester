@@ -35,11 +35,11 @@ async function harness() {
     fsRoot: workspacesDir
   } as unknown as CreateServerArgs[1];
 
-  const clones: unknown[][] = [];
+  const refs: unknown[] = [];
   const services = {
     accounts: {
       cloneFromInput: async (...args: unknown[]) => {
-        clones.push(args);
+        refs.push((args[4] as { ref?: string } | undefined)?.ref);
         return { name: (args[2] as string | undefined) ?? "repo" };
       }
     }
@@ -55,7 +55,7 @@ async function harness() {
   );
   return {
     workspacesDir,
-    clones,
+    refs,
     inject: app.inject.bind(app),
     close: async () => {
       await app.close();
@@ -76,12 +76,12 @@ test("a bad ref is a 400 INVALID_REF and nothing is cloned", async (t) => {
     assert.equal(res.statusCode, 400, JSON.stringify(ref));
     assert.equal(res.json().code, "INVALID_REF");
   }
-  assert.equal(h.clones.length, 0);
+  assert.deepEqual(h.refs, []);
   const valid = await h.inject({
     method: "POST",
     url: "/api/workspaces/acme/projects",
     payload: { source: "clone", url: "git@github.com:o/r.git", ref: "main" }
   });
   assert.equal(valid.statusCode, 200, valid.body);
-  assert.equal(h.clones.length, 1);
+  assert.deepEqual(h.refs, ["main"]);
 });
