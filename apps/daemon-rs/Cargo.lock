@@ -2595,7 +2595,6 @@ dependencies = [
 name = "orq-api-5"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "indexmap",
  "orq-api-1",
  "orq-api-2",
@@ -2604,7 +2603,6 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-api-workflows-2",
  "orq-api-workflows-5",
- "orq-config-3",
  "rt",
  "serde",
  "serde_json",
