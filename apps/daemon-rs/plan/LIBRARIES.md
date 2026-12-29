@@ -119,7 +119,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 **Tests:** `test result: ok. 4 passed; 0 failed`. The checked-in golden file covers 230 documents through every function. About 42,000 more generated documents, run locally, also matched the original.
 
 **What users must know**
-- Offsets, lengths and columns are UTF-16 units in `i64`. Slice with `rt::str16`, never `&text[a..b]`.
+- Offsets and lengths are UTF-16 units in `i64`. Slice with `rt::str16`, never `&text[a..b]`.
 - TS `undefined` is `None`: `modify(text, &path, None, &opts)` removes. `parse(text, Some(&mut errors), ParseOptions { .. })` returns `Result<Option<Value>>`.
 - Syntax errors go to `errors`. `Err` from the parse functions means only nesting past `MAX_DEPTH`.
 - `Node` is a cheap handle that keeps its tree alive. Its fields are methods (`node_type()`, `offset()`, `child(0)`), `parent()` always works, and `==` is JS `===`.
@@ -153,7 +153,7 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 - For the `JS_YAML_BOOL` tag, use `CustomTags::Map` with `Tag { …, ..Tag::new("tag:…") }`; `tests/golden.rs` has it ready to copy.
 
 **Not covered**
-- Not ported because the daemon never uses them: reviver/replacer functions, `intAsBigInt`, `keepSourceTokens`, `version: null`, a `uniqueKeys` function, `parseAllDocuments`, editing a document, `visit.REMOVE`, `visitAsync`, the CST/Lexer/Parser classes, and every option without a member in `Options`.
+- Not ported because the daemon never uses them: reviver/replacer functions, `intAsBigInt`, `keepSourceTokens`, `version: null`, a `uniqueKeys` function, `parseAllDocuments`, editing a document, `visit`, `visitAsync`, the CST/Lexer/Parser classes, and every option without a member in `Options`.
 - Lone surrogates become U+FFFD, because Rust strings cannot hold them.
 - Self-containing documents (`&a [*a]`) parse, but `to_js` fails with "Converting circular structure to JSON". A merge source that uses its own unfinished parent as a key gives different key text.
 - The `!!merge` value is the string `<<`, not a Symbol, so an aliased `<<` key differs.
@@ -340,7 +340,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - Client-side ajv check of `structuredContent` (only its presence is checked, so a mismatch the SDK rejects passes)
 - OAuth `authProvider`, tasks, and `McpServer` resource, prompt and completion registration (low-level handlers work)
 - `createMessage`/`elicitInput` helpers, typed client methods for prompts, resources and completion (use `request`), the stdio process and WebSocket transports, and the legacy SSE server
-- `eventStore` (a `Last-Event-ID` is ignored) with `closeSSEStream`, `enforceStrictCapabilities`, `debouncedNotificationMethods`, client `listChanged` handlers, fallback handlers, `authInfo`, and changing or removing a registered tool
+- `eventStore` (a `Last-Event-ID` is ignored) with `closeSSEStream`, `enforceStrictCapabilities`, `debouncedNotificationMethods`, client `listChanged` handlers, client `registerCapabilities`, `resumeStream` and `resumptionToken` (a cut stream is still taken up by itself), fallback handlers, `authInfo`, and changing or removing a registered tool
 
 ## claude-sdk
 `claude-sdk` is written and committed as c29e0ae3 and 749bf812, in `crates/claude-sdk`.
@@ -414,7 +414,7 @@ All three pieces are done and committed under `crates` (commits e269e632, fde03a
 - Push service headers and body are exact, except salt, keys and signature, which are random by design.
 
 **Differences and gaps**
-- `lockfile`: `minTimeout > maxTimeout` always rejects; the original can throw uncaught.
+- `lockfile`: `minTimeout > maxTimeout` always rejects; the original can throw uncaught. Left out: `lockSync`, `unlockSync` and `checkSync`.
 - `web-push-js`: an all-zero VAPID private key is an error, though the original signs with it. Endpoint port `:0` goes to 443. Left out: the `proxy` option, GCM API keys and the `aesgcm` encoding.
 - Wrong-typed JS options cannot be expressed in Rust. Text values for urgency give the original error through `parse()`.
 - The web-push source (MPL-2.0) was never opened. The `url.parse` part is an MIT port, with its notice in `web-push-js/LICENSE`.
