@@ -1,5 +1,6 @@
-//! What the daemon's answer, or its absence, comes to. The TS suite reaches this client only through the orchestrator
-//! (`profile-refresh.test.ts`); each answer below is the TS client's to the same bytes.
+//! What the daemon's answer, or its absence, comes to. The direct tests of `profile-refresh.test.ts` are ported in
+//! `orq-agent-host-2/tests/part4/profile_refresh.rs`; this file adds the 401, unreadable, cut-off, too-large and timeout answers. Each is the
+//! TS client's to the same bytes.
 use super::*;
 use rt::net::{Server, ServerOptions, Socket, create_server};
 use rt::testing::{TempDir, temp_dir};

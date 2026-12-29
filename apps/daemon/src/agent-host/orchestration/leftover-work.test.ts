@@ -3,8 +3,8 @@
  * (`leftover-work.ts`): which requests, calls and tasks the folded window
  * still shows pending or running, and the rows that end each one — shaped as
  * the adapters' own teardown writes them, in the class of the row that opened
- * it — and what it leaves: a message-mode question, a message still streaming.
- * And the launch ids an older host never wrote on an OpenCode or Codex
+ * it — and what it leaves: a message-mode question.
+ * And the launch ids an older host never wrote on an OpenCode, Codex or Grok
  * agent's start (`legacyLaunchStarts`): which agents get one, and that the
  * new row preserves the roster's order.
  * The first load and the orphaned-thread reconcile that append them are
@@ -20,6 +20,7 @@ import {
   foldThread,
   openWorkOf,
   slimActivityPayload,
+  type AgentAdapterId,
   type DomainEvent,
   type ThreadActivityItem,
   type ThreadFoldState
@@ -37,7 +38,7 @@ const NOW = "2026-09-24T12:00:00.000Z";
 
 type Unsequenced = Omit<DomainEvent, "seq">;
 
-/** An event before the store numbers it: `foldOf` and `applied` assign the seq, in order. */
+/** An event before the store numbers it: `sequenced` assigns the seq, in order. */
 function event<TType extends DomainEvent["type"]>(
   type: TType,
   payload: Extract<DomainEvent, { type: TType }>["payload"]
@@ -57,13 +58,13 @@ function event<TType extends DomainEvent["type"]>(
 const sequenced = (events: readonly Unsequenced[], after: number): DomainEvent[] =>
   events.map((unsequenced, index) => ({ ...unsequenced, seq: after + index + 1 }) as DomainEvent);
 
-const created = (): Unsequenced =>
+const created = (adapter: AgentAdapterId): Unsequenced =>
   event("thread.created", {
     projectPath: "/work/project",
     cwd: "/work/project",
     title: "Leftovers",
-    adapter: "claude",
-    refId: "claude",
+    adapter,
+    refId: adapter,
     accountId: "acc1",
     home: "account",
     modelSelection: { model: "test-model" },
@@ -93,38 +94,22 @@ function row(
   });
 }
 
-const said = (
-  messageId: string,
-  role: "assistant" | "reasoning" | "user",
-  text: string,
-  streaming: boolean,
-  extra: {
-    turnId?: string | null;
-    agentId?: string;
-    reasoningKind?: "text" | "summary";
-    messageKind?: "answer" | "commentary";
-  } = {}
-): Unsequenced =>
-  event("thread.message-sent", {
-    messageId,
-    role,
-    text,
-    streaming,
-    turnId: extra.turnId ?? null,
-    ...(extra.agentId !== undefined ? { agentId: extra.agentId } : {}),
-    ...(extra.reasoningKind !== undefined ? { reasoningKind: extra.reasoningKind } : {}),
-    ...(extra.messageKind !== undefined ? { messageKind: extra.messageKind } : {})
-  });
+const userSaid = (messageId: string, text: string): Unsequenced =>
+  event("thread.message-sent", { messageId, role: "user", text, streaming: false, turnId: null });
 
 /** A started turn, as the host writes one: the prompt, its pending row, the adopted provider id. */
 const turn = (turnId: string): Unsequenced[] => [
-  said(`user:${turnId}`, "user", `prompt for ${turnId}`, false),
+  userSaid(`user:${turnId}`, `prompt for ${turnId}`),
   event("thread.turn-start-requested", { turnId: null, messageId: `user:${turnId}`, interactionMode: "default" }),
   event("thread.session-set", { session: { status: "running", activeTurnId: turnId } })
 ];
 
+function foldAs(adapter: AgentAdapterId, events: readonly Unsequenced[]): ThreadFoldState {
+  return foldThread(sequenced([created(adapter), ...events], 0));
+}
+
 function foldOf(events: readonly Unsequenced[]): ThreadFoldState {
-  return foldThread(sequenced([created(), ...events], 0));
+  return foldAs("claude", events);
 }
 
 function closingsOf(state: ThreadFoldState, closed?: ReadonlySet<string>): LeftoverClosing[] {
@@ -136,13 +121,16 @@ function closingsOf(state: ThreadFoldState, closed?: ReadonlySet<string>): Lefto
   });
 }
 
-/** The closings folded onto `state`, as `commit` folds what the store appended. */
-function applied(state: ThreadFoldState, closings: readonly LeftoverClosing[]): ThreadFoldState {
-  const events = sequenced(
-    closings.map((closing) => event("thread.activity-appended", { activity: closing.activity })),
+/** The rows folded onto `state`, as `commit` folds what the store appended. */
+function appliedRows(state: ThreadFoldState, activities: readonly ThreadActivityItem[]): ThreadFoldState {
+  return sequenced(
+    activities.map((activity) => event("thread.activity-appended", { activity })),
     state.seq
-  );
-  return events.reduce(applyDomainEvent, state);
+  ).reduce(applyDomainEvent, state);
+}
+
+function applied(state: ThreadFoldState, closings: readonly LeftoverClosing[]): ThreadFoldState {
+  return appliedRows(state, closings.map((closing) => closing.activity));
 }
 
 /** A `tool.updated` row as ingestion stores one: already slimmed (`maybeSlim`). */
@@ -842,37 +830,15 @@ describe("leftoverWorkClosings — what a dead process left open", () => {
       ["task:task-1"]
     );
     assert.deepEqual(closingsOf(applied(state, closingsOf(state))), []);
-    assert.deepEqual(closingsOf(foldOf([said("user:1", "user", "hello", false)])), []);
+    assert.deepEqual(closingsOf(foldOf([userSaid("user:1", "hello")])), []);
   });
 });
 
 describe("legacyLaunchStarts — a launch id for an agent an older host launched with none", () => {
-  const createdAs = (adapter: "claude" | "codex" | "opencode" | "grok"): Unsequenced =>
-    event("thread.created", {
-      projectPath: "/work/project",
-      cwd: "/work/project",
-      title: "Legacy agents",
-      adapter,
-      refId: adapter,
-      accountId: "acc1",
-      home: "account",
-      modelSelection: { model: "test-model" },
-      runtimeMode: "approval-required"
-    });
-
-  const foldAs = (adapter: "claude" | "codex" | "opencode" | "grok", events: readonly Unsequenced[]): ThreadFoldState =>
-    foldThread(sequenced([createdAs(adapter), ...events], 0));
-
   function launchesOf(state: ThreadFoldState): ThreadActivityItem[] {
     let next = 0;
     return legacyLaunchStarts(state, { nextId: () => `launch-${(next += 1)}` });
   }
-
-  const appliedRows = (state: ThreadFoldState, activities: readonly ThreadActivityItem[]): ThreadFoldState =>
-    sequenced(
-      activities.map((activity) => event("thread.activity-appended", { activity })),
-      state.seq
-    ).reduce(applyDomainEvent, state);
 
   const at = (second: number): Partial<ThreadActivityItem> => {
     const stamp = `2026-09-24T10:00:${String(second).padStart(2, "0")}.000Z`;

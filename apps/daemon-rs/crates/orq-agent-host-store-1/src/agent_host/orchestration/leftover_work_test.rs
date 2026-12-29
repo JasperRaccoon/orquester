@@ -2,7 +2,7 @@
 //!
 //! What a host start closes of the work a dead process left open: which requests, calls and tasks the folded window still shows pending or
 //! running, and the rows that end each one, shaped as the adapters' own teardown writes them, in the class of the row that opened it; and what
-//! it leaves: a message-mode question, a message still streaming. And the launch ids an older host never wrote on an OpenCode or Codex agent's
+//! it leaves: a message-mode question. And the launch ids an older host never wrote on an OpenCode, Codex or Grok agent's
 //! start ([`legacy_launch_starts`]): which agents get one, and that the new row preserves the roster's order.
 use super::{LeftoverClosing, LeftoverWorkInput, legacy_launch_starts, leftover_work_closings};
 use indexmap::IndexSet;
