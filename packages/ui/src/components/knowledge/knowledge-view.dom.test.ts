@@ -380,6 +380,24 @@ describe("the Knowledge view", () => {
     assert.deepEqual(patches, [[served.id, { title: "Alternatives pages, revisited" }]]);
   });
 
+  it("an entry saved after another was opened leaves that one's editor open", async () => {
+    let saved: ((value: unknown) => void) | null = null;
+    const serve = {
+      getKnowledgeItem: async (id: string) => ({ ...ENTRY, entry: { ...(ENTRY as { entry: KnowledgeEntryDetail }).entry, entry: entry({ id }) } }),
+      updateKnowledgeEntry: () => new Promise((resolve) => (saved = resolve))
+    };
+    await show({ focus: { kind: "entry", id: "ke_aaaaaaaaaaaa", nonce: 1 }, api: serve });
+    await click(buttonNamed("Edit"));
+    await type(inputLabelled("Title"), "First");
+    await click(buttonNamed("Save"));
+    await show({ focus: { kind: "entry", id: "ke_bbbbbbbbbbbb", nonce: 2 }, api: serve });
+    await click(buttonNamed("Edit"));
+    await type(inputLabelled("Title"), "Second");
+    await act(async () => saved!({}));
+    await settle();
+    assert.equal(inputLabelled("Title").value, "Second", "still open, with what was typed");
+  });
+
   it("a collection saved after its dialog was dismissed leaves the dialog opened next alone", async () => {
     const pending: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
     await show({ api: { createKnowledgeCollection: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) } });

@@ -2,7 +2,7 @@
 // of the fields that changed. Nothing is applied before the daemon answers;
 // the panel then reads the entry again.
 
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { KnowledgeCollectionView, KnowledgeEntry } from "@orquester/api";
 
@@ -31,6 +31,14 @@ export const KnowledgeEntryEditor: React.FC<{
   const [form, setForm] = useState<EntryForm>(() => entryFormOf(original));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** False once left: a save finishing then must not close the editor opened next. */
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const id = useId();
   const set = <K extends keyof EntryForm>(key: K, value: EntryForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const toggle = (collectionId: string) =>
@@ -46,7 +54,7 @@ export const KnowledgeEntryEditor: React.FC<{
     setError(null);
     try {
       await updateKnowledgeEntry(api, entry.id, patch);
-      onDone();
+      if (shown.current) onDone();
     } catch (err) {
       setError(knowledgeErrorText(err));
       setSaving(false);
