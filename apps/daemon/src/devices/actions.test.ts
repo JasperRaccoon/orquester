@@ -85,6 +85,30 @@ test("execute: a swipe by direction fits the screen as it is after a rotation or
   assert.deepEqual(agent.calls.at(-1), { command: "swipe", args: ["250", "210", "250", "90"] });
 });
 
+test("execute: a swipe by direction that took a snapshot for the size says that earlier refs expired, failed or not", async () => {
+  let fail = true;
+  const agent = new ScriptedAgentDevice((command) => {
+    if (command === "snapshot") return result("snapshot-noopen");
+    if (command === "swipe" && fail) return { exitCode: 1, stdout: "", stderr: "", json: { success: false, error: { code: "COMMAND_FAILED", message: "The swipe did not land." } } };
+    return ok();
+  });
+  const executor = createDeviceActionExecutor({ agentDevice: agent, logger: quiet });
+  const swipe: DeviceActionInput = { action: "swipe", direction: "up" };
+  const expired = /Refs from earlier snapshots expired: take a snapshot\.$/;
+  const mac = { host: new FakeDeviceHost("box:mac", "box", ["ios"]), lease: lease({ id: "ios", platform: "ios", deviceId: "UDID-1" }) };
+  await executor.execute(mac, { action: "snapshot" }, signal);
+  await assert.rejects(executor.execute(mac, swipe, signal), (error: unknown) => isDeviceError(error) && error.code === "UNAVAILABLE" && /^The swipe did not land\. Refs/.test(error.message) && expired.test(error.message));
+  assert.equal((await executor.execute(mac, { action: "tap", ref: "@e10" }, signal)).log.point, undefined, "an old ref's place is forgotten");
+  fail = false;
+  assert.match((await executor.execute(mac, swipe, signal)).text ?? "", expired);
+
+  // Android takes one only for the density of a screen the lease does not know.
+  fail = true;
+  const host = new FakeDeviceHost();
+  await assert.rejects(executor.execute({ host, lease: lease({ id: "unsized", screen: null }) }, swipe, signal), (error: unknown) => isDeviceError(error) && expired.test(error.message));
+  await assert.rejects(executor.execute({ host, lease: lease() }, swipe, signal), (error: unknown) => isDeviceError(error) && !expired.test(error.message));
+});
+
 test("execute: snapshot keeps refs; a ref tap logs its point, target and diff; fill keeps its text out of argv", async () => {
   const agent = new ScriptedAgentDevice((command) => {
     if (command === "snapshot") return result("snapshot-noopen");

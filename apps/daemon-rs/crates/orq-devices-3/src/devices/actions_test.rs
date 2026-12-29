@@ -164,6 +164,34 @@ async fn a_directed_swipe_fits_the_current_screen() {
     assert_eq!(agent.last(), call("swipe", &["250", "210", "250", "90"], None));
 }
 
+/// execute: a swipe by direction that took a snapshot for the size says that earlier refs expired, failed or not
+#[rt::test]
+async fn a_directed_swipe_that_took_a_snapshot_says_that_earlier_refs_expired() {
+    let fail = Rc::new(Cell::new(true));
+    let failing = fail.clone();
+    let (_, executor) = scripted(move |calls| match command(calls) {
+        "snapshot" => result("snapshot-noopen"),
+        "swipe" if failing.get() => failed(json!({ "code": "COMMAND_FAILED", "message": "The swipe did not land." })),
+        _ => ok(json!({})),
+    });
+    let swipe = json!({ "action": "swipe", "direction": "up" });
+    let expired = r"Refs from earlier snapshots expired: take a snapshot\.$";
+    let mac = ios(&mac_host(), json!({ "id": "ios" }));
+    execute(&executor, &mac, json!({ "action": "snapshot" })).await.unwrap();
+    refused(execute(&executor, &mac, swipe.clone()).await, "UNAVAILABLE", &format!(r"^The swipe did not land\. {expired}"));
+    let tap = execute(&executor, &mac, json!({ "action": "tap", "ref": "@e10" })).await.unwrap();
+    assert_eq!(tap.log.point, None, "an old ref's place is forgotten");
+    fail.set(false);
+    matches(&execute(&executor, &mac, swipe.clone()).await.unwrap().text.unwrap(), expired);
+
+    // Android takes one only for the density of a screen the lease does not know.
+    fail.set(true);
+    let host = FakeDeviceHost::local();
+    let unsized_ = DeviceActionContext { host: host.clone(), lease: screened(json!({ "id": "unsized", "screen": null })) };
+    refused(execute(&executor, &unsized_, swipe.clone()).await, "UNAVAILABLE", expired);
+    refused(execute(&executor, &android(&host), swipe).await, "UNAVAILABLE", r"^The swipe did not land\.$");
+}
+
 /// execute: snapshot keeps refs; a ref tap logs its point, target and diff; fill keeps its text out of argv
 #[rt::test]
 async fn a_ref_tap_logs_its_point_and_fill_keeps_its_text_private() {

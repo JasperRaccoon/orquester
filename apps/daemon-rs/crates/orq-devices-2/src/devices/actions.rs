@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{DeviceActionInput, DeviceActionKind, DeviceDirection, DeviceOrientation, DevicePermissionGrant, DevicePlatform, DevicePoint, DevicePressKey};
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{invalid, is_device_error, refusal, unavailable};
+use orq_devices_1::devices::errors::{DeviceError, invalid, is_device_error, refusal, unavailable};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceActionOutcome, DeviceHostTool, DeviceImageMimeType, DeviceInstalledApp, DeviceRect, DeviceRunOptions};
 use orq_root_1::shell_quote::sh_quote;
 use rt::abort::AbortSignal;
@@ -618,6 +618,20 @@ fn left_session_app(error: &Error) -> Option<LeftApp> {
     Some(LeftApp { expected: package("expectedPackage")?, foreground: package("foregroundPackage")? })
 }
 
+const REFS_EXPIRED: &str = "Refs from earlier snapshots expired: take a snapshot.";
+
+/// The refusal, saying too that earlier refs expired; any other error as it is.
+fn with_refs_expired(error: Error) -> Error {
+    let said = |refusal: &DeviceError| {
+        let message = refusal.message.strip_suffix('.').unwrap_or(&refusal.message);
+        DeviceError::new(refusal.code, format!("{message}. {REFS_EXPIRED}"))
+    };
+    if let Some(refusal) = error.downcast_ref::<AgentDeviceError>() {
+        return AgentDeviceError { error: said(refusal), ..refusal.clone() }.into();
+    }
+    error.downcast_ref::<DeviceError>().map(said).map_or(error, Error::from)
+}
+
 fn app_id_of(data: &Map<String, Value>) -> Option<String> {
     let text = |key: &&str| data.get(*key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_owned);
     ["appId", "bundleId", "appBundleId", "package", "packageName"].iter().find_map(text)
@@ -738,17 +752,24 @@ impl Executor {
     }
 
     /// The screen in points as it is now. The lease's size is the boot's: a rotation or a fold, the agent's or the user's, changes it, so it
-    /// stands in only when the device does not tell.
-    async fn current_screen(&self, ctx: &DeviceActionContext, device_id: &str, signal: &AbortSignal) -> rt::Result<Option<ScreenSize>> {
+    /// stands in only when the device does not tell. `sizing` turns true when it takes a snapshot, whose refs the agent never sees.
+    async fn current_screen(&self, ctx: &DeviceActionContext, device_id: &str, signal: &AbortSignal, sizing: &Cell<bool>) -> rt::Result<Option<ScreenSize>> {
         let lease = &ctx.lease;
+        let state = self.state_of(lease);
+        let unseen_snapshot = async || {
+            // A snapshot that fails may have re-issued the refs too.
+            sizing.set(true);
+            let taken = self.snapshot(ctx, signal).await;
+            state.expire_refs();
+            taken
+        };
         let booted = lease.screen.as_ref().and_then(Option::as_ref).map(|screen| ScreenSize { width: screen.width, height: screen.height });
         let read = async {
             if platform_of(lease) == DevicePlatform::Ios {
-                return Ok(self.snapshot(ctx, signal).await?.1);
+                return Ok(unseen_snapshot().await?.1);
             }
-            let state = self.state_of(lease);
             if booted.is_none() && state.density.get().is_none() {
-                self.snapshot(ctx, signal).await?;
+                unseen_snapshot().await?;
             }
             let args = strings(["-s", device_id, "shell", "dumpsys", "window", "displays"]);
             let displays = self.host_run(ctx, DeviceHostTool::Adb, &args, signal, "Reading the screen size").await?;
@@ -824,14 +845,14 @@ impl Executor {
         }
     }
 
-    async fn run_action(&self, ctx: &DeviceActionContext, input: &DeviceActionInput, signal: &AbortSignal) -> rt::Result<DeviceActionOutcome> {
+    async fn run_action(&self, ctx: &DeviceActionContext, input: &DeviceActionInput, signal: &AbortSignal, sizing: &Cell<bool>) -> rt::Result<DeviceActionOutcome> {
         let lease = &ctx.lease;
         let Some(device_id) = lease.device_id.as_deref() else {
             return Err(unavailable("The device is still starting. Call list_devices to see when it is ready."));
         };
         let state = self.state_of(lease);
         let directed = input.action == DeviceActionKind::Swipe && input.direction.is_some();
-        let screen = if directed { self.current_screen(ctx, device_id, signal).await? } else { None };
+        let screen = if directed { self.current_screen(ctx, device_id, signal, sizing).await? } else { None };
         let upp = units_per_point(lease, &state);
         let plan = plan_action(input, &PlanContext { platform: platform_of(lease), device_id, units_per_point: upp, screen })?;
         let AgentDeviceCall { command, args, options } = match plan {
@@ -869,10 +890,8 @@ impl Executor {
             DeviceActionKind::Swipe => {
                 outcome.from = input.from.or_else(|| point_of(&data, "x1", "y1", upp));
                 outcome.to = input.to.or_else(|| point_of(&data, "x2", "y2", upp));
-                if directed && platform_of(lease) == DevicePlatform::Ios {
-                    // The size came from a snapshot, which re-issued the refs.
-                    state.expire_refs();
-                    outcome.text = Some("Refs from earlier snapshots expired: take a snapshot.".to_owned());
+                if sizing.get() {
+                    outcome.text = Some(REFS_EXPIRED.to_owned());
                 }
             }
             DeviceActionKind::Scroll => {
@@ -881,7 +900,7 @@ impl Executor {
             }
             DeviceActionKind::OpenApp => {
                 state.session_open.set(true);
-                outcome.text = Some(format!("Opened {}. Refs from earlier snapshots expired: take a snapshot.", or_undefined(input.app.as_ref())));
+                outcome.text = Some(format!("Opened {}. {REFS_EXPIRED}", or_undefined(input.app.as_ref())));
             }
             DeviceActionKind::Wait => outcome.text = Some("Found it.".to_owned()),
             _ => {}
@@ -962,7 +981,11 @@ impl DeviceActionExecutor for Executor {
         let state = self.state_of(&ctx.lease);
         let outcome = match ctx.host.perform_action(&ctx.lease, input, signal).await? {
             Some(own) => own,
-            None => self.run_action(ctx, input, signal).await?,
+            None => {
+                let sizing = Cell::new(false);
+                let ran = self.run_action(ctx, input, signal, &sizing).await;
+                ran.map_err(|error| if sizing.get() { with_refs_expired(error) } else { error })?
+            }
         };
         if let Some(refs) = &outcome.refs {
             state.refs.replace(refs.clone());

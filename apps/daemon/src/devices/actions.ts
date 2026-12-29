@@ -499,6 +499,8 @@ function leftSessionApp(error: unknown): { expected: string; foreground: string 
   return { expected: expectedPackage, foreground: foregroundPackage };
 }
 
+const REFS_EXPIRED = "Refs from earlier snapshots expired: take a snapshot.";
+
 function appIdOf(data: Record<string, unknown>): string | null {
   for (const key of ["appId", "bundleId", "appBundleId", "package", "packageName"]) {
     const value = data[key];
@@ -607,14 +609,24 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   /**
    * The screen in points as it is now. The lease's size is the boot's: a rotation or a fold, the
    * agent's or the user's, changes it, so it stands in only when the device does not tell.
+   * `sizing.snapshot` turns true when it takes a snapshot, whose refs the agent never sees.
    */
-  const currentScreen = async (ctx: DeviceActionContext, signal: AbortSignal): Promise<{ width: number; height: number } | null> => {
+  const currentScreen = async (ctx: DeviceActionContext, signal: AbortSignal, sizing: { snapshot: boolean }): Promise<{ width: number; height: number } | null> => {
     const { lease } = ctx;
+    const state = stateOf(lease);
+    const unseenSnapshot = async () => {
+      // A snapshot that fails may have re-issued the refs too.
+      sizing.snapshot = true;
+      try {
+        return await snapshot(ctx, signal);
+      } finally {
+        state.refs = {};
+      }
+    };
     const booted = lease.screen ? { width: lease.screen.width, height: lease.screen.height } : null;
     try {
-      if (platformOf(lease) === "ios") return (await snapshot(ctx, signal)).viewport ?? booted;
-      const state = stateOf(lease);
-      if (!booted && state.density === null) await snapshot(ctx, signal);
+      if (platformOf(lease) === "ios") return (await unseenSnapshot()).viewport ?? booted;
+      if (!booted && state.density === null) await unseenSnapshot();
       const displays = await hostRun(ctx, "adb", ["-s", lease.deviceId!, "shell", "dumpsys", "window", "displays"], signal, "Reading the screen size");
       const size = /\bcur=(\d+)x(\d+)/.exec(displays);
       const upp = unitsPerPoint(lease, state);
@@ -675,11 +687,21 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
   };
 
   const execute = async (ctx: DeviceActionContext, input: DeviceActionInput, signal: AbortSignal): Promise<DeviceActionOutcome> => {
+    const sizing = { snapshot: false };
+    try {
+      return await runAction(ctx, input, signal, sizing);
+    } catch (error) {
+      if (sizing.snapshot && isDeviceError(error)) error.message = `${error.message.replace(/\.$/, "")}. ${REFS_EXPIRED}`;
+      throw error;
+    }
+  };
+
+  const runAction = async (ctx: DeviceActionContext, input: DeviceActionInput, signal: AbortSignal, sizing: { snapshot: boolean }): Promise<DeviceActionOutcome> => {
     const { lease } = ctx;
     if (lease.deviceId === null) throw new DeviceError("UNAVAILABLE", "The device is still starting. Call list_devices to see when it is ready.");
     const state = stateOf(lease);
     const directed = input.action === "swipe" && input.direction !== undefined;
-    const screen = directed ? await currentScreen(ctx, signal) : null;
+    const screen = directed ? await currentScreen(ctx, signal, sizing) : null;
     const upp = unitsPerPoint(lease, state);
     const plan = planAction(input, { platform: platformOf(lease), deviceId: lease.deviceId, unitsPerPoint: upp, screen });
     if (plan.via === "special") return special(ctx, input, plan.kind, signal);
@@ -720,11 +742,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
         const to = input.to ?? pointOf(data, "x2", "y2", upp);
         if (from) outcome.from = from;
         if (to) outcome.to = to;
-        if (directed && platformOf(lease) === "ios") {
-          // The size came from a snapshot, which re-issued the refs.
-          state.refs = {};
-          outcome.text = "Refs from earlier snapshots expired: take a snapshot.";
-        }
+        if (sizing.snapshot) outcome.text = REFS_EXPIRED;
         break;
       }
       case "scroll": {
@@ -736,7 +754,7 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
       }
       case "open_app":
         state.sessionOpen = true;
-        outcome.text = `Opened ${input.app}. Refs from earlier snapshots expired: take a snapshot.`;
+        outcome.text = `Opened ${input.app}. ${REFS_EXPIRED}`;
         break;
       case "wait":
         outcome.text = "Found it.";
