@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { createLocalTailscale } from "../tailscale/local.ts";
 import type { BoxError } from "./errors.ts";
 import { MACOS_ROUTE_MESSAGE, type BlacksmithSetupDriver, type BlacksmithTailnetJoin } from "./settings.ts";
 import { fakeAccounts, testBoxService, type TestService } from "./testing.ts";
@@ -196,6 +197,30 @@ test("a Check that ends after the route changed says nothing about the new one",
   answer.resolve(new Response("", { status: 401 }));
   const { publicUrl, reachable, reachableMessage } = await checked;
   assert.deepEqual({ publicUrl, reachable, reachableMessage }, { publicUrl: "https://b.example.test", reachable: "unknown", reachableMessage: null });
+});
+
+test("the connection still shows Tailscale on this machine when a Tailscale change ends during its read", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orq-box-connection-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const reading = deferred();
+  const release = deferred();
+  const localTailscale = createLocalTailscale({
+    daemonHttp: () => ({ host: "127.0.0.1", port: 47831 }),
+    user: () => "orq",
+    run: async (_file, args) => {
+      if (args[0] === "status") {
+        reading.resolve();
+        await release.promise;
+      }
+      return { stdout: '{"BackendState":"Running"}', stderr: "" };
+    }
+  });
+  const { settings } = testBoxService({ baseDir: root, overrides: { localTailscale } }).service;
+  const shown = settings.loadConnectionSettings();
+  await reading.promise;
+  assert.ok((await localTailscale.setOperator()).ok);
+  release.resolve();
+  assert.equal((await shown).tailscale.local?.running, true);
 });
 
 test("nothing is re-run before an account is picked; the identity is validated", async (t) => {

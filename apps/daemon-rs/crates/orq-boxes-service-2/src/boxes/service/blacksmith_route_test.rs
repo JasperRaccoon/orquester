@@ -14,6 +14,7 @@ use orq_boxes_service_1::boxes::service::settings::{
     BlacksmithActionNeeded, BlacksmithAdapterSetup, BlacksmithControlRepo, BlacksmithTailnetJoin, BoxHostingAccounts, BoxSettings, CreateBoxRepoOptions, EnsureControlRepoOptions,
     MACOS_ROUTE_MESSAGE, ResolvedBoxClone, StoredStep,
 };
+use orq_boxes_service_1::boxes::tailscale::local::{CommandRunner, DaemonHttpAddress, LocalTailscaleDeps, RunResult, create_local_tailscale};
 use orq_root_4::boxes::service::errors::BoxServiceErrorCode;
 use rt::{Deferred, Error, Result};
 use rt::abort::AbortSignal;
@@ -308,6 +309,37 @@ async fn a_check_says_nothing_about_a_newer_route() {
     let shown = checked.await.unwrap();
     assert_eq!((shown.public_url.as_deref(), shown.reachable, shown.reachable_message), (Some("https://b.example.test"), BoxReachable::Unknown, None));
     h.stop().await;
+}
+
+/// the connection still shows Tailscale on this machine when a Tailscale change ends during its read
+#[rt::test]
+async fn a_tailscale_change_during_the_read_hides_nothing() {
+    let root = temp_dir("orq-box-connection-");
+    let (reading, release) = (Deferred::new(), Deferred::new());
+    let (reached, released) = (reading.clone(), release.clone());
+    let run: CommandRunner = Rc::new(move |_, args, _| {
+        let (reached, released, waits) = (reached.clone(), released.promise(), args[0] == "status");
+        Box::pin(async move {
+            if waits {
+                reached.resolve(());
+                released.await;
+            }
+            Ok(RunResult { stdout: r#"{"BackendState":"Running"}"#.into(), stderr: String::new() })
+        })
+    });
+    let daemon_http = Rc::new(|| DaemonHttpAddress { host: "127.0.0.1".into(), port: 47831 });
+    let local = create_local_tailscale(LocalTailscaleDeps { run: Some(run), user: Some(Rc::new(|| "orq".into())), ..LocalTailscaleDeps::new(daemon_http) });
+    let shared = local.clone();
+    let test = test_box_service(TestServiceOptions {
+        overrides: Some(Box::new(move |deps| deps.local_tailscale = Some(shared))),
+        ..TestServiceOptions::new(root.path())
+    });
+    let settings = test.service.settings.clone();
+    let shown = rt::spawn(async move { settings.load_connection_settings().await });
+    reading.promise().await;
+    assert!(local.set_operator().await.is_ok());
+    release.resolve(());
+    assert!(shown.await.tailscale.local.is_some_and(|local| local.running));
 }
 
 /// nothing is re-run before an account is picked; the identity is validated

@@ -514,12 +514,11 @@ export class BoxSettings implements BoxConnectivity {
     return origin ? normalizeOrigin(origin) : null;
   }
 
-  /** The settings with Tailscale on this machine as last read (see {@link loadConnectionSettings}). */
-  connectionSettings(): BoxConnectionSettings {
+  /** The settings, with Tailscale on this machine as last read unless given (see {@link loadConnectionSettings}). */
+  connectionSettings(local = this.deps.localTailscale?.cached() ?? null): BoxConnectionSettings {
     const stored = this.deps.store.connection();
     const secrets = this.deps.store.tailscale();
     const daemonUrl = stored.tailscaleDaemonUrl ?? null;
-    const local = this.deps.localTailscale?.cached() ?? null;
     return {
       mode: this.mode(),
       publicUrl: this.publicUrl(),
@@ -542,8 +541,8 @@ export class BoxSettings implements BoxConnectivity {
 
   /** {@link connectionSettings} after reading Tailscale on this machine (cached briefly). */
   async loadConnectionSettings(): Promise<BoxConnectionSettings> {
-    await this.deps.localTailscale?.state();
-    return this.connectionSettings();
+    // Not from the cache: a serve change made meanwhile empties it.
+    return this.connectionSettings(await this.deps.localTailscale?.state());
   }
 
   async setConnection(body: SetBoxConnectionRequest | undefined): Promise<BoxConnectionSettings> {

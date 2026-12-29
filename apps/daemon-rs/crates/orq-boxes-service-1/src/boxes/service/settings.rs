@@ -740,10 +740,13 @@ impl BoxSettings {
 
     /// The settings with Tailscale on this machine as last read (see [`Self::load_connection_settings`]).
     pub fn connection_settings(&self) -> BoxConnectionSettings {
+        self.connection_settings_with(self.deps.local_tailscale.as_ref().and_then(|local| local.cached()))
+    }
+
+    fn connection_settings_with(&self, local: Option<orq_api_5::api_pkg::BoxLocalTailscale>) -> BoxConnectionSettings {
         let stored = self.deps.store.connection();
         let secrets = self.deps.store.tailscale();
         let daemon_url = stored.tailscale_daemon_url.flatten();
-        let local = self.deps.local_tailscale.as_ref().and_then(|local| local.cached());
         let last_check = stored.last_check;
         BoxConnectionSettings {
             mode: self.mode(),
@@ -771,10 +774,12 @@ impl BoxSettings {
 
     /// [`Self::connection_settings`] after reading Tailscale on this machine (cached briefly).
     pub async fn load_connection_settings(&self) -> BoxConnectionSettings {
-        if let Some(local) = &self.deps.local_tailscale {
-            local.state(LocalTailscaleReadOptions::default()).await;
-        }
-        self.connection_settings()
+        // Not from the cache: a serve change made meanwhile empties it.
+        let local = match &self.deps.local_tailscale {
+            Some(local) => Some(local.state(LocalTailscaleReadOptions::default()).await),
+            None => None,
+        };
+        self.connection_settings_with(local)
     }
 
     /// Save the parts of `body` (a `SetBoxConnectionRequest`) that are there.
