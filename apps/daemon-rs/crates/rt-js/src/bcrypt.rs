@@ -1,5 +1,5 @@
 //! `bcryptjs` 3: `$2a$`, `$2b$`, `$2y$` and `$2$` hashes. Only the first 72 bytes of a password count.
-use crate::{crypto, num, str16};
+use crate::{crypto, str16};
 use blowfish::Blowfish;
 use rt_core::events::Subscription;
 use rt_core::{Error, Result, blocking};
@@ -27,16 +27,6 @@ impl From<i32> for Salt {
         Self::Rounds(rounds.into())
     }
 }
-impl From<&str> for Salt {
-    fn from(salt: &str) -> Self {
-        Self::Text(salt.into())
-    }
-}
-impl From<&String> for Salt {
-    fn from(salt: &String) -> Self {
-        Self::Text(salt.clone())
-    }
-}
 impl From<String> for Salt {
     fn from(salt: String) -> Self {
         Self::Text(salt)
@@ -55,10 +45,6 @@ pub fn mock_gen_salt_sync(salt: &str) -> Subscription {
 pub fn gen_salt_sync(rounds: i64) -> String {
     MOCK_SALT.with_borrow(Clone::clone).unwrap_or_else(|| new_salt(rounds))
 }
-/// `genSalt(rounds)`.
-pub async fn gen_salt(rounds: i64) -> String {
-    new_salt(rounds)
-}
 fn new_salt(rounds: i64) -> String {
     let rounds = if rounds == 0 { DEFAULT_ROUNDS } else { rounds.clamp(4, 31) };
     format!("$2b${rounds:02}${}", encode64(&crypto::random_bytes(SALT_LEN)))
@@ -67,11 +53,6 @@ fn new_salt(rounds: i64) -> String {
 /// `hashSync(password, salt)`: on this thread (some 200 ms at 12 rounds).
 pub fn hash_sync(password: &str, salt: impl Into<Salt>) -> Result<String> {
     digest(password, &text_of(salt.into()))
-}
-/// `hash(password, salt)`: off the event loop, which bcryptjs keeps free by working in slices.
-pub async fn hash(password: &str, salt: impl Into<Salt>) -> Result<String> {
-    let (password, salt) = (password.to_owned(), text_of(salt.into()));
-    blocking(move || digest(&password, &salt)).await
 }
 fn text_of(salt: Salt) -> String {
     match salt {
@@ -94,37 +75,6 @@ pub async fn compare(password: &str, hash: &str) -> Result<bool> {
 }
 fn same(known: &str, unknown: &str) -> bool {
     subtle::ConstantTimeEq::ct_eq(known.as_bytes(), unknown.as_bytes()).into()
-}
-
-/// `getRounds(hash)`; `None` where it is NaN.
-pub fn get_rounds(hash: &str) -> Option<i64> {
-    let rounds = num::parse_int(hash.split('$').nth(2)?, 10);
-    (!rounds.is_nan()).then_some(rounds as i64)
-}
-/// `getSalt(hash)`: its first 29 characters.
-pub fn get_salt(hash: &str) -> Result<String> {
-    match str16::len(hash) {
-        60 => Ok(str16::substring(hash, 0, 29).into_owned()),
-        n => Err(Error::new(format!("Illegal hash length: {n} != 60"))),
-    }
-}
-/// `truncates(password)`: whether some of it is past the 72 bytes that count.
-pub fn truncates(password: &str) -> bool {
-    password.len() > 72
-}
-/// `encodeBase64(bytes, length)` in bcrypt's own alphabet; `Illegal len` for 0 or more than there are.
-pub fn encode_base64(bytes: &[u8], length: usize) -> Result<String> {
-    match length {
-        0 => Err(illegal_length(0)),
-        n => bytes.get(..n).map(encode64).ok_or_else(|| illegal_length(n)),
-    }
-}
-/// `decodeBase64(text, length)`: at most `length` bytes, up to the first character that is not of the alphabet.
-pub fn decode_base64(text: &str, length: usize) -> Result<Vec<u8>> {
-    if length == 0 { Err(illegal_length(0)) } else { Ok(decode64(&str16::units(text), length)) }
-}
-fn illegal_length(n: usize) -> Error {
-    Error::new(format!("Illegal len: {n}"))
 }
 
 fn encode64(bytes: &[u8]) -> String {
