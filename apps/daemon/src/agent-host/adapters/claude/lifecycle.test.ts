@@ -16,6 +16,7 @@ import { promises as fs } from "node:fs";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
+import { PassThrough } from "node:stream";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 
 import type {
@@ -45,7 +46,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BoxRequestOptions } from "../../../boxes/contracts.ts";
 import { localBoxConnection } from "../../../boxes/testing.ts";
 import { createAgentHostBoxes } from "../../boxes/index.ts";
-import { recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection } from "../../boxes/testing.ts";
+import { recordingSync, recordingTokens, redirectedBoxConnection, rootedReadsBoxConnection, writeLoginShell } from "../../boxes/testing.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 
 /** `beforeEach` mocks the global ones, and a guard on a mocked timer never fires by itself. */
@@ -2757,30 +2758,62 @@ async function backgroundShell(
   return { harness, peer };
 }
 
+const WINDOWS_HOME = "C:\\Users\\dev";
+
 /**
  * A chat whose CLI runs in a box whose files are those below `root` (this
  * machine's own at the same paths are not the box's), on the account home
- * `configDir`.
+ * `configDir`. A `windows` box maps this machine's paths to below `C:\\orq`.
  */
 async function boxChat(
   root: string,
-  configDir: string
-): Promise<{ options: HarnessOptions; start: StartSessionInput; setLink: (link: "up" | "down" | "silent") => void }> {
+  configDir: string,
+  { windows = false }: { windows?: boolean } = {}
+): Promise<{
+  options: HarnessOptions;
+  start: StartSessionInput;
+  /** `silent`: nothing answers. `stalled`: a file read brings its first bytes and then nothing. */
+  setLink: (link: "up" | "down" | "silent" | "stalled") => void;
+  /** A `stalled` file read has begun. */
+  stalled: Promise<void>;
+}> {
   const home = nodePath.join(root, "box-user");
   const bin = nodePath.join(home, ".local", "bin", "claude");
-  await mkdir(nodePath.dirname(bin), { recursive: true });
-  await writeFile(nodePath.join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', { mode: 0o755 });
+  const shell = await writeLoginShell(home);
   await writeFile(bin, '#!/bin/sh\necho "9.9.9 (stand-in)"\n', { mode: 0o755 });
-  const local = localBoxConnection({ sys: { home, shell: nodePath.join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  const local = localBoxConnection(
+    windows
+      ? { sys: { os: "win32", home: WINDOWS_HOME, agentPath: "C:\\orq\\orq-agent.exe" }, paths: { kind: "windows-prefix", prefix: "C:\\orq" } }
+      : { sys: { home, shell, agentPath: "/opt/orq-agent" } }
+  );
+  if (windows) {
+    const exec = local.exec.bind(local);
+    // PowerShell's PATH, `where.exe claude` and `claude --version`.
+    const said: Record<string, string> = { "powershell.exe": "C:\\Windows", "where.exe": `${WINDOWS_HOME}\\claude.exe` };
+    local.exec = ({ command }) => exec({ command: "/bin/echo", args: [said[command] ?? "9.9.9 (stand-in)"] });
+  }
   let silent = false;
+  let stalling = false;
   const answer = local.request.bind(local) as (method: string, params: unknown, options?: BoxRequestOptions) => Promise<unknown>;
   // A box that does not answer: the request ends with its own time limit, or later than a tail's read may take.
   local.request = ((method: string, params: unknown, options?: BoxRequestOptions) => {
+    // The directories of a Windows path are not made on this machine.
+    if (windows && method === "agent.ensurePaths") return Promise.resolve();
     if (!silent) return answer(method, params, options);
     return (options?.timeoutMs ?? 30_000) < 5_000
       ? Promise.reject(Object.assign(new Error(`${method} timed out`), { code: "TIMEOUT" }))
       : new Promise(() => {});
   }) as typeof local.request;
+  const { promise: stalled, resolve: stall } = createDeferred<void>();
+  const readFile = local.readFile.bind(local);
+  local.readFile = async (path, options = {}) => {
+    if (!stalling) return readFile(path, options);
+    const stream = new PassThrough();
+    options.signal?.addEventListener("abort", () => stream.destroy(new Error("Aborted")), { once: true });
+    for await (const chunk of await readFile(path, { ...options, length: 4 })) stream.write(chunk);
+    stall();
+    return stream;
+  };
   const connection = redirectedBoxConnection(rootedReadsBoxConnection(local, root), nodePath.join(root, "writes"));
   const logger = { debug() {}, info() {}, warn() {}, error() {} };
   return {
@@ -2807,8 +2840,10 @@ async function boxChat(
     },
     setLink: (link) => {
       silent = link === "silent";
+      stalling = link === "stalled";
       local.setConnected(link !== "down");
-    }
+    },
+    stalled
   };
 }
 
@@ -2825,6 +2860,8 @@ describe("claude adapter — box chats", () => {
       const harness = await makeHarness(chat.options);
       await harness.adapter.startSession({ ...chat.start, cwd });
       assert.deepEqual((await harness.adapter.sessionCatalog!(START.threadId))?.skills, []);
+      await waitForFileIO();
+      assert.equal((await harness.adapter.refreshSnapshot()).workspaceSnapshots, undefined);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -2962,6 +2999,52 @@ describe("claude adapter — background shells", () => {
       await harness.waitFor("task.completed", seen);
       const drained = findEvent(harness.events, "content.delta", seen);
       assert.equal(drained?.payload.delta, "# pass 1\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a box link that goes silent in the middle of a read of the output file does not end its tail", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
+    try {
+      const outputFile = nodePath.join(dir, `${SHELL_TASK}.output`);
+      const box = nodePath.join(dir, "box");
+      await mkdir(nodePath.join(box, dir), { recursive: true });
+      await writeFile(nodePath.join(box, outputFile), "ok 1\nok 2\n", "utf8");
+      const chat = await boxChat(box, nodePath.join(dir, "account"));
+      const { harness } = await backgroundShell(outputFile, chat);
+
+      let seen = harness.events.length;
+      chat.setLink("stalled");
+      harness.advance(750);
+      await chat.stalled;
+      await harness.drain();
+      harness.advance(3_000);
+      await harness.drain();
+      chat.setLink("up");
+      harness.advance(2_000);
+      const first = await harness.waitFor("content.delta", seen);
+      assert.equal(first.payload.delta, "ok 1", "what had arrived is kept");
+      seen = harness.events.indexOf(first) + 1;
+      const rest = await harness.waitFor("content.delta", seen);
+      assert.equal(rest.payload.delta, "\nok 2\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a Windows box's output file is tailed at the path the CLI abbreviated", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "orq-bgshell-"));
+    try {
+      const box = nodePath.join(dir, "box");
+      const chat = await boxChat(box, nodePath.join(dir, "account"), { windows: true });
+      await mkdir(nodePath.join(box, "Users", "dev", "tasks"), { recursive: true });
+      await writeFile(nodePath.join(box, "Users", "dev", "tasks", `${SHELL_TASK}.output`), "of the box\n", "utf8");
+      const { harness } = await backgroundShell(`~\\tasks\\${SHELL_TASK}.output`, chat);
+      const seen = harness.events.length;
+      harness.advance(750);
+      const polled = await harness.waitFor("content.delta", seen);
+      assert.equal(polled.payload.delta, "of the box\n");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -3900,6 +3983,30 @@ describe("claude adapter — workflow agents' transcripts", () => {
       const call = await harness.waitFor("item.started");
       assert.equal(call.itemId, "toolu_read");
       assert.equal(call.agentId, MEMBER);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a Windows box's transcripts are read at the backslash paths its CLI names", async () => {
+    const root = await mkdtemp(nodePath.join(tmpdir(), "orq-workflow-box-"));
+    try {
+      const configDir = nodePath.join(root, "account");
+      const chat = await boxChat(nodePath.join(root, "box"), configDir, { windows: true });
+      const harness = await makeHarness(chat.options);
+      await harness.adapter.startSession(chat.start);
+      const peer = harness.peers[0]!;
+      await harness.turn("run the workflow");
+      const transcriptDir = nodePath.join(configDir, "projects", "-work-project", "sess-1", "subagents", "workflows", "wf_test");
+      launchWorkflow(peer, `C:\\orq${transcriptDir.replace(/\//g, "\\")}`);
+      await harness.waitFor("task.started");
+      const inBox = nodePath.join(root, "box", "orq", transcriptDir);
+      await mkdir(inBox, { recursive: true });
+      await writeFile(nodePath.join(inBox, "agent-a1b2c3.jsonl"), toolCall("toolu_read"), "utf8");
+      peer.emit(workflowSnapshot("progress"));
+      await harness.waitFor("task.progress");
+      harness.advance(750);
+      assert.equal((await harness.waitFor("item.started")).itemId, "toolu_read");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

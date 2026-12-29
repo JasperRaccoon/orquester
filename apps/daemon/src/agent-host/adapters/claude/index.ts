@@ -297,7 +297,8 @@ export async function createClaudeAdapterWith(
     if (snapshot === undefined) {
       // A first session should not wait on a full probe, but it must not run
       // with an empty model catalogue either; the probe is cheap and cached.
-      await refreshSnapshot({ cwd: input.cwd, home: input.home }).catch(() => undefined);
+      // boxes: what this machine has around a box project's path is not the chat's.
+      await refreshSnapshot({ ...(input.box === undefined ? { cwd: input.cwd } : {}), home: input.home }).catch(() => undefined);
     }
 
     const session = new ClaudeSession({
@@ -359,7 +360,7 @@ export async function createClaudeAdapterWith(
       // The per-cwd skills overlay is refreshed off the session start, forked
       // so it never delays the turn, under the thread's own home so
       // the user-scope skills are that account's.
-      refreshWorkspace(input.cwd, input.home);
+      if (input.box === undefined) refreshWorkspace(input.cwd, input.home);
       return record;
     } catch (error) {
       sessions.delete(input.threadId);

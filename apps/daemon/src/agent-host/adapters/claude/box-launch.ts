@@ -44,6 +44,7 @@ import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, type McpBridgePlan, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
 import { joinBoxPath } from "../../boxes/launch-info.ts";
+import { DeadlineExceededError, withDeadline } from "../../support/deadline.ts";
 import type { TailSource } from "../../support/tail-file.ts";
 import { claudeBoxCredentials, isOwnBoxLogin, NOT_OURS, readOwnBoxFile } from "../../../boxes/broker/credentials.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
@@ -52,7 +53,10 @@ import type { ClaudeProfileLaunch, ClaudeProfileLaunchFiles } from "./profile-la
 
 type Doc = Record<string, unknown>;
 
-/** A link that drops in silence counts as connected until its keepalive notices: a tail asks again rather than wait for that. */
+/**
+ * A link that drops in silence counts as connected until its keepalive notices: a tail asks again
+ * rather than wait for that. Below the deadline of the session's own tail reads, which ends a tail.
+ */
 const BOX_TAIL_ANSWER_TIMEOUT_MS = 3_000;
 
 /** The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript. */
@@ -63,18 +67,33 @@ export class BoxTailSource implements TailSource {
   async read(path: string, { offset, limit, followLink }: Parameters<TailSource["read"]>[1]): ReturnType<TailSource["read"]> {
     const { connection } = this;
     if (!connection.connected) return null;
-    try {
+    const late = new AbortController();
+    const arrived: Buffer[] = [];
+    let start = 0;
+    const answer = async (): Promise<void> => {
       const found = await connection.request("fs.stat", { path, followSymlinks: followLink }, { timeoutMs: BOX_TAIL_ANSWER_TIMEOUT_MS });
       if (found === null) throw fsError("ENOENT", `no such file or directory in the box, '${path}'`);
       if (found.kind !== "file") throw fsError("EINVAL", `not a file in the box, '${path}'`);
-      const start = found.size < offset ? 0 : offset;
+      start = found.size < offset ? 0 : offset;
       const length = Math.min(found.size - start, limit);
-      if (length <= 0) return { start, bytes: Buffer.alloc(0) };
-      return { start, bytes: await collect(await connection.readFile(path, { offset: start, length }), length) };
+      if (length <= 0 || late.signal.aborted) return;
+      await collect(await connection.readFile(path, { offset: start, length, signal: late.signal }), length, arrived);
+    };
+    try {
+      await withDeadline(answer, {
+        label: "claude/box-tail",
+        timeoutMs: BOX_TAIL_ANSWER_TIMEOUT_MS,
+        onTimeout: () => late.abort()
+      });
     } catch (error) {
+      if (error instanceof DeadlineExceededError) {
+        // What a slow link brought is the file's all the same: the next read goes on after it.
+        return arrived.length > 0 ? { start, bytes: Buffer.concat(arrived) } : null;
+      }
       if (!connection.connected || errnoOf(error) === "TIMEOUT" || linkDownError(error, connection.boxId) !== null) return null;
       throw error;
     }
+    return { start, bytes: Buffer.concat(arrived) };
   }
 }
 

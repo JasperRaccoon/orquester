@@ -107,9 +107,11 @@ function assertReadLength(length: number): void {
   if (!Number.isSafeInteger(length) || length < 0) throw new RangeError(`A read needs a length in bytes (got ${length})`);
 }
 
-/** The stream's bytes; more than `length` (a box ignoring the range it was asked for) fails. */
-export async function collect(stream: Readable, length: number): Promise<Buffer> {
-  const chunks: Buffer[] = [];
+/**
+ * The stream's bytes; more than `length` (a box ignoring the range it was asked for) fails.
+ * `chunks` holds what has arrived meanwhile, for a caller that gives up on the rest.
+ */
+export async function collect(stream: Readable, length: number, chunks: Buffer[] = []): Promise<Buffer> {
   let total = 0;
   for await (const chunk of stream) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
