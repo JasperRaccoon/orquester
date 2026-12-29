@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { defaultRuntimeModeFor, findReasoningDescriptor, type ProviderSnapshot, type RuntimeEvent } from "@orquester/api/agent-chat";
 import { createFakeContext } from "../codex/testing.ts";
 import { adapterFactory } from "../index.ts";
+import { AntigravityEvents } from "./events.ts";
 import { pendingAntigravitySnapshot } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
 import { systemClock } from "../../orchestration/runtime-seams.ts";
@@ -220,4 +221,27 @@ test("full access grants only one use and leaves interactions to the user", asyn
   const failure = await next("turn.completed");
   assert.equal(failure.payload.state, "failed");
   assert.doesNotMatch(JSON.stringify(failure), /private token data/);
+});
+
+test("an odd update costs a warning or its own row, never the turn or the updates after it", () => {
+  const rows: RuntimeEvent[] = [];
+  const events = new AntigravityEvents(createFakeContext().context, "t", event => rows.push(event));
+  events.turnId = "turn-1";
+  const update = (value: unknown) => events.update(value as Parameters<AntigravityEvents["update"]>[0]);
+  update({ sessionUpdate: "agent_message_chunk" });
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: 5 } });
+  update({ sessionUpdate: "tool_call", toolCallId: 7, title: "T" });
+  update({ sessionUpdate: "tool_call", toolCallId: "1", title: "T", kind: "edit" });
+  update({ sessionUpdate: "tool_call_update", toolCallId: "1", title: null, kind: ["x"] });
+  update({ sessionUpdate: "session_info_update", title: 3 });
+  update({ sessionUpdate: "plan", entries: [null, { content: 5 }] });
+  assert.throws(() => update({ sessionUpdate: "plan" }), /Cannot read properties of undefined \(reading 'map'\)/);
+  const row = { itemType: "file_change", title: "T", data: {}, status: "inProgress" };
+  assert.deepEqual(rows.map(event => [event.type, JSON.parse(JSON.stringify(event.payload))]), [
+    ["runtime.warning", { message: "Unsupported Antigravity message content." }],
+    ["runtime.warning", { message: "Antigravity sent a tool call without an id." }],
+    ["item.started", row],
+    ["item.updated", row],
+    ["turn.plan.updated", { plan: [{ step: "", status: "pending" }] }]
+  ]);
 });

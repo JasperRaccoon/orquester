@@ -138,7 +138,7 @@ fn threw() -> Value {
     warning("acp: notification handler for session/update threw")
 }
 
-/// an odd update costs a warning or its own row, never the turn or the updates after it
+/// "an odd update costs a warning or its own row, never the turn or the updates after it"
 #[rt::test]
 async fn odd_updates() {
     let s = scripted(initialize(), json!({ "sessionId": "s" })).await;
@@ -158,7 +158,8 @@ async fn odd_updates() {
         update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "1", "status": "failed", "kind": null })),
         update(json!({ "sessionUpdate": "tool_call", "toolCallId": "2", "title": "Run mcp_orquester_list_x?", "kind": "read" })),
         update(json!({ "sessionUpdate": "tool_call", "toolCallId": 7, "title": "" })),
-        update(json!({ "sessionUpdate": "plan", "entries": [{ "content": "x", "status": "in_progress" }, { "content": "y", "status": "completed" }] })),
+        update(json!({ "sessionUpdate": "tool_call", "toolCallId": "7", "title": "" })),
+        update(json!({ "sessionUpdate": "plan", "entries": [{ "content": "x", "status": "in_progress" }, { "content": "y", "status": "completed" }, null, { "content": 5 }] })),
         update(json!({ "sessionUpdate": "plan" })),
         update(json!({ "sessionUpdate": "session_info_update", "title": " " })),
         update(json!({ "sessionUpdate": "session_info_update", "title": "N" })),
@@ -188,16 +189,17 @@ async fn odd_updates() {
         item("started", "agy-2", json!({ "itemType": "assistant_message", "status": "inProgress" })),
         json!({ "type": "content.delta", "itemId": "agy-2", "payload": { "streamKind": "assistant_text", "delta": "a" } }),
         warning("Unsupported Antigravity message content."),
-        threw(),
+        warning("Unsupported Antigravity message content."),
         item("completed", "agy-2", json!({ "itemType": "assistant_message", "status": "completed" })),
         json!({ "type": "content.delta", "payload": { "streamKind": "reasoning_text", "delta": "b" } }),
         warning("Antigravity sent a tool call without an id."),
         item("started", "1", edit("file_change", "T", json!({ "a": 1, "token": "<redacted>" }), "inProgress")),
-        item("updated", "1", edit("file_change", "edit", Value::Null, "inProgress")),
-        item("completed", "1", edit("dynamic_tool_call", "Tool", Value::Null, "failed")),
+        item("updated", "1", edit("file_change", "T", Value::Null, "inProgress")),
+        item("completed", "1", edit("file_change", "T", Value::Null, "failed")),
         item("started", "2", ours("inProgress")),
+        warning("Antigravity sent a tool call without an id."),
         item("started", "7", json!({ "itemType": "dynamic_tool_call", "title": "", "data": {}, "status": "inProgress" })),
-        json!({ "type": "turn.plan.updated", "payload": { "plan": [{ "step": "x", "status": "inProgress" }, { "step": "y", "status": "completed" }] } }),
+        json!({ "type": "turn.plan.updated", "payload": { "plan": [{ "step": "x", "status": "inProgress" }, { "step": "y", "status": "completed" }, { "step": "", "status": "pending" }] } }),
         threw(),
         json!({ "type": "thread.metadata.updated", "payload": { "name": "N" } }),
         json!({ "type": "thread.token-usage.updated", "payload": { "usage": { "usedTokens": 0, "maxTokens": 9 } } }),
