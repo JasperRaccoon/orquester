@@ -244,7 +244,7 @@ export interface PersistedRun extends Omit<WorkflowRun, "blocks"> {
   gateNotices?: Record<string, string>;
   /**
    * The expressions that filter a secret in the saved prompts this run rendered (`secrets.X | upper`):
-   * no definition holds them, and the run, its children and its logs redact what they make.
+   * no definition holds them, and the run, its children and its logs redact what they make. Never on the wire.
    */
   secretExpressions?: string[];
 }

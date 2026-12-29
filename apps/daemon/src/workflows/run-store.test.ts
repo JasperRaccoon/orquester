@@ -240,6 +240,7 @@ test("toRunSummary / persistedRunToWire: bookkeeping stripped, outputs cut to th
     error: "boom",
     retryOf: "run-v",
     seededOutputs: { a: 1 },
+    secretExpressions: ["secrets.KEY | upper"],
     blocks: {
       a: { nodeId: "a", name: "A", type: "code", status: "succeeded", attempt: 1, output: { small: true } },
       b: { nodeId: "b", name: "B", type: "code", status: "succeeded", attempt: 1, output: big, outputFile: "/x/output.json" },
@@ -259,7 +260,7 @@ test("toRunSummary / persistedRunToWire: bookkeeping stripped, outputs cut to th
   assert.equal(summary.retryOf, "run-v");
   assert.ok(!("definition" in summary) && !("triggerPayload" in summary) && !("blocks" in summary));
   const wire = persistedRunToWire(persisted);
-  assert.ok(!("version" in wire) && !("depth" in wire) && !("seededOutputs" in wire));
+  assert.ok(!("version" in wire) && !("depth" in wire) && !("seededOutputs" in wire) && !("secretExpressions" in wire));
   assert.deepEqual(wire.blocks.a!.output, { small: true });
   assert.equal(wire.blocks.a!.outputTruncated, undefined);
   assert.equal(wire.blocks.b!.outputTruncated, true);

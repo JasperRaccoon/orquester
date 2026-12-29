@@ -632,7 +632,7 @@ pub struct PersistedRun {
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gate_notices: Option<IndexMap<String, String>>,
     /// The expressions that filter a secret in the saved prompts this run rendered (`secrets.X | upper`): no definition holds them, and
-    /// the run, its children and its logs redact what they make.
+    /// the run, its children and its logs redact what they make. Never on the wire.
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub secret_expressions: Option<Vec<String>>,
     /// The record this run was read from, when these fields do not say all of it (another version's): written back with it.

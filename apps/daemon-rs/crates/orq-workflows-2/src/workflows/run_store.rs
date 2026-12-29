@@ -123,7 +123,7 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
 fn cut_store_keys(run: &mut Value) {
     cut_store_keys_of_blocks(run);
     let Value::Object(run) = run else { return };
-    for key in ["version", "depth", "seededOutputs", "fromNodeId", "subWorkflows", "parentAttempt", "gateNotices"] {
+    for key in ["version", "depth", "seededOutputs", "fromNodeId", "subWorkflows", "parentAttempt", "gateNotices", "secretExpressions"] {
         run.shift_remove(key);
     }
 }

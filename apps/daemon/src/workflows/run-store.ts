@@ -59,12 +59,12 @@ function previewOutput(output: unknown): { output: unknown; truncated: boolean }
 
 /**
  * A persisted run as the wire serves it (`GET /api/workflow-runs/:runId` without the engine): the
- * store's own bookkeeping (`version`, `depth`, `seededOutputs`, `fromNodeId`, the frozen
+ * store's own bookkeeping (`version`, `depth`, `seededOutputs`, `fromNodeId`, `secretExpressions`, the frozen
  * `subWorkflows` — as their revisions only —, each block's
  * `waitingOn` and `outputFile`) is dropped and every block output is cut to the inline preview.
  */
 export function persistedRunToWire(run: PersistedRun): WorkflowRun {
-  const { version: _version, depth: _depth, seededOutputs: _seeded, fromNodeId: _from, subWorkflows: _frozen, parentAttempt: _attempt, gateNotices: _notices, blocks, ...rest } = run;
+  const { version: _version, depth: _depth, seededOutputs: _seeded, fromNodeId: _from, subWorkflows: _frozen, parentAttempt: _attempt, gateNotices: _notices, secretExpressions: _expressions, blocks, ...rest } = run;
   const wireBlocks: Record<string, WorkflowBlockRun> = {};
   const previewed = <T extends { output?: unknown; outputTruncated?: boolean }>(wire: T, outputFile: string | undefined): T => {
     if (wire.output !== undefined) {
