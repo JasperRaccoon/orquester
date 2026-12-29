@@ -4,13 +4,11 @@ use crate::params::{Params, bind};
 use crate::{Database, Row, Value};
 use rt_core::{Error, Result};
 use rusqlite::ffi;
-use serde::{Deserialize, Serialize};
 use std::ffi::c_int;
 use std::rc::Rc;
 
 /// What `run` reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunResult {
     /// Rows this statement inserted, updated or deleted (triggers and foreign keys not counted).
     pub changes: i64,
