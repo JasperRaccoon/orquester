@@ -448,12 +448,9 @@ async fn stop_interrupts_and_closes_every_chat() {
     assert_eq!(h.pool.size(), 0);
 }
 
-/// adopts a chat from before a restart that still works, and closes one that does not
-#[rt::test]
-async fn adopts_a_chat_from_before_a_restart() {
-    let h = harness(Setup::default()).await;
-    h.port.running.borrow_mut().insert("old-1".to_owned());
-    let record = |session_id: &str, run_id: &str, tasks: i64| KnowledgeWorkerRecord {
+/// A chat on a1 that a previous daemon left running.
+fn record(session_id: &str, run_id: &str, tasks: i64) -> KnowledgeWorkerRecord {
+    KnowledgeWorkerRecord {
         session_id: session_id.to_owned(),
         account_id: "a1".to_owned(),
         run_id: run_id.to_owned(),
@@ -462,7 +459,14 @@ async fn adopts_a_chat_from_before_a_restart() {
         started_at: "t".to_owned(),
         finished_at: None,
         extra: Map::new(),
-    };
+    }
+}
+
+/// adopts a chat from before a restart that still works, and closes one that does not
+#[rt::test]
+async fn adopts_a_chat_from_before_a_restart() {
+    let h = harness(Setup::default()).await;
+    h.port.running.borrow_mut().insert("old-1".to_owned());
     h.pool.adopt(&[record("old-1", "kr_1", 0), record("old-2", "kr_1", 3), record("other-run", "kr_0", 0)]).await;
     h.add_tasks(1).await;
     h.drain(1).await;
@@ -470,4 +474,21 @@ async fn adopts_a_chat_from_before_a_restart() {
     assert_eq!(sessions.len(), 1, "no new chat beside the adopted one");
     assert!(sessions[0].id == "old-1" && answered(&h) == [1], "the adopted chat picked the task up");
     assert!(h.records(Some("old-2")).iter().map(|record| record.state).eq([KnowledgeWorkerRecordState::Done]));
+}
+
+/// keeps an adopted chat whose state cannot be read, and cools its account down when it hits its limit
+#[rt::test]
+async fn keeps_an_adopted_chat_whose_state_cannot_be_read() {
+    let h = harness(manual(1)).await;
+    h.port.unreadable.set(true);
+    h.pool.adopt(&[record("old-1", "kr_1", 0)]).await;
+    assert!(h.port.calls.borrow().is_empty(), "neither read nor closed");
+    h.add_tasks(1).await;
+    flush_async_rounds(20).await;
+    let resets_at = Some("2026-10-23T15:00:00.000Z".to_owned());
+    let limit = WorkerLimit { reason: AccountCooldownReason::UsageLimit, resets_at: resets_at.clone(), message: "You've hit your limit".to_owned() };
+    h.sessions()[0].end(WorkerOutcome::Limit(limit));
+    flush_async_rounds(20).await;
+    assert_eq!(*h.port.cool_downs.borrow(), [FakeCoolDown { account_id: "a1".to_owned(), resets_at }]);
+    assert!(h.sessions()[1..].iter().map(|session| session.account_id.as_str()).eq(["a2"]), "another account takes over");
 }

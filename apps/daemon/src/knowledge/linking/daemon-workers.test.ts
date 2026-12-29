@@ -212,12 +212,50 @@ describe("createDaemonWorkerSessions", () => {
     assert.deepEqual(await sessions.usage("s1"), { in: 1200, out: 47 }, "the interrupted turn's usage counts");
   });
 
+  /** `base` with the chat mid-turn, showing `items`; a read answers 503 while `down` names it. */
+  function parkedApi(items: unknown[], down: "list" | "thread" | null = null): DaemonApi {
+    const { api } = fakeApi();
+    const base = api.request.bind(api);
+    const unavailable = { status: 503, body: { code: "HOST_UNAVAILABLE", message: "The agent host is not running." } };
+    return {
+      async request(method: DaemonMethod, path: string, opts?: { body?: unknown }) {
+        if (method === "GET" && path === agentChatRoutes.thread("s1")) {
+          if (down === "thread") return unavailable;
+          const head = { session: { status: "running", activeTurnId: "t1" } };
+          const thread = { head, turns: [{ turnId: "t1", state: "running" }], items, pending: { approvals: [], userInputs: [] } };
+          return { status: 200, body: { kind: "snapshot", thread } };
+        }
+        if (method === "GET" && path === "/api/sessions") {
+          if (down === "list") return unavailable;
+          const [summary] = (await base(method, path)).body as SessionSummary[];
+          return { status: 200, body: [{ ...summary, chatSessionStatus: "running" }] };
+        }
+        return base(method, path, opts);
+      },
+      subscribe: () => () => undefined
+    } as unknown as DaemonApi;
+  }
+
+  it("sees the usage limit a chat hit while no daemon watched it", async () => {
+    const limit = {
+      kind: "activity", id: "i1", turnId: "t1", activityKind: "runtime.warning", tone: "error", summary: "You've hit your limit",
+      payload: { message: "You've hit your limit", reason: "usage_limit", resetsAt: "2026-10-23T15:00:00.000Z" }, createdAt: "2026-10-23T09:00:00.000Z"
+    };
+    const outcome = await port(parkedApi([limit])).watch("s1", new AbortController().signal);
+    assert.deepEqual(outcome, { kind: "limit", reason: "usage_limit", resetsAt: "2026-10-23T15:00:00.000Z", message: "You've hit your limit" });
+  });
+
+  it("isRunning() never takes a failed read for an ended chat", async () => {
+    assert.equal(await port(parkedApi([], "thread")).isRunning("s1"), true);
+    await assert.rejects(port(parkedApi([], "list")).isRunning("s1"));
+    assert.equal(await port(parkedApi([])).isRunning("gone"), false);
+  });
+
   it("counts every input token of the chat's turns once (cached and cache writes are inside inputTokens) and closes the tab", async () => {
     const { api, requests } = fakeApi();
     const sessions = port(api);
     assert.deepEqual(await sessions.usage("s1"), { in: 1050, out: 40 });
-    await sessions.stop("s1", { interrupt: true });
-    assert.ok(requests.some((r) => r.path === agentChatCommandPath("s1", "interrupt")));
+    await sessions.stop("s1");
     assert.ok(requests.some((r) => r.method === "DELETE" && r.path === "/api/sessions/s1"));
   });
 });

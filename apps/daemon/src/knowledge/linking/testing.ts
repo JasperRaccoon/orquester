@@ -164,10 +164,10 @@ export class FakeWorkerPort implements WorkerSessionPort<WorkerCandidate> {
     return this.withAbort(watch.promise, signal);
   }
 
-  async coolDown(candidate: WorkerCandidate, _memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void> {
-    this.coolDowns.push({ accountId: candidate.accountId, ...(outcome.resetsAt ? { resetsAt: outcome.resetsAt } : {}) });
+  async coolDown(accountId: string, _memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void> {
+    this.coolDowns.push({ accountId, ...(outcome.resetsAt ? { resetsAt: outcome.resetsAt } : {}) });
     const until = outcome.resetsAt ? Date.parse(outcome.resetsAt) : this.now().getTime() + 3_600_000;
-    this.limited.set(candidate.accountId, until);
+    this.limited.set(accountId, until);
   }
 
   /** `interrupt`, `usage` and `stop` calls in order (`interrupt:<id>`, `usage:<id>`, `stop:<id>`). */
@@ -199,10 +199,10 @@ export class FakeWorkerPort implements WorkerSessionPort<WorkerCandidate> {
     }
   }
 
-  async stop(sessionId: string, options: { interrupt: boolean }): Promise<void> {
+  async stop(sessionId: string): Promise<void> {
     this.calls.push(`stop:${sessionId}`);
     const session = this.sessions.find((s) => s.id === sessionId);
-    if (session && !session.stopped) session.stopped = { interrupt: options.interrupt || session.interrupted };
+    if (session && !session.stopped) session.stopped = { interrupt: session.interrupted };
     this.foreignUsage.delete(sessionId);
     this.running.delete(sessionId);
     this.watches.get(sessionId)?.resolve({ kind: "closed" });

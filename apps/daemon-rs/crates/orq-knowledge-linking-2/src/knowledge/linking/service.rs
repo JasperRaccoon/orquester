@@ -1733,7 +1733,7 @@ impl KnowledgeLinkingService {
                 let port = &this.opts.workers;
                 port.interrupt(&session_id).await;
                 let tokens = port.usage(&session_id).await.unwrap_or_default();
-                port.stop(&session_id, false).await;
+                port.stop(&session_id).await;
                 if tokens.r#in > 0 || tokens.out > 0 {
                     let now = this.now();
                     this.with_state(|state| add_tokens(state, now, tokens));

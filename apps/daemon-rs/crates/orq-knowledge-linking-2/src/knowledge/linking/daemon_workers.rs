@@ -19,16 +19,15 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AccountSkip, AccountSkipReason, CreateAgentChatSessionFields, CreateSessionRequest, KnowledgeSessionOwner, KnowledgeSettings, KnowledgeTokenCount,
-    RegistryKind, SessionOwner, SessionSummary,
+    RegistryKind, SessionOwner,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountFailureReason, AgentChatCommandName, ModelSelection, ProviderOptionSelection, ProviderOptionSelectionValue, RuntimeMode, ThreadSessionStatus,
     TurnState,
 };
-use orq_chat_client_1::chat_client::{DaemonApi, SendCommandOptions, ToolError, read_thread, send_command};
+use orq_chat_client_1::chat_client::{DaemonApi, SendCommandOptions, ToolError, list_sessions, read_thread, send_command};
 use orq_config_3::config_pkg::{AccountCooldownReason, AgentChainEntry, AgentModelOption, AgentModelOptionValue, AgentWatchLoopsPolicy};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
-use orq_knowledge_linking_1::knowledge::linking::inbox::KnowledgeLinkingLogger;
 use orq_knowledge_linking_1::knowledge::linking::workers::{
     WorkerCandidate, WorkerLimit, WorkerOutcome, WorkerPause, WorkerPauseReason, WorkerPick, WorkerSessionPort, WorkerStartError,
 };
@@ -37,9 +36,10 @@ use orq_workflows_1::workflows::contracts::{AccountsReader, Clock, CooldownStore
 use orq_workflows_agent_1::workflows::agent::failover::{
     AccountFailure, AgentCandidate, CandidateCheck, CandidateScope, FailoverDeps, FailoverMemory, PickResult, candidate_key, cool_down, pick_candidate,
 };
-use orq_workflows_agent_2::workflows::agent::classify::{AgentBaseline, take_baseline};
+use orq_workflows_agent_1::workflows::agent::families::cooldown_subject;
+use orq_workflows_agent_2::workflows::agent::classify::AgentBaseline;
 use orq_workflows_agent_2::workflows::agent::watch::{
-    WaitForIdleInput, WatchInput, WatchOutcome, autonomous_answers, autonomous_decision, observe, wait_for_idle, watch_agent,
+    WaitForIdleInput, WatchInput, WatchOutcome, autonomous_answers, autonomous_decision, wait_for_idle, watch_agent,
 };
 use rt::abort::{AbortController, AbortSignal};
 use rt::date::Date;
@@ -49,6 +49,8 @@ use serde_json::{Map, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// The agent of every worker chat.
+const WORKER_AGENT: &str = "claude";
 /// The indexing model when the settings name none (a Sonnet-class model).
 const DEFAULT_KNOWLEDGE_MODEL: &str = "sonnet";
 /// A worker's turn never runs this long; past it the chat is treated as failed.
@@ -75,14 +77,11 @@ pub struct DaemonWorkerSessionsDeps {
     pub work_dir: String,
     /// Ensures the managed "Knowledge indexer" profile; answers its id.
     pub ensure_profile: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<String>>>,
-    pub logger: Option<Rc<dyn KnowledgeLinkingLogger>>,
 }
 
 struct DaemonWorkerSessions {
     deps: DaemonWorkerSessionsDeps,
     failover: FailoverDeps,
-    /// Each chat's state before its turn was sent, by session id.
-    baselines: RefCell<IndexMap<String, AgentBaseline>>,
 }
 
 /// The pool's port onto real chats of this daemon.
@@ -93,16 +92,10 @@ pub fn create_daemon_worker_sessions(deps: DaemonWorkerSessionsDeps) -> Rc<dyn W
         cooldowns: deps.cooldowns.clone(),
         clock: deps.clock.clone(),
     };
-    Rc::new(DaemonWorkerSessions { deps, failover, baselines: RefCell::default() })
+    Rc::new(DaemonWorkerSessions { deps, failover })
 }
 
 impl DaemonWorkerSessions {
-    async fn read_baseline(&self, session_id: &str, summary: Option<&SessionSummary>) -> AgentBaseline {
-        let obs = observe(self.deps.api.as_ref(), session_id, None).await;
-        let summary = summary.or_else(|| obs.as_ref()?.summary.as_ref());
-        take_baseline(summary, obs.as_ref().and_then(|obs| obs.snapshot.as_ref()), self.deps.clock.now())
-    }
-
     fn create_body(&self, agent: &AgentCandidate, run_id: &str, profile_id: &str) -> CreateSessionRequest {
         let option = |option: &AgentModelOption| ProviderOptionSelection {
             id: option.id.clone(),
@@ -139,20 +132,24 @@ impl DaemonWorkerSessions {
     }
 }
 
+fn worker_model(settings: &KnowledgeSettings) -> String {
+    json::non_empty(settings.model.as_deref().map(str16::trim)).unwrap_or(DEFAULT_KNOWLEDGE_MODEL).to_owned()
+}
+
 /// The selection chain for the current settings: one Claude entry with the settings' account policy as it is (a legacy `account_id` was already mapped
 /// to its policy when the settings were read).
 fn knowledge_worker_chain(settings: &KnowledgeSettings) -> Vec<AgentChainEntry> {
-    let model = json::non_empty(settings.model.as_deref().map(str16::trim)).unwrap_or(DEFAULT_KNOWLEDGE_MODEL).to_owned();
-    vec![AgentChainEntry { agent: "claude".into(), model, options: Some(vec![]), accounts: settings.account_policy.clone(), extra: Map::new() }]
+    vec![AgentChainEntry {
+        agent: WORKER_AGENT.into(),
+        model: worker_model(settings),
+        options: Some(vec![]),
+        accounts: settings.account_policy.clone(),
+        extra: Map::new(),
+    }]
 }
 
 fn chosen(agent: AgentCandidate) -> WorkerPick {
-    WorkerPick::Chosen(WorkerCandidate {
-        account_id: agent.account_id.clone(),
-        account_label: agent.account_label.clone().filter(|label| !label.is_empty()),
-        model: agent.model.clone(),
-        agent: Some(agent),
-    })
+    WorkerPick::Chosen(WorkerCandidate { account_id: agent.account_id.clone(), model: agent.model.clone(), agent: Some(agent) })
 }
 
 async fn close_session(api: &dyn DaemonApi, session_id: &str) {
@@ -235,27 +232,20 @@ impl WorkerSessionPort for DaemonWorkerSessions {
                 return Err(WorkerStartError::new(format!("The worker chat could not be created: {}", refusal.message), false).into());
             }
         };
-        let baseline = self.read_baseline(&summary.id, Some(&summary)).await;
         let turn = json!({ "input": KNOWLEDGE_WORKER_PROMPT, "interactionMode": "default" });
         if let Err(error) = send_command(api, &summary.id, AgentChatCommandName::Turn, turn, SendCommandOptions::default()).await {
             close_session(api, &summary.id).await;
             return Err(WorkerStartError::new(format!("The worker chat could not be started: {}", error.message()), false).into());
         }
-        self.baselines.borrow_mut().insert(summary.id.clone(), baseline);
         Ok(summary.id)
     }
     async fn watch(&self, session_id: &str, signal: AbortSignal) -> Result<WorkerOutcome> {
         let api = self.deps.api.as_ref();
-        let known = self.baselines.borrow().get(session_id).cloned();
-        let baseline = match known {
-            Some(baseline) => baseline,
-            None => self.read_baseline(session_id, None).await,
-        };
-        self.baselines.borrow_mut().insert(session_id.to_owned(), baseline.clone());
         let mut input = WatchInput {
             api: self.deps.api.clone(),
             session_id: session_id.to_owned(),
-            baseline,
+            // From the chat's beginning: its one turn is the pool's, so whatever its thread says counts, also what it said while no daemon watched it.
+            baseline: AgentBaseline::default(),
             clock: self.deps.clock.clone(),
             signal,
             deadline_at: Date::new(self.deps.clock.now().get_time() + WATCH_DEADLINE_MS),
@@ -294,16 +284,23 @@ impl WorkerSessionPort for DaemonWorkerSessions {
             let _ = send_command(api, session_id, command, body, SendCommandOptions::default()).await;
         }
     }
-    async fn cool_down(&self, candidate: &WorkerCandidate, memory: &RefCell<FailoverMemory>, outcome: &WorkerLimit) -> Result<()> {
-        let Some(agent) = &candidate.agent else {
-            return Err(Error::new("The worker candidate names no agent."));
+    async fn cool_down(&self, account_id: &str, memory: &RefCell<FailoverMemory>, outcome: &WorkerLimit) -> Result<()> {
+        let model = worker_model(&(self.deps.settings)());
+        let subject = cooldown_subject(WORKER_AGENT, &model, account_id);
+        let agent = AgentCandidate {
+            agent: WORKER_AGENT.to_owned(),
+            model,
+            account_id: account_id.to_owned(),
+            family: subject.family,
+            cooldown_account: Some(subject.account),
+            ..AgentCandidate::default()
         };
         let failure = AccountFailure {
             reason: outcome.reason,
             resets_at: outcome.resets_at.clone().filter(|at| !at.is_empty()),
             message: Some(outcome.message.clone()),
         };
-        cool_down(&self.failover, memory, agent, failure).await.map(drop)
+        cool_down(&self.failover, memory, &agent, failure).await.map(drop)
     }
     async fn usage(&self, session_id: &str) -> Result<KnowledgeTokenCount> {
         let snapshot = read_thread(self.deps.api.as_ref(), session_id).await?;
@@ -335,16 +332,12 @@ impl WorkerSessionPort for DaemonWorkerSessions {
         })
         .await;
     }
-    async fn stop(&self, session_id: &str, interrupt: bool) {
-        self.baselines.borrow_mut().shift_remove(session_id);
-        let api = self.deps.api.as_ref();
-        if interrupt {
-            let _ = send_command(api, session_id, AgentChatCommandName::Interrupt, json!({}), SendCommandOptions::without_delay()).await;
-        }
-        close_session(api, session_id).await;
+    async fn stop(&self, session_id: &str) {
+        close_session(self.deps.api.as_ref(), session_id).await;
     }
     async fn is_running(&self, session_id: &str) -> Result<bool> {
-        let Some(summary) = observe(self.deps.api.as_ref(), session_id, None).await.and_then(|obs| obs.summary) else { return Ok(false) };
+        let sessions = list_sessions(self.deps.api.as_ref(), None).await?;
+        let Some(summary) = sessions.iter().find(|session| session.id == session_id) else { return Ok(false) };
         let turn = summary.latest_turn.as_ref().and_then(Option::as_ref).map(|turn| turn.state);
         Ok(matches!(turn, Some(TurnState::Running | TurnState::Pending))
             || matches!(summary.chat_session_status, Some(ThreadSessionStatus::Running | ThreadSessionStatus::Starting)))

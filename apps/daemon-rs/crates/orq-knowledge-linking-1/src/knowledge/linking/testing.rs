@@ -130,6 +130,8 @@ pub struct FakeWorkerPort {
     pub limited: RefCell<IndexMap<String, i64>>,
     /// Starts that fail (non-fatal) before one succeeds.
     pub fail_starts: Cell<i64>,
+    /// `is_running` fails: the chats cannot be read.
+    pub unreadable: Cell<bool>,
     /// Every `start` fails with this error (TS tests replace `port.start`).
     pub start_error: RefCell<Option<Error>>,
     pub mode: Cell<FakeWorkerMode>,
@@ -160,6 +162,7 @@ impl FakeWorkerPort {
             cool_downs: RefCell::default(),
             limited: RefCell::default(),
             fail_starts: Cell::new(0),
+            unreadable: Cell::default(),
             start_error: RefCell::default(),
             mode: Cell::new(FakeWorkerMode::Auto),
             broker: RefCell::default(),
@@ -347,14 +350,14 @@ impl WorkerSessionPort for FakeWorkerPort {
         .detach();
         Ok(promise.await)
     }
-    async fn cool_down(&self, candidate: &WorkerCandidate, _memory: &RefCell<FailoverMemory>, outcome: &WorkerLimit) -> Result<()> {
+    async fn cool_down(&self, account_id: &str, _memory: &RefCell<FailoverMemory>, outcome: &WorkerLimit) -> Result<()> {
         let resets_at = outcome.resets_at.clone().filter(|at| !at.is_empty());
         let until = match &resets_at {
             Some(at) => date::parse(at) as i64,
             None => (self.now)().get_time() as i64 + 3_600_000,
         };
-        self.cool_downs.borrow_mut().push(FakeCoolDown { account_id: candidate.account_id.clone(), resets_at });
-        self.limited.borrow_mut().insert(candidate.account_id.clone(), until);
+        self.cool_downs.borrow_mut().push(FakeCoolDown { account_id: account_id.to_owned(), resets_at });
+        self.limited.borrow_mut().insert(account_id.to_owned(), until);
         Ok(())
     }
     async fn usage(&self, session_id: &str) -> Result<KnowledgeTokenCount> {
@@ -379,10 +382,10 @@ impl WorkerSessionPort for FakeWorkerPort {
             session.ended_turns.set(KnowledgeTokenCount { r#in: ended.r#in + turn.r#in, out: ended.out + turn.out });
         }
     }
-    async fn stop(&self, session_id: &str, interrupt: bool) {
+    async fn stop(&self, session_id: &str) {
         self.calls.borrow_mut().push(format!("stop:{session_id}"));
         if let Some(session) = self.session(session_id).filter(|session| session.stopped.get().is_none()) {
-            session.stopped.set(Some(interrupt || session.interrupted.get()));
+            session.stopped.set(Some(session.interrupted.get()));
         }
         self.foreign_usage.borrow_mut().shift_remove(session_id);
         self.running.borrow_mut().shift_remove(session_id);
@@ -392,6 +395,9 @@ impl WorkerSessionPort for FakeWorkerPort {
         }
     }
     async fn is_running(&self, session_id: &str) -> Result<bool> {
+        if self.unreadable.get() {
+            return Err(Error::new("The agent host is not running."));
+        }
         Ok(self.running.borrow().contains(session_id))
     }
 }

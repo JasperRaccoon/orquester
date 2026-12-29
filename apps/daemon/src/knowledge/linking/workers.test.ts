@@ -364,4 +364,18 @@ describe("WorkerPool", () => {
     const closed = h.events.filter((e) => e.kind === "worker" && e.record.sessionId === "old-2");
     assert.equal(closed.length === 1 && closed[0]!.kind === "worker" && closed[0]!.record.state, "done");
   });
+
+  it("keeps an adopted chat whose state cannot be read, and cools its account down when it hits its limit", async () => {
+    const h = await harness({ mode: "manual", concurrency: 1 });
+    h.port.isRunning = async () => {
+      throw new Error("The agent host is not running.");
+    };
+    await h.pool.adopt([{ sessionId: "old-1", accountId: "a1", runId: "kr_1", state: "running", tasks: 0, startedAt: "t", finishedAt: null }]);
+    assert.deepEqual(h.port.calls, [], "neither read nor closed");
+    await h.addTasks(1);
+    h.port.sessions[0]!.end({ kind: "limit", reason: "usage_limit", resetsAt: "2026-10-23T15:00:00.000Z", message: "You've hit your limit" });
+    await flushAsync(20);
+    assert.deepEqual(h.port.coolDowns, [{ accountId: "a1", resetsAt: "2026-10-23T15:00:00.000Z" }]);
+    assert.deepEqual(h.port.sessions.slice(1).map((s) => s.accountId), ["a2"], "another account takes over");
+  });
 });

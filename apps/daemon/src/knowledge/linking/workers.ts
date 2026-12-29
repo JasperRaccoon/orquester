@@ -7,7 +7,7 @@
  * The pool runs up to `concurrency` of them for one linking run:
  *
  * - it starts a chat only when the inbox has a task no running chat will pick up
- *   (`InboxBroker.demand`), so an empty inbox costs nothing;
+ *   (`InboxBroker.counts`), so an empty inbox costs nothing;
  * - each chat loops through the two worker tools inside ONE turn and ends it when the broker says
  *   `done` (its budget, or the run ended); the pool then closes it and starts a fresh one while
  *   tasks remain — the cost per task stays flat;
@@ -32,7 +32,6 @@ import type { InboxBroker } from "./inbox.ts";
 /** The account (and model) one worker chat runs on. Opaque to the pool. */
 export interface WorkerCandidate {
   accountId: string;
-  accountLabel?: string;
   model: string;
 }
 
@@ -72,7 +71,7 @@ export interface WorkerSessionPort<C extends WorkerCandidate = WorkerCandidate> 
   /** Until the chat's work ends (or `signal` aborts: `cancelled`). */
   watch(sessionId: string, signal: AbortSignal): Promise<WorkerOutcome>;
   /** Cools the candidate's account down after a limit (shared with the workflows). */
-  coolDown(candidate: C, memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void>;
+  coolDown(accountId: string, memory: FailoverMemory, outcome: Extract<WorkerOutcome, { kind: "limit" }>): Promise<void>;
   /**
    * Tokens the chat's turns used (provider-reported; 0 when unknown). Read it BEFORE `stop`: closing
    * the tab deletes the chat and its usage; and AFTER `interrupt`: a running turn reports its usage
@@ -84,9 +83,9 @@ export interface WorkerSessionPort<C extends WorkerCandidate = WorkerCandidate> 
    * fixed wait; bounded), so its usage is recorded. Never throws.
    */
   interrupt(sessionId: string): Promise<void>;
-  /** Ends the chat: interrupts its turn when asked, then closes (deletes) the tab. Never throws. */
-  stop(sessionId: string, options: { interrupt: boolean }): Promise<void>;
-  /** A chat from before a restart still has a turn running (it may ask for work again). */
+  /** Ends the chat: closes (deletes) its tab, without waiting for a running turn. Never throws. */
+  stop(sessionId: string): Promise<void>;
+  /** A chat from before a restart still has a turn running (it may ask for work again). Throws when that cannot be read. */
   isRunning(sessionId: string): Promise<boolean>;
 }
 
@@ -111,9 +110,8 @@ export interface WorkerPoolOptions<C extends WorkerCandidate = WorkerCandidate> 
   logger?: { warn(message: string, meta?: Record<string, unknown>): void };
 }
 
-interface Worker<C> {
+interface Worker {
   record: KnowledgeWorkerRecord;
-  candidate: C | null;
   abort: AbortController;
 }
 
@@ -121,7 +119,7 @@ const DEFAULT_RETRY_MS = 5 * 60_000;
 const START_RETRY_MS = 5_000;
 
 export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
-  private readonly workers = new Map<string, Worker<C>>();
+  private readonly workers = new Map<string, Worker>();
   private readonly memory: FailoverMemory = emptyMemory();
   private starting = 0;
   /** Chats picked and not yet started, by account id (they count as busy for the next pick). */
@@ -199,11 +197,12 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   async adopt(records: readonly KnowledgeWorkerRecord[]): Promise<void> {
     for (const record of records) {
       if (record.runId !== this.options.runId || record.state !== "running" || this.workers.has(record.sessionId)) continue;
-      let running = false;
+      let running: boolean;
       try {
         running = await this.options.port.isRunning(record.sessionId);
       } catch {
-        running = false;
+        // Unknown is not ended: the watch tells once the chat can be read again.
+        running = true;
       }
       if (!running || this.stopped) {
         // Its tokens were never counted (the previous daemon left it running): read them before the tab goes.
@@ -213,7 +212,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
         continue;
       }
       this.options.broker.register(record.sessionId);
-      const worker: Worker<C> = { record: { ...record }, candidate: null, abort: new AbortController() };
+      const worker: Worker = { record: { ...record }, abort: new AbortController() };
       this.workers.set(record.sessionId, worker);
       void this.watchWorker(worker);
     }
@@ -303,7 +302,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   private async endChat(sessionId: string, options: { interrupt: boolean }): Promise<{ in: number; out: number }> {
     if (options.interrupt) await this.options.port.interrupt(sessionId).catch(() => undefined);
     const tokens = await this.readUsage(sessionId);
-    await this.options.port.stop(sessionId, { interrupt: false });
+    await this.options.port.stop(sessionId);
     return tokens;
   }
 
@@ -347,9 +346,8 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
       return;
     }
     this.options.broker.register(sessionId);
-    const worker: Worker<C> = {
+    const worker: Worker = {
       record: { sessionId, accountId: candidate.accountId, runId: this.options.runId, state: "running", tasks: 0, startedAt: this.now(), finishedAt: null },
-      candidate,
       abort: new AbortController()
     };
     this.workers.set(sessionId, worker);
@@ -357,7 +355,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     void this.watchWorker(worker);
   }
 
-  private async watchWorker(worker: Worker<C>): Promise<void> {
+  private async watchWorker(worker: Worker): Promise<void> {
     const { port, broker } = this.options;
     const sessionId = worker.record.sessionId;
     let outcome: WorkerOutcome;
@@ -372,7 +370,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     const answered = broker.tasksOf(sessionId) > 0;
     // A usage limit is the account's doing (failover handles it), not the task's.
     const gaveUp = outcome.kind !== "limit" && broker.gaveUp(sessionId);
-    if (outcome.kind === "limit" && worker.candidate) await port.coolDown(worker.candidate, this.memory, outcome).catch(() => undefined);
+    if (outcome.kind === "limit") await port.coolDown(worker.record.accountId, this.memory, outcome).catch(() => undefined);
     // Usage before `port.stop` (it deletes the chat, and its turns' usage with it: every run recorded
     // 0 tokens), and after the turn ended (a turn still running reports its usage when it ends).
     const tokens = await this.endChat(sessionId, { interrupt: outcome.kind !== "done" });
@@ -399,7 +397,7 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
    * The chat's tokens, read BEFORE `port.stop` (which deletes the chat). `tokens` is that reading;
    * a chat another path already finished is not counted twice.
    */
-  private async finishWorker(worker: Worker<C>, state: "done" | "failed", tokens: { in: number; out: number }): Promise<void> {
+  private async finishWorker(worker: Worker, state: "done" | "failed", tokens: { in: number; out: number }): Promise<void> {
     const sessionId = worker.record.sessionId;
     if (!this.workers.delete(sessionId)) return;
     this.emitTokens(sessionId, tokens);

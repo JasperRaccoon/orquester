@@ -579,20 +579,27 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   // --- rebuild -----------------------------------------------------------------------------------
 
   /** Asks for a full re-extraction: now, or after the run in flight. */
-  async rebuild(): Promise<{ queued: boolean; running: boolean }> {
+  async rebuild(): Promise<void> {
     const state = this.requireState();
-    if (this.active?.record.mode === "rebuild") return { queued: false, running: true };
+    if (this.active?.record.mode === "rebuild") return;
+    const { rebuildRequested, pause } = state;
     state.rebuildRequested = true;
-    if (state.pause?.reason === "error") state.pause = null;
-    await this.stateFile.save(state);
+    if (pause?.reason === "error") state.pause = null;
+    try {
+      await this.stateFile.save(state);
+    } catch (error) {
+      // The caller is told it failed: nothing stays queued for it.
+      state.rebuildRequested = rebuildRequested;
+      state.pause ??= pause;
+      throw error;
+    }
     if (this.active || !this.canRun()) {
       this.emitStatus();
-      return { queued: true, running: false };
+      return;
     }
     this.timer?.cancel();
     this.timer = null;
     await this.maybeStart();
-    return { queued: false, running: this.active !== null };
   }
 
   /**
@@ -859,24 +866,18 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       state.pendingSince = null;
       if (mode === "rebuild") state.rebuildRequested = false;
       this.lastChangeAt = null;
-      // Persisted BEFORE the child starts: a restart from here on re-runs this run.
-      await this.stateFile.save(state);
       try {
+        // Persisted BEFORE the child starts: a restart from here on re-runs this run.
+        await this.stateFile.save(state);
         await this.launch(record, { resume: false });
       } catch (error) {
         // Nothing ran: the entries wait for the retry.
         if ((this.active as ActiveRun | null)?.record === record) throw error;
-        const at = this.opts.clock.now();
-        const message = `The linking run could not start: ${error instanceof Error ? error.message : String(error)}`;
         state.currentRun = null;
         if (mode === "rebuild") state.rebuildRequested = true;
         else state.pendingEntryIds = [...new Set([...record.entryIds.filter((id) => !relinkIds.includes(id)), ...state.pendingEntryIds])];
         state.pendingSince ??= now;
-        state.lastError = { message, at: at.toISOString() };
-        state.pause = { reason: "error", message, resumesAt: new Date(at.getTime() + DEFAULT_TIMINGS.errorRetryMs).toISOString() };
-        await this.stateFile.save(state);
-        this.schedule();
-        this.emitStatus();
+        this.pauseForError(`The linking run could not start: ${errorText(error)}`);
       }
     } finally {
       this.starting = false;
@@ -888,7 +889,12 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private nextMode(): KnowledgeRunMode | null {
     const state = this.state!;
     const entries = this.opts.store.listMeta().length;
-    if (state.rebuildRequested) return entries > 0 ? "rebuild" : null;
+    if (state.rebuildRequested) {
+      if (entries > 0) return "rebuild";
+      // Nothing to rebuild from; deletes that wait still go below.
+      state.rebuildRequested = false;
+      this.persist();
+    }
     if (!state.session) {
       if (entries === 0) {
         // Nothing to extract yet: what was pending (deletes of never-linked entries) is moot.
@@ -922,6 +928,10 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     this.launching = true;
     try {
       await this.launchNow(record, options);
+    } catch (error) {
+      if (!options.resume || this.stopped || this.active) throw error;
+      // The run stays recorded: the error retry resumes it.
+      this.pauseForError(`The linking run could not be resumed: ${errorText(error)}`);
     } finally {
       this.launching = false;
       this.syncTurn();
@@ -1047,7 +1057,11 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
     void run.done
       .then((result) => this.finish(active, result))
-      .catch((error: unknown) => this.opts.logger?.warn("knowledge linking: recording a run failed", { error: String(error) }))
+      .catch((error: unknown) => {
+        this.opts.logger?.warn("knowledge linking: recording a run failed", { error: String(error) });
+        // Still recorded as in flight: the error retry resumes it, which records its end again.
+        if (!this.stopped && this.state?.currentRun === record) this.pauseForError(`The linking run's end could not be recorded: ${errorText(error)}`);
+      })
       .finally(() => {
         if (this.active === active) this.active = null;
         resolveFinished();
@@ -1192,7 +1206,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         await this.opts.graph.load(paths.output);
       } catch (loadError) {
         outcome = "failed";
-        error = `The graph myKG wrote could not be loaded: ${loadError instanceof Error ? loadError.message : String(loadError)}`;
+        error = `The graph myKG wrote could not be loaded: ${errorText(loadError)}`;
       }
       if (outcome === "ok") {
         const failed = new Set(await readFailedEntryIds(paths.intermediate));
@@ -1431,7 +1445,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       orphans.map(async (worker) => {
         await port.interrupt(worker.sessionId).catch(() => undefined);
         const tokens = await port.usage(worker.sessionId).catch(() => ({ in: 0, out: 0 }));
-        await port.stop(worker.sessionId, { interrupt: false }).catch(() => undefined);
+        await port.stop(worker.sessionId).catch(() => undefined);
         if (tokens.in > 0 || tokens.out > 0) addTokens(state, this.opts.clock.now(), tokens.in, tokens.out);
       })
     );
@@ -1747,6 +1761,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     this.events.emit("status");
   }
 }
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function runningSummary(record: KnowledgeCurrentRunRecord): KnowledgeRunSummary {
   return {

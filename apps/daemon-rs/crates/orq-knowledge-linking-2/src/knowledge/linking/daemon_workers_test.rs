@@ -115,7 +115,7 @@ fn candidate() -> DaemonWorkerCandidate {
         cooldown_account: Some("c1".into()),
         ..Default::default()
     };
-    WorkerCandidate { account_id: "c1".into(), account_label: None, model: "sonnet".into(), agent: Some(agent) }
+    WorkerCandidate { account_id: "c1".into(), model: "sonnet".into(), agent: Some(agent) }
 }
 
 type Settings = Rc<RefCell<KnowledgeSettings>>;
@@ -130,7 +130,6 @@ fn port_with(api: &Rc<FakeDaemonApi>, settings: &Settings, profile: std::result:
         settings: Rc::new(move || settings.borrow().clone()),
         work_dir: "/plugin/workers".into(),
         ensure_profile: Rc::new(move || Box::pin(async move { profile.map(str::to_owned).map_err(Error::new) })),
-        logger: None,
     })
 }
 fn port(api: &Rc<FakeDaemonApi>) -> Rc<dyn WorkerSessionPort> {
@@ -275,14 +274,60 @@ async fn interrupt_resolves_once_the_turn_has_ended() {
     assert_eq!(sessions.usage("s1").await.unwrap(), KnowledgeTokenCount { r#in: 1200, out: 47 }, "the interrupted turn's usage counts");
 }
 
+/// The chat mid-turn, showing `items`.
+fn parked_api(items: Value) -> Rc<FakeDaemonApi> {
+    let api = fake_api(None);
+    let mut summary = summary();
+    summary["chatSessionStatus"] = "running".into();
+    api.on(DaemonMethod::Get, "/api/sessions", ok(json!([summary])));
+    let thread = json!({
+        "head": head("running", json!("t1")),
+        "turns": [{ "turnId": "t1", "state": "running" }],
+        "items": items,
+        "pending": { "approvals": [], "userInputs": [] }
+    });
+    api.on(DaemonMethod::Get, &agent_chat_routes::thread("s1"), snapshot(thread));
+    api
+}
+fn unavailable() -> DaemonResponse {
+    DaemonResponse { status: 503, body: json!({ "code": "HOST_UNAVAILABLE", "message": "The agent host is not running." }) }
+}
+
+/// sees the usage limit a chat hit while no daemon watched it
+#[rt::test]
+async fn sees_the_limit_hit_while_no_daemon_watched() {
+    let limit = json!({
+        "kind": "activity", "id": "i1", "turnId": "t1", "activityKind": "runtime.warning", "tone": "error", "summary": "You've hit your limit",
+        "payload": { "message": "You've hit your limit", "reason": "usage_limit", "resetsAt": "2026-10-23T15:00:00.000Z" },
+        "createdAt": "2026-10-23T09:00:00.000Z"
+    });
+    let outcome = port(&parked_api(json!([limit]))).watch("s1", AbortController::new().signal()).await.unwrap();
+    let expected = WorkerLimit {
+        reason: AccountCooldownReason::UsageLimit,
+        resets_at: Some("2026-10-23T15:00:00.000Z".into()),
+        message: "You've hit your limit".into(),
+    };
+    assert_eq!(outcome, WorkerOutcome::Limit(expected));
+}
+
+/// isRunning() never takes a failed read for an ended chat
+#[rt::test]
+async fn is_running_never_takes_a_failed_read_for_an_ended_chat() {
+    let api = parked_api(json!([]));
+    api.on(DaemonMethod::Get, &agent_chat_routes::thread("s1"), unavailable());
+    assert!(port(&api).is_running("s1").await.unwrap());
+    assert!(!port(&api).is_running("gone").await.unwrap());
+    api.on(DaemonMethod::Get, "/api/sessions", unavailable());
+    assert!(port(&api).is_running("s1").await.is_err());
+}
+
 /// counts every input token of the chat's turns once (cached and cache writes are inside inputTokens) and closes the tab
 #[rt::test]
 async fn counts_every_input_token_once_and_closes_the_tab() {
     let api = fake_api(None);
     let sessions = port(&api);
     assert_eq!(sessions.usage("s1").await.unwrap(), KnowledgeTokenCount { r#in: 1050, out: 40 });
-    sessions.stop("s1", true).await;
+    sessions.stop("s1").await;
     let requests = api.calls.take();
-    assert!(requests.iter().any(|r| r.path == agent_chat_command_path("s1", AgentChatCommandName::Interrupt)));
     assert!(requests.iter().any(|r| r.method == DaemonMethod::Delete && r.path == "/api/sessions/s1"));
 }
