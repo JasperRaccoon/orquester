@@ -216,8 +216,8 @@ pub fn create_empty_thread_state() -> ThreadFoldState {
 }
 
 /// A session is live while a provider process is attached to it. `idle` means "no session yet", so it is NOT live: orphaned
-/// background work must not read as working. The roster's session-death pass reads it, and so does a message's liveness
-/// (`message_liveness`): no process, no stream. `None` is a thread with no head.
+/// background work must not read as working. The roster's session-death pass reads it, and so does the clients' rule for a
+/// message still being written (`message-liveness.ts`). `None` is a thread with no head.
 pub const fn is_session_live(status: Option<ThreadSessionStatus>) -> bool {
     matches!(status, Some(ThreadSessionStatus::Starting | ThreadSessionStatus::Ready | ThreadSessionStatus::Running))
 }

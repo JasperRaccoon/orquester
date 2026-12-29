@@ -15,7 +15,6 @@ use rt::serde_ext::lenient;
 use rt::{json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::ops::{Deref, DerefMut};
 
 rt::string_enum! {
     /// How a child thread came to be: forked from the parent, delegated a task by it, or `opened` by it, a chat another
@@ -187,7 +186,7 @@ pub struct ThreadForkTarget {
     pub role: Option<ThreadForkRole>,
 }
 
-/// `POST /api/sessions/:id/fork`. `extends ThreadForkTarget`: derefs to it, and is one flat JSON object.
+/// `POST /api/sessions/:id/fork`. `extends ThreadForkTarget`, and is one flat JSON object.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkSessionRequest {
@@ -227,19 +226,6 @@ pub struct ForkSessionRequest {
     /// another model still forks natively, and runs on this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
-}
-
-impl Deref for ForkSessionRequest {
-    type Target = ThreadForkTarget;
-    fn deref(&self) -> &ThreadForkTarget {
-        &self.target
-    }
-}
-
-impl DerefMut for ForkSessionRequest {
-    fn deref_mut(&mut self) -> &mut ThreadForkTarget {
-        &mut self.target
-    }
 }
 
 fn title_or_chat(title: &str) -> &str {

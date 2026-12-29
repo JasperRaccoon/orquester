@@ -6,7 +6,7 @@
 
 use super::adapter_types::{
     ModelSelection, ProviderModel, ProviderOptionChoice, ProviderOptionDescriptor, ProviderOptionSelectionValue, ProviderOptionType,
-    ProviderSnapshot, ProviderSnapshotStatus, RuntimeMode, SelectProviderOptionDescriptor,
+    ProviderSnapshotStatus, RuntimeMode, SelectProviderOptionDescriptor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -87,13 +87,6 @@ pub fn current_option_value(
     }
 }
 
-/// The label of a select's value, the raw value when no choice has it, `None` when it is absent or no string.
-pub fn option_choice_label(descriptor: &SelectProviderOptionDescriptor, value: Option<&ProviderOptionSelectionValue>) -> Option<String> {
-    let value = value?.as_str()?;
-    let choice = descriptor.options.iter().find(|choice| choice.id == value);
-    Some(choice.map_or(value, |choice| &choice.label).to_owned())
-}
-
 // --- Permission modes ---
 
 /// `Readonly<Record<RuntimeMode, string>>`: one text per mode, `RUNTIME_MODE_LABELS[mode]`.
@@ -105,19 +98,6 @@ pub struct RuntimeModeTexts {
     pub full_access: &'static str,
 }
 
-impl RuntimeModeTexts {
-    /// The mode's text; a mode this build does not know has none.
-    pub const fn get(&self, mode: RuntimeMode) -> &'static str {
-        match mode {
-            RuntimeMode::ApprovalRequired => self.approval_required,
-            RuntimeMode::AutoAcceptEdits => self.auto_accept_edits,
-            RuntimeMode::Auto => self.auto,
-            RuntimeMode::FullAccess => self.full_access,
-            RuntimeMode::Other(_) => "",
-        }
-    }
-}
-
 impl std::ops::Index<RuntimeMode> for RuntimeModeTexts {
     type Output = &'static str;
     fn index(&self, mode: RuntimeMode) -> &&'static str {
@@ -126,6 +106,7 @@ impl std::ops::Index<RuntimeMode> for RuntimeModeTexts {
             RuntimeMode::AutoAcceptEdits => &self.auto_accept_edits,
             RuntimeMode::Auto => &self.auto,
             RuntimeMode::FullAccess => &self.full_access,
+            // A mode this build does not know.
             RuntimeMode::Other(_) => &"",
         }
     }
@@ -145,14 +126,6 @@ pub const RUNTIME_MODE_HINTS: RuntimeModeTexts = RuntimeModeTexts {
     auto_accept_edits: "File edits apply without asking; commands still ask.",
     auto: "The agent reviews its own work where the provider supports it; otherwise supervised.",
     full_access: "Nothing asks. The agent may run any command in this project.",
-};
-
-/// The composer's permission menu hints: shorter, no full stop.
-pub const RUNTIME_MODE_SHORT_HINTS: RuntimeModeTexts = RuntimeModeTexts {
-    approval_required: "Every tool call asks first",
-    auto_accept_edits: "File edits apply without asking",
-    auto: "The provider reviews its own work where it can",
-    full_access: "Nothing asks. Commands run unsupervised",
 };
 
 // --- The picker view (what `list_agents` reports) ---
@@ -216,12 +189,6 @@ pub struct PickerView {
 pub struct PickerSnapshot<'a> {
     pub status: ProviderSnapshotStatus,
     pub models: &'a [ProviderModel],
-}
-
-impl<'a> From<&'a ProviderSnapshot> for PickerSnapshot<'a> {
-    fn from(snapshot: &'a ProviderSnapshot) -> Self {
-        PickerSnapshot { status: snapshot.status, models: &snapshot.models }
-    }
 }
 
 /// [`provider_picker_view`]'s options.

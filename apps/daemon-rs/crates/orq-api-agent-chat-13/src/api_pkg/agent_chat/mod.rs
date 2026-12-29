@@ -2,9 +2,7 @@
 //!
 //! `@orquester/api/agent-chat`: every wire and domain contract of the agent chat GUI, whichever crate holds it.
 //!
-//! Import from here to get T3 Code's spelling of every name, including `RuntimeMode` (the permission mode). The root
-//! `@orquester/api` barrel re-exports all of this too, except that `RuntimeMode` there stays the pre-existing client-platform
-//! type and the permission mode is `AgentRuntimeMode`.
+//! The names are T3 Code's; `RuntimeMode` is the permission mode. The root `@orquester/api` barrel re-exports all of this.
 
 pub mod busy_switch;
 pub mod command_output;
@@ -33,7 +31,6 @@ pub use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::*;
 pub use orq_api_agent_chat_11::api_pkg::agent_chat::delegation::*;
 pub use orq_api_4::api_pkg::agent_chat::handoff::*;
 pub use orq_api_agent_chat_11::api_pkg::agent_chat::idle_compaction::*;
-pub use orq_api_agent_chat_9::api_pkg::agent_chat::message_liveness::*;
 pub use orq_api_agent_chat_5::api_pkg::agent_chat::open_work::*;
 pub use orq_api_agent_chat_4::api_pkg::agent_chat::interaction_mode::*;
 pub use orq_api_agent_chat_6::api_pkg::agent_chat::pending::*;

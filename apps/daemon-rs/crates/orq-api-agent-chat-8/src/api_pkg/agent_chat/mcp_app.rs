@@ -16,24 +16,18 @@ use orq_api_1::api_pkg::agent_chat::session_tools::{is_session_tools_server_name
 use orq_api_agent_chat_6::api_pkg::agent_chat::html_render::{HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD};
 use rt::serde_ext::{lenient, present};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-pub const MCP_APP_PROTOCOL_VERSION: &str = "2026-01-26";
 pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 /// The MCP extension id a client declares to receive UI resources (SEP-1724).
 pub const MCP_APP_EXTENSION_ID: &str = "io.modelcontextprotocol/ui";
 pub const MCP_APP_RESOURCE_SCHEME: &str = "ui://";
 
-const MCP_APP_MIN_HEIGHT: i64 = 80;
-pub const MCP_APP_DEFAULT_HEIGHT: i64 = 320;
-pub const MCP_APP_MAX_HEIGHT: i64 = 2000;
 /// Largest app document a thread stores (≤ 5 MiB).
 pub const MCP_APP_MAX_HTML_BYTES: usize = 5 * 1024 * 1024;
 /// Largest context one app may keep for the agent's next turn, in UTF-8 bytes.
 pub const MCP_APP_MODEL_CONTEXT_MAX_BYTES: usize = 16 * 1024;
-/// Largest JSON-RPC message a frame may post the host, in UTF-8 bytes.
-pub const MCP_APP_MAX_MESSAGE_BYTES: usize = 256 * 1024;
 /// How long a capture may take to read a resource before the call stays a plain row.
 pub const MCP_APP_CAPTURE_TIMEOUT_MS: i64 = 15_000;
 
@@ -109,16 +103,6 @@ pub struct McpAppCallToolResult {
     pub meta: Option<Value>,
 }
 
-/// The original call an app replays: its arguments and, once known, its result.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpAppToolCall {
-    #[serde(default, deserialize_with = "lenient")]
-    pub arguments: Map<String, Value>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub result: Option<McpAppCallToolResult>,
-}
-
 /// A server or tool name: a string that is not blank and not too long.
 fn as_name(value: Option<&Value>) -> Option<&str> {
     value?.as_str().filter(|name| !rt::str16::trim(name).is_empty() && rt::str16::len(name) <= MAX_NAME_LENGTH)
@@ -161,21 +145,6 @@ fn acceptable_domain(domain: &str) -> bool {
 fn read_domains(value: Option<&Value>) -> Option<Vec<String>> {
     let domains: Vec<String> = value?.as_array()?.iter().filter_map(Value::as_str).filter(|domain| acceptable_domain(domain)).take(MAX_DOMAINS).map(str::to_owned).collect();
     (!domains.is_empty()).then_some(domains)
-}
-
-/// Whether an app's declared domains would let it reach `origin`: the Orquester origin its client runs on, or the daemon
-/// it talks to. The snapshot's policy is fixed when it is captured, so a client refuses to frame such an app rather than
-/// hand it a path to its own API. Matched by host, whatever the scheme or port; `false` for an `origin` that is no URL.
-pub fn mcp_app_csp_reaches_origin(csp: Option<&McpAppCsp>, origin: &str) -> bool {
-    let Ok(url) = rt::url::Url::parse(origin) else { return false };
-    let host = url.hostname().to_lowercase();
-    let Some(csp) = csp.filter(|_| !host.is_empty()) else { return false };
-    [&csp.connect_domains, &csp.resource_domains, &csp.frame_domains, &csp.base_uri_domains]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|domain| split_domain(domain))
-        .any(|parts| if parts.wildcard { host.ends_with(&format!(".{}", parts.host)) } else { host == parts.host })
 }
 
 const CSP_KEYS: [&str; 4] = ["connectDomains", "resourceDomains", "frameDomains", "baseUriDomains"];
@@ -233,11 +202,6 @@ pub fn read_mcp_app_reference(value: &Value) -> Option<McpAppReference> {
         permissions: record.get("permissions").and_then(read_mcp_app_permissions),
         prefers_border: record.get("prefersBorder").and_then(Value::as_bool),
     })
-}
-
-/// Whether two references name the same app, snapshot and policy.
-pub fn mcp_app_references_equal(left: &McpAppReference, right: &McpAppReference) -> bool {
-    left == right
 }
 
 /// A tool's `_meta.ui.resourceUri` (or the deprecated flat key `ui/resourceUri`), if it names a UI resource.
@@ -311,12 +275,6 @@ fn insert_after_policy(html: &str, script: &str) -> String {
 /// is seen; this arrives first (messages from one window are delivered in order), and the client stops the bridge on it.
 pub const MCP_APP_UNLOAD_METHOD: &str = "orq/notifications/document-unloaded";
 
-/// Whether a frame's message is the captured document's unload notice.
-pub fn is_mcp_app_unload_notice(data: &Value) -> bool {
-    let is = |key: &str, text: &str| rt::json::get_str(data, &[key]) == Some(text);
-    is("jsonrpc", "2.0") && is("method", MCP_APP_UNLOAD_METHOD)
-}
-
 /// Installs the theme, unload ([`MCP_APP_UNLOAD_METHOD`]) and app-shortcut bootstrap before vendor scripts, right after
 /// the document's policy. The frame has an opaque origin, so messages are authenticated by the parent window.
 ///
@@ -345,30 +303,6 @@ pub fn inject_mcp_app_cookie_bootstrap(html: &str) -> String {
         html,
         r##"<script>(function(){try{void document.cookie;}catch(error){if(error&&error.name==="SecurityError"){Object.defineProperty(document,"cookie",{configurable:true,get:function(){return "";},set:function(){}});}}})();</script>"##,
     )
-}
-
-/// The iframe `allow` attribute for the permissions an app declared.
-pub fn mcp_app_allow_attribute(permissions: Option<&McpAppPermissions>) -> String {
-    let Some(permissions) = permissions else { return String::new() };
-    [
-        (permissions.camera, "camera"),
-        (permissions.microphone, "microphone"),
-        (permissions.geolocation, "geolocation"),
-        (permissions.clipboard_write, "clipboard-write"),
-    ]
-    .into_iter()
-    .filter_map(|(declared, feature)| declared.map(|_| feature))
-    .collect::<Vec<_>>()
-    .join("; ")
-}
-
-/// The height rounded as `Math.round` does and held to 80..=[`MCP_APP_MAX_HEIGHT`]; [`MCP_APP_DEFAULT_HEIGHT`] when not
-/// finite.
-pub fn clamp_mcp_app_height(height: f64) -> i64 {
-    if !height.is_finite() {
-        return MCP_APP_DEFAULT_HEIGHT;
-    }
-    rt::num::round_i64(rt::num::min(MCP_APP_MAX_HEIGHT as f64, rt::num::max(MCP_APP_MIN_HEIGHT as f64, height)))
 }
 
 /// A download-safe name for the snapshot: the tool's.
@@ -508,38 +442,6 @@ pub fn normalize_mcp_app_tool_result(value: &Value) -> McpAppCallToolResult {
         is_error: (value.get("isError") == Some(&Value::Bool(true))).then_some(true),
         meta: object("_meta"),
     }
-}
-
-/// ACP content blocks (`{type: "content", content: {...}}`) as MCP content.
-fn acp_content_blocks(value: Option<&Value>) -> Option<Vec<Value>> {
-    let content = |entry: &Value| {
-        let record = entry.as_object().filter(|record| record.get("type").and_then(Value::as_str) == Some("content"))?;
-        record.get("content").filter(|content| content.is_object()).cloned()
-    };
-    let blocks: Vec<Value> = value?.as_array()?.iter().filter_map(content).collect();
-    (!blocks.is_empty()).then_some(blocks)
-}
-
-/// The original call a full tool row records, for the app's `ui/notifications/tool-input` and `…/tool-result`:
-/// - Codex: `data.arguments`, `data.result` (`{content, structuredContent, _meta}`);
-/// - Grok: `data.rawInput.tool_input`, and as the result the text its CLI kept (`data.rawOutput.output.OkayOutput`) or the
-///   ACP content blocks: Grok folds `structuredContent` into that text and drops `_meta`.
-pub fn mcp_app_tool_call_of_activity_payload(payload: &Value) -> McpAppToolCall {
-    let data = payload.get("data").unwrap_or(&Value::Null);
-    let object = |path: &[&str]| rt::json::get(data, path).filter(|value| value.is_object());
-    let arguments = rt::json::get_object(data, &["arguments"])
-        .or_else(|| rt::json::get_object(data, &["item", "arguments"]))
-        .or_else(|| rt::json::get_object(data, &["rawInput", "tool_input"]))
-        .cloned()
-        .unwrap_or_default();
-    let result = if let Some(codex_result) = object(&["result"]).or_else(|| object(&["item", "result"])) {
-        Some(normalize_mcp_app_tool_result(codex_result))
-    } else if let Some(okay) = rt::json::get_str(data, &["rawOutput", "output", "OkayOutput"]) {
-        Some(McpAppCallToolResult { content: vec![json!({ "type": "text", "text": okay })], ..Default::default() })
-    } else {
-        acp_content_blocks(data.get("content")).map(|content| McpAppCallToolResult { content, ..Default::default() })
-    };
-    McpAppToolCall { arguments, result }
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ fn absent_and_null_stay_apart() {
     let patch: ProviderSessionBindingPatch = round_trip(r#"{"adapterKey":null,"resumeCursor":null}"#);
     assert_eq!((patch.adapter_key, patch.resume_cursor, patch.provider_thread_id), (Some(None), Some(Value::Null), None));
     let fork: ForkSessionRequest = round_trip(r#"{"messageId":"m","role":"user","agentCreated":true,"profileId":null}"#);
-    assert_eq!((fork.message_id.as_deref(), &fork.profile_id), (Some("m"), &Some(None)));
+    assert_eq!((fork.target.message_id.as_deref(), &fork.profile_id), (Some("m"), &Some(None)));
 }
 
 /// A whole snapshot survives fields that are missing, of another shape, or spelled by another build: TS only casts it.

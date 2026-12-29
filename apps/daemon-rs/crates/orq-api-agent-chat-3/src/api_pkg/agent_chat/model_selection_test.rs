@@ -125,7 +125,4 @@ fn empty_texts_and_current_values() {
     let effort = find_reasoning_descriptor(Some(&opus)).unwrap();
     assert_eq!(current_option_value(Some(&selection), &effort.clone().into()), Some("low".into()));
     assert_eq!(current_option_value(None, &effort.clone().into()), Some("high".into()));
-    assert_eq!(option_choice_label(effort, Some(&"low".into())).as_deref(), Some("Low"));
-    assert_eq!(option_choice_label(effort, Some(&"max".into())).as_deref(), Some("max"));
-    assert_eq!(option_choice_label(effort, Some(&true.into())), None);
 }

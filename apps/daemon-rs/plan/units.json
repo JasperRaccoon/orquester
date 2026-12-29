@@ -673,7 +673,6 @@
   "name": "orq-api-agent-chat-9",
   "files": [
    "packages/api/src/agent-chat/fold.ts",
-   "packages/api/src/agent-chat/message-liveness.ts",
    "packages/api/src/agent-chat/turn-state.ts",
    "packages/api/src/agent-chat/turns.ts",
    "packages/api/src/agent-chat/test-helpers.ts"
@@ -681,7 +680,6 @@
   "tests": [
    "packages/api/src/agent-chat/fold.goal.test.ts",
    "packages/api/src/agent-chat/fold.test.ts",
-   "packages/api/src/agent-chat/message-liveness.test.ts",
    "packages/api/src/agent-chat/turn-state.test.ts",
    "packages/api/src/agent-chat/turns.test.ts"
   ]
@@ -3543,6 +3541,8 @@
    "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
+   "packages/api/src/agent-chat/message-liveness.test.ts",
+   "packages/api/src/agent-chat/message-liveness.ts",
    "packages/api/src/workflows/templates.ts"
   ],
   "tests": []
