@@ -5,31 +5,17 @@
  */
 
 import assert from "node:assert/strict";
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
-
-import { createServer as createDaemonApp } from "./index.ts";
-
-type Args = Parameters<typeof createDaemonApp>;
+import { testServer } from "./server-testing.ts";
 
 async function accountsRoute(live: Set<string>, removed: string[], extra: Record<string, unknown> = {}, unclaimed = new Set<string>()) {
   const appdir = await mkdtemp(join(tmpdir(), "orq-accounts-route-"));
-  const workspacesDir = join(appdir, "ws");
-  const app = createDaemonApp(
-    createDefaultDaemonConfig({ env: {} }),
-    {
-      daemonDir: join(appdir, "daemon"),
-      workspacesDir,
-      workspacesMetaFile: join(appdir, "daemon", "workspaces.json"),
-      fsRoot: workspacesDir
-    } as unknown as Args[1],
-    createDefaultClientConfig(join(appdir, "daemon.sock")),
-    createWriteStream("/dev/null"),
+  const app = testServer(
+    appdir,
     {
       sessions: {
         liveAccountIds: () => live,
@@ -47,8 +33,8 @@ async function accountsRoute(live: Set<string>, removed: string[], extra: Record
         }
       },
       ...extra
-    } as unknown as Args[4],
-    { mode: "local" }
+    },
+    "local"
   );
   return { app, cleanup: () => rm(appdir, { recursive: true, force: true }) };
 }

@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter, once } from "node:events";
-import { createWriteStream } from "node:fs";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,9 +8,8 @@ import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { AgentAccount, RegistryEntry } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig, parseSessionsConfig } from "@orquester/config";
+import { parseSessionsConfig } from "@orquester/config";
 import { Broadcaster } from "../broadcaster.ts";
-import { createServer as createDaemonApp } from "../index.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
 import {
   AGENT_HOST_PROTOCOL_VERSION,
@@ -19,6 +17,7 @@ import {
   type ForkHostThreadRequest,
   type SetThreadIdentityRequest
 } from "../agent-host/host-protocol.ts";
+import { testServer } from "../server-testing.ts";
 import { AgentChatService, FORK_CONFIRM_MAX_BACKOFF_MS, FORK_CONFIRM_MAX_REFUSALS, type ChatLaunchEnv } from "./service.ts";
 import { baseServiceOptions, HOST_HEALTH, listenAsHost } from "./service.testing.ts";
 import { ChatSessionError, ChatSessionManager } from "./chat-sessions.ts";
@@ -1071,28 +1070,17 @@ function oversizedUpload(): Readable {
 }
 
 /**
- * The daemon's own upload route over a partial `services`, with the inject-only
- * harness of `project-create-routes.test.ts`: nothing listens. `thread-1` is
- * the one chat tab it knows.
+ * The daemon's own upload route over a partial `services`: nothing listens.
+ * `thread-1` is the one chat tab it knows.
  */
 function chatUploadRoute(appdir: string, agentChat: unknown): FastifyInstance {
-  type Args = Parameters<typeof createDaemonApp>;
-  const workspacesDir = join(appdir, "ws");
-  return createDaemonApp(
-    createDefaultDaemonConfig({ env: {} }),
-    {
-      daemonDir: join(appdir, "daemon"),
-      workspacesDir,
-      workspacesMetaFile: join(appdir, "daemon", "workspaces.json"),
-      fsRoot: workspacesDir
-    } as unknown as Args[1],
-    createDefaultClientConfig(join(appdir, "daemon.sock")),
-    createWriteStream("/dev/null"),
+  return testServer(
+    appdir,
     {
       sessions: { get: (id: string) => (id === "thread-1" ? { id, kind: "agent-chat" } : undefined) },
       agentChat
-    } as unknown as Args[4],
-    { mode: "local" }
+    },
+    "local"
   );
 }
 
