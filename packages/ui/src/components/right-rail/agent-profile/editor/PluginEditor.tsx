@@ -6,7 +6,7 @@
  * removed, never edited. Rules: `plugin.logic.ts`.
  */
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 
 import type { AgentProfileSnapshot, MarketplacePluginEntry } from "@orquester/api";
 
@@ -114,19 +114,27 @@ const MarketplaceInstall: React.FC = () => {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const loadedAgentRef = useRef<string | null>(null);
+  const loadedPluginsRef = useRef<string | null>(null);
   const submit = useProfileSubmit();
   useReportDirty(false);
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded list stays on screen.
+    const wanted = `${api.connection.id} ${agent} ${attempt}`;
+    if (loadedAgentRef.current === wanted) return undefined;
+    loadedAgentRef.current = null;
     const controller = new AbortController();
     setSnapshot({ status: "loading" });
     api.getAgentProfile(agent, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const value = sanitizeAgentProfileSnapshot(raw);
         if (value === null) {
           setSnapshot({ status: "error", message: "The daemon's answer could not be read." });
           return;
         }
+        loadedAgentRef.current = wanted;
         setSnapshot({ status: "loaded", value });
         setMarketplace((current) => current ?? marketplaceNames(value)[0] ?? null);
       },
@@ -138,11 +146,18 @@ const MarketplaceInstall: React.FC = () => {
   }, [api, agent, attempt]);
 
   useEffect(() => {
-    if (marketplace === null) return;
+    if (marketplace === null) return undefined;
+    const wanted = `${api.connection.id} ${agent} ${marketplace} ${attempt}`;
+    if (loadedPluginsRef.current === wanted) return undefined;
+    loadedPluginsRef.current = null;
     const controller = new AbortController();
     setPlugins({ status: "loading" });
     api.listAgentProfileMarketplacePlugins(agent, marketplace, controller.signal).then(
-      (response) => setPlugins({ status: "loaded", value: response.plugins }),
+      (response) => {
+        if (controller.signal.aborted) return;
+        loadedPluginsRef.current = wanted;
+        setPlugins({ status: "loaded", value: response.plugins });
+      },
       (error) => {
         if (!controller.signal.aborted && !isAbort(error)) setPlugins({ status: "error", message: profileError(error).message });
       }

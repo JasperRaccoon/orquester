@@ -554,15 +554,22 @@ export const CopySource: React.FC<{
   const [load, setLoad] = useState<SnapshotLoad>({ status: "loading" });
   const [selected, setSelected] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const loadedRef = useRef<string | null>(null);
   const submit = useProfileSubmit();
   useReportDirty(carriedDirty);
 
   useEffect(() => {
+    // The client is replaced on every reconnect: a loaded list stays on screen.
+    const wanted = `${api.connection.id} ${from} ${attempt}`;
+    if (loadedRef.current === wanted) return undefined;
+    loadedRef.current = null;
     const controller = new AbortController();
     setLoad({ status: "loading" });
     api.getAgentProfile(from, controller.signal).then(
       (raw) => {
+        if (controller.signal.aborted) return;
         const snapshot = sanitizeAgentProfileSnapshot(raw);
+        if (snapshot) loadedRef.current = wanted;
         setLoad(snapshot ? { status: "loaded", snapshot } : { status: "error", message: "The daemon's answer could not be read." });
       },
       (error) => {

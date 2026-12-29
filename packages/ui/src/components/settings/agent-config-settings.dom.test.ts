@@ -11,6 +11,7 @@ import type { Root } from "react-dom/client";
 import type { AgentProfileAgentId, AgentProfileSnapshot, ProfileImportScanResponse, ProfileItem, ProfileItemDraft } from "@orquester/api";
 
 import { OrquesterProvider } from "../../context/orquester-context";
+import { profileItem } from "../../lib/agent-profile/fixtures.test-helpers";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { openAgentProfileEditor } from "../right-rail/agent-profile/editor-bridge";
@@ -222,6 +223,38 @@ describe("Settings → Agent config", () => {
     await act(async () => editor().dispatch({ changes: { from: 0, insert: "Typed. " } }));
     await open("agent-config", { ...fakeApi } as ApiClient);
     assert.equal(editor().state.doc.toString(), "Typed. Be brief.");
+  });
+
+  it("the lists of Add plugin and Copy from agent stay through a reconnect", async () => {
+    const lists = {
+      ...fakeApi,
+      getAgentProfile: async (agent: AgentProfileAgentId) => ({
+        ...snapshot(agent),
+        items: [
+          profileItem({ id: "marketplace:acme", kind: "marketplace" }),
+          ...(agent === "claude" ? [] : [profileItem({ id: "skill:review", kind: "skill" })])
+        ]
+      }),
+      listAgentProfileMarketplacePlugins: async () => ({ plugins: [{ name: "superpowers", installed: false }] })
+    } as unknown as ApiClient;
+    const never = () => new Promise<never>(() => undefined);
+    const replaced = { ...lists, getAgentProfile: never, listAgentProfileMarketplacePlugins: never } as unknown as ApiClient;
+    const shown = () => document.querySelectorAll('[role="dialog"]')[1]?.textContent ?? "";
+
+    await open("agent-config", lists);
+    await act(async () => void openAgentProfileEditor({ mode: "create", agent: "claude", kind: "plugin" }));
+    await settle();
+    assert.match(shown(), /superpowers/);
+    await open("agent-config", replaced);
+    assert.match(shown(), /superpowers/);
+
+    await open("agent-config", lists);
+    await act(async () => void openAgentProfileEditor({ mode: "create", agent: "claude", kind: "skill" }));
+    await settle();
+    await click([...document.querySelectorAll('[role="dialog"] label, [role="dialog"] button')].find((node) => node.textContent?.includes("Copy from agent")));
+    assert.match(shown(), /review/);
+    await open("agent-config", replaced);
+    assert.match(shown(), /review/);
   });
 
   it("opens the editor over Settings; Escape closes the editor and leaves Settings open", async () => {
