@@ -64,6 +64,7 @@ both daemons, with its tests, in the same change.
 - `interface A extends B` → a field with the flattened `B`, and `rt::extends!(A.field: B);`.
 - String unions → `rt::string_enum! { pub enum Mode { Plan = "plan" } }` (add `, ..Other` when TS lets other spellings through); discriminated unions → `#[serde(tag = "...")]` enum. `unknown`/`any`/loosely read JSON → `serde_json::Value`.
 - JSON that TS only casts (`JSON.parse(x) as Foo`, a peer's answer, an older file) never fails there on a missing or odd field: give such structs `#[serde(default)]`/`Option`, or keep the `Value`, so one unexpected field does not lose the whole record. Validate only where TS validates.
+  TS reads provider frames through `support/frame-shape.ts`: a field of another type is a missing one. The typed structs and the `Value` readers (`json::get_str`, …) are that in Rust.
 - `number`: integers (counts, ms timestamps, seq, pids, bytes) → `i64` with `rt::serde_ext::int` when it comes off the wire; anything that may be fractional → `f64`.
 - `Record<string, T>`/`Map` → `IndexMap` (insertion order is observable); `Set` → `IndexSet`.
 - Serialise only with `rt::json::{stringify, stringify_pretty}` (JS number format, key order). Parse with `rt::json::parse` (V8's error text).
