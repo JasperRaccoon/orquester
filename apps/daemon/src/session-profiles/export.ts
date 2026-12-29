@@ -121,6 +121,8 @@ const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
 const JSON_ENTRY = /(["'])([^"'\\]+)\1(\s*:\s*)(?:(["'])(?:\\[\s\S]|(?!\4)[^\\])*\4|-?\d[\d.eE+-]*)/g;
 /** A shell word: a run of quoted and bare parts (a quote that is never closed is a bare character). */
 const SHELL_WORD = /(?:(?!\\\r?\n)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|\S))+/g;
+/** The shell operators a bare word ends with (`TOKEN="…"; run`): never part of a value. */
+const WORD_END = /(?<=[^;)&|])[;)&|]+$/;
 /** What separates two words of one command: blanks and continued lines. */
 const WORD_GAP = /^(?:[ \t]|\\\r?\n)+$/;
 const QUOTED_PART = /(\\[\s\S])|"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'/g;
@@ -211,7 +213,9 @@ function redactText(text: string, depth = 0): string {
   for (const { 0: word, index } of line.matchAll(SHELL_WORD)) {
     const gap = line.slice(at, index);
     const flag = WORD_GAP.test(gap) ? previous : "";
-    out += gap + (redactFlagValue(flag, word) ?? redactShellWord(word, SCRIPT_FLAG.test(flag), depth));
+    const end = WORD_END.exec(word)?.[0] ?? "";
+    const value = word.slice(0, word.length - end.length);
+    out += gap + (redactFlagValue(flag, value) ?? redactShellWord(value, SCRIPT_FLAG.test(flag), depth)) + end;
     at = index + word.length;
     previous = word;
   }

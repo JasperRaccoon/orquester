@@ -201,8 +201,11 @@ fn redact_nested(text: &str, depth: usize) -> String {
         let word = &line[found.start()..found.end()];
         // Two words of one command: only blanks and continued lines between them.
         let flag = if re!(r"^(?:[ \t]|\\\r?\n)+$").test(gap) { previous } else { "" };
+        // The shell operators a bare word ends with (`TOKEN="…"; run`) are never part of a value.
+        let (value, end) = word.split_at(re!(r"(?<=[^;)&|])[;)&|]+$").exec(word).map_or(word.len(), |end| end.start()));
         out.push_str(gap);
-        out.push_str(&redact_flag_value(flag, word).unwrap_or_else(|| redact_shell_word(word, is_script_flag(flag), depth)));
+        out.push_str(&redact_flag_value(flag, value).unwrap_or_else(|| redact_shell_word(value, is_script_flag(flag), depth)));
+        out.push_str(end);
         (at, previous) = (found.end(), word);
     }
     out.push_str(&line[at..]);
