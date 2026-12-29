@@ -229,6 +229,65 @@ test("a running emulator whose process cannot be read (out of file descriptors) 
   });
 });
 
+test("a record that cannot be read at start stops, starts and overwrites nothing; it is read again and reattached to", async () => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const running = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", running);
+    leases.push(lease("live", "emulator-5586"));
+    // A dir in its place: the read fails (EISDIR).
+    await mkdir(avd.stateFile, { recursive: true });
+    await assert.rejects(host.reattach(), { code: "EISDIR" });
+    await host.start();
+    await assert.rejects(host.ensureReady(new AbortController().signal, () => undefined, []), { code: "UNAVAILABLE", message: /cannot be read/ });
+    assert.equal((await stat(avd.stateFile)).isDirectory(), true);
+    assert.equal(await isProcessAlive(running.pid!), true);
+    await rm(avd.stateFile, { recursive: true });
+    await writeHostState(avd.stateFile, {
+      version: 1,
+      hub: null,
+      emulators: [{ serial: "emulator-5586", pid: running.pid!, pgid: running.pid!, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
+      extra: {}
+    });
+    await host.start();
+    assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.leaseId]), [["emulator-5586", "live"]]);
+    assert.equal(await isProcessAlive(running.pid!), true);
+  });
+});
+
+test("an emulator whose stop failed holds no slot, and a later sample stops it", async (t) => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const running = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", running);
+    await mkdir(dirname(avd.stateFile), { recursive: true });
+    await writeHostState(avd.stateFile, {
+      version: 1,
+      hub: null,
+      emulators: [{ serial: "emulator-5586", pid: running.pid!, pgid: running.pid!, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
+      extra: {}
+    });
+    leases.push(lease("live", "emulator-5586"));
+    await host.reattach();
+    const read = fsPromises.readFile;
+    t.mock.method(fsPromises, "readFile", ((path, ...rest) =>
+      String(path).startsWith("/proc/") ? Promise.reject(Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })) : read(path, ...rest)) as typeof read);
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(host.release(lease("live", "emulator-5586"), { shutdown: true }), { code: "EMFILE" });
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.equal(host.capacity().used, 0);
+    assert.deepEqual(await host.listDevices(), []);
+    assert.equal(await isProcessAlive(running.pid!), true);
+    await host.start();
+    assert.equal(await waitForExit(running.pid!, 5_000), true);
+    assert.deepEqual((await readHostState(avd.stateFile)).emulators, []);
+  });
+});
+
 test("teardown (plugin off): every emulator stops, then the hub, agent-device and the adb server; no boot starts after", async () => {
   await withHost({}, async ({ appDir, host, leases, emulators, exec }) => {
     const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;

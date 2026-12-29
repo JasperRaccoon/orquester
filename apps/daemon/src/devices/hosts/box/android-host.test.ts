@@ -176,6 +176,26 @@ describe("BoxAndroidHost (fake Linux box)", { concurrency: false }, () => {
     assert.equal(host.capacity().used, 0);
   });
 
+  it("an emulator whose stop failed holds no slot, and a later sample stops it", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const h = await harness();
+    const host = h.make();
+    await host.prepare(h.box.connection, signal());
+    h.leases.push(lease("lease-s"));
+    const { deviceId } = await host.boot({ leaseId: "lease-s", profile, fresh: true }, signal());
+    const pid = Number(await readFile(join(h.box.root, `emu-${deviceId.slice(9)}.pid`), "utf8"));
+    const exec = h.box.connection.exec;
+    h.box.connection.exec = (spec) => (spec.args?.[0] === `/proc/${pid}/stat` ? exec({ command: "/bin/sh", args: ["-c", "exit 137"] }) : exec(spec));
+    await assert.rejects(host.release({ ...h.leases[0]!, deviceId }), /reading the box failed/);
+    h.box.connection.exec = exec;
+    assert.equal(host.capacity().used, 0);
+    assert.deepEqual((await host.listDevices()).filter((device) => device.booted), []);
+    assert.equal(await isProcessAlive(pid), true);
+    t.mock.timers.tick(15_000);
+    assert.equal(await waitForExit(pid, 10_000), true);
+    await host.teardown();
+  });
+
   it("boots cold when the snapshot does not load", async () => {
     const h = await harness();
     const host = h.make();

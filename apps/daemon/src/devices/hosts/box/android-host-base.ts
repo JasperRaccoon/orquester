@@ -30,6 +30,7 @@ import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 import { abortable } from "../../../abortable.ts";
 import type { BoxConnection, BoxHostForward } from "../../../boxes/contracts.ts";
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
+import { errorText } from "../../../error-text.ts";
 import { KeyedQueue } from "../../../keyed-queue.ts";
 import { AgentDeviceDaemon } from "../../android/agent-device-daemon.ts";
 import { avdHardware, avdName } from "../../android/avd-config.ts";
@@ -43,7 +44,7 @@ import { delay, processMatches } from "../../android/procs.ts";
 import { FIX_ACTIONS } from "../../android/readiness.ts";
 import { emptyHostState, type EmulatorRecord, type HostStateFile, type HubRecord, parseHostState, planReattach, serializeHostState } from "../../android/state.ts";
 import type { DirectStreamGate } from "../../direct/machine-gate.ts";
-import { DeviceError, errorText, isDeviceError, releasedWhileBooting } from "../../errors.ts";
+import { DeviceError, isDeviceError, releasedWhileBooting } from "../../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import { adbPath, avdDir, packageRevision, profileHash, readAvdMarker } from "../../toolchain/android-sdk.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
@@ -205,9 +206,9 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     return this.deps.boxId;
   }
 
-  /** What this host's emulators hold of the machine now (its active leases, booting ones too). */
+  /** What this host's emulators hold of the machine now (its active leases, booting ones too, and what still has to be stopped). */
   deviceLoad(): MachineDeviceLoad {
-    const devices = Math.max(this.deps.activeLeases().length, this.leasedCount());
+    const devices = Math.max(this.deps.activeLeases().length, [...this.emulators.values()].filter((record) => !record.golden).length);
     return { devices, bytes: devices * this.emulatorBytes };
   }
 
@@ -382,8 +383,10 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
           this.emulators.set(record.serial, goldenRecord(record, profile.id));
           await this.persistState();
         },
-        untrack: async (serial) => {
-          this.emulators.delete(serial);
+        untrack: async (serial, stopped) => {
+          const record = this.emulators.get(serial);
+          if (!stopped && record) record.stopping = true;
+          else this.emulators.delete(serial);
           await this.persistState();
         },
         helperApks: await helperApks(this.x, posix.join(layout.tools, "node_modules", "agent-device")),
@@ -511,7 +514,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
         devices.push(shutdownDevice(this.id, profile));
       }
     }
-    for (const record of this.emulators.values()) if (!record.golden) devices.push(runningDevice(this.id, record));
+    for (const record of this.live()) devices.push(runningDevice(this.id, record));
     return devices;
   }
 
@@ -648,7 +651,7 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
 
   protected attachExisting(request: DeviceBootRequest): DeviceBootResult {
     const record = this.emulators.get(request.deviceId!);
-    if (!record || record.golden || (record.leaseId !== null && record.leaseId !== request.leaseId) || request.fresh) {
+    if (!record || record.golden || record.stopping || (record.leaseId !== null && record.leaseId !== request.leaseId) || request.fresh) {
       throw new DeviceError(DEVICE_ERROR_CODES.DEVICE_NOT_FOUND, `${request.deviceId} is not a free emulator on ${this.label}. Open a new device instead.`);
     }
     record.leaseId = request.leaseId;
@@ -685,11 +688,23 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
       marker: this.marker(),
       startTicks: record.startTicks ?? null,
       executor: this.x
+    }).catch(async (error: unknown) => {
+      await this.keepStopping(record);
+      throw error;
     });
     if (how === "sigkill") this.deps.logger.warn(`[devices] ${record.serial} on ${this.id} needed a forced stop`);
     // `record` may be the state file's copy of the one held here.
     if (this.emulators.get(record.serial)?.pid === record.pid) this.emulators.delete(record.serial);
     if (this.viewers.delete(record.serial)) this.hub?.setViewers([...this.viewers.values()].reduce((sum, n) => sum + n, 0));
+    await this.persistState();
+    this.emitChange();
+  }
+
+  /** `record`'s stop failed: the next samples try it again. */
+  private async keepStopping(record: EmulatorRecord): Promise<void> {
+    const held = this.emulators.get(record.serial);
+    if (held?.pid !== record.pid || held.stopping) return;
+    held.stopping = true;
     await this.persistState();
     this.emitChange();
   }
@@ -810,8 +825,13 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     return [...this.emulators.values()].filter((record) => record.profile === profileId).length;
   }
 
+  /** The running emulators but golden boots and those that only wait to be stopped. */
+  protected live(): EmulatorRecord[] {
+    return [...this.emulators.values()].filter((record) => !record.golden && !record.stopping);
+  }
+
   protected leasedCount(): number {
-    return [...this.emulators.values()].filter((record) => record.leaseId !== null && !record.golden).length;
+    return this.live().filter((record) => record.leaseId !== null).length;
   }
 
   private requireLink(): BoxConnection {
@@ -902,9 +922,13 @@ export abstract class BoxAndroidHostBase<Deps extends BoxAndroidHostBaseDeps> im
     if (this.capacity().total !== before) this.emitChange();
   }
 
-  /** An emulator that died by itself frees its slot, and its lease becomes lost: `listDevices` no longer has it. */
+  /** An emulator that died by itself frees its slot, and its lease becomes lost: `listDevices` no longer has it. One whose stop failed is stopped again. */
   private async dropDead(): Promise<void> {
     for (const record of [...this.emulators.values()]) {
+      if (record.stopping) {
+        await this.stopRecord(record).catch((error) => this.deps.logger.warn(`[devices] stopping ${record.serial} on ${this.id} failed`, errorText(error)));
+        continue;
+      }
       // A golden boot watches its own process.
       if (record.golden || (await verifyEmulator(this.x, record.pid, this.marker(), record.startTicks)) || this.emulators.get(record.serial) !== record) continue;
       this.deps.logger.warn(`[devices] ${record.serial} (${record.profile}) on ${this.id} is no longer running (log: ${record.logPath})`);

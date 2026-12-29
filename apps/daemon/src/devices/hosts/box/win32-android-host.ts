@@ -40,13 +40,14 @@ import {
 } from "@orquester/api";
 
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
+import { errorText } from "../../../error-text.ts";
 import { type KvmMode, readEmulatorLog } from "../../android/emulator.ts";
 import { adbServerPort, androidLayoutAt } from "../../android/env.ts";
 import { lastLine } from "../../android/exec.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import { FIX_ACTIONS } from "../../android/readiness.ts";
 import type { EmulatorRecord } from "../../android/state.ts";
-import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
+import { DeviceError, isDeviceError } from "../../errors.ts";
 import type { DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import { adbPath, avdDir, clearGolden, createAvd } from "../../toolchain/android-sdk.ts";
 import { NATIVE_PREBUILDS, NPM_CI_ARGS } from "../../toolchain/npm-tools.ts";
@@ -160,7 +161,7 @@ export class BoxWindowsAndroidHost extends BoxAndroidHostBase<BoxAndroidHostBase
 
   protected capacityTotal(): number {
     if (!this.probe || !whpxReady(this.probe)) return 0;
-    const running = [...this.emulators.values()].filter((record) => !record.golden).length;
+    const running = this.live().length;
     return windowsAndroidCapacity({ cpus: this.probe.cpus, freeMemBytes: this.memAvailable ?? this.probe.freeMemBytes, running, freeDiskBytes: this.probe.diskFreeBytes });
   }
 

@@ -96,8 +96,8 @@ pub struct GoldenDeps {
     pub reserve_ports: Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<ReservedPorts>>>,
     /// Record the running golden boot (orphan reaping after a crash).
     pub track: Rc<dyn Fn(GoldenBootRecord) -> LocalBoxFuture<'static, rt::Result<()>>>,
-    /// Forget it, by serial.
-    pub untrack: Rc<dyn Fn(String) -> LocalBoxFuture<'static, rt::Result<()>>>,
+    /// It ended, by serial; `false`: its stop failed, and it may still run.
+    pub untrack: Rc<dyn Fn(String, bool) -> LocalBoxFuture<'static, rt::Result<()>>>,
     /// agent-device's helper APKs to pre-install (best effort; paths where the emulator runs).
     pub helper_apks: Vec<String>,
     pub logger: Rc<dyn Logger>,
@@ -447,14 +447,15 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
         Ok(())
     }
     .await;
+    let mut stopped = true;
     if made.is_err() {
         if let Some(pid) = booted.get() {
-            let _ = stop(pid, 5_000).await;
+            stopped = stop(pid, 5_000).await.is_ok();
         } else if let Some(pgid) = launched.get() {
             let _ = signal_launcher(&*x, pgid, &deps.marker, SIGKILL).await;
         }
     }
-    let _ = (deps.untrack)(serial.clone()).await;
+    let _ = (deps.untrack)(serial.clone(), stopped).await;
     reserved.release();
     made
 }

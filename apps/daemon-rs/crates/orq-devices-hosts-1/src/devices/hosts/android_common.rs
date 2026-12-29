@@ -42,6 +42,7 @@ pub fn golden_record(record: GoldenBootRecord, profile_id: &str) -> EmulatorReco
         avd: avd_name(profile_id),
         lease_id: None,
         golden: true,
+        stopping: false,
         started_at: rt::date::now_iso(),
         log_path: record.log_path,
     }

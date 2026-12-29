@@ -160,7 +160,7 @@ async fn a_renderer_failure_in_the_stderr_log_fails_the_boot() {
             }
         }),
         track: Rc::new(|_| Box::pin(async { Ok(()) })),
-        untrack: Rc::new(|_| Box::pin(async { Ok(()) })),
+        untrack: Rc::new(|_, _| Box::pin(async { Ok(()) })),
         helper_apks: vec![],
         logger: rt::console::silent(),
         marker,

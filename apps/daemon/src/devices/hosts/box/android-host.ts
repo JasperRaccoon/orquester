@@ -51,12 +51,13 @@ import {
 } from "@orquester/api";
 
 import { DEVICE_TOOL_VERSIONS } from "../../../boxes/github/device-cache.ts";
+import { errorText } from "../../../error-text.ts";
 import type { KvmMode } from "../../android/emulator.ts";
 import { adbServerPort, androidLayoutAt, buildAndroidEnv } from "../../android/env.ts";
 import type { DeviceExecutor } from "../../android/executor.ts";
 import { evaluateReadiness, FIX_ACTIONS, type ReadinessProbe } from "../../android/readiness.ts";
 import type { EmulatorRecord } from "../../android/state.ts";
-import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
+import { DeviceError, isDeviceError } from "../../errors.ts";
 import type { DeviceDirectStream, DeviceHostProgress, DeviceHostState } from "../../host.ts";
 import {
   acceptLicenses,
@@ -192,7 +193,7 @@ export class BoxAndroidHost extends BoxAndroidHostBase<BoxAndroidHostDeps> {
 
   /** From the probe: CPUs, free memory, and on an own machine its free disk too (rented runners have room to spare); on a Mac what its simulators hold too. */
   protected capacityTotal(): number {
-    const running = [...this.emulators.values()].filter((record) => !record.golden).length;
+    const running = this.live().length;
     if (this.mac) {
       const probe = this.probe as MacAndroidProbe | null;
       return macAndroidCapacity({

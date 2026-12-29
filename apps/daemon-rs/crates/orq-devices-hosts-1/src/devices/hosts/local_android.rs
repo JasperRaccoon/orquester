@@ -95,6 +95,7 @@ const TEARDOWN_BOOT_WAIT_MS: i64 = 2 * 60_000;
 const SAMPLE_MS: i64 = 15_000;
 const AGENT_DEVICE_CHECK_MS: i64 = 30_000;
 const UPLOAD_MAX_AGE_MS: i64 = 24 * 60 * 60_000;
+const RECORD_UNREAD: &str = "The record of the emulators running on this machine cannot be read; Orquester keeps trying.";
 
 /// How this process can open /dev/kvm (directly, or through `sg kvm`). Absent: `exec_file`, and `$USER`.
 pub async fn probe_kvm_access(exec: Option<&ExecFn>, user: Option<&str>) -> rt::Result<KvmProbe> {
@@ -250,6 +251,10 @@ pub struct LocalAndroidHost {
     reserved: Rc<RefCell<IndexSet<i64>>>,
     profile_queue: KeyedQueue,
     hub_record: RefCell<Option<HubRecord>>,
+    /// `hub.json` could not be read: what it records may run, so until it is read nothing is started, stopped or written over it.
+    record_unread: Cell<bool>,
+    /// The reattach under way after `record_unread`.
+    reattaching: RefCell<Option<Promise<()>>>,
     /// Keys of the state file this build does not know.
     state_extra: RefCell<Map<String, Value>>,
     /// The last write of the state file; writes run one after another.
@@ -339,6 +344,8 @@ impl LocalAndroidHost {
                 reserved: Rc::default(),
                 profile_queue: KeyedQueue::default(),
                 hub_record: RefCell::default(),
+                record_unread: Cell::new(false),
+                reattaching: RefCell::default(),
                 state_extra: RefCell::default(),
                 state_writes: RefCell::new(Promise::resolved(())),
                 checks: RefCell::new(checks),
@@ -358,11 +365,13 @@ impl LocalAndroidHost {
         })
     }
 
-    /// Reattach to what a previous daemon left running and reap the rest. Fast (no installs).
+    /// Reattach to what a previous daemon left running and reap the rest. Fast (no installs). A failed read of the record is an error;
+    /// [`Self::reattach_pending`] tries it again.
     pub async fn reattach(self: &Rc<Self>) -> rt::Result<()> {
         let layout = self.layout();
         let _ = fs::mkdir(&layout.devices, MkdirOptions::RECURSIVE.mode(0o700)).await;
-        let state = read_host_state(&layout.state_file).await;
+        self.record_unread.set(true);
+        let state = read_host_state(&layout.state_file).await?;
         self.state_extra.replace(state.extra.clone());
         let mut ours: IndexSet<i64> = IndexSet::new();
         for emulator in &state.emulators {
@@ -379,9 +388,11 @@ impl LocalAndroidHost {
         }
         let live: IndexSet<String> = (self.ctx.active_leases)(LOCAL_DEVICE_HOST_ID).into_iter().map(|lease| lease.id).collect();
         let plan = plan_reattach(&state, &ours, &live);
-        for emulator in &plan.keep {
+        // One to stop stays recorded until it is stopped.
+        for emulator in plan.reap.iter().chain(&plan.keep) {
             self.emulators.borrow_mut().insert(emulator.serial.clone(), emulator.clone());
         }
+        self.record_unread.set(false);
         if !plan.keep.is_empty() {
             self.deps.logger.info(&format!("[devices] reattached to {} running emulator(s)", plan.keep.len()));
         }
@@ -400,6 +411,34 @@ impl LocalAndroidHost {
             let _ = self.stop_record(emulator).await;
         }
         self.reap_strays().await
+    }
+
+    /// Reattach when the record could not be read before.
+    fn reattach_pending(&self) -> Promise<()> {
+        if let Some(reattaching) = &*self.reattaching.borrow() {
+            return reattaching.clone();
+        }
+        if !self.record_unread.get() {
+            return Promise::resolved(());
+        }
+        let host = self.rc();
+        let reattaching = rt::spawn(async move {
+            // The promise below is in place by the time this ends.
+            rt::promise::after_microtasks(1).await;
+            if let Err(error) = host.reattach().await {
+                host.deps.logger.warn(&format!("[devices] reattaching to running emulators failed {}", error.message()));
+            }
+            host.reattaching.replace(None);
+        });
+        self.reattaching.replace(Some(reattaching.clone()));
+        reattaching
+    }
+    async fn require_record(&self) -> rt::Result<()> {
+        self.reattach_pending().await;
+        if self.record_unread.get() {
+            return refuse(Code::Unavailable, RECORD_UNREAD);
+        }
+        Ok(())
     }
 
     /// Probe, then start the hub and agent-device when everything is installed (not awaited by the factory).
@@ -447,6 +486,7 @@ impl LocalAndroidHost {
             rt::promise::race([settled, waited.promise()]).await;
             timer.clear();
         }
+        self.reattach_pending().await;
         let records: Vec<EmulatorRecord> = self.emulators.borrow().values().cloned().collect();
         for record in &records {
             if let Err(error) = self.stop_record(record).await {
@@ -587,14 +627,19 @@ impl LocalAndroidHost {
         local_capacity(&CapacityInput {
             max_local_devices: (self.ctx.settings)().android.max_local_devices,
             mem_available_bytes: self.mem_available.get(),
-            running: self.emulators.borrow().len() as i64,
+            running: self.live().len() as i64,
             threads: self.threads,
             ..Default::default()
         })
     }
 
+    /// The emulators but those that only wait to be stopped.
+    fn live(&self) -> Vec<EmulatorRecord> {
+        self.emulators.borrow().values().filter(|record| !record.stopping).cloned().collect()
+    }
+
     fn leased_count(&self) -> i64 {
-        self.emulators.borrow().values().filter(|record| record.lease_id.is_some()).count() as i64
+        self.live().iter().filter(|record| record.lease_id.is_some()).count() as i64
     }
 
     /// Refuses when a lease's boot would overrun the capacity.
@@ -607,6 +652,18 @@ impl LocalAndroidHost {
     }
 
     async fn sample(&self) {
+        if self.record_unread.get() {
+            self.reattach_pending().await;
+            if !self.record_unread.get() && self.readiness().ready {
+                let host = self.rc();
+                rt::spawn(async move {
+                    if let Err(error) = host.start_services(None).await {
+                        host.deps.logger.warn(&format!("[devices] the local device services did not start {}", error.message()));
+                    }
+                })
+                .detach();
+            }
+        }
         if let Err(error) = self.drop_dead().await {
             self.deps.logger.warn(&format!("[devices] checking the running emulators failed {}", error.message()));
         }
@@ -621,11 +678,18 @@ impl LocalAndroidHost {
         }
     }
 
-    /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it.
+    /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it. One whose stop failed is
+    /// stopped again.
     async fn drop_dead(&self) -> rt::Result<()> {
         // A golden boot watches its own process.
-        let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden).cloned().collect();
+        let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden || record.stopping).cloned().collect();
         for record in records {
+            if record.stopping {
+                if let Err(error) = self.stop_record(&record).await {
+                    self.deps.logger.warn(&format!("[devices] stopping {} failed {}", record.serial, error.message()));
+                }
+                continue;
+            }
             let runs = verify_emulator(&*local_executor(), record.pid, &self.marker, record.start_ticks).await?.is_some();
             if runs || self.emulators.borrow().get(&record.serial).is_none_or(|current| current.pid != record.pid) {
                 continue;
@@ -640,6 +704,7 @@ impl LocalAndroidHost {
 
     async fn set_up(&self, signal: &AbortSignal, on_progress: ProgressFn, actions: Option<Vec<String>>) -> rt::Result<()> {
         use DeviceHostProgressState::{Done, Running};
+        self.require_record().await?;
         self.probe_readiness().await?;
         let failing = |check: &&DeviceReadinessCheck| check.state != DeviceReadinessState::Ok;
         let missing: Vec<DeviceReadinessCheck> = self.checks.borrow().iter().filter(failing).cloned().collect();
@@ -729,6 +794,7 @@ impl LocalAndroidHost {
         starting
     }
     async fn start_services_now(&self, signal: Option<AbortSignal>) -> rt::Result<()> {
+        self.require_record().await?;
         fs::mkdir(&self.layout().logs, MkdirOptions::RECURSIVE).await?;
         fs::mkdir(&self.layout().runtime, MkdirOptions::RECURSIVE.mode(0o700)).await?;
         self.changed();
@@ -805,10 +871,14 @@ impl LocalAndroidHost {
                     Ok(())
                 })
             }),
-            untrack: Rc::new(move |serial: String| {
+            untrack: Rc::new(move |serial: String, stopped| {
                 let host = untracking.clone();
                 Box::pin(async move {
-                    host.emulators.borrow_mut().shift_remove(&serial);
+                    if stopped {
+                        host.emulators.borrow_mut().shift_remove(&serial);
+                    } else if let Some(record) = host.emulators.borrow_mut().get_mut(&serial) {
+                        record.stopping = true;
+                    }
                     host.persist_state().await;
                     Ok(())
                 })
@@ -869,6 +939,7 @@ impl LocalAndroidHost {
             let message = format!("Android emulators on this machine need setup first: {}. Ask the owner to open Settings → Devices.", missing.join(", "));
             return refuse(Code::PlatformNotReady, message);
         }
+        self.require_record().await?;
         if let Some(device_id) = &request.device_id {
             return self.attach_existing(device_id, &request).await;
         }
@@ -932,6 +1003,7 @@ impl LocalAndroidHost {
                 avd: avd_name(&profile.id),
                 lease_id: Some(request.lease_id.clone()),
                 golden: false,
+                stopping: false,
                 started_at: rt::date::now_iso(),
                 log_path: log_path.clone(),
             };
@@ -979,7 +1051,9 @@ impl LocalAndroidHost {
     }
 
     async fn attach_existing(&self, device_id: &str, request: &DeviceBootRequest) -> rt::Result<DeviceBootResult> {
-        let free = |record: &EmulatorRecord| !record.golden && record.lease_id.as_ref().is_none_or(|lease| *lease == request.lease_id) && !request.fresh;
+        let free = |record: &EmulatorRecord| {
+            !record.golden && !record.stopping && record.lease_id.as_ref().is_none_or(|lease| *lease == request.lease_id) && !request.fresh
+        };
         let record = self.emulators.borrow().get(device_id).filter(|record| free(record)).cloned();
         let Some(record) = record else {
             return refuse(Code::DeviceNotFound, format!("{device_id} is not a free emulator on this machine. Open a new device instead."));
@@ -1009,7 +1083,14 @@ impl LocalAndroidHost {
             grace_ms: None,
             executor: None,
         })
-        .await?;
+        .await;
+        let how = match how {
+            Ok(how) => how,
+            Err(error) => {
+                self.keep_stopping(record).await;
+                return Err(error);
+            }
+        };
         if how == EmulatorStop::Sigkill {
             self.deps.logger.warn(&format!("[devices] {serial} needed SIGKILL to stop"));
         }
@@ -1023,6 +1104,21 @@ impl LocalAndroidHost {
         self.persist_state().await;
         self.changed();
         Ok(())
+    }
+
+    /// `record`'s stop failed: the next samples try it again.
+    async fn keep_stopping(&self, record: &EmulatorRecord) {
+        let marked = match self.emulators.borrow_mut().get_mut(&record.serial).filter(|held| held.pid == record.pid && !held.stopping) {
+            Some(held) => {
+                held.stopping = true;
+                true
+            }
+            None => false,
+        };
+        if marked {
+            self.persist_state().await;
+            self.changed();
+        }
     }
 
     /// [`Self::stop_record`] that a caller who leaves does not cut short: the emulator would live on, or stay recorded.
@@ -1068,6 +1164,9 @@ impl LocalAndroidHost {
 
     /// Writes the state as it is once the writes before it ended.
     fn persist_state(&self) -> Promise<()> {
+        if self.record_unread.get() {
+            return self.state_writes.borrow().clone();
+        }
         let (host, previous) = (self.rc(), self.state_writes.borrow().clone());
         let write = rt::spawn(async move {
             previous.await;
@@ -1172,6 +1271,9 @@ impl DeviceHost for LocalAndroidHost {
         if let Some(check) = self.checks.borrow().iter().find(|check| check.state != DeviceReadinessState::Ok) {
             return answer(DeviceHostStatus::NeedsSetup, format!("{}: {}", check.label, check_detail(check)));
         }
+        if self.record_unread.get() {
+            return answer(DeviceHostStatus::Failed, RECORD_UNREAD.to_owned());
+        }
         match self.hub.status() {
             HubStatus::Failed => return DeviceHostState { status: DeviceHostStatus::Failed, detail: self.hub.detail() },
             HubStatus::Running => {}
@@ -1269,7 +1371,7 @@ impl DeviceHost for LocalAndroidHost {
             }
             devices.push(shutdown_device(LOCAL_DEVICE_HOST_ID, profile));
         }
-        devices.extend(self.emulators.borrow().values().filter(|record| !record.golden).map(|record| running_device(LOCAL_DEVICE_HOST_ID, record)));
+        devices.extend(self.live().iter().filter(|record| !record.golden).map(|record| running_device(LOCAL_DEVICE_HOST_ID, record)));
         Ok(devices)
     }
     async fn boot(&self, request: DeviceBootRequest, signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<DeviceBootResult> {
@@ -1343,7 +1445,7 @@ impl DeviceHost for LocalAndroidHost {
     async fn dispose(&self) -> rt::Result<()> {
         self.disposed.set(true);
         self.clear_timers();
-        if self.emulators.borrow().is_empty() {
+        if self.emulators.borrow().is_empty() && !self.record_unread.get() {
             // Nothing to reattach to: leave nothing running.
             self.stop_services(self.agent_device.close()).await;
         } else {

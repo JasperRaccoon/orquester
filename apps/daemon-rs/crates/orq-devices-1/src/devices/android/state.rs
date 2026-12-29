@@ -40,6 +40,9 @@ pub struct EmulatorRecord {
     pub lease_id: Option<String>,
     /// A golden-snapshot boot (never leased; reaped after a restart).
     pub golden: bool,
+    /// Its stop was asked for and failed: tried again until it succeeds. No lease holds it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stopping: bool,
     pub started_at: String,
     pub log_path: String,
 }
@@ -77,6 +80,7 @@ fn read_emulator(value: &Value) -> Option<EmulatorRecord> {
         avd: text(value, "avd")?,
         lease_id: text(value, "leaseId"),
         golden: json::get_bool(value, &["golden"]) == Some(true),
+        stopping: json::get_bool(value, &["stopping"]) == Some(true),
         started_at: text(value, "startedAt").unwrap_or_default(),
         log_path: text(value, "logPath").unwrap_or_default(),
     })
@@ -110,11 +114,12 @@ pub fn serialize_host_state(state: &HostStateFile) -> String {
     format!("{}\n", json::stringify_pretty(&file, 2))
 }
 
-/// The record in `file`; empty when it cannot be read.
-pub async fn read_host_state(file: &str) -> HostStateFile {
+/// The record in `file`; empty when there is no file. Any other failed read is an error: what runs is recorded there, and not known.
+pub async fn read_host_state(file: &str) -> rt::Result<HostStateFile> {
     match fs::read_file_to_string(file).await {
-        Ok(text) => parse_host_state(&text),
-        Err(_) => empty_host_state(),
+        Ok(text) => Ok(parse_host_state(&text)),
+        Err(error) if error.code() == Some("ENOENT") => Ok(empty_host_state()),
+        Err(error) => Err(error),
     }
 }
 
@@ -138,7 +143,7 @@ rt::string_enum! {
 pub struct ReattachPlan {
     /// Still running under a live lease: supervise again.
     pub keep: Vec<EmulatorRecord>,
-    /// Running, but no live lease holds it (or a golden boot a crash interrupted): stop it.
+    /// Running, but no live lease holds it (or a golden boot a crash interrupted, or a stop that failed): stop it.
     pub reap: Vec<EmulatorRecord>,
     /// Gone (or its pid now belongs to someone else): forget.
     pub forget: Vec<EmulatorRecord>,
@@ -157,7 +162,7 @@ pub fn plan_reattach(state: &HostStateFile, ours: &IndexSet<i64>, live_leases: &
     for emulator in &state.emulators {
         let list = if !ours.contains(&emulator.pid) {
             &mut plan.forget
-        } else if !emulator.golden && emulator.lease_id.as_ref().is_some_and(|lease| live_leases.contains(lease)) {
+        } else if !emulator.golden && !emulator.stopping && emulator.lease_id.as_ref().is_some_and(|lease| live_leases.contains(lease)) {
             &mut plan.keep
         } else {
             &mut plan.reap

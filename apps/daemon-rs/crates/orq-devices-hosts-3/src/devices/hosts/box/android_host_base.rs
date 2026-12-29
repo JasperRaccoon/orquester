@@ -291,9 +291,9 @@ where
         &self.deps.box_id
     }
 
-    /// What this host's emulators hold of the machine now (its active leases, booting ones too).
+    /// What this host's emulators hold of the machine now (its active leases, booting ones too, and what still has to be stopped).
     pub fn device_load(&self) -> MachineDeviceLoad {
-        let devices = ((self.deps.active_leases)().len() as i64).max(self.leased_count());
+        let devices = ((self.deps.active_leases)().len() as i64).max(self.emulators.borrow().values().filter(|record| !record.golden).count() as i64);
         MachineDeviceLoad { devices, bytes: devices as f64 * Self::EMULATOR_BYTES }
     }
 
@@ -574,10 +574,14 @@ where
                     Ok(())
                 })
             }),
-            untrack: Rc::new(move |serial| {
+            untrack: Rc::new(move |serial, stopped| {
                 let host = untracking.clone();
                 Box::pin(async move {
-                    host.emulators.borrow_mut().shift_remove(&serial);
+                    if stopped {
+                        host.emulators.borrow_mut().shift_remove(&serial);
+                    } else if let Some(record) = host.emulators.borrow_mut().get_mut(&serial) {
+                        record.stopping = true;
+                    }
                     host.persist_state().await;
                     Ok(())
                 })
@@ -860,6 +864,7 @@ where
                 avd: avd_name(&profile.id),
                 lease_id: Some(lease_id.to_owned()),
                 golden: false,
+                stopping: false,
                 started_at: rt::date::now_iso(),
                 log_path: log_path.clone(),
             };
@@ -928,7 +933,14 @@ where
             grace_ms: None,
             executor: Some(self.x.clone()),
         })
-        .await?;
+        .await;
+        let how = match how {
+            Ok(how) => how,
+            Err(error) => {
+                self.keep_stopping(record).await;
+                return Err(error);
+            }
+        };
         if how == EmulatorStop::Sigkill {
             self.warn(format!("{serial} on {} needed a forced stop", self.id));
         }
@@ -942,6 +954,21 @@ where
         self.persist_state().await;
         self.emit_change();
         Ok(())
+    }
+
+    /// `record`'s stop failed: the next samples try it again.
+    async fn keep_stopping(&self, record: &EmulatorRecord) {
+        let marked = match self.emulators.borrow_mut().get_mut(&record.serial).filter(|held| held.pid == record.pid && !held.stopping) {
+            Some(held) => {
+                held.stopping = true;
+                true
+            }
+            None => false,
+        };
+        if marked {
+            self.persist_state().await;
+            self.emit_change();
+        }
     }
 
     // Internals
@@ -990,8 +1017,13 @@ where
         self.emulators.borrow().values().filter(|record| record.profile == profile_id).count()
     }
 
+    /// The running emulators but golden boots and those that only wait to be stopped.
+    pub(super) fn live(&self) -> Vec<EmulatorRecord> {
+        self.emulators.borrow().values().filter(|record| !record.golden && !record.stopping).cloned().collect()
+    }
+
     pub(super) fn leased_count(&self) -> i64 {
-        self.emulators.borrow().values().filter(|record| record.lease_id.is_some() && !record.golden).count() as i64
+        self.live().iter().filter(|record| record.lease_id.is_some()).count() as i64
     }
 
     fn require_link(&self) -> rt::Result<Rc<dyn BoxConnection>> {
@@ -1101,11 +1133,18 @@ where
         self.sampled().await;
     }
 
-    /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it.
+    /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it. One whose stop failed is
+    /// stopped again.
     async fn drop_dead(&self) -> rt::Result<()> {
         // A golden boot watches its own process.
-        let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden).cloned().collect();
+        let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden || record.stopping).cloned().collect();
         for record in records {
+            if record.stopping {
+                if let Err(error) = self.stop_record(&record).await {
+                    self.warn(format!("stopping {} on {} failed {}", record.serial, self.id, error.message()));
+                }
+                continue;
+            }
             let layout = self.layout()?;
             let marker = appdir_marker(&layout);
             let runs = verify_emulator(&*self.x, record.pid, &marker, record.start_ticks).await?.is_some();
@@ -1279,7 +1318,7 @@ where
                 }
             }
         }
-        devices.extend(self.emulators.borrow().values().filter(|record| !record.golden).map(|record| running_device(&self.id, record)));
+        devices.extend(self.live().iter().map(|record| running_device(&self.id, record)));
         Ok(devices)
     }
     async fn boot(&self, request: DeviceBootRequest, signal: &AbortSignal, on_progress: Option<ProgressFn>) -> rt::Result<DeviceBootResult> {
@@ -1494,7 +1533,7 @@ async fn booted_device(x: &dyn DeviceExecutor, avd_home: &str, profile: &DeviceP
 fn attach_record(emulators: &mut IndexMap<String, EmulatorRecord>, device_id: &str, request: &DeviceBootRequest) -> Option<DeviceBootResult> {
     let record = emulators.get_mut(device_id)?;
     let free = record.lease_id.as_ref().is_none_or(|lease| *lease == request.lease_id);
-    if record.golden || !free || request.fresh {
+    if record.golden || record.stopping || !free || request.fresh {
         return None;
     }
     record.lease_id = Some(request.lease_id.clone());

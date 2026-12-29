@@ -264,7 +264,7 @@ impl BoxAndroidHostHooks for BoxWindowsAndroidHost {
         windows_android_capacity(&WindowsAndroidCapacityInput {
             cpus: probe.cpus,
             free_mem_bytes: self.mem_available.get().or(probe.free_mem_bytes),
-            running: self.emulators.borrow().values().filter(|record| !record.golden).count() as i64,
+            running: self.live().len() as i64,
             free_disk_bytes: probe.disk_free_bytes,
         })
     }

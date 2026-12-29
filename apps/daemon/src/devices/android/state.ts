@@ -34,6 +34,8 @@ export interface EmulatorRecord {
   leaseId: string | null;
   /** A golden-snapshot boot (never leased; reaped after a restart). */
   golden: boolean;
+  /** Its stop was asked for and failed: tried again until it succeeds. No lease holds it. */
+  stopping?: boolean;
   startedAt: string;
   logPath: string;
 }
@@ -66,6 +68,7 @@ function readEmulator(value: unknown): EmulatorRecord | null {
     avd: value.avd,
     leaseId: str(value.leaseId) ? value.leaseId : null,
     golden: value.golden === true,
+    ...(value.stopping === true ? { stopping: true } : {}),
     startedAt: str(value.startedAt) ? value.startedAt : "",
     logPath: str(value.logPath) ? value.logPath : ""
   };
@@ -96,12 +99,16 @@ export function serializeHostState(state: HostStateFile): string {
   return `${JSON.stringify({ ...state.extra, version: HOST_STATE_VERSION, hub: state.hub, emulators: state.emulators }, null, 2)}\n`;
 }
 
+/** Empty when there is no file. Any other failed read rejects: what runs is recorded there, and not known. */
 export async function readHostState(file: string): Promise<HostStateFile> {
+  let text: string;
   try {
-    return parseHostState(await readFile(file, "utf8"));
-  } catch {
-    return emptyHostState();
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyHostState();
+    throw error;
   }
+  return parseHostState(text);
 }
 
 /** Atomic rewrite (temp file + rename), 0600. */
@@ -114,7 +121,7 @@ export async function writeHostState(file: string, state: HostStateFile): Promis
 export interface ReattachPlan {
   /** Still running under a live lease: supervise again. */
   keep: EmulatorRecord[];
-  /** Running, but no live lease holds it (or a golden boot a crash interrupted): stop it. */
+  /** Running, but no live lease holds it (or a golden boot a crash interrupted, or a stop that failed): stop it. */
   reap: EmulatorRecord[];
   /** Gone (or its pid now belongs to someone else): forget. */
   forget: EmulatorRecord[];
@@ -130,7 +137,7 @@ export function planReattach(state: HostStateFile, ours: ReadonlySet<number>, li
   const plan: ReattachPlan = { keep: [], reap: [], forget: [], hub: state.hub ? (ours.has(state.hub.pid) ? "reattach" : "forget") : "none" };
   for (const emulator of state.emulators) {
     if (!ours.has(emulator.pid)) plan.forget.push(emulator);
-    else if (!emulator.golden && emulator.leaseId !== null && liveLeases.has(emulator.leaseId)) plan.keep.push(emulator);
+    else if (!emulator.golden && !emulator.stopping && emulator.leaseId !== null && liveLeases.has(emulator.leaseId)) plan.keep.push(emulator);
     else plan.reap.push(emulator);
   }
   return plan;

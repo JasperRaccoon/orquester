@@ -317,6 +317,7 @@ async fn an_emulator_stopped_on_reattach_frees_its_slot() {
         avd: "orq-pixel-9".into(),
         lease_id: Some("ended".into()),
         golden: false,
+        stopping: false,
         started_at: String::new(),
         log_path: String::new(),
     };

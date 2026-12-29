@@ -4,7 +4,7 @@ use orq_api_5::api_pkg::{
     BoxSizeOffer, DEFAULT_DEVICES_SETTINGS, DeviceHostAccel, DeviceHostStreamInfo, DeviceReadinessState, DeviceStreamInfo, DeviceStreamKind,
     DevicesSettings, device_profile,
 };
-use orq_boxes_1::boxes::contracts::BoxConnection;
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions};
 use orq_boxes_client_1::boxes::client::mux::disconnected_error;
 use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease};
 use orq_devices_1::devices::android::executor::local_executor;
@@ -287,6 +287,37 @@ async fn boots_read_only_instances_from_the_golden_snapshot() {
     assert!(is_process_alive(pid_b, None).await.unwrap(), "the current lease emulator survives a stale release");
     host.teardown().await.unwrap();
     assert_eq!(host.capacity().used, 0);
+}
+
+/// an emulator whose stop failed holds no slot, and a later sample stops it
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "this machine plays a Linux box")]
+async fn an_emulator_whose_stop_failed_is_stopped_later() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let device_id = h.boot(&host, "lease-s").await.device_id;
+    let pid = h.pid_of(&device_id).await;
+    let connection = &h.r#box.connection;
+    let exec = connection.exec.borrow().clone();
+    let (answering, stat) = (exec.clone(), format!("/proc/{pid}/stat"));
+    connection.exec.replace(Rc::new(move |spec| {
+        if spec.args.first() == Some(&stat) {
+            let args = ["-c", "exit 137"].map(str::to_owned).into();
+            return answering(BoxExecOptions { command: "/bin/sh".to_owned(), args, ..Default::default() });
+        }
+        answering(spec)
+    }));
+    let held = h.leases.borrow()[0].clone();
+    let failed = host.release(&held, DeviceReleaseOptions { shutdown: false }).await.unwrap_err();
+    assert!(failed.message().contains("reading the box failed"), "{}", failed.message());
+    connection.exec.replace(exec);
+    assert_eq!(host.capacity().used, 0);
+    assert!(host.list_devices(None).await.unwrap().iter().all(|device| !device.booted));
+    assert!(is_process_alive(pid, None).await.unwrap());
+    host.sample().await;
+    assert!(wait_for_exit(pid, 10_000, None, None).await.unwrap());
+    host.teardown().await.unwrap();
 }
 
 /// boots cold when the snapshot does not load
