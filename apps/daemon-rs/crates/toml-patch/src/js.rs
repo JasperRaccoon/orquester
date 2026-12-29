@@ -20,10 +20,6 @@ pub(crate) fn slice16(s: &str, start: i64, end: i64) -> String {
     String::from_utf16_lossy(&units)
 }
 
-pub(crate) fn slice16_from(s: &str, start: i64) -> String {
-    slice16(s, start, i64::MAX)
-}
-
 /// `text.repeat(count)`.
 pub(crate) fn repeat(text: &str, count: i64) -> Result<String> {
     if count < 0 {
@@ -50,12 +46,6 @@ pub(crate) fn to_exponential(n: f64) -> (String, i64) {
     let text = format!("{n:e}");
     let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
     (mantissa.to_owned(), exponent.parse().unwrap_or(0))
-}
-
-/// `JSON.stringify(array of strings)`: the unambiguous form of a key path.
-pub(crate) fn quote_path<S: AsRef<str>>(parts: &[S]) -> String {
-    let inner: Vec<String> = parts.iter().map(|p| quote_json(p.as_ref())).collect();
-    format!("[{}]", inner.join(","))
 }
 
 /// `text.split(/\r\n|\n/)`, which is also `text.split(/\r?\n/)`.

@@ -63,10 +63,6 @@ pub(crate) fn attach_sources(roots: &[Node], source: &Source) {
     }
 }
 
-pub(crate) fn attach_source(node: &Node, source: &Source) {
-    attach_sources(std::slice::from_ref(node), source);
-}
-
 pub(crate) fn get_node_source(node: &Node) -> Option<Source> {
     node.source.borrow().clone()
 }
