@@ -296,6 +296,34 @@ async fn a_restart_reattaches_and_reaps() {
     h.close().await;
 }
 
+/// an emulator that dies by itself is no longer listed and frees its slot
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn an_emulator_that_dies_by_itself_frees_its_slot() {
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let running = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    let dying = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &running);
+    h.emulators.add("emulator-5588", &dying);
+    fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
+    let emulators = vec![record("emulator-5586", running.pid.unwrap(), "a"), record("emulator-5588", dying.pid.unwrap(), "b")];
+    write_host_state(&layout.state_file, &HostStateFile { emulators, ..empty_host_state() }).await.unwrap();
+    h.leases.borrow_mut().extend([lease("a", "emulator-5586"), lease("b", "emulator-5588")]);
+    host.reattach().await.unwrap();
+    assert_eq!(host.capacity().used, 2);
+    dying.kill(SIGKILL);
+    assert!(exits(dying.pid.unwrap(), 5_000).await);
+    host.start().await.unwrap();
+    let devices = host.list_devices(None).await.unwrap();
+    assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["emulator-5586"]);
+    assert_eq!(host.capacity().used, 1);
+    let recorded = read_host_state(&layout.state_file).await.emulators;
+    assert_eq!(recorded.iter().map(|entry| entry.serial.as_str()).collect::<Vec<_>>(), ["emulator-5586"]);
+    h.close().await;
+}
+
 /// teardown (plugin off): every emulator stops, then the hub, agent-device and the adb server; no boot starts after
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]
@@ -497,9 +525,6 @@ async fn settings_changed_while_stopping_add_no_host() {
         }
         fn remove_host(&self, _host_id: &str) {
             self.seen.borrow_mut().push("remove");
-        }
-        fn logger(&self) -> Rc<dyn Logger> {
-            silent()
         }
     }
     let app_dir = temp_dir("orq-devices-local-");

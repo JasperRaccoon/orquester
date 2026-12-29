@@ -114,9 +114,6 @@ impl DeviceHostFactoryContext for Context {
     fn remove_host(&self, host_id: &str) {
         self.hosts.borrow_mut().shift_remove(host_id);
     }
-    fn logger(&self) -> Rc<dyn Logger> {
-        rt::console::silent()
-    }
 }
 
 /// "the factory follows the box registry and the settings"

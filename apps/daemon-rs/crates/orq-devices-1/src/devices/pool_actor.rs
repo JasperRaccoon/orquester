@@ -1113,7 +1113,6 @@ impl DevicePool {
         let rental =
             Rc::new(PendingRental { id: format!("pending:{}", self.new_id()), platform, started_at: now, offer: offer.clone(), host_id: RefCell::default() });
         self.pending.borrow_mut().insert(rental.id.clone(), rental.clone());
-        let thread_id = request_ids.iter().find_map(|id| self.waiter(id)).map(|waiter| waiter.request.thread_id.clone()).unwrap_or_default();
         self.deps.logger.info(&format!("[devices] renting a {label} pool host ({} {})", offer.provider, offer.size));
         // The rental's progress reaches the requests it is for (their booting steps).
         let (this, ids) = (self.clone(), request_ids.clone());
@@ -1124,7 +1123,7 @@ impl DevicePool {
                 }
             }
         });
-        let request = DeviceHostProvisionRequest { platform, approved: true, thread_id, on_progress: Some(on_progress) };
+        let request = DeviceHostProvisionRequest { platform, approved: true, on_progress: Some(on_progress) };
         let this = self.clone();
         rt::spawn(async move {
             let provisioned = factory.provision(request, &this.abort.signal()).await;

@@ -779,14 +779,13 @@ export class DevicePool {
     if (!factory?.provision || !offer) return;
     const rental: PendingRental = { id: `pending:${this.newId()}`, platform, startedAt: now, offer, hostId: null };
     this.pending.set(rental.id, rental);
-    const threadId = requestIds.map((id) => this.waiters.get(id)?.request.threadId).find((id) => id !== undefined) ?? "";
     this.deps.logger.info(`[devices] renting a ${DEVICE_PLATFORM_LABELS[platform]} pool host (${offer.provider} ${offer.size})`);
     // The rental's progress reaches the requests it is for (their booting steps).
     const onProgress = (progress: DeviceHostProgress) => {
       for (const id of requestIds) this.waiters.get(id)?.hooks.onProgress?.(progress);
     };
     factory
-      .provision({ platform, approved: true, threadId, onProgress }, this.abort.signal)
+      .provision({ platform, approved: true, onProgress }, this.abort.signal)
       .then((host) => {
         const state = this.deps.store.state();
         // A factory renting one at a time may answer an earlier rental's host: recorded once.

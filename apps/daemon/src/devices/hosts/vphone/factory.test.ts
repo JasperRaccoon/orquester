@@ -88,7 +88,6 @@ test("the factory follows the box registry and the settings", async (t) => {
     activeLeases: () => [],
     addHost: (host) => void hosts.set(host.id, host),
     removeHost: (id) => void hosts.delete(id),
-    logger: console
   };
   await factory.start(ctx);
   assert.deepEqual([...hosts.keys()], []);
