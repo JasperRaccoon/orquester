@@ -748,6 +748,20 @@ test("an unreadable hook file is a file error and refuses writes to it", async (
   await rejects(fx.adapter.create({ kind: "hook", hook: { event: "Stop", command: "x" } }, { onConflict: "fail" }), "CONFIG_UNREADABLE");
 });
 
+test("a skills directory that cannot be listed is a file error, and the rest is still shown", async (t) => {
+  const fx = await setup(t);
+  const root = fx.homes.agentsSkillsDir;
+  await rm(root, { recursive: true });
+  // A name no file system takes: the listing fails, for root too.
+  await symlink("x".repeat(300), root);
+  const snap = await fx.adapter.snapshot();
+  assert.deepEqual(snap.fileErrors.map((error) => error.path), [root]);
+  assert.deepEqual(
+    ["skill:own-skill", "command:my-cmd", "skill:claude/claude-skill"].filter((id) => !snap.items.some((entry) => entry.id === id)),
+    []
+  );
+});
+
 test("when grok inspect fails, inherited servers come from ~/.claude.json with a warning", async (t) => {
   const fx = await setup(t, { inspectFails: true }, { realInspect: true });
   const snap = await fx.adapter.snapshot();

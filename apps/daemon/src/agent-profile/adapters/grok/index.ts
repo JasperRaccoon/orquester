@@ -631,7 +631,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
     const inspect = await this.inspect();
     const entries: Entry[] = [
       ...(await this.mcpEntries(config.doc, inspect, fileErrors)),
-      ...(await this.markdownEntries(config.doc, inspect)),
+      ...(await this.markdownEntries(config.doc, inspect, fileErrors)),
       ...(await this.hookEntries(config.doc, hookFiles)),
       ...(await this.pluginEntries(config.doc, inspect)),
       ...(await this.marketplaceEntries(config.doc, fileErrors))
@@ -888,7 +888,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
 
   // --- Skills and commands --------------------------------------------------
 
-  private async markdownEntries(doc: TomlTable, inspect: InspectResult): Promise<Entry[]> {
+  private async markdownEntries(doc: TomlTable, inspect: InspectResult, fileErrors: ProfileFileError[]): Promise<Entry[]> {
     const disabled = new Set(stringsIn(getTomlPath(doc, ["skills", "disabled"])));
     const claudeCompat = getTomlPath(doc, ["compat", "claude", "skills"]) !== false;
     /** Grok name → the label of the source Grok loads it from (the first, by priority). */
@@ -931,17 +931,26 @@ export class GrokProfileAdapter implements ProfileAdapter {
       });
     };
 
-    for (const skill of await scanSkills(this.skillsDir)) await add(foundSkill(skill), "user", USER);
-    for (const command of await scanCommands(this.commandsDir, { nested: false })) await add(foundCommand(command), "user", USER);
-    for (const skill of await scanSkills(this.ctx.homes.agentsSkillsDir)) await add(foundSkill(skill), "agents", SHARED_AGENTS);
-    for (const command of await scanCommands(this.agentsCommandsDir, { nested: false })) await add(foundCommand(command), "agents", SHARED_AGENTS);
+    // A directory that cannot be listed is a file error; the others are still shown.
+    const listed = <T>(root: string, scanned: Promise<T[]>): Promise<T[]> =>
+      scanned.catch((error: unknown) => {
+        fileErrors.push({ path: root, message: message(error) });
+        return [];
+      });
+    const skillsIn = (root: string) => listed(root, scanSkills(root));
+    const commandsIn = (root: string) => listed(root, scanCommands(root, { nested: false }));
+
+    for (const skill of await skillsIn(this.skillsDir)) await add(foundSkill(skill), "user", USER);
+    for (const command of await commandsIn(this.commandsDir)) await add(foundCommand(command), "user", USER);
+    for (const skill of await skillsIn(this.ctx.homes.agentsSkillsDir)) await add(foundSkill(skill), "agents", SHARED_AGENTS);
+    for (const command of await commandsIn(this.agentsCommandsDir)) await add(foundCommand(command), "agents", SHARED_AGENTS);
     if (claudeCompat) {
-      for (const skill of await scanSkills(join(this.ctx.homes.claudeDir, "skills"))) await add(foundSkill(skill), "claude", FROM_CLAUDE);
-      for (const command of await scanCommands(join(this.ctx.homes.claudeDir, "commands"), { nested: false })) {
+      for (const skill of await skillsIn(join(this.ctx.homes.claudeDir, "skills"))) await add(foundSkill(skill), "claude", FROM_CLAUDE);
+      for (const command of await commandsIn(join(this.ctx.homes.claudeDir, "commands"))) {
         await add(foundCommand(command), "claude", FROM_CLAUDE);
       }
     }
-    for (const skill of await scanSkills(join(this.grokHome, "bundled", "skills"))) await add(foundSkill(skill), "bundled", BUNDLED);
+    for (const skill of await skillsIn(join(this.grokHome, "bundled", "skills"))) await add(foundSkill(skill), "bundled", BUNDLED);
 
     // Plugin skills and commands never override a native one (they stay
     // invocable as `plugin:name`), but `[skills] disabled` takes bare names:

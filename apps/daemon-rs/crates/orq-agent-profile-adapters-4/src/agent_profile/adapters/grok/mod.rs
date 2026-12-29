@@ -850,6 +850,8 @@ struct MarkdownEntries<'a> {
     /// Grok name to the label of the source Grok loads it from.
     winners: IndexMap<String, String>,
     entries: Vec<Entry>,
+    /// Takes a directory that cannot be listed; the others are still shown.
+    file_errors: &'a mut Vec<ProfileFileError>,
 }
 impl MarkdownEntries<'_> {
     async fn add(&mut self, found: impl Into<FoundMarkdown>, scope: MarkdownScope, source: ProfileItemSource) {
@@ -892,18 +894,23 @@ impl MarkdownEntries<'_> {
         self.entries.push(Entry { item: make_item(item, content), r#ref });
     }
 
-    async fn add_skills(&mut self, root: &str, scope: MarkdownScope, source: fn() -> ProfileItemSource) -> Result<()> {
-        for skill in scan_skills(root).await? {
+    async fn add_skills(&mut self, root: &str, scope: MarkdownScope, source: fn() -> ProfileItemSource) {
+        for skill in self.listed(root, scan_skills(root).await) {
             self.add(skill, scope, source()).await;
         }
-        Ok(())
     }
 
-    async fn add_commands(&mut self, root: &str, scope: MarkdownScope, source: fn() -> ProfileItemSource) -> Result<()> {
-        for command in scan_commands(root, ScanCommandsOptions { nested: false }).await? {
+    async fn add_commands(&mut self, root: &str, scope: MarkdownScope, source: fn() -> ProfileItemSource) {
+        for command in self.listed(root, scan_commands(root, ScanCommandsOptions { nested: false }).await) {
             self.add(command, scope, source()).await;
         }
-        Ok(())
+    }
+
+    fn listed<T>(&mut self, root: &str, scanned: Result<Vec<T>>) -> Vec<T> {
+        scanned.unwrap_or_else(|error| {
+            self.file_errors.push(ProfileFileError { path: root.to_owned(), message: error.message().to_owned() });
+            Vec::new()
+        })
     }
 }
 
@@ -1034,7 +1041,7 @@ impl GrokProfileAdapter {
         }
         let inspect = self.inspect().await;
         let mut entries = self.mcp_entries(&config.doc, &inspect, &mut file_errors).await;
-        entries.extend(self.markdown_entries(&config.doc, &inspect).await?);
+        entries.extend(self.markdown_entries(&config.doc, &inspect, &mut file_errors).await);
         entries.extend(self.hook_entries(&config.doc, &hook_files).await?);
         entries.extend(self.plugin_entries(&config.doc, &inspect).await);
         entries.extend(self.marketplace_entries(&config.doc, &mut file_errors).await);
@@ -1259,24 +1266,24 @@ impl GrokProfileAdapter {
         }
     }
 
-    async fn markdown_entries(&self, doc: &TomlTable, inspect: &InspectResult) -> Result<Vec<Entry>> {
+    async fn markdown_entries(&self, doc: &TomlTable, inspect: &InspectResult, file_errors: &mut Vec<ProfileFileError>) -> Vec<Entry> {
         let disabled = strings_in(get_toml_path(doc, &["skills", "disabled"])).into_iter().collect();
         let claude_compat = get_toml_path(doc, &["compat", "claude", "skills"]).and_then(TomlValue::as_bool) != Some(false);
         let claude_dir = &self.ctx.homes.claude_dir;
-        let mut found = MarkdownEntries { disabled, winners: IndexMap::new(), entries: Vec::new() };
-        found.add_skills(&self.skills_dir(), MarkdownScope::User, user_source).await?;
-        found.add_commands(&self.commands_dir(), MarkdownScope::User, user_source).await?;
-        found.add_skills(&self.ctx.homes.agents_skills_dir, MarkdownScope::Agents, shared_agents).await?;
-        found.add_commands(&self.agents_commands_dir(), MarkdownScope::Agents, shared_agents).await?;
+        let mut found = MarkdownEntries { disabled, winners: IndexMap::new(), entries: Vec::new(), file_errors };
+        found.add_skills(&self.skills_dir(), MarkdownScope::User, user_source).await;
+        found.add_commands(&self.commands_dir(), MarkdownScope::User, user_source).await;
+        found.add_skills(&self.ctx.homes.agents_skills_dir, MarkdownScope::Agents, shared_agents).await;
+        found.add_commands(&self.agents_commands_dir(), MarkdownScope::Agents, shared_agents).await;
         if claude_compat {
-            found.add_skills(&join(&[claude_dir, "skills"]), MarkdownScope::Claude, from_claude).await?;
-            found.add_commands(&join(&[claude_dir, "commands"]), MarkdownScope::Claude, from_claude).await?;
+            found.add_skills(&join(&[claude_dir, "skills"]), MarkdownScope::Claude, from_claude).await;
+            found.add_commands(&join(&[claude_dir, "commands"]), MarkdownScope::Claude, from_claude).await;
         }
-        found.add_skills(&join(&[self.grok_home(), "bundled", "skills"]), MarkdownScope::Bundled, bundled).await?;
+        found.add_skills(&join(&[self.grok_home(), "bundled", "skills"]), MarkdownScope::Bundled, bundled).await;
 
         // Plugin skills and commands never override a native one (they stay invocable as `plugin:name`), but `[skills] disabled` takes bare
         // names: turning one off would also turn off a native one of the same name.
-        let MarkdownEntries { disabled, winners, mut entries } = found;
+        let MarkdownEntries { disabled, winners, mut entries, .. } = found;
         for skill in inspect.data.iter().flat_map(|data| &data.skills) {
             let (Some(plugin), Some(file)) = (&skill.plugin_name, &skill.path) else { continue };
             if skill.source_type != "plugin" {
@@ -1310,7 +1317,7 @@ impl GrokProfileAdapter {
             };
             entries.push(Entry { item: make_item(item, content), r#ref });
         }
-        Ok(entries)
+        entries
     }
 
     async fn hook_entries(&self, doc: &TomlTable, hook_files: &IndexMap<String, HookFileState>) -> Result<Vec<Entry>> {

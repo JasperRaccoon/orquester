@@ -871,6 +871,21 @@ async fn an_unreadable_hook_file_is_a_file_error_and_refuses_writes() {
     refused(fx.try_create(hook, Fail).await, "CONFIG_UNREADABLE");
 }
 
+/// a skills directory that cannot be listed is a file error, and the rest is still shown
+#[rt::test]
+async fn a_skills_directory_that_cannot_be_listed_is_a_file_error_and_the_rest_is_still_shown() {
+    let fx = setup().await;
+    let root = &fx.homes.agents_skills_dir;
+    fs::rm(root, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
+    // A name no file system takes: the listing fails, for root too.
+    fs::symlink(&"x".repeat(300), root).await.unwrap();
+    let snap = fx.snapshot().await;
+    assert_eq!(snap.file_errors.iter().map(|error| &error.path).collect::<Vec<_>>(), [root]);
+    for id in ["skill:own-skill", "command:my-cmd", "skill:claude/claude-skill"] {
+        find(&snap, id);
+    }
+}
+
 /// when grok inspect fails, inherited servers come from ~/.claude.json with a warning
 #[rt::test]
 async fn when_grok_inspect_fails_inherited_servers_come_from_claude_json() {
