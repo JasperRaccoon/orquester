@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{DeviceActionInput, DeviceActionKind, DeviceDirection, DeviceOrientation, DevicePermissionGrant, DevicePlatform, DevicePoint, DevicePressKey};
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
+use orq_devices_1::devices::errors::{invalid, is_device_error, refusal, unavailable};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceActionOutcome, DeviceHostTool, DeviceImageMimeType, DeviceInstalledApp, DeviceRect, DeviceRunOptions};
 use orq_root_1::shell_quote::sh_quote;
 use rt::abort::AbortSignal;
@@ -103,16 +103,6 @@ pub trait DeviceActionExecutor {
 pub struct DeviceActionExecutorDeps {
     pub agent_device: Rc<dyn AgentDeviceClient>,
     pub logger: Rc<dyn Logger>,
-}
-
-fn refusal(code: DeviceErrorCodeOrGeneric, message: impl Into<String>) -> Error {
-    DeviceError::new(code, message).into()
-}
-fn unavailable(message: impl Into<String>) -> Error {
-    refusal(DeviceErrorCodeOrGeneric::Unavailable, message)
-}
-fn invalid(message: impl Into<String>) -> Error {
-    refusal(DeviceErrorCodeOrGeneric::InvalidArgument, message)
 }
 
 // ---------------------------------------------------------------------------

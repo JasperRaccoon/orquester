@@ -18,7 +18,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::DEFAULT_DEVICES_SETTINGS;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, devices_disabled, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, devices_disabled, invalid, is_device_error, refusal};
 use orq_devices_3::devices::service::{DeviceService, OpenLeaseRequest, ReleaseLeaseOptions, StreamTicketContext};
 use rt::abort::AbortController;
 use rt::console::{Logger, console};
@@ -59,14 +59,6 @@ pub fn hub_search(url: &str) -> String {
 /// A page's `Origin` header when it is one (`https://host[:port]`, `http://…`, or a file page's `null`).
 fn page_origin(value: Option<String>) -> Option<String> {
     value.filter(|value| str16::len(value) <= 300 && (value == "null" || rt::re!(r"^https?:\/\/[^/\s?#]+$", "i").test(value)))
-}
-
-fn refusal(code: impl Into<Code>, message: impl Into<String>) -> Error {
-    DeviceError::new(code, message).into()
-}
-
-fn invalid(message: impl Into<String>) -> Error {
-    refusal(Code::InvalidArgument, message)
 }
 
 /// Refuses an agent's (or an external client's) principal with `message`.

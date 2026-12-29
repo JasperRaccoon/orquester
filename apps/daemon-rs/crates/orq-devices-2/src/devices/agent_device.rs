@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, unavailable};
 use orq_devices_1::devices::host::{AgentDeviceCommand, DeviceHost};
 use rt::abort::AbortSignal;
 use rt::fs::{self, RmOptions, WriteFileOptions};
@@ -282,9 +282,6 @@ fn command_for(host: &dyn DeviceHost, toolchain: &dyn DeviceToolchain) -> rt::Re
     })
 }
 
-fn unavailable(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
-}
 fn cancelled() -> Error {
     DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, "The request was cancelled.").into()
 }

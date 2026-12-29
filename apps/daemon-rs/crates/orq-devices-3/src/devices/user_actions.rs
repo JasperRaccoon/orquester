@@ -8,7 +8,7 @@
 use super::action_log::DeviceActionDraft;
 use orq_api_5::api_pkg::{DeviceActionEntry, DeviceActionInput, DeviceActionKind, DeviceActor, DeviceLeaseSummary, DeviceUserActionKind, DeviceUserActionRequest, DeviceUserActionResponse};
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error, unavailable};
 use orq_devices_1::devices::host::DeviceHost;
 use orq_devices_1::devices::leases::describe_lease;
 use orq_devices_2::devices::actions::{DeviceActionContext, DeviceActionExecutor};
@@ -68,10 +68,6 @@ const fn failed(kind: DeviceUserActionKind) -> &'static str {
         DeviceUserActionKind::RestartApp => "Restart app failed",
         DeviceUserActionKind::PowerOff => "Power off failed",
     }
-}
-
-fn unavailable(message: impl Into<String>) -> rt::Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
 }
 
 /// Run an action on the device; the log row's summary.

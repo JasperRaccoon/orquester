@@ -8,6 +8,7 @@ use super::super::testing::{
 };
 use super::*;
 use orq_api_5::api_pkg::{MachineCapabilities, MachineVisibility};
+use orq_devices_1::devices::errors::unavailable;
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceImageMimeType};
 use orq_devices_1::devices::store::DeviceStoreOptions;
 use orq_devices_2::devices::actions::{DeviceActionLogFields, DeviceActionResult};
@@ -180,10 +181,7 @@ async fn open_device_answers_starting_after_its_wait() {
 #[rt::test]
 async fn a_failed_boot_reads_as_its_failure() {
     let host = FakeDeviceHost::local();
-    host.boot_impl.replace(Rc::new(|_, _| Box::pin(async { Err(refusal_error()) })));
-    fn refusal_error() -> rt::Error {
-        DeviceError::new(Code::Unavailable, "Preparing Pixel 9 for first use failed.").into()
-    }
+    host.boot_impl.replace(Rc::new(|_, _| Box::pin(async { Err(unavailable("Preparing Pixel 9 for first use failed.")) })));
     let t = start(local(&host), android_on()).await;
     refused(open_android(&t, "t1").await, "UNAVAILABLE", "first use failed");
     assert_eq!(t.service.lease_summaries(Some("t1")), []);

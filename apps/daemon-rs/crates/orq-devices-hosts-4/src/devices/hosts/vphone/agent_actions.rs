@@ -17,7 +17,7 @@ use super::guest_client::VphoneCallOptions;
 use super::snapshot::{VphoneSnapshot, VphoneUiElement, frame_center, parse_ui_tree, render_snapshot};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{DEVICE_LOGS_MAX_SECONDS, DEVICE_WAIT_MAX_MS, DeviceActionKind, DeviceDirection, DevicePoint, DevicePressKey, DeviceScreen};
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceActionOutcome, DeviceActionRequest, DeviceImageMimeType};
 use rt::abort::AbortSignal;
 use rt::json::{self, Map, Value, number};
@@ -225,9 +225,6 @@ fn optional(key: &str, value: Option<&str>) -> Map<String, Value> {
 }
 fn done(summary: String) -> DeviceActionOutcome {
     DeviceActionOutcome { summary: Some(summary), ..Default::default() }
-}
-fn invalid(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
 }
 fn shown(point: DevicePoint) -> String {
     format!("({}, {})", num::to_string(point.x), num::to_string(point.y))

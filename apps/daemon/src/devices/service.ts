@@ -74,7 +74,7 @@ import type { StoredDeviceLease } from "@orquester/config";
 
 import { DeviceActionLog, type DeviceActionDraft } from "./action-log.ts";
 import type { DeviceActionExecutor, DeviceActionResult } from "./actions.ts";
-import { DeviceError, errorText, isDeviceError } from "./errors.ts";
+import { DeviceError, errorText, isDeviceError, releasedWhileBooting } from "./errors.ts";
 import {
   DeviceHostRegistry,
   deviceHostSummary,
@@ -753,7 +753,7 @@ export class DeviceService implements DeviceToolsPort {
       const current = this.leases.find((entry) => entry.id === lease.id);
       if (current && !isLiveLease(current)) throw lostWhileBooting(current);
       if (current) await this.releaseLease(lease.id, "failed", { shutdown: true });
-      if (cancelled) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      if (cancelled) throw releasedWhileBooting();
       if (isDeviceError(error)) throw error;
       this.logger.error(`[devices] booting ${profile.id} on ${host.id} failed`, errorText(error));
       throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try again, or ask the owner to check Settings → Devices.`);
@@ -763,7 +763,7 @@ export class DeviceService implements DeviceToolsPort {
       // Released (or the chat closed, or its host went away) while it booted: hand the device back.
       await host.release({ ...lease, deviceId: booted.deviceId }, { shutdown: true }).catch(() => undefined);
       if (current && !isLiveLease(current)) throw lostWhileBooting(current);
-      throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
+      throw releasedWhileBooting();
     }
     this.progress.delete(lease.id);
     const ready = leaseBooted(current, booted, this.iso());

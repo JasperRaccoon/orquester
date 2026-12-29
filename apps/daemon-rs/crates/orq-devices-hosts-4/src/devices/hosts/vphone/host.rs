@@ -29,7 +29,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_boxes_1::boxes::contracts::{BoxConnectionExt, BoxExecOptions, BoxHostForward, BoxProcess, BoxProcessExt};
 use orq_config_3::config_pkg::{DevicesVphoneHostSettings, StoredDeviceLease};
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid, is_device_error, not_ready, unavailable};
 use orq_devices_1::devices::host::{
     DeviceActionOutcome, DeviceActionRequest, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostProgress,
     DeviceHostProgressState, DeviceHostState, DeviceHostTool,
@@ -965,16 +965,6 @@ impl DeviceHost for VphoneDeviceHost {
         self.changed.remove_all();
         Ok(())
     }
-}
-
-fn not_ready(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::PlatformNotReady, message).into()
-}
-fn unavailable(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
-}
-fn invalid(message: impl Into<String>) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
 }
 
 /// "macOS 15 or newer: This Mac runs …".

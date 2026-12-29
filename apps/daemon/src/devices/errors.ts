@@ -49,3 +49,8 @@ const DEVICES_DISABLED_MESSAGE = "Device simulators are off. Ask the owner to tu
 export function devicesDisabled(): DeviceError {
   return new DeviceError(DEVICE_ERROR_CODES.DEVICES_DISABLED, DEVICES_DISABLED_MESSAGE);
 }
+
+/** The answer to a boot whose lease was released meanwhile. */
+export function releasedWhileBooting(): DeviceError {
+  return new DeviceError("CANCELLED", "The device was released before it finished starting.");
+}

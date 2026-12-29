@@ -51,7 +51,7 @@ use orq_boxes_1::boxes::contracts::{
 use orq_boxes_github_1::boxes::github::device_cache::{DEVICE_TOOL_VERSIONS, SIMSLIM_INSTALL_SCRIPT, SIMSLIM_RELEASE};
 use orq_config_3::config_pkg::{StoredBox, StoredDeviceLease};
 use orq_devices_1::devices::android::procs::delay;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, is_device_error};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid, is_device_error, not_ready, unavailable};
 use orq_devices_1::devices::host::{
     AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceDirectStream, DeviceHost, DeviceHostProgress,
     DeviceHostProgressState, DeviceHostState, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions, DeviceUploadedFile, ProgressFn,
@@ -1854,18 +1854,6 @@ fn or_exit(tail: String, exit_code: i64) -> String {
 
 fn failure_of(result: &RemoteResult) -> String {
     or_exit(output_tail(output_of(result), None), result.exit_code)
-}
-
-fn unavailable(message: String) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
-}
-
-fn not_ready(message: String) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::PlatformNotReady, message).into()
-}
-
-fn invalid(message: String) -> Error {
-    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
 }
 
 #[cfg(test)]

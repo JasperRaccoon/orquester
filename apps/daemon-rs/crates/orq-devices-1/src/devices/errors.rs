@@ -2,8 +2,8 @@
 //! written for whoever reads it (the owner in the panel, or an agent through its tool: then it names the next call) and the
 //! HTTP status the routes answer with.
 use orq_api_5::api_pkg::DeviceErrorCode;
-use rt::ErrorClass;
 use rt::json::{Map, Value};
+use rt::{Error, ErrorClass};
 use std::borrow::Cow;
 
 rt::string_enum! {
@@ -95,8 +95,26 @@ impl ErrorClass for DeviceError {
     }
 }
 
+/// `new DeviceError(code, message)` as an [`Error`].
+pub fn refusal(code: impl Into<DeviceErrorCodeOrGeneric>, message: impl Into<String>) -> Error {
+    DeviceError::new(code, message).into()
+}
+/// [`refusal`] as a result.
+pub fn refuse<T>(code: DeviceErrorCodeOrGeneric, message: impl Into<String>) -> rt::Result<T> {
+    Err(refusal(code, message))
+}
+pub fn invalid(message: impl Into<String>) -> Error {
+    refusal(DeviceErrorCodeOrGeneric::InvalidArgument, message)
+}
+pub fn not_ready(message: impl Into<String>) -> Error {
+    refusal(DeviceErrorCodeOrGeneric::PlatformNotReady, message)
+}
+pub fn unavailable(message: impl Into<String>) -> Error {
+    refusal(DeviceErrorCodeOrGeneric::Unavailable, message)
+}
+
 /// `error instanceof DeviceError`; its fields: `error.downcast_ref::<DeviceError>()`.
-pub fn is_device_error(error: &rt::Error) -> bool {
+pub fn is_device_error(error: &Error) -> bool {
     error.is::<DeviceError>()
 }
 
@@ -105,4 +123,9 @@ const DEVICES_DISABLED_MESSAGE: &str = "Device simulators are off. Ask the owner
 /// The refusal while the plugin is off.
 pub fn devices_disabled() -> DeviceError {
     DeviceError::new(DeviceErrorCodeOrGeneric::DevicesDisabled, DEVICES_DISABLED_MESSAGE)
+}
+
+/// The answer to a boot whose lease was released meanwhile.
+pub fn released_while_booting() -> Error {
+    refusal(DeviceErrorCodeOrGeneric::Cancelled, "The device was released before it finished starting.")
 }

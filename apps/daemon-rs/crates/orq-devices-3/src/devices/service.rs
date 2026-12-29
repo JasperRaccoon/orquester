@@ -40,7 +40,7 @@ use orq_api_5::api_pkg::{
     device_routes, validate_device_action_input,
 };
 use orq_config_3::config_pkg::StoredDeviceLease;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, is_device_error};
+use orq_devices_1::devices::errors::{DeviceErrorCodeOrGeneric as Code, is_device_error, refusal, released_while_booting};
 use orq_devices_1::devices::host::{
     DeviceBootRequest, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostFactoryStopOptions, DeviceHostProgress, DeviceHostProgressState,
     DeviceHostRegistry, DeviceHostTool, DeviceReleaseOptions, DeviceResearchInfo, DeviceRunOptions, DeviceTicketInput, ProgressFn, device_host_summary,
@@ -2113,14 +2113,8 @@ impl DeviceService {
 /// [`OpenWait::on_wait`].
 type OnWait = Rc<dyn Fn(&str, &str)>;
 
-fn refusal(code: Code, message: impl Into<String>) -> rt::Error {
-    DeviceError::new(code, message).into()
-}
 fn cancelled() -> rt::Error {
     refusal(Code::Cancelled, "The request was cancelled.")
-}
-fn released_while_booting() -> rt::Error {
-    refusal(Code::Cancelled, "The device was released before it finished starting.")
 }
 /// The answer to an open whose lease was lost (its host went away) before the device was ready.
 fn lost_while_booting(lease: &StoredDeviceLease) -> rt::Error {
