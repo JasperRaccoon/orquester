@@ -7,9 +7,9 @@
 //! A list is addressed by its scope, a workspace (by name) or a project, and its id; a write first finds the id among that
 //! scope's lists, so the scope a tool claims to the gate is the list's own. Every refusal is a `ToolError`.
 use super::errors::ToolError;
-use super::result::{MAX_ECHO_CHARS, clip_text};
+use super::result::quoted;
 use orq_api_5::api_pkg::{
-    CreateTodoRequest, TodoItemRef, TodoScope, ToggleTodoItemRequest, UpdateTodoRequest, todo_toggle_route,
+    CreateTodoRequest, TodoItemRef, TodoScope, ToggleTodoItemRequest, ToggleTodoItemResponse, UpdateTodoRequest, todo_toggle_route,
 };
 use orq_config_3::config_pkg::is_valid_name;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
@@ -38,21 +38,6 @@ pub struct TodoSelector {
     pub project: Option<String>,
 }
 
-/// The item as matched, its state now, the list's whole body now.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TodoToggleResult {
-    pub id: String,
-    pub item: String,
-    pub checked: bool,
-    pub body: String,
-}
-
-/// [`delete_todo_list`]'s answer: `{deleted: true}`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TodoDeleteResult {
-    pub deleted: bool,
-}
-
 /// Where a list lives on the wire: `scope` + `refKey` (the workspace name, or the project path).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +46,8 @@ pub struct TodoListRef {
     pub ref_key: String,
 }
 
-async fn is_directory(path: &str) -> bool {
+/// Whether `path` is a directory; `false` too when it cannot be read.
+pub async fn is_directory(path: &str) -> bool {
     fs::stat(path).await.is_ok_and(|stats| stats.is_directory())
 }
 
@@ -90,19 +76,14 @@ fn project_todo(record: &Value) -> rt::Result<TodoProjection> {
     })
 }
 
-/// A caller's value as a refusal quotes it: capped, quoted and escaped onto one line.
-fn quoted(text: &str) -> String {
-    json::quote(&clip_text(text, MAX_ECHO_CHARS))
-}
-
 /// The 404 for a list a scope does not have, said where the id is known: the id, quoted, and where the ids are.
 fn missing_list(id: &str) -> ToolError {
     ToolError::new("NOT_FOUND", format!("No todo list with id {} there; list_todos shows the ids.", quoted(id)))
 }
 
 /// A failed `/api/todos` request as a [`ToolError`]. The routes answer `{code: "TODO_ERROR", message}` with the store's status:
-/// 404 is the list named by `id` (reworded to name it), 409 CONFLICT, any other 4xx INVALID_ARGUMENT with the store's (safe)
-/// text: the codes the in-process store's refusals always mapped to. A 5xx is never echoed (`daemon_error`).
+/// 404 is the list named by `id` (reworded to name it), any other 4xx INVALID_ARGUMENT with the store's (safe) text. A 5xx is
+/// never echoed: its text can carry a host path.
 fn todo_error(res: &DaemonResponse, id: Option<&str>) -> ToolError {
     let status = res.status;
     if let (404, Some(id)) = (status, id) {
@@ -115,11 +96,7 @@ fn todo_error(res: &DaemonResponse, id: Option<&str>) -> ToolError {
         Some(message) if !str16::trim(message).is_empty() => message.to_string(),
         _ => format!("The daemon answered {status}."),
     };
-    let code = match status {
-        404 => "NOT_FOUND",
-        409 => "CONFLICT",
-        _ => "INVALID_ARGUMENT",
-    };
+    let code = if status == 404 { "NOT_FOUND" } else { "INVALID_ARGUMENT" };
     ToolError::new(code, message)
 }
 
@@ -202,21 +179,21 @@ pub async fn update_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str,
 }
 
 /// Delete the selector's list `id`.
-pub async fn delete_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str) -> rt::Result<TodoDeleteResult> {
+pub async fn delete_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str) -> rt::Result<()> {
     find_record(api, sel, id).await?;
     let path = format!("/api/todos/{}", encode_uri_component(id));
     let res = api.request(DaemonMethod::Delete, &path, DaemonRequestOptions::default()).await?;
     if res.status >= 400 {
         return Err(todo_error(&res, Some(id)).into());
     }
-    Ok(TodoDeleteResult { deleted: true })
+    Ok(())
 }
 
 /// Check or uncheck one item of the selector's list `id`, by its 1-based index among the list's items or by its exact text
 /// (trimmed, case-insensitive), through the daemon's ATOMIC toggle route (`todo_toggle_route`): the daemon edits that item's
 /// mark in the stored body in one step, so an edit made meanwhile, by the user or another agent, is never overwritten. An
 /// explicit `checked` equal to the item's state writes nothing; `None` flips it.
-pub async fn toggle_todo_item(api: &dyn DaemonApi, sel: &TodoSelector, id: &str, item: TodoItemRef, checked: Option<bool>) -> rt::Result<TodoToggleResult> {
+pub async fn toggle_todo_item(api: &dyn DaemonApi, sel: &TodoSelector, id: &str, item: TodoItemRef, checked: Option<bool>) -> rt::Result<ToggleTodoItemResponse> {
     find_record(api, sel, id).await?;
     let body = ToggleTodoItemRequest { item, checked };
     let res = api.request(DaemonMethod::Post, &todo_toggle_route(id), with_body(&body)).await?;
@@ -224,7 +201,7 @@ pub async fn toggle_todo_item(api: &dyn DaemonApi, sel: &TodoSelector, id: &str,
         return Err(todo_error(&res, Some(id)).into());
     }
     let answer = &res.body;
-    Ok(TodoToggleResult {
+    Ok(ToggleTodoItemResponse {
         id: text(answer, "id")?,
         item: text(answer, "item")?,
         checked: field(answer, "checked")?.and_then(Value::as_bool).unwrap_or_default(),

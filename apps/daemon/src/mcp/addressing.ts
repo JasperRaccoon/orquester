@@ -25,23 +25,23 @@ function notAProject(raw: string, rel: string): string {
   return `"${raw}" is a workspace, not a project.`;
 }
 
-async function isDirectory(path: string): Promise<boolean> {
+export async function isDirectory(path: string): Promise<boolean> {
   try { return (await stat(path)).isDirectory(); } catch { return false; }
 }
 
 /**
  * Resolve a `project` argument: an absolute path inside the sandbox, or
  * `"<workspace>/<project>"`. The canonical path is the plain joined path (names)
- * or `path.resolve(input)` (path) — the exact string the GUI uses. A Windows box
- * chat's own absolute spelling (`C:\orq\…`, `\orq\…`: never a name pair) is its
- * host path first (`callerHostPath`).
+ * or `path.resolve(input)` (path) — the exact string the GUI uses. A box chat's
+ * own absolute spelling (`C:\orq\…`, `\orq\…`, Git Bash's `/c/orq/…`: never a
+ * name pair) is its host path first (`callerHostPath`).
  */
 export async function resolveProject(api: { fsRoot: string; workspacesDir: string }, input: string, caller?: ToolCaller): Promise<ProjectRef> {
   const raw = input.trim();
   if (!raw) throw new ToolError("PROJECT_NOT_FOUND", "project is required: an absolute path or \"<workspace>/<project>\".");
   let path: string;
-  if (caller?.kind === "thread" && caller.boxPaths && !raw.startsWith("/") && win32.isAbsolute(raw)) {
-    path = callerHostPath(caller, raw, caller.cwd || "/");
+  if (caller?.kind === "thread" && caller.boxPaths && win32.isAbsolute(raw)) {
+    path = resolve(callerHostPath(caller, raw, caller.cwd || "/"));
   } else if (isAbsolute(raw)) {
     path = resolve(raw);
   } else {
@@ -131,11 +131,6 @@ export async function canonicalProject(api: { fsRoot: string; workspacesDir: str
   if (parts.length !== 2 || !isValidName(parts[0]) || !isValidName(parts[1])) return null;
   if (!(await isDirectory(canonical))) return null;
   return { canonical: join(root, parts[0], parts[1]), workspace: parts[0], name: parts[1] };
-}
-
-/** The workspace a project path lies in ("" when it is no project). */
-export async function workspaceOfProject(api: { fsRoot: string; workspacesDir: string }, projectPath: string): Promise<string> {
-  return (await canonicalProject(api, projectPath))?.workspace ?? "";
 }
 
 /**

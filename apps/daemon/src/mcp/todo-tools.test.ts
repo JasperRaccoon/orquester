@@ -70,7 +70,7 @@ test("a write names the list's own scope: an id from another scope is NOT_FOUND 
   await assert.rejects(() => tools.remove(project.id), notFound);
   await assert.rejects(() => tools.toggleItem(project.id, 1), notFound);
   assert.equal(todos.get(project.id)?.name, "Project list");
-  assert.deepEqual(await tools.remove(project.id, { workspace: "w", project: "p" }), { deleted: true });
+  await tools.remove(project.id, { workspace: "w", project: "p" });
   assert.equal(todos.get(project.id), undefined);
 });
 
@@ -118,7 +118,7 @@ test("a missing list's id is echoed capped and escaped: one short line whatever 
   }
 });
 
-test("the routes' other refusals map as the store's always did: 409 CONFLICT, 4xx INVALID_ARGUMENT, a 5xx never echoed", async (t) => {
+test("the routes' other refusals map by status: a 4xx INVALID_ARGUMENT with its text, a 5xx never echoed", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "todo-tools-fake-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "w"), { recursive: true });
@@ -126,8 +126,8 @@ test("the routes' other refusals map as the store's always did: 409 CONFLICT, 4x
   api.fsRoot = api.workspacesDir = root;
   const listed = { id: "t1", name: "L", scope: "workspace", refKey: "w", body: "- [ ] a", createdAt: "2026-10-15T00:00:00.000Z", updatedAt: "2026-10-15T00:00:00.000Z" };
   api.on("GET", "/api/todos", { status: 200, body: [listed] });
-  api.on("PUT", "/api/todos/t1", { status: 409, body: { code: "TODO_ERROR", message: "todo changed meanwhile" } });
-  await assert.rejects(() => updateTodoList(api, { workspace: "w" }, "t1", { body: "" }), (err) => err instanceof ToolError && err.code === "CONFLICT" && err.message === "todo changed meanwhile");
+  api.on("PUT", "/api/todos/t1", { status: 400, body: { code: "TODO_ERROR", message: "name is required" } });
+  await assert.rejects(() => updateTodoList(api, { workspace: "w" }, "t1", { body: "" }), (err) => err instanceof ToolError && err.code === "INVALID_ARGUMENT" && err.message === "name is required");
   api.on("POST", "/api/todos/t1/toggle", { status: 400, body: { code: "TODO_ERROR", message: "No task item at index 9." } });
   await assert.rejects(() => toggleTodoItem(api, { workspace: "w" }, "t1", 9), (err) => err instanceof ToolError && err.code === "INVALID_ARGUMENT" && err.message === "No task item at index 9.");
   assert.deepEqual(api.calls.at(-1), { method: "POST", path: "/api/todos/t1/toggle", body: { item: 9 } });

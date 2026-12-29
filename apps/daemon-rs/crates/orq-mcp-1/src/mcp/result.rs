@@ -41,6 +41,12 @@ pub fn clip_text(text: &str, max: i64) -> String {
 /// The most of a caller's value (an id, a tool name, an item) a message quotes back, in code points.
 pub const MAX_ECHO_CHARS: i64 = 100;
 
+/// A caller's value (a list id, an item's text) as a refusal quotes it: capped, quoted and escaped onto one line. The cap is in code
+/// points and comes BEFORE the escaping, so a control character costs six characters: a quote is at most 602.
+pub fn quoted(text: &str) -> String {
+    json::quote(&clip_text(text, MAX_ECHO_CHARS))
+}
+
 /// The most an error's message takes, in code points. A message quotes what the caller sent, and an error is not a result:
 /// `ok()`'s cap never sees it, so a 2 MiB argument echoed back would make a 2 MiB error. The messages built to be long stay
 /// under it for any input, so it never cuts their tail: an INVALID_ARGUMENT names at most five fields of ≤ 200 code points; a
