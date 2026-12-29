@@ -786,7 +786,6 @@ impl OpenCodeAdapter {
                 url: grant.url.clone(),
                 authorization: grant.authorization.clone(),
                 instructions: grant.prepared.instructions.clone(),
-                deny: Some(grant.prepared.deny.clone()),
                 names: Some(grant.prepared.names.clone()),
                 revoke: grant.revoke.clone(),
                 bridge,

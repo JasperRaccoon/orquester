@@ -360,7 +360,7 @@ export class OpenCodeThreadSession {
     // (`session-tools.ts`); none without session tools.
     const isolateSessionTools = input.isolateSessionTools === true || input.sessionTools !== undefined;
     // The thread's denied MCP servers, disconnected on this instance and ruled out.
-    const deniedServers = input.deniedMcpServers ?? input.sessionTools?.deny ?? [];
+    const deniedServers = input.deniedMcpServers ?? [];
     const deniedRules = await resolveOpenCodeDenials(client, deniedServers, deps.ctx.logger);
     const ruleset = withSessionToolRules(buildOpenCodePermissionRules(input.runtimeMode), {
       isolate: isolateSessionTools,
@@ -597,11 +597,15 @@ export class OpenCodeThreadSession {
     this.deps.emit(event);
   }
 
-  /** The normaliser's answer: its rows, then what to act on. */
-  private apply(result: NormalizeResult): void {
-    for (const event of result.events) {
+  private emitAll(events: readonly RuntimeEvent[]): void {
+    for (const event of events) {
       this.emit(event);
     }
+  }
+
+  /** The normaliser's answer: its rows, then what to act on. */
+  private apply(result: NormalizeResult): void {
+    this.emitAll(result.events);
     for (const signal of result.signals) {
       this.handleSignal(signal);
     }
@@ -665,9 +669,7 @@ export class OpenCodeThreadSession {
    * session settles. A subagent row must never outlive the process that ran it.
    */
   private closeChildAgents(reason?: string, scope: "all" | "foreground" = "all"): void {
-    for (const event of closeLiveChildAgents(this.state, this.normalizeContext(), reason, scope)) {
-      this.emit(event);
-    }
+    this.emitAll(closeLiveChildAgents(this.state, this.normalizeContext(), reason, scope));
   }
 
   /** Whether any subagent is still live (`isIdleForRecycle`). */
@@ -1351,6 +1353,18 @@ export class OpenCodeThreadSession {
 
   // -- requests -----------------------------------------------------------
 
+  private closePermission(requestId: string, decision: ApprovalDecision | undefined): void {
+    const out = new NormalizerEmitter(this.state, this.normalizeContext());
+    emitTerminalPermission(this.state, requestId, decision, undefined, out);
+    this.emitAll(out.events);
+  }
+
+  private closeQuestion(requestId: string, answers: string[][] | undefined): void {
+    const out = new NormalizerEmitter(this.state, this.normalizeContext());
+    emitTerminalQuestion(this.state, requestId, answers, undefined, out);
+    this.emitAll(out.events);
+  }
+
   /**
    * Full access answers every ask **`once`**, never `always`: an
    * `always` is stored per directory and fixture 04 shows it silencing the ask
@@ -1480,9 +1494,7 @@ export class OpenCodeThreadSession {
         continue;
       }
       const running = statuses === undefined || runsIn(statuses, childId);
-      for (const event of settleChildSurvival(this.state, childId, checkId, running, this.normalizeContext())) {
-        this.emit(event);
-      }
+      this.emitAll(settleChildSurvival(this.state, childId, checkId, running, this.normalizeContext()));
       return;
     }
   }
@@ -1546,19 +1558,15 @@ export class OpenCodeThreadSession {
     }
     const forgotten = (rows: Record<string, unknown>[] | undefined, requestId: string): boolean =>
       rows !== undefined && !rows.some((row) => row.id === requestId);
-    const out = new NormalizerEmitter(state, this.normalizeContext());
     for (const requestId of trackedPermissions) {
       if (forgotten(permissions, requestId)) {
-        emitTerminalPermission(state, requestId, undefined, undefined, out);
+        this.closePermission(requestId, undefined);
       }
     }
     for (const requestId of trackedQuestions) {
       if (forgotten(questions, requestId)) {
-        emitTerminalQuestion(state, requestId, undefined, undefined, out);
+        this.closeQuestion(requestId, undefined);
       }
-    }
-    for (const event of out.events) {
-      this.emit(event);
     }
 
     const missed = [
@@ -1602,13 +1610,10 @@ export class OpenCodeThreadSession {
    * A request event from a session we have not yet linked to this thread.
    * Walk `parentID` up to 32 steps.
    *
-   * **Every** retry chain is capped, asked-events included. T3 could retry an
-   * ask forever because its server was per *thread*, so a foreign session's
-   * frame could not appear; Orquester's server is per **project**, so
-   * every thread's `GET /event` sees every co-tenant thread's frames. An
-   * uncapped chain therefore meant: thread B opens an approval card, thread A
-   * polls `GET /session/{B}` every 5 s **for the rest of its life**, one live
-   * chain per foreign ask, with a map key that is never released.
+   * **Every** retry chain is capped, asked-events included: the server is per
+   * project, so every thread sees its co-tenants' frames, and an uncapped chain
+   * would poll `GET /session/{foreign}` every 5 s for the thread's life and
+   * leak its map key.
    *
    * A root whose id is not ours is a definitive answer — that ask belongs to
    * another thread — so it gives up at once rather than retrying at all.
@@ -1716,11 +1721,7 @@ export class OpenCodeThreadSession {
       // fixtures README observation 11). Settle the card locally.
     }
     this.state.resolvedRequestIds.add(requestId);
-    const out = new NormalizerEmitter(this.state, this.normalizeContext());
-    emitTerminalPermission(this.state, requestId, decision, undefined, out);
-    for (const event of out.events) {
-      this.emit(event);
-    }
+    this.closePermission(requestId, decision);
   }
 
   async respondToUserInput(requestId: string, answers: Record<string, unknown>): Promise<void> {
@@ -1745,17 +1746,7 @@ export class OpenCodeThreadSession {
       }
     }
     this.state.resolvedRequestIds.add(requestId);
-    const out = new NormalizerEmitter(this.state, this.normalizeContext());
-    emitTerminalQuestion(
-      this.state,
-      requestId,
-      rejected ? undefined : toQuestionAnswers(request, answers),
-      undefined,
-      out
-    );
-    for (const event of out.events) {
-      this.emit(event);
-    }
+    this.closeQuestion(requestId, rejected ? undefined : toQuestionAnswers(request, answers));
   }
 
   /**
@@ -1784,9 +1775,7 @@ export class OpenCodeThreadSession {
       this.state.resolvedRequestIds.add(requestId);
       emitTerminalQuestion(this.state, requestId, undefined, undefined, out, true);
     }
-    for (const event of out.events) {
-      this.emit(event);
-    }
+    this.emitAll(out.events);
     await forEachLimited([...permissions], 8, async (requestId) => {
       await this.rejectOnTheWire("permission", requestId);
     });
@@ -2260,27 +2249,18 @@ export class OpenCodeThreadSession {
   /**
    * The run of a turn whose Stop failed is over — its idle came, or the
    * server's status says so (Machine 2): the turn ends as that Stop would have
-   * ended it (`settleStop`), then its children are aborted on the server, as
-   * the Stop would have. And that end is the idle after the interrupt
-   * (`idleAfterInterrupt`): nothing of that run follows it, so the next
-   * `busy` is a new run's (`endInterruptionAtNewRun`). An idle frame counts
-   * only while the interruption lingers or an interrupt is under way
-   * (`noteIdleAfterInterrupt`), and this one came while the stopped turn was
-   * still the thread's: a lone `session.idle` (1.18.5's abort shape) or a
-   * reconnect's status poll is the only word there is, and left uncounted it
-   * kept the next woken run dropped and took the next turn's own abort for
-   * the Stop's echo. A turn the user took back by a steer is no longer the
-   * failed Stop's (`sendTurn`), and ends as any turn does.
+   * ended it (`settleStop`), then its children are aborted on the server.
    *
-   * Unlike a Stop's, this abort comes after the children are closed, and
-   * outside `asInterrupt`: it counts as an interrupt that begins
-   * (`interruptsBegun`), and the judges wait for it (`descendantAborts`,
-   * `abortsSettled`). A report of a child it is aborting, or an ask of one,
-   * that arrives meanwhile is judged once it is over — or asked about again,
-   * when the server answered while it began. Judged at once, the server's
-   * `busy` from before that abort relaunched the child for a moment, until
-   * the abort's own frames ended it again, and showed a card for an ask it
-   * then ended.
+   * This end counts as the idle after the interrupt (`idleAfterInterrupt`): a
+   * lone `session.idle` (1.18.5's abort shape) or a reconnect's status poll is
+   * the only word there is, and `noteIdleAfterInterrupt` does not count it.
+   * Uncounted, the next woken run would be dropped, and the next turn's own
+   * abort taken for the Stop's echo. A turn the user took back by a steer is
+   * no longer the failed Stop's (`sendTurn`), and ends as any turn does.
+   *
+   * The abort runs outside `asInterrupt`, so `interruptsBegun` and
+   * `descendantAborts` show it to the judges (`abortsSettled`): the server's
+   * `busy` from before it proves nothing about a child or an asker.
    */
   private endFailedStopTurn(turnId: string): void {
     this.state.failedStopTurnId = undefined;
@@ -2352,17 +2332,11 @@ export class OpenCodeThreadSession {
     const visited = new Set([rootId]);
     const visit = async (sessionId: string, abortIt: boolean): Promise<void> => {
       if (abortIt) {
-        await withDeadline(
-          this.client
-            .post<unknown>(openCodeRoutes.abort(sessionId), {
-              timeoutMs: AGENT_HOST_DEADLINES.interruptChildMs
-            })
-            .catch(() => undefined),
-          {
-            label: "opencode child abort",
+        await this.client
+          .post<unknown>(openCodeRoutes.abort(sessionId), {
             timeoutMs: AGENT_HOST_DEADLINES.interruptChildMs
-          }
-        ).catch(() => undefined);
+          })
+          .catch(() => undefined);
       }
       const children = await this.client
         .get<{ id: string }[]>(openCodeRoutes.children(sessionId), {
@@ -2414,6 +2388,8 @@ export class OpenCodeThreadSession {
     if (turnId !== undefined) {
       const tokenUsage = takeTurnTokenUsage(this.state, false);
       this.state.activeTurnId = undefined;
+      // A submit still in flight fails with this stop, and has no turn left to end.
+      this.state.promptAdmission = undefined;
       this.emit({
         ...this.base({ turnId }),
         type: "turn.completed",
@@ -2527,8 +2503,8 @@ export class OpenCodeThreadSession {
    * there is a refusal, never a guess. The fork lands on the user message that
    * opens the boundary turn.
    */
-  async rollbackThread(target: RollbackTarget): Promise<ThreadSnapshot> {
-    return await this.promptLock.run(async () => {
+  async rollbackThread(target: RollbackTarget): Promise<void> {
+    await this.promptLock.run(async () => {
       const boundaryId =
         this.forkedMessageIds.get(target.firstRemovedTurnId) ?? target.firstRemovedTurnId;
       const list = await this.listMessages(this.state.openCodeSessionId);
@@ -2536,25 +2512,18 @@ export class OpenCodeThreadSession {
       if (targetMessageIndex < 0) {
         throw new Error("opencode: the turn to rewind to is no longer in this session");
       }
-      const head = list.slice(0, targetMessageIndex + 1);
-      let firstRemoved = list[targetMessageIndex];
-      for (let index = head.length - 1; index >= 0; index -= 1) {
-        const entry = head[index];
-        if (entry?.info?.role === "user") {
-          firstRemoved = entry;
-          break;
-        }
+      // The user message that opens the boundary turn, and so how many messages the fork keeps.
+      let opening = targetMessageIndex;
+      while (opening >= 0 && list[opening]?.info?.role !== "user") {
+        opening -= 1;
       }
-      if (firstRemoved === undefined) {
-        throw new Error("The OpenCode rewind boundary is no longer available.");
-      }
-      const expectedCount = list.indexOf(firstRemoved);
+      const expectedCount = opening < 0 ? targetMessageIndex : opening;
 
       const fork = await this.client.post<OpenCodeSessionInfo>(
         openCodeRoutes.fork(this.state.openCodeSessionId),
         {
           timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs,
-          body: { messageID: firstRemoved.info.id } satisfies ForkBody
+          body: { messageID: list[expectedCount]!.info.id } satisfies ForkBody
         }
       );
       if (fork === undefined || typeof fork.id !== "string") {
@@ -2596,14 +2565,14 @@ export class OpenCodeThreadSession {
       // included — a foreign session's.
       const abandoned =
         this.state.childAgents.size > 0 ? this.state.openCodeSessionId : undefined;
-      for (const event of closeChildWorkLeftBehind(
-        this.state,
-        this.normalizeContext(),
-        REWIND_LEFT_BEHIND_REASON,
-        new Set(target.droppedTurnIds)
-      )) {
-        this.emit(event);
-      }
+      this.emitAll(
+        closeChildWorkLeftBehind(
+          this.state,
+          this.normalizeContext(),
+          REWIND_LEFT_BEHIND_REASON,
+          new Set(target.droppedTurnIds)
+        )
+      );
       repointSession(this.state, fork.id);
       // Every prompt the fork holds is the past, re-minted: a copied reply
       // whose frame reaches the stream after this — one its run never
@@ -2623,15 +2592,6 @@ export class OpenCodeThreadSession {
         type: "thread.started",
         payload: { providerThreadId: fork.id }
       });
-      return {
-        threadId: this.state.threadId,
-        turns: forked
-          .filter((entry) => entry?.info?.role === "assistant")
-          .map((entry) => ({
-            id: entry.info.id,
-            items: [entry.info, ...((entry.parts ?? []) as OpenCodePart[])] as unknown[]
-          }))
-      };
     });
   }
 
@@ -2781,8 +2741,8 @@ function toThreadSnapshot(
 
 /**
  * Two directory spellings name the same location. Raw equality misreads a
- * trailing slash or a `.` segment as a cwd change and needlessly forks the
- * session on every resume.
+ * trailing slash as a cwd change and needlessly forks the session on every
+ * resume.
  */
 function sameDirectory(left: string | undefined, right: string): boolean {
   if (left === undefined || left.length === 0) {

@@ -837,7 +837,6 @@ class OpenCodeAdapterImpl implements AgentAdapter {
                   url: grant.url,
                   authorization: grant.authorization,
                   instructions: grant.prepared.instructions,
-                  deny: grant.prepared.deny,
                   names: grant.prepared.names,
                   revoke: grant.revoke,
                   ...(sessionToolsBridge !== undefined

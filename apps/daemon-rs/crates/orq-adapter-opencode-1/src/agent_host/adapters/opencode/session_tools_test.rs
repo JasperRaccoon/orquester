@@ -171,7 +171,6 @@ fn turn_naming_another_chat_gets_the_hint_while_search_sessions_is_advertised() 
         url: "u".into(),
         authorization: "Bearer x".into(),
         instructions: "## Orquester".into(),
-        deny: None,
         names: Some(IndexSet::from([name.to_owned()])),
         revoke: Rc::new(|| {}),
         bridge: None,

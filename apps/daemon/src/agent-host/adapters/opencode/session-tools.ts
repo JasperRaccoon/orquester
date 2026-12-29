@@ -17,8 +17,7 @@
  * The deny is sent whenever the host has session tools, the allow only with a
  * grant of the thread's own.)
  *
- * Why that isolates threads, from OpenCode 1.18.34's own bundle (report
- * `task-1-report.md`): an MCP tool's id is `<server>_<tool>`, each sanitised
+ * Why that isolates threads, from OpenCode 1.18.34's own bundle: an MCP tool's id is `<server>_<tool>`, each sanitised
  * to `[a-zA-Z0-9_-]`; before every step the session drops every tool whose
  * LAST matching rule of `merge(agent.permission, session.permission)` is a
  * `"*"`-pattern deny (`Permission.disabled`), so thread A's model is never
@@ -70,8 +69,6 @@ export interface OpenCodeSessionToolsLaunch {
   authorization: string;
   /** The "Orquester" instruction block; "" for none. */
   instructions: string;
-  /** MCP servers to deny in this thread's session, by their config names. */
-  deny?: readonly string[];
   /** The tools advertised at launch (OpenCode takes a new list only on restart). */
   names?: ReadonlySet<string>;
   revoke(): void;

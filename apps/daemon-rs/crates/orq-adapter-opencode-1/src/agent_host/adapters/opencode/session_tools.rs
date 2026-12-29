@@ -66,8 +66,6 @@ pub struct OpenCodeSessionToolsLaunch {
     pub authorization: String,
     /// The "Orquester" instruction block; `""` for none.
     pub instructions: String,
-    /// MCP servers to deny in this thread's session, by their config names.
-    pub deny: Option<Vec<String>>,
     /// The tools advertised at launch (OpenCode takes a new list only on restart).
     pub names: Option<IndexSet<String>>,
     /// What [`Self::revoke`] runs.

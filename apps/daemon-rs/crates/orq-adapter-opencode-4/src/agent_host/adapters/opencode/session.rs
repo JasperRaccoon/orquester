@@ -346,7 +346,7 @@ impl OpenCodeThreadSession {
         // The session-tool isolation rules ride every ruleset this session sends (`session_tools.rs`); none without session tools.
         let isolate_session_tools = isolate_session_tools || session_tools.is_some();
         // The thread's denied MCP servers, disconnected on this instance and ruled out.
-        let denied_servers = denied_mcp_servers.or_else(|| session_tools.as_ref()?.deny.clone()).unwrap_or_default();
+        let denied_servers = denied_mcp_servers.unwrap_or_default();
         let denied_rules = resolve_denials(&client, &denied_servers, &deps.ctx).await;
         let ruleset = permission_ruleset(runtime_mode, isolate_session_tools, session_tools.as_ref(), &denied_rules);
         let resume = parse_open_code_resume(resume_cursor.as_ref());
@@ -1511,10 +1511,8 @@ impl OpenCodeThreadSession {
 
     /// A request event from a session we have not yet linked to this thread. Walk `parentID` up to 32 steps.
     ///
-    /// **Every** retry chain is capped, asked-events included. T3 could retry an ask forever because its server was per *thread*, so a foreign
-    /// session's frame could not appear; Orquester's server is per **project**, so every thread's `GET /event` sees every co-tenant thread's
-    /// frames. An uncapped chain therefore meant: thread B opens an approval card, thread A polls `GET /session/{B}` every 5 s **for the rest of its
-    /// life**, one live chain per foreign ask, with a map key that is never released.
+    /// **Every** retry chain is capped, asked-events included: the server is per project, so every thread sees its co-tenants' frames, and an uncapped
+    /// chain would poll `GET /session/{foreign}` every 5 s for the thread's life and leak its map key.
     ///
     /// A root whose id is not ours is a definitive answer (that ask belongs to another thread), so it gives up at once rather than retrying at all.
     async fn resolve_ancestry(self: Rc<Self>, session_id: String, raw: OpenCodeRawEvent) {
@@ -2018,18 +2016,15 @@ impl OpenCodeThreadSession {
     }
 
     /// The run of a turn whose Stop failed is over (its idle came, or the server's status says so: Machine 2): the turn ends as that Stop would have
-    /// ended it (`settle_stop`), then its children are aborted on the server, as the Stop would have. And that end is the idle after the interrupt
-    /// (`idle_after_interrupt`): nothing of that run follows it, so the next `busy` is a new run's (`end_interruption_at_new_run`). An idle frame
-    /// counts only while the interruption lingers or an interrupt is under way (`note_idle_after_interrupt`), and this one came while the stopped turn
-    /// was still the thread's: a lone `session.idle` (1.18.5's abort shape) or a reconnect's status poll is the only word there is, and left uncounted
-    /// it kept the next woken run dropped and took the next turn's own abort for the Stop's echo. A turn the user took back by a steer is no longer
-    /// the failed Stop's (`send_turn`), and ends as any turn does.
+    /// ended it (`settle_stop`), then its children are aborted on the server.
     ///
-    /// Unlike a Stop's, this abort comes after the children are closed, and outside `as_interrupt`: it counts as an interrupt that begins
-    /// (`interrupts_begun`), and the judges wait for it (`descendant_aborts`, `aborts_settled`). A report of a child it is aborting, or an ask of one,
-    /// that arrives meanwhile is judged once it is over, or asked about again, when the server answered while it began. Judged at once, the server's
-    /// `busy` from before that abort relaunched the child for a moment, until the abort's own frames ended it again, and showed a card for an ask it
-    /// then ended.
+    /// This end counts as the idle after the interrupt (`idle_after_interrupt`): a lone `session.idle` (1.18.5's abort shape) or a reconnect's status
+    /// poll is the only word there is, and `note_idle_after_interrupt` does not count it. Uncounted, the next woken run would be dropped, and the next
+    /// turn's own abort taken for the Stop's echo. A turn the user took back by a steer is no longer the failed Stop's (`send_turn`), and ends as any
+    /// turn does.
+    ///
+    /// The abort runs outside `as_interrupt`, so `interrupts_begun` and `descendant_aborts` show it to the judges (`aborts_settled`): the server's
+    /// `busy` from before it proves nothing about a child or an asker.
     fn end_failed_stop_turn(self: &Rc<Self>, turn_id: &str) {
         self.state.borrow_mut().failed_stop_turn_id = None;
         self.cancel_idle_reconciliation();
@@ -2121,7 +2116,8 @@ impl OpenCodeThreadSession {
             let turn_id = state.active_turn_id.clone();
             turn_id.map(|turn_id| {
                 let token_usage = take_turn_token_usage(&mut state, false);
-                state.active_turn_id = None;
+                // A submit still in flight fails with this stop, and has no turn left to end.
+                close_turn(&mut state);
                 (turn_id, token_usage)
             })
         };
@@ -2223,13 +2219,13 @@ impl OpenCodeThreadSession {
     /// it is looked up in the message list itself, followed through this session's earlier rollback forks. A count cannot stand in for it: the
     /// snapshot has a turn per ASSISTANT message and a turn that ran tools writes several. An id that is not there is a refusal, never a guess.
     /// The fork lands on the user message that opens the boundary turn.
-    pub fn rollback_thread(self: &Rc<Self>, target: RollbackTarget) -> Promise<Result<ThreadSnapshot>> {
+    pub fn rollback_thread(self: &Rc<Self>, target: RollbackTarget) -> Promise<Result<()>> {
         let this = self.clone();
         let work = move || async move { this.fork_before(target).await };
         rt::spawn(self.prompt_lock.run(work))
     }
 
-    async fn fork_before(&self, target: RollbackTarget) -> Result<ThreadSnapshot> {
+    async fn fork_before(&self, target: RollbackTarget) -> Result<()> {
         let boundary_id = self.forked_message_ids.borrow().get(&target.first_removed_turn_id).unwrap_or(&target.first_removed_turn_id).clone();
         let source_id = self.session_id();
         let list = self.list_messages(&source_id).await?;
@@ -2284,9 +2280,7 @@ impl OpenCodeThreadSession {
             record.active_turn_id = None;
         });
         self.emit(None, None, RuntimeEventBody::ThreadStarted(ThreadStartedPayload { provider_thread_id: fork_id.to_owned() }));
-        let thread_id = self.state.borrow().thread_id.clone();
-        let answers = forked.iter().filter(|entry| entry.role() == Some(OpenCodeMessageRole::Assistant));
-        Ok(ThreadSnapshot { thread_id, turns: answers.map(|entry| snapshot_turn(entry, vec![])).collect() })
+        Ok(())
     }
 
     /// The fork's messages, once they are exactly the ones asked for and the fork has the ruleset.
@@ -2409,9 +2403,7 @@ fn abort_children(client: OpenCodeClient, visited: Rc<RefCell<HashSet<String>>>,
     Box::pin(async move {
         let bounded = || OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.interrupt_child_ms);
         if abort_it {
-            let aborted = client.post::<Value>(&open_code_routes::abort(&session_id), bounded());
-            let deadline = DeadlineOptions::new("opencode child abort", AGENT_HOST_DEADLINES.interrupt_child_ms);
-            let _ = with_deadline(aborted, deadline).await;
+            let _ = client.post::<Value>(&open_code_routes::abort(&session_id), bounded()).await;
         }
         let children = client.get::<Value>(&open_code_routes::children(&session_id), bounded()).await;
         let Ok(Value::Array(children)) = children else { return };
