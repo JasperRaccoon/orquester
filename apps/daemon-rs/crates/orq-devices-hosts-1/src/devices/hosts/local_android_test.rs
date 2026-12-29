@@ -38,7 +38,7 @@ struct Harness {
 impl Harness {
     /// Another toolchain over the same appdir: its layout, env and paths.
     fn toolchain(&self) -> Rc<dyn LocalDeviceToolchain> {
-        create_device_toolchain(DeviceToolchainDeps { npm_cli: Some(None), ..DeviceToolchainDeps::new(self.app_dir.path(), Env::new(), silent()) })
+        create_device_toolchain(DeviceToolchainDeps { npm_cli: Some(None), ..DeviceToolchainDeps::new(self.app_dir.path(), Env::new()) })
     }
     async fn close(self) {
         self.host.dispose().await.unwrap();
@@ -97,7 +97,7 @@ async fn harness(options: HarnessOptions) -> Harness {
         exec: Some(exec.clone()),
         node_path: Some(node_path()),
         npm_cli: Some(None),
-        ..DeviceToolchainDeps::new(app_dir.path(), env, silent())
+        ..DeviceToolchainDeps::new(app_dir.path(), env)
     });
     if options.sdk {
         let image = format!("{}/system.img", ANDROID_SYSTEM_IMAGE.replace(';', "/"));
@@ -372,7 +372,7 @@ async fn teardown_while_hub_health_is_pending() {
     let avd_creator = create_device_toolchain(DeviceToolchainDeps {
         npm_cli: Some(None),
         exec: Some(creator),
-        ..DeviceToolchainDeps::new(h.app_dir.path(), Env::new(), silent())
+        ..DeviceToolchainDeps::new(h.app_dir.path(), Env::new())
     });
     avd_creator.ensure_avd("pixel-9", &AbortController::new().signal(), EnsureAvdOptions::default()).await.unwrap();
     for (name, entry) in [
@@ -544,7 +544,7 @@ async fn settings_changed_while_stopping_add_no_host() {
     let toolchain = create_device_toolchain(DeviceToolchainDeps {
         exec: Some(exec.clone()),
         npm_cli: Some(None),
-        ..DeviceToolchainDeps::new(app_dir.path(), Env::new(), silent())
+        ..DeviceToolchainDeps::new(app_dir.path(), Env::new())
     });
     let factory = create_local_android_host_factory(LocalAndroidHostDeps {
         exec: Some(exec),

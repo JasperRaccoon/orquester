@@ -77,13 +77,11 @@ pub struct LocalAndroidHostDeps {
     /// Tests: the program runner (absent: `exec_file`) and the KVM probe (absent: [`probe_kvm_access`]).
     pub exec: Option<ExecFn>,
     pub probe_kvm: Option<ProbeKvmFn>,
-    /// Absent: `rt::process::node_path()`.
-    pub node_path: Option<String>,
 }
 impl LocalAndroidHostDeps {
     /// The daemon's: every seam at its default.
     pub fn new(toolchain: Rc<dyn LocalDeviceToolchain>, logger: Rc<dyn Logger>) -> Self {
-        Self { toolchain, logger, exec: None, probe_kvm: None, node_path: None }
+        Self { toolchain, logger, exec: None, probe_kvm: None }
     }
 }
 
@@ -317,7 +315,7 @@ impl LocalAndroidHost {
     pub fn new(deps: LocalAndroidHostDeps, ctx: impl Into<LocalAndroidHostContext>) -> Rc<Self> {
         let ctx = ctx.into();
         let exec = deps.exec.clone().unwrap_or_else(exec_file_fn);
-        let node_path = deps.node_path.clone().unwrap_or_else(rt::process::node_path);
+        let node_path = rt::process::node_path();
         let (env, layout) = (deps.toolchain.env().clone(), deps.toolchain.layout().clone());
         let marker = appdir_marker(&layout);
         let checks = placeholder_checks(&android_profiles(&(ctx.settings)()));
@@ -646,6 +644,9 @@ impl LocalAndroidHost {
     }
 
     async fn sample(&self) {
+        if let Err(error) = self.drop_dead().await {
+            self.deps.logger.warn(&format!("[devices] checking the running emulators failed {}", error.message()));
+        }
         let before = self.capacity_numbers().total;
         self.mem_available.set(read_mem_available().await);
         if let Ok(disk) = fs::statfs(&self.layout().devices).await {
@@ -655,6 +656,21 @@ impl LocalAndroidHost {
         if self.capacity_numbers().total != before {
             self.changed();
         }
+    }
+
+    /// An emulator that died by itself frees its slot, and its lease becomes lost: `list_devices` no longer has it.
+    async fn drop_dead(&self) -> rt::Result<()> {
+        // A golden boot watches its own process.
+        let records: Vec<EmulatorRecord> = self.emulators.borrow().values().filter(|record| !record.golden).cloned().collect();
+        for record in records {
+            let runs = verify_emulator(&*local_executor(), record.pid, &self.marker, record.start_ticks).await?.is_some();
+            if runs || self.emulators.borrow().get(&record.serial).is_none_or(|current| current.pid != record.pid) {
+                continue;
+            }
+            self.deps.logger.warn(&format!("[devices] {} ({}) is no longer running (log: {})", record.serial, record.profile, record.log_path));
+            self.stop_record(&record).await?;
+        }
+        Ok(())
     }
 
     // Setup

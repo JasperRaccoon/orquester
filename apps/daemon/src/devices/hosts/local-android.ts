@@ -66,7 +66,7 @@ import { evaluateReadiness, ffmpegHasLibx264, FIX_ACTIONS, groupMembers, type Kv
 import { type EmulatorRecord, emptyHostState, type HostStateFile, type HubRecord, planReattach, readHostState, writeHostState } from "../android/state.ts";
 import { DeviceError } from "../errors.ts";
 import type { AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext, DeviceHostProgress, DeviceHostState } from "../host.ts";
-import { clearGolden, goldenReady, readAvdMarker, writeGoldenMarker } from "../toolchain/android-sdk.ts";
+import { adbPath, clearGolden, goldenReady, readAvdMarker, writeGoldenMarker } from "../toolchain/android-sdk.ts";
 import { DEVICE_TOOL_NAMES, type LocalDeviceToolchain } from "../toolchain/index.ts";
 
 export interface LocalAndroidHostDeps {
@@ -75,7 +75,6 @@ export interface LocalAndroidHostDeps {
   /** Tests: the program runner and the KVM probe. */
   exec?: ExecFn;
   probeKvm?: () => Promise<KvmProbe>;
-  nodePath?: string;
 }
 
 const BOOT_TIMEOUT_MS = 5 * 60_000;
@@ -193,7 +192,7 @@ export class LocalAndroidHost implements DeviceHost {
     this.env = deps.toolchain.env;
     this.layout = deps.toolchain.layout;
     this.marker = appdirMarker(this.layout);
-    this.nodePath = deps.nodePath ?? process.execPath;
+    this.nodePath = process.execPath;
     this.checks = placeholderChecks(androidProfiles(ctx.settings()));
     this.hub = new HubSupervisor({
       nodePath: this.nodePath,
@@ -269,7 +268,7 @@ export class LocalAndroidHost implements DeviceHost {
       // Nothing to reattach to: leave nothing running.
       await this.hub.stop().catch(() => undefined);
       await this.agentDevice.stop().catch(() => undefined);
-      await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
+      await this.exec(adbPath(this.layout.sdk), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
     } else {
       this.hub.detach();
     }
@@ -295,7 +294,7 @@ export class LocalAndroidHost implements DeviceHost {
     await this.servicesStarting?.catch(() => undefined);
     await this.hub.stop().catch(() => undefined);
     await this.agentDevice.stop().catch(() => undefined);
-    await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
+    await this.exec(adbPath(this.layout.sdk), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
     await this.stateWrites;
     this.events.removeAllListeners();
   }
@@ -372,6 +371,7 @@ export class LocalAndroidHost implements DeviceHost {
   }
 
   private async sample(): Promise<void> {
+    await this.dropDead().catch((error) => this.deps.logger.warn("[devices] checking the running emulators failed", errorText(error)));
     const before = this.capacityNumbers().total;
     this.memAvailable = await readMemAvailable();
     this.diskFree = await statfs(this.layout.devices)
@@ -379,6 +379,16 @@ export class LocalAndroidHost implements DeviceHost {
       .catch(() => this.diskFree);
     this.sampledAt = new Date().toISOString();
     if (this.capacityNumbers().total !== before) this.changed();
+  }
+
+  /** An emulator that died by itself frees its slot, and its lease becomes lost: `listDevices` no longer has it. */
+  private async dropDead(): Promise<void> {
+    for (const record of [...this.emulators.values()]) {
+      // A golden boot watches its own process.
+      if (record.golden || (await verifyEmulator(LOCAL_EXECUTOR, record.pid, this.marker, record.startTicks)) || this.emulators.get(record.serial) !== record) continue;
+      this.deps.logger.warn(`[devices] ${record.serial} (${record.profile}) is no longer running (log: ${record.logPath})`);
+      await this.stopRecord(record);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -691,7 +701,7 @@ export class LocalAndroidHost implements DeviceHost {
     try {
       await rm(logPath, { force: true });
       if (!this.kvm) throw new DeviceError("PLATFORM_NOT_READY", "/dev/kvm is not usable; see Settings → Devices.");
-      await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["start-server"], { env: this.env, timeoutMs: 30_000 });
+      await this.exec(adbPath(this.layout.sdk), ["start-server"], { env: this.env, timeoutMs: 30_000 });
       pgid = (await spawnEmulator({ sdk: this.layout.sdk, env: this.env, kvm: this.kvm, launch: { avd: avdName(profile.id), consolePort: ports.consolePort, grpcPort: ports.grpcPort }, logPath })).pgid;
       let pid: number | null = null;
       for (let tries = 0; tries < 150 && pid === null; tries++) {
@@ -725,14 +735,14 @@ export class LocalAndroidHost implements DeviceHost {
       const qemu = pid;
       await waitForBootCompleted({
         exec: this.exec,
-        adb: join(this.layout.sdk, "platform-tools", "adb"),
+        adb: adbPath(this.layout.sdk),
         env: this.env,
         serial,
         alive: () => isProcessAlive(qemu),
         signal,
         timeoutMs: BOOT_TIMEOUT_MS
       });
-      await this.exec(join(this.layout.sdk, "platform-tools", "adb"), ["-s", serial, "shell", LEASE_BOOT_SCRIPT], { env: this.env, timeoutMs: 30_000 });
+      await this.exec(adbPath(this.layout.sdk), ["-s", serial, "shell", LEASE_BOOT_SCRIPT], { env: this.env, timeoutMs: 30_000 });
     } catch (error) {
       ports.release();
       if (record) await this.stopRecord(record).catch(() => undefined);
@@ -789,7 +799,7 @@ export class LocalAndroidHost implements DeviceHost {
   private async stopRecord(record: EmulatorRecord): Promise<void> {
     const how = await stopEmulator({
       exec: this.exec,
-      adb: join(this.layout.sdk, "platform-tools", "adb"),
+      adb: adbPath(this.layout.sdk),
       env: this.env,
       serial: record.serial,
       pid: record.pid,
@@ -806,7 +816,7 @@ export class LocalAndroidHost implements DeviceHost {
 
   async run(command: "simctl" | "adb", args: readonly string[], options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<DeviceCommandResult> {
     if (command !== "adb") throw new DeviceError("INVALID_ARGUMENT", `${command} does not run on an Android host.`);
-    const result = await this.exec(join(this.layout.sdk, "platform-tools", "adb"), args, {
+    const result = await this.exec(adbPath(this.layout.sdk), args, {
       env: this.env,
       timeoutMs: options.timeoutMs ?? 120_000,
       ...(options.signal ? { signal: options.signal } : {})
