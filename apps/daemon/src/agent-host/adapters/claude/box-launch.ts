@@ -36,7 +36,7 @@ import { readFile } from "node:fs/promises";
 
 import type { ClaudeNamesFs } from "../../../agent-isolation/claude-names.ts";
 import type { BoxConnection } from "../../../boxes/contracts.ts";
-import { fsError, linkDownError } from "../../../boxes/remote/fs/errors.ts";
+import { errnoOf, fsError, linkDownError } from "../../../boxes/remote/fs/errors.ts";
 import { BoxProjectFs, collect } from "../../../boxes/remote/fs/project-fs.ts";
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
@@ -51,16 +51,19 @@ import type { ClaudeProfileLaunch, ClaudeProfileLaunchFiles } from "./profile-la
 
 type Doc = Record<string, unknown>;
 
+/** A link that drops in silence counts as connected until its keepalive notices: a tail asks again rather than wait for that. */
+const BOX_TAIL_ANSWER_TIMEOUT_MS = 3_000;
+
 /** The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript. */
 export class BoxTailSource implements TailSource {
   constructor(private readonly connection: BoxConnection) {}
 
   /** `path` is a BOX path. */
-  async read(path: string, { offset, limit }: { offset: number; limit: number }): ReturnType<TailSource["read"]> {
+  async read(path: string, { offset, limit, followLink }: Parameters<TailSource["read"]>[1]): ReturnType<TailSource["read"]> {
     const { connection } = this;
     if (!connection.connected) return null;
     try {
-      const found = await connection.request("fs.stat", { path });
+      const found = await connection.request("fs.stat", { path, followSymlinks: followLink }, { timeoutMs: BOX_TAIL_ANSWER_TIMEOUT_MS });
       if (found === null) throw fsError("ENOENT", `no such file or directory in the box, '${path}'`);
       if (found.kind !== "file") throw fsError("EINVAL", `not a file in the box, '${path}'`);
       const start = found.size < offset ? 0 : offset;
@@ -68,7 +71,7 @@ export class BoxTailSource implements TailSource {
       if (length <= 0) return { start, bytes: Buffer.alloc(0) };
       return { start, bytes: await collect(await connection.readFile(path, { offset: start, length }), length) };
     } catch (error) {
-      if (!connection.connected || linkDownError(error, connection.boxId) !== null) return null;
+      if (!connection.connected || errnoOf(error) === "TIMEOUT" || linkDownError(error, connection.boxId) !== null) return null;
       throw error;
     }
   }

@@ -38,12 +38,15 @@ use orq_api_1::api_pkg::box_protocol::{BoxFsKind, BoxFsMkdirParams, BoxFsRmParam
 use orq_api_1::api_pkg::boxes::BoxOs;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions, BoxWriteFileOptions};
 use orq_boxes_github_1::boxes::broker::credentials::{OwnBoxFile, claude_box_credentials, is_own_box_login, read_own_box_file};
-use orq_boxes_remote_1::boxes::remote::fs::errors::{fs_error, link_down_error};
+use orq_boxes_remote_1::boxes::remote::fs::errors::{errno_of, fs_error, link_down_error};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{BoxProjectFs, collect};
 use rt::{Env, LocalBoxFuture, Result, fs, json};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// A link that drops in silence counts as connected until its keepalive notices: a tail asks again rather than wait for that.
+const BOX_TAIL_ANSWER_TIMEOUT_MS: i64 = 3_000;
 
 /// The files a box's CLI writes in its box: a background shell's output, a workflow agent's transcript.
 pub struct BoxTailSource {
@@ -63,7 +66,13 @@ impl TailSource for BoxTailSource {
                 return Ok(None);
             }
             match read_box_chunk(&*connection, path, options).await {
-                Err(error) if !connection.connected() || link_down_error(&error, connection.box_id()).is_some() => Ok(None),
+                Err(error)
+                    if !connection.connected()
+                        || errno_of(&error) == Some("TIMEOUT")
+                        || link_down_error(&error, connection.box_id()).is_some() =>
+                {
+                    Ok(None)
+                }
                 read => read.map(Some),
             }
         })
@@ -71,8 +80,9 @@ impl TailSource for BoxTailSource {
 }
 
 async fn read_box_chunk(connection: &dyn BoxConnection, path: String, options: TailReadOptions) -> Result<TailChunk> {
-    let params = BoxFsStatParams { path: path.clone(), ..Default::default() };
-    let Some(found) = connection.request(box_methods::FsStat, params, BoxRequestOptions::default()).await? else {
+    let params = BoxFsStatParams { path: path.clone(), follow_symlinks: Some(options.follow_link) };
+    let within = BoxRequestOptions { timeout_ms: Some(BOX_TAIL_ANSWER_TIMEOUT_MS), ..Default::default() };
+    let Some(found) = connection.request(box_methods::FsStat, params, within).await? else {
         return Err(fs_error("ENOENT", &format!("no such file or directory in the box, '{path}'")));
     };
     if found.kind != BoxFsKind::File {
