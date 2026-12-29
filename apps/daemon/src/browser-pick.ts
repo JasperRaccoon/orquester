@@ -17,9 +17,11 @@ const ATTR_ALLOW = new Set([
   "title", "placeholder", "for", "action", "method"
 ]);
 
-// The value may follow a space, an auth scheme word or a quote; a space before a tag ("Password: <input") has none.
+// The key may be quoted. After it: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's
+// every pair, or one value, quoted or a run. A run may follow a space, an auth scheme word or a quote; a space before a tag
+// ("Password: <input") has none.
 const SECRET_RE =
-  /(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:](?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*/gi;
+  /(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:"[^"<]*"|[^\s,"'<]*))*|(cookie)["']?\s*:\s*[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?(?:(?:;[^\S\n]*)+[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?)*|(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)["']?\s*[=:](?:\s*(?:"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?=")|'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='))|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*)/gi;
 
 const STYLE_PROPS = [
   "display", "position", "width", "height", "margin", "padding", "color",
@@ -38,7 +40,7 @@ function str(v: unknown, max: number): string {
   // secret straddling the cap boundary is still fully caught; strip control
   // chars at the same boundary so hostile page output can't inject into a PTY.
   return typeof v === "string"
-    ? v.replace(CONTROL_RE, "").replace(SECRET_RE, "$1=<redacted>").slice(0, max)
+    ? v.replace(CONTROL_RE, "").replace(SECRET_RE, "$1$2$3=<redacted>").slice(0, max)
     : "";
 }
 

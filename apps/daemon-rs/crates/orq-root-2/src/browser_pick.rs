@@ -50,12 +50,14 @@ fn strip_control(value: &str) -> String {
 /// and a secret across the cut is still caught whole.
 fn text(value: Option<&Value>, max: i64) -> String {
     let Some(value) = value.and_then(Value::as_str) else { return String::new() };
-    // The value may follow a space, an auth scheme word or a quote; a space before a tag ("Password: <input") has none.
+    // The key may be quoted. After it: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's
+    // every pair, or one value, quoted or a run. A run may follow a space, an auth scheme word or a quote; a space before a tag
+    // ("Password: <input") has none.
     let secret = rt::re!(
-        r#"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:](?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*"#,
+        r#"(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:"[^"<]*"|[^\s,"'<]*))*|(cookie)["']?\s*:\s*[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?(?:(?:;[^\S\n]*)+[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?)*|(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)["']?\s*[=:](?:\s*(?:"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?=")|'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='))|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*)"#,
         "gi"
     );
-    str16::slice(&secret.replace(&strip_control(value), "$1=<redacted>"), 0, max).into_owned()
+    str16::slice(&secret.replace(&strip_control(value), "$1$2$3=<redacted>"), 0, max).into_owned()
 }
 fn round(value: Option<&Value>) -> f64 {
     value.and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(0.0, num::round)
