@@ -227,8 +227,6 @@ pub async fn start_hub_server(hub: Rc<dyn BoxHubServer>) -> Result<HubServer> {
 /// A fake box: a WebSocket client speaking the protocol by hand. It answers pings itself.
 pub struct FakeBox {
     pub socket: WebSocket,
-    /// `None` while it is open.
-    pub close_code: Rc<Cell<Option<u16>>>,
     /// Resolves with the close code.
     pub closed: Promise<u16>,
     queue: Rc<RefCell<VecDeque<BoxControlMessage>>>,
@@ -259,15 +257,11 @@ impl FakeBox {
                 None => messages.borrow_mut().push_back(message),
             }
         });
-        let close_code = Rc::new(Cell::new(None));
         let closed = Deferred::new();
-        let (closing, code_of) = (closed.clone(), close_code.clone());
-        socket.once_close(move |code, _| {
-            code_of.set(Some(code));
-            closing.resolve(code);
-        });
+        let closing = closed.clone();
+        socket.once_close(move |code, _| _ = closing.resolve(code));
         socket.opened().await?;
-        Ok(Rc::new(Self { socket, close_code, closed: closed.promise(), queue, waiters }))
+        Ok(Rc::new(Self { socket, closed: closed.promise(), queue, waiters }))
     }
     /// Sends `message` as JSON text.
     pub fn send(&self, message: &impl Serialize) {
