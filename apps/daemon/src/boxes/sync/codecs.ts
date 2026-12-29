@@ -25,7 +25,7 @@
  * TOML editor (`editToml`), so comments and layout survive on both sides.
  */
 
-import { applyEdits, modify, parse as parseJsonc, type ParseError } from "jsonc-parser";
+import { applyEdits, modify, parse as parseJsonc, visit, type ParseError } from "jsonc-parser";
 
 import { boxToHostPath, hostToBoxPath, type BoxPathMap } from "@orquester/api";
 
@@ -181,9 +181,32 @@ function parseJsonDoc(text: string): Doc | null {
   return value;
 }
 
-/** Set (or, with `undefined`, delete) each path in turn, keeping the rest of the text. */
+/**
+ * `text`, written again without its comments when an object repeats a key: readers take the last
+ * value, `modify` changes the first, and the others would stay in the text.
+ */
+function withUniqueKeys(text: string): string {
+  const objects: Set<string>[] = [];
+  let repeated = false;
+  visit(
+    text,
+    {
+      onObjectBegin: () => void objects.push(new Set()),
+      onObjectProperty: (name) => {
+        const keys = objects.at(-1)!;
+        repeated ||= keys.has(name);
+        keys.add(name);
+      },
+      onObjectEnd: () => void objects.pop()
+    },
+    { allowTrailingComma: true }
+  );
+  return repeated ? `${JSON.stringify(parseJsonDoc(text), null, 2)}\n` : text;
+}
+
+/** Set (or, with `undefined`, delete) each path in turn, keeping the rest of the text (see {@link withUniqueKeys}). */
 function editJson(text: string, edits: readonly { path: KeyPath; value: unknown }[]): string {
-  let current = text;
+  let current = withUniqueKeys(text);
   for (const edit of edits) {
     current = applyEdits(current, modify(current, edit.path, edit.value, JSON_FORMAT));
   }
@@ -239,8 +262,7 @@ const tomlFormat: StructuredFormat = {
 function redactText(format: StructuredFormat, text: string): string | null {
   const doc = format.parse(text);
   if (doc === null) return null;
-  const paths = secretPaths(doc);
-  return paths.length === 0 ? text : format.edit(text, paths.map((path) => ({ path, value: "" })));
+  return format.edit(text, secretPaths(doc).map((path) => ({ path, value: "" })));
 }
 
 /**
@@ -278,6 +300,8 @@ function redactingCodec(format: StructuredFormat): SyncCodec {
     }
   };
 }
+
+const jsonCodec = redactingCodec(jsonFormat);
 
 /** The per-project `.claude.json` keys that sync: MCP servers, `.mcp.json` approvals, trust, allowed tools. */
 export const CLAUDE_JSON_PROJECT_KEYS = ["mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers", "hasTrustDialogAccepted", "allowedTools"];
@@ -376,12 +400,8 @@ const claudeJsonCodec: SyncCodec = {
     const edits = claudeSubsetEdits(hostSubset, next);
     return edits.length === 0 ? (host ?? Buffer.from(hostText, "utf8")) : Buffer.from(editJson(hostText, edits), "utf8");
   },
-  executableKeysChanged(hostView, boxView, keys) {
-    // Both views are the synced subset, project keys spelled as the box does.
-    const a = hostView === null ? null : parseJsonDoc(hostView.toString("utf8"));
-    const b = boxView === null ? null : parseJsonDoc(boxView.toString("utf8"));
-    return executableKeysDiffer(a, b, keys) || blankedSecretTargetsChanged(a, b);
-  }
+  // Both views are the synced subset, project keys spelled as the box does.
+  executableKeysChanged: jsonCodec.executableKeysChanged
 };
 
 const PROJECTS = "projects";

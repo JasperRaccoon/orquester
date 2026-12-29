@@ -71,6 +71,18 @@ fn mcp_json_blanks_and_restores_secrets_keeping_comments() {
     assert!(codec.executable_keys_changed(view.as_ref(), Some(&replaced), &keys).unwrap());
 }
 
+/// a config that repeats a key keeps none of its secrets in the box copy, and an approval edits the value readers see
+#[test]
+fn a_config_that_repeats_a_key_keeps_no_secret() {
+    let codec = sync_codec(SyncCodecId::McpJson);
+    let host = buf(r#"{"env":{"API_TOKEN":"old1"},"env":{"GITHUB_TOKEN":"old2","GITHUB_TOKEN":"live"},"theme":"dark"}"#);
+    let copy = text(codec.to_box(&host, None, &IDENTITY).unwrap().unwrap());
+    assert_eq!(json_of(&copy), json!({ "env": { "GITHUB_TOKEN": "" }, "theme": "dark" }));
+    assert!(!["old1", "old2", "live"].iter().any(|secret| copy.contains(secret)), "{copy}");
+    let edited = buf(r#"{"env":{"GITHUB_TOKEN":"","GITHUB_TOKEN":""},"theme":"light"}"#);
+    assert_eq!(json_of(codec.to_host(&edited, Some(&host), &IDENTITY).unwrap()), json!({ "env": { "GITHUB_TOKEN": "live" }, "theme": "light" }));
+}
+
 /// an unparseable config is never synced
 #[test]
 fn an_unparseable_config_is_never_synced() {

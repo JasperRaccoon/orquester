@@ -51,6 +51,16 @@ test("mcp-json blanks secrets in the box copy and restores them on approval, kee
   assert.equal(codec.executableKeysChanged(codec.hostView(host, identity), replaced, keys), true);
 });
 
+test("a config that repeats a key keeps none of its secrets in the box copy, and an approval edits the value readers see", () => {
+  const codec = syncCodec("mcp-json");
+  const host = buf('{"env":{"API_TOKEN":"old1"},"env":{"GITHUB_TOKEN":"old2","GITHUB_TOKEN":"live"},"theme":"dark"}');
+  const copy = codec.toBox(host, null, identity)!;
+  assert.deepEqual(JSON.parse(copy.toString("utf8")), { env: { GITHUB_TOKEN: "" }, theme: "dark" });
+  assert.doesNotMatch(copy.toString("utf8"), /old1|old2|live/);
+  const edited = buf('{"env":{"GITHUB_TOKEN":"","GITHUB_TOKEN":""},"theme":"light"}');
+  assert.deepEqual(JSON.parse(codec.toHost(edited, host, identity).toString("utf8")), { env: { GITHUB_TOKEN: "live" }, theme: "light" });
+});
+
 test("an unparseable config is never synced", () => {
   assert.equal(syncCodec("mcp-json").hostView(buf("{ broken"), identity), null);
   assert.equal(syncCodec("mcp-toml").toBox(buf("a = = 1"), null, identity), null);

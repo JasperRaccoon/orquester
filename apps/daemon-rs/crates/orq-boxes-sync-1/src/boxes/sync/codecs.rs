@@ -22,13 +22,15 @@
 //! layout survive on both sides.
 use super::rules::{ConfigKeyPattern, SyncCodecId};
 use indexmap::{IndexMap, IndexSet};
-use jsonc::{FormattingOptions, ModificationOptions, ParseOptions, Segment, apply_edits, modify};
+use jsonc::{FormattingOptions, JSONVisitor, ModificationOptions, ParseOptions, Segment, apply_edits, modify, visit};
 use orq_agent_profile_adapters_4::agent_profile::adapters::grok::toml_patch::{TomlEdit, TomlTable, TomlValue, edit_toml, parse_toml};
 use orq_api_5::api_pkg::{BoxPathMap, box_to_host_path, host_to_box_path};
 use rt::stream::Bytes;
 use rt::{Error, Regex, Result};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 /// What a codec knows of the box.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,9 +227,39 @@ fn parse_json_doc(text: &str) -> Result<Option<Doc>> {
     })
 }
 
-/// Set (or, with `None`, delete) each path in turn, keeping the rest of the text.
+/// `text`, written again without its comments when an object repeats a key: readers take the last value, `modify` changes the first, and the
+/// others would stay in the text.
+fn with_unique_keys(text: &str) -> Result<String> {
+    let options = ParseOptions { allow_trailing_comma: true, ..Default::default() };
+    let objects: RefCell<Vec<HashSet<String>>> = RefCell::default();
+    let repeated = Cell::new(false);
+    let mut visitor = JSONVisitor {
+        on_object_begin: Some(Box::new(|_, _, _, _, _| {
+            objects.borrow_mut().push(HashSet::new());
+            true
+        })),
+        on_object_property: Some(Box::new(|name, _, _, _, _, _| {
+            if objects.borrow_mut().last_mut().is_some_and(|keys| !keys.insert(name.to_owned())) {
+                repeated.set(true);
+            }
+        })),
+        on_object_end: Some(Box::new(|_, _, _, _| {
+            objects.borrow_mut().pop();
+        })),
+        ..Default::default()
+    };
+    visit(text, &mut visitor, options)?;
+    if !repeated.get() {
+        return Ok(text.to_owned());
+    }
+    let options = ParseOptions { allow_trailing_comma: true, ..Default::default() };
+    let value = jsonc::parse(text, None, options)?.unwrap_or_default();
+    Ok(format!("{}\n", rt::json::stringify_pretty(&value, 2)))
+}
+
+/// Set (or, with `None`, delete) each path in turn, keeping the rest of the text (see [`with_unique_keys`]).
 fn edit_json(text: &str, edits: &[ConfigEdit]) -> Result<String> {
-    let mut current = text.to_owned();
+    let mut current = with_unique_keys(text)?;
     for edit in edits {
         let path: Vec<Segment> = edit.path.iter().cloned().map(Segment::Key).collect();
         let value = edit.value.as_ref().map(TomlValue::to_json).transpose()?;
@@ -320,11 +352,7 @@ impl StructuredFormat {
 /// `text` with every secret blanked; `None` when it does not parse.
 fn redact_text(format: StructuredFormat, text: &str) -> Result<Option<String>> {
     let Some(doc) = format.parse(text)? else { return Ok(None) };
-    let paths = secret_paths(&doc);
-    if paths.is_empty() {
-        return Ok(Some(text.to_owned()));
-    }
-    let edits = paths.into_iter().map(|path| ConfigEdit { path, value: Some("".into()) }).collect();
+    let edits = secret_paths(&doc).into_iter().map(|path| ConfigEdit { path, value: Some("".into()) }).collect();
     format.edit(text, edits).map(Some)
 }
 
