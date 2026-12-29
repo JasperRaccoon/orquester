@@ -1,4 +1,6 @@
-import { basename, dirname } from "node:path";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import type { EventMessage, PromptReferencesResponse, Workflow, WorkflowProject, WorkflowReferencesResponse } from "@orquester/api";
 import { threadHeadOf, threadHeadQueryOf, type HtmlRenderReference, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
@@ -11,6 +13,7 @@ import type {
   HtmlPreviewRequest,
   HtmlRenderPublishRequest
 } from "./daemon-api.ts";
+import { accounts, chatSummary, providers, registry, shellSummary, snapshot } from "./fixtures.ts";
 import { WorkflowReferenceIndex } from "../workflows/reference-index.ts";
 
 type Call = { method: DaemonMethod; path: string; query?: Record<string, string>; body?: unknown };
@@ -191,4 +194,20 @@ export function serveWorkflowReferences(
     return { status: 200, body };
   });
   return api;
+}
+
+/** The daemon of the session tools' tests: `sessions` and thread `c1` (`snap`) in the project `acme/api`, a real directory, and the catalogue the tools read. */
+export async function sessionHarness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
+  const root = await mkdtemp(join(tmpdir(), "mcp-sessions-"));
+  const projectPath = join(root, "acme", "api");
+  await mkdir(projectPath, { recursive: true });
+  const here = { projectPath, cwd: projectPath };
+  const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
+  api.on("GET", "/api/sessions", { status: 200, body: sessions.map((s) => ({ ...s, ...here })) })
+    .on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, ...here } } } })
+    .on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: null, parent: null, children: [], pendingMerges: [] } })
+    .on("GET", "/api/registry", { status: 200, body: registry }).on("GET", "/api/agent/providers", { status: 200, body: providers })
+    .on("GET", "/api/agent-accounts", { status: 200, body: accounts });
+  const ctx = { api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z") };
+  return { api, ctx, projectPath, close: () => rm(root, { recursive: true, force: true }) };
 }

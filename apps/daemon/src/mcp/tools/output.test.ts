@@ -7,7 +7,8 @@ import { ToolError } from "../errors.ts";
 import { activity,chatSummary,message,shellSummary } from "../fixtures.ts";
 import { ok } from "../result.ts";
 import { FakeDaemonApi } from "../testing.ts";
-import type { AnyOrquesterTool, CallContext } from "../catalog/contract.ts";
+import { externalContext } from "../catalog/approval-double.ts";
+import type { AnyOrquesterTool } from "../catalog/contract.ts";
 import { outputFamily } from "./output.ts";
 
 const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -15,8 +16,7 @@ const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value),
 const tool = outputFamily.find((t) => t.name === "read_tool_output")!;
 /** The arguments as `run()` receives them: parsed by the tool's own schema, strict, defaults applied (the executor). */
 const parse = (t: AnyOrquesterTool, args: Record<string, unknown>) => z.object(t.input).strict().parse(args) as never;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const ctx = (api: FakeDaemonApi): CallContext => ({ api, signal: new AbortController().signal, now: () => 0, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
+const ctx = (api: FakeDaemonApi) => externalContext({ api });
 
 /** A daemon whose chat session c1 holds `item` whole (the unslimmed read), beside a terminal tab t1. */
 function holding(item: ThreadItem, api = new FakeDaemonApi()): FakeDaemonApi {

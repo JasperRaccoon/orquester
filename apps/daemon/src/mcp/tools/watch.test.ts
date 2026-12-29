@@ -14,7 +14,7 @@ import { busEvent,FakeDaemonApi } from "../testing.ts";
 import { agentChatRoutes,UNTRUSTED_NOTICE } from "@orquester/api/agent-chat";
 import { chatSummary,head,message,snapshot,stamp,turn } from "../fixtures.ts";
 import type { CallContext } from "../catalog/contract.ts";
-import { testCaller } from "../catalog/approval-double.ts";
+import { externalContext,testCaller } from "../catalog/approval-double.ts";
 import { audienceSchema } from "../executor.ts";
 import { waitForSessionTool } from "./watch.ts";
 
@@ -29,7 +29,7 @@ const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 /** A clock that jumps an hour on every read: a wait measured by it is over at its first check. */
 const racing = () => { let t = NOW; return () => (t += 3_600_000); };
 function ctx(api: FakeDaemonApi, now: () => number = () => NOW): CallContext {
-  return { api, signal: new AbortController().signal, now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } };
+  return externalContext({ api, now });
 }
 function api(sessions: unknown[]) {
   return new FakeDaemonApi().on("GET", "/api/sessions", { status: 200, body: sessions }).on("GET", "/api/registry", { status: 200, body: registry })

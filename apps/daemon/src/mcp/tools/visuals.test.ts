@@ -12,13 +12,10 @@ import { describe, it } from "node:test";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  boundSessionToolData,
   HTML_RENDER_MAX_HTML_CHARS,
   IMAGE_CAPTION_MAX_LENGTH,
   IMAGE_TITLE_MAX_LENGTH,
   IMAGE_TOOL_MAX_IMAGES,
-  imageToolReferenceOfActivityPayload,
-  sessionToolMarkedData,
   type HtmlRenderReference
 } from "@orquester/api/agent-chat";
 
@@ -26,6 +23,7 @@ import type { ThreadCaller, ToolCaller } from "../catalog/contract.ts";
 import { testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { imageRowRef } from "../testing/call-tool.ts";
 
 const THREAD = "thread-1";
 const REFERENCE: HtmlRenderReference = {
@@ -47,13 +45,6 @@ const call = (api: FakeDaemonApi, name: string, args: unknown, opts: { signal?: 
     { name, arguments: args },
     { caller: opts.caller ?? chatCaller(), api, signal: opts.signal ?? new AbortController().signal }
   );
-
-/** The image row a chat shows for a completed call: its result as a Claude row, marked and slimmed as ingestion does. */
-function imageRowRef(tool: string, result: CallToolResult) {
-  const text = JSON.stringify(result.structuredContent);
-  const data = sessionToolMarkedData({ toolName: `mcp__orquester__${tool}`, result: { type: "tool_result", content: [{ type: "text", text }] } }, new Set([tool]));
-  return imageToolReferenceOfActivityPayload({ itemType: "mcp_tool_call", status: "completed", data: boundSessionToolData(data) });
-}
 
 function errorOf(result: CallToolResult): { code: string; message: string } {
   assert.equal(result.isError, true);

@@ -1,35 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,mkdir,rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
 import { MAX_ATTACHMENTS } from "../attachments.ts";
 import { ToolError } from "../errors.ts";
 import { toSafeToolError } from "../result.ts";
-import { FakeDaemonApi } from "../testing.ts";
-import { activity,chatSummary,head,shellSummary,snapshot,stamp } from "../fixtures.ts";
-import type { CallContext } from "../catalog/contract.ts";
-
-/** What these tests hand a tool: the daemon API, the call's signal and clock. */
-type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
+import { sessionHarness as harness } from "../testing.ts";
+import { activity,chatSummary,head,snapshot,stamp } from "../fixtures.ts";
+import { externalContext as external,type ToolContext } from "../catalog/approval-double.ts";
 import { requestsFamily } from "./requests.ts";
 
-async function harness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
-  const root = await mkdtemp(join(tmpdir(), "mcp-req-"));
-  await mkdir(join(root, "acme", "api"), { recursive: true });
-  const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
-  const projectPath = join(root, "acme", "api");
-  const fix = (s: ReturnType<typeof chatSummary>) => ({ ...s, projectPath, cwd: projectPath });
-  api.on("GET", "/api/sessions", { status: 200, body: sessions.map(fix) })
-    .on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath, cwd: projectPath } } } });
-  const ctx: ToolContext = { api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z") };
-  return { api, ctx, projectPath, root, close: () => rm(root, { recursive: true, force: true }) };
-}
-
 const respond = requestsFamily.find((t) => t.name === "respond_to_request")!;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const external = (ctx: ToolContext): CallContext => ({ api: ctx.api, signal: ctx.signal, now: ctx.now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
 const respondWith = (args: Record<string, unknown>, ctx: ToolContext) => respond.run(args as never, external(ctx)) as Promise<Record<string, unknown>>;
 /** The session detail every request tool returns beside its seq. */
 const detailOf = (r: Record<string, unknown>) => r.session as { id: string; chat: { model: string } };

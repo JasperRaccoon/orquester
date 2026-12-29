@@ -7,7 +7,7 @@ import { FakeDaemonApi } from "../testing.ts";
 import { chatSummary,head,shellSummary,snapshot,stamp } from "../fixtures.ts";
 import { ok } from "../result.ts";
 import type { AnyOrquesterTool, CallContext, ThreadCaller } from "../catalog/contract.ts";
-import { FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
+import { externalContext, FakeApprovalPort, testCaller } from "../catalog/approval-double.ts";
 import { executeToolCall } from "../executor.ts";
 import { catalogFamily } from "./catalog.ts";
 
@@ -19,8 +19,7 @@ const tool = (name: string) => {
   return { input: def.input, run: async (args: Record<string, unknown>, c: CallContext) => (await def.run(args, c)) as Record<string, any> };
 };
 const ctx = (api: FakeDaemonApi, caller: CallContext["caller"] = { kind: "external" }): CallContext => ({
-  api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z"), caller,
-  turn: { interactionMode: "default", provenance: (_origin, text) => text }
+  ...externalContext({ api, now: () => Date.parse("2026-09-22T12:00:00.000Z") }), caller
 });
 const thread = (over: Partial<ThreadCaller> = {}): ThreadCaller =>
   testCaller({ threadId: "c1", title: "Claude Code", projectPath: "/w/acme/api", workspace: "acme", cwd: "/w/acme/api", runtimeMode: "auto", ...over });

@@ -1,25 +1,20 @@
 import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ThreadActivityItem, ThreadItem, ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 import type { DaemonResponse } from "../daemon-api.ts";
 import type { ToolError } from "../errors.ts";
-import { busEvent, FakeDaemonApi } from "../testing.ts";
-import { accounts, activity, chatSummary, head, message, providers, registry, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
-import type { CallContext } from "../catalog/contract.ts";
+import { busEvent, sessionHarness as harness, type FakeDaemonApi } from "../testing.ts";
+import { activity, chatSummary, head, message, providers, registry, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
+import { externalContext as external, type ToolContext } from "../catalog/approval-double.ts";
 import { catalogFor } from "../catalog/index.ts";
 import { createSessionTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
 import { catalogFamily } from "./catalog.ts";
 
-/** What these tests hand a tool: the daemon API, the call's signal and clock. */
-type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const external = (ctx: ToolContext): CallContext => ({ api: ctx.api, signal: ctx.signal, now: ctx.now, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
 const tool = (name: string) => {
   // create_session is the conversation family's (messages.ts).
   const unified = name === "create_session" ? createSessionTool : sessionsFamily.find((t) => t.name === name)!;
@@ -34,21 +29,6 @@ const sessionsFamilyTool = (name: string) => {
   const found = catalogFamily.find((t) => t.name === name)!;
   return { run: (args: Record<string, unknown>, ctx: ToolContext) => found.run(args as never, external(ctx)) as Promise<Record<string, unknown>> };
 };
-
-async function harness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
-  const root = await mkdtemp(join(tmpdir(), "mcp-sess-"));
-  await mkdir(join(root, "acme", "api"), { recursive: true });
-  const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
-  const projectPath = join(root, "acme", "api");
-  const fix = (s: ReturnType<typeof chatSummary>) => ({ ...s, projectPath, cwd: projectPath });
-  api.on("GET", "/api/sessions", { status: 200, body: sessions.map(fix) })
-    .on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath, cwd: projectPath } } } })
-    .on("GET", "/api/registry", { status: 200, body: registry }).on("GET", "/api/agent/providers", { status: 200, body: providers })
-    .on("GET", "/api/agent-accounts", { status: 200, body: accounts })
-    .on("GET", "/api/sessions/c1/lineage", { status: 200, body: { sessionId: "c1", lineage: null, parent: null, children: [], pendingMerges: [] } });
-  const ctx: ToolContext = { api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z") };
-  return { api, ctx, projectPath, root, close: () => rm(root, { recursive: true, force: true }) };
-}
 
 /** The body of the latest `POST /api/sessions`. */
 function lastCreate(api: FakeDaemonApi): Record<string, unknown> & { chat: Record<string, unknown> } {

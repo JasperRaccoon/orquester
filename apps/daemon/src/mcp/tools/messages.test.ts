@@ -9,33 +9,16 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,mkdir,rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
 import { agentChatRoutes,encodeHistoryCursor,type ThreadItem,type ThreadSnapshotPayload,type Turn } from "@orquester/api/agent-chat";
-import { busEvent,FakeDaemonApi } from "../testing.ts";
-import { accounts,activity,chatSummary,head,message,providers,registry,shellSummary,snapshot,stamp,turn,WF,workflowRoster } from "../fixtures.ts";
+import { busEvent,sessionHarness as harness,type FakeDaemonApi } from "../testing.ts";
+import { activity,chatSummary,head,message,providers,registry,rosterRow,snapshot,stamp,turn,WF,workflowRoster } from "../fixtures.ts";
 import type { CallContext } from "../catalog/contract.ts";
 import { createSessionTool, sendMessageTool } from "./messages.ts";
 import { sessionsFamily } from "./sessions.ts";
-import { testCaller } from "../catalog/approval-double.ts";
+import { externalContext as external,testCaller,type ToolContext } from "../catalog/approval-double.ts";
 
 const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
-
-async function harness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
-  const root = await mkdtemp(join(tmpdir(), "mcp-msg-"));
-  await mkdir(join(root, "acme", "api"), { recursive: true });
-  const api = new FakeDaemonApi(); api.fsRoot = root; api.workspacesDir = root;
-  const projectPath = join(root, "acme", "api");
-  const fix = (s: ReturnType<typeof chatSummary>) => ({ ...s, projectPath, cwd: projectPath });
-  api.on("GET", "/api/sessions", { status: 200, body: sessions.map(fix) })
-    .on("GET", "/api/sessions/c1/thread", { status: 200, body: { kind: "snapshot", thread: { ...snap, head: { ...snap.head, projectPath, cwd: projectPath } } } })
-    .on("GET", "/api/registry", { status: 200, body: registry }).on("GET", "/api/agent/providers", { status: 200, body: providers })
-    .on("GET", "/api/agent-accounts", { status: 200, body: accounts });
-  const ctx: ToolContext = { api, signal: new AbortController().signal, now: () => Date.parse("2026-09-22T12:00:00.000Z") };
-  return { api, ctx, projectPath, root, close: () => rm(root, { recursive: true, force: true }) };
-}
 
 /** The thread route answering `before` until the turn is posted (answered `seq`), then `after` — with the harness's project path. */
 function threadAfterPost(h: Awaited<ReturnType<typeof harness>>, before: ThreadSnapshotPayload, after: ThreadSnapshotPayload, seq: number): void {
@@ -58,16 +41,10 @@ function settledFlag(p: Promise<unknown>): () => boolean {
   return () => settled;
 }
 
-/** What these tests hand a tool: the daemon API, the call's signal and clock. */
-type ToolContext = Pick<CallContext, "api" | "signal" | "now">;
-const turnOf = { interactionMode: "default" as const, provenance: (_origin: unknown, text: string) => text };
-/** An external caller (full trust), as the executor builds it for `/mcp`. */
-const external = (ctx: ToolContext): CallContext => ({ ...ctx, caller: { kind: "external" }, turn: turnOf });
 /** An old host's `thread_send {wait: true}`: a chat caller in Full access, the alias's old semantics. */
 const legacyWait = (ctx: ToolContext): CallContext => ({
-  ...ctx,
+  ...external(ctx),
   caller: testCaller({ title: "Old host chat", cwd: "/tmp", runtimeMode: "full-access" }),
-  turn: turnOf,
   legacyAlias: "thread_send"
 });
 type Args = Record<string, unknown>;
@@ -457,12 +434,6 @@ test("read_transcript refuses an empty agentId rather than answering the main vi
   assert.equal(schema.safeParse({ sessionId: "c1", agentId: "task-1" }).success, true);
 });
 
-/** A roster row as the host folds it; `text` supplies its title, progress and error (copied from views.test.ts). */
-function rosterRow(i: number, status: string, text: (label: string) => string): never {
-  return { id: `task-${i}`, kind: "subagent", agentKind: "agent", title: text("Title"), role: null, model: "sonnet", effort: "high", status, activationCount: 1, usage: null, progress: text("Progress"), lastToolName: "Read", result: null, error: text("Error"), outputFile: null, exitCode: null,
-    isBackgrounded: false, parentAgentId: null, agentIndex: null, phaseIndex: null, phaseTitle: null, attempt: 1, workflowName: null, phases: [], runHandles: null, recentActivity: [], firstSeenAt: stamp(i), startedAt: stamp(i), completedAt: status === "running" ? null : stamp(i + 1), updatedAt: stamp(i + 1) } as never;
-}
-
 test("send_message's result keeps within the cap beside a full detail: the pending request it returns twice is paid for by the subagent list", async (t) => {
   const long = (label: string, i: number) => `${label} of agent ${i}: ${"a long line of narration ".repeat(60)}`;
   const roster = Array.from({ length: 100 }, (_, i) => rosterRow(i, "completed", (label) => long(label, i)));
@@ -519,7 +490,7 @@ test("send_message: a reply too wide for one result beside a wide plan is cut by
   };
   // An external `reply: "wait"` answers the session detail beside the reply (sendResult's fit): the reply went first,
   // and cutting it made room for the whole plan.
-  const external = await scenario((h) => sendMessageTool.run({ sessionId: "c1", text: "go", reply: "wait", timeoutSeconds: 5 } as never, { ...h.ctx, caller: { kind: "external" }, turn: turnOf }) as Promise<Record<string, unknown>>);
+  const external = await scenario((h) => send({ sessionId: "c1", text: "go", reply: "wait", timeoutSeconds: 5 }, h.ctx));
   const session = external.session as { lastReply?: unknown; plan?: { markdown: string; truncated: boolean } };
   assert.equal(session.lastReply, undefined, "returned once, as reply");
   assert.deepEqual([session.plan?.markdown === plan, session.plan?.truncated], [true, false], "the reply went first, and cutting it made room");

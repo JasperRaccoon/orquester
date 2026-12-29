@@ -8,6 +8,7 @@ import { agentChatRoutes,THREAD_SEARCH_MAX_QUERY_CHARS,THREAD_SEARCH_MAX_RESULTS
 import { chatSummary,shellSummary,stamp } from "../fixtures.ts";
 import { ok } from "../result.ts";
 import { FakeDaemonApi } from "../testing.ts";
+import { externalContext } from "../catalog/approval-double.ts";
 import type { CallContext } from "../catalog/contract.ts";
 import { searchFamily } from "./search.ts";
 
@@ -15,8 +16,7 @@ const resultBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value),
 
 const searchTool = searchFamily.find((t) => t.name === "search_sessions")!;
 const tool = { ...searchTool, run: (args: Record<string, unknown>, c: CallContext) => searchTool.run(args as never, c) as Promise<Record<string, unknown>> };
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const ctx = (api: FakeDaemonApi): CallContext => ({ api, signal: new AbortController().signal, now: () => Date.parse("2026-09-23T12:00:00.000Z"), caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } });
+const ctx = (api: FakeDaemonApi) => externalContext({ api, now: () => Date.parse("2026-09-23T12:00:00.000Z") });
 
 /** A hit as the host sends it: an assistant message of turn 1 in session c1, unless overridden. */
 function hit(over: Partial<ThreadSearchHit> = {}): ThreadSearchHit {

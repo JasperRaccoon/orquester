@@ -9,22 +9,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
-import type { CallContext } from "../catalog/contract.ts";
+import { externalContext } from "../catalog/approval-double.ts";
 import { chatSummary, head, snapshot, stamp, turn } from "../fixtures.ts";
 import { FakeDaemonApi } from "../testing.ts";
 import { lineageFamily } from "./lineage.ts";
 
-/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
-const external = (api: FakeDaemonApi): CallContext => ({
-  api,
-  signal: new AbortController().signal,
-  now: () => 0,
-  caller: { kind: "external" },
-  turn: { interactionMode: "default", provenance: (_origin, text) => text }
-});
 const tool = (name: string) => {
   const unified = lineageFamily.find((t) => t.name === name)!;
-  return { run: (args: Record<string, unknown>, api: FakeDaemonApi) => unified.run(args as never, external(api)) as Promise<Record<string, unknown>> };
+  return { run: (args: Record<string, unknown>, api: FakeDaemonApi) => unified.run(args as never, externalContext({ api })) as Promise<Record<string, unknown>> };
 };
 /** A POST body without its minted commandId, which every call must carry. */
 const withoutId = (body: unknown): Record<string, unknown> => {

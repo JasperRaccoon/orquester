@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AgentGoalStatus } from "@orquester/api/agent-chat";
 import { FakeDaemonApi } from "./testing.ts";
-import { activity, chatSummary, head, message, rosterAgent, shellSummary, snapshot, stamp, turn, WF, workflowRoster } from "./fixtures.ts";
+import { activity, chatSummary, head, message, rosterAgent, rosterRow, shellSummary, snapshot, stamp, turn, WF, workflowRoster } from "./fixtures.ts";
 import { chatDetail, pendingApprovalViews, pendingQuestionViews, sessionDetail, sessionView, type ViewContext } from "./views.ts";
 
 const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -152,12 +152,6 @@ test("plan.actionable is judged on the snapshot with the host's own rule, never 
   // Just proposed: the summary has not flagged it yet.
   assert.equal(sessionDetail(chatSummary({ hasActionableProposedPlan: false }), snapshot({ items: [plan("p1")] }), ctx).plan?.actionable, true);
 });
-
-/** A roster row as the host folds it; `text` supplies its title, progress and error. */
-function rosterRow(i: number, status: string, text: (label: string) => string): never {
-  return { id: `task-${i}`, kind: "subagent", agentKind: "agent", title: text("Title"), role: null, model: "sonnet", effort: "high", status, activationCount: 1, usage: null, progress: text("Progress"), lastToolName: "Read", result: null, error: text("Error"), outputFile: null, exitCode: null,
-    isBackgrounded: false, parentAgentId: null, agentIndex: null, phaseIndex: null, phaseTitle: null, attempt: 1, workflowName: null, phases: [], runHandles: null, recentActivity: [], firstSeenAt: stamp(i), startedAt: stamp(i), completedAt: status === "running" ? null : stamp(i + 1), updatedAt: stamp(i + 1) } as never;
-}
 
 test("a subagent's title, progress and error are capped at 200 code points in a session view, a cut ending in \"…\"", () => {
   const long = "é".repeat(150) + "🙂".repeat(100);

@@ -58,6 +58,12 @@ export function rosterAgent(id: string, over: Partial<RuntimeSubagent> = {}): Ru
     isBackgrounded: false, parentAgentId: null, agentIndex: null, phaseIndex: null, phaseTitle: null, attempt: null, workflowName: null, phases: [], runHandles: null, recentActivity: [], firstSeenAt: stamp(0), startedAt: stamp(0), completedAt: null, updatedAt: stamp(0), ...over };
 }
 
+/** Roster row `task-<i>` with its free texts filled; `text` supplies its title, progress and error. */
+export function rosterRow(i: number, status: RuntimeSubagent["status"], text: (label: string) => string): RuntimeSubagent {
+  return rosterAgent(`task-${i}`, { title: text("Title"), progress: text("Progress"), error: text("Error"), status, effort: "high", lastToolName: "Read", attempt: 1,
+    firstSeenAt: stamp(i), startedAt: stamp(i), completedAt: status === "running" ? null : stamp(i + 1), updatedAt: stamp(i + 1) });
+}
+
 /** The workflow run's coordinator task id in `workflowRoster`. */
 export const WF = "wf-7";
 

@@ -6,7 +6,7 @@
 
 import { createDefaultAgentToolsFile, findGrant, type AgentToolsFile } from "@orquester/config";
 
-import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, Grant, GrantQuery, ThreadCaller } from "./contract.ts";
+import type { ApprovalOutcome, ApprovalPort, ApprovalRequest, CallContext, Grant, GrantQuery, ThreadCaller } from "./contract.ts";
 
 export type CardAnswer = ApprovalOutcome | ((card: ApprovalRequest, signal: AbortSignal) => ApprovalOutcome | Promise<ApprovalOutcome>);
 
@@ -62,4 +62,12 @@ export function testCaller(over: Partial<ThreadCaller> = {}): ThreadCaller {
     kind: "thread", threadId: "me", title: "Me", projectPath: "", workspace: "", cwd: "/", agentId: "claude", callId: "call-1",
     runtimeMode: "full-access", planning: false, workflowOwned: false, exchange: null, ...over
   };
+}
+
+/** What a tool test hands a tool of its own: the daemon API, and the call's signal and clock where it reads them. */
+export type ToolContext = Pick<CallContext, "api"> & Partial<Pick<CallContext, "signal" | "now">>;
+
+/** An external caller's context (full trust), as the executor builds it for `/mcp`. */
+export function externalContext(ctx: ToolContext): CallContext {
+  return { signal: new AbortController().signal, now: () => 0, ...ctx, caller: { kind: "external" }, turn: { interactionMode: "default", provenance: (_origin, text) => text } };
 }
