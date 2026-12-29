@@ -80,7 +80,7 @@ export interface AvccChunk {
 }
 
 /** `AvccDemuxer.push` over one buffer (same loop, same tags, unknown tags skipped). */
-export function avccDemux(bytes: Uint8Array): { chunks: AvccChunk[]; rest: number } {
+export function avccDemux(bytes: Uint8Array): AvccChunk[] {
   const tags: Record<number, AvccChunk["type"] | undefined> = { 1: "description", 2: "keyframe", 3: "delta", 4: "seed" };
   const chunks: AvccChunk[] = [];
   let offset = 0;
@@ -94,7 +94,7 @@ export function avccDemux(bytes: Uint8Array): { chunks: AvccChunk[]; rest: numbe
     }
     offset += 4 + envelopeLength;
   }
-  return { chunks, rest: bytes.length - offset };
+  return chunks;
 }
 
 // ---------------------------------------------------------------------------
@@ -113,8 +113,8 @@ export interface FakeVphonedOptions {
   rpc?: Record<string, unknown | ((params: Record<string, unknown>) => unknown)>;
   /** Answer health with 503 this many times first (a guest still booting). */
   unhealthyFirst?: number;
-  /** Override the screen answers: request → header and payload. */
-  screen?: (request: Record<string, unknown>, index: number) => { header: Record<string, unknown>; payload?: Buffer };
+  /** The `/v1/events` answers wait for this. */
+  answersAfter?: Promise<void>;
 }
 
 export interface FakeVphoned {
@@ -124,8 +124,6 @@ export interface FakeVphoned {
   uploads: Map<string, Buffer>;
   /** Requests refused for an Origin header (should stay empty). */
   originRefusals: string[];
-  /** Requests refused for a missing or wrong token. */
-  tokenRefusals: string[];
   /** Every request head's headers, for assertions. */
   heads: IncomingMessage["headers"][];
   /** Resolves with the first call to `method` from now on (or already made, after `since`). */
@@ -146,7 +144,6 @@ export async function startFakeVphoned(options: FakeVphonedOptions): Promise<Fak
   const screenRequests: Record<string, unknown>[] = [];
   const uploads = new Map<string, Buffer>();
   const originRefusals: string[] = [];
-  const tokenRefusals: string[] = [];
   const heads: IncomingMessage["headers"][] = [];
   let unhealthy = options.unhealthyFirst ?? 0;
   const callEvents = new EventEmitter();
@@ -157,10 +154,7 @@ export async function startFakeVphoned(options: FakeVphonedOptions): Promise<Fak
 
   const admit = (request: IncomingMessage): number => {
     heads.push(request.headers);
-    if (request.headers.authorization !== `Bearer ${options.token}`) {
-      tokenRefusals.push(request.url ?? "");
-      return 401;
-    }
+    if (request.headers.authorization !== `Bearer ${options.token}`) return 401;
     if (request.headers.origin !== undefined) {
       originRefusals.push(request.url ?? "");
       return 403;
@@ -220,7 +214,7 @@ export async function startFakeVphoned(options: FakeVphonedOptions): Promise<Fak
           const message = JSON.parse(data.toString()) as { id: string; method: string; params?: Record<string, unknown> };
           const params = message.params ?? {};
           record({ method: message.method, params, via: "ws" });
-          ws.send(JSON.stringify({ type: "response", id: message.id, ...answer(message.method, params) }));
+          void Promise.resolve(options.answersAfter).then(() => ws.send(JSON.stringify({ type: "response", id: message.id, ...answer(message.method, params) })));
         });
       } else if (path === "/v1/host/screen") {
         let index = 0;
@@ -228,7 +222,7 @@ export async function startFakeVphoned(options: FakeVphonedOptions): Promise<Fak
           if (isBinary) return void ws.close(1003);
           const request = JSON.parse(data.toString()) as Record<string, unknown>;
           screenRequests.push(request);
-          const reply = (options.screen ?? defaultScreen)(request, index++);
+          const reply = defaultScreen(request, index++);
           ws.send(encodeScreenReply(reply.header, reply.payload ?? Buffer.alloc(0)), { binary: true });
         });
       } else ws.close(1008);
@@ -242,7 +236,6 @@ export async function startFakeVphoned(options: FakeVphonedOptions): Promise<Fak
     screenRequests,
     uploads,
     originRefusals,
-    tokenRefusals,
     heads,
     waitForCall(method, since = 0) {
       const made = calls.slice(since).find((call) => call.method === method);
@@ -360,7 +353,6 @@ export class FakeMacLink implements VphoneBoxLink {
   readonly sys: BoxSysInfo;
   connected = true;
   readonly execs: { command: string; args: string[]; env: Record<string, string> | undefined; detach: string | null }[] = [];
-  readonly requests: { method: string; params: unknown }[] = [];
   readonly forwards: { boxPort: number; closed: boolean }[] = [];
   readonly vphoneds: FakeVphoned[] = [];
   readonly launches: FakeProcess[] = [];
@@ -400,10 +392,7 @@ export class FakeMacLink implements VphoneBoxLink {
     };
   }
 
-  request = (async (method: string, params: unknown) => {
-    this.requests.push({ method, params });
-    return undefined;
-  }) as unknown as VphoneBoxLink["request"];
+  request = (async () => undefined) as unknown as VphoneBoxLink["request"];
 
   detachedProcs(): [] {
     return [];

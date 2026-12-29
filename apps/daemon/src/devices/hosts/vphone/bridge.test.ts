@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { after, before, test } from "node:test";
 
@@ -66,10 +67,10 @@ function readStream(path: string, enough: (bytes: Buffer) => boolean, headers: R
 
 test("stream.avcc: vphone frames arrive as serve-sim envelopes the panel decodes", async () => {
   const before = vphoned.screenRequests.length;
-  const { status, type, bytes } = await readStream("/vendor/serve-sim/helper/orq-lease1/stream.avcc", (data) => avccDemux(data).chunks.length >= 3);
+  const { status, type, bytes } = await readStream("/vendor/serve-sim/helper/orq-lease1/stream.avcc", (data) => avccDemux(data).length >= 3);
   assert.equal(status, 200);
   assert.equal(type, "application/octet-stream");
-  const { chunks } = avccDemux(bytes);
+  const chunks = avccDemux(bytes);
   assert.equal(chunks.length, 3, "the guest stream must deliver its frame envelopes");
   assert.equal(chunks[0]!.type, "description");
   assert.deepEqual(Buffer.from(chunks[0]!.payload), FIXTURE_AVCC);
@@ -149,7 +150,7 @@ test("the input socket admits, sends the screen config, and relays touches, butt
   });
   assert.deepEqual([...received[0]!], [SERVE_SIM_TAG.inputAdmitted]);
   assert.equal(received[1]![0], SERVE_SIM_TAG.screenConfig);
-  assert.deepEqual(JSON.parse(received[1]!.subarray(1).toString()), { width: 402, height: 874, orientation: "portrait" });
+  assert.deepEqual(JSON.parse(received[1]!.subarray(1).toString()), { width: 402, height: 874, orientation: "portrait", acceptsText: true });
 
   const send = (tag: number, payload: unknown) => ws.send(Buffer.concat([Buffer.from([tag]), Buffer.from(JSON.stringify(payload))]));
   send(SERVE_SIM_TAG.touch, { type: "begin", x: 0.5, y: 0.25 });
@@ -191,4 +192,46 @@ test("the input socket admits, sends the screen config, and relays touches, butt
   // Strictly in order: every touch before the button.
   assert.ok(calls.findIndex((call) => call.method === "input.button") > calls.map((call) => call.method).lastIndexOf("input.touch"));
   assert.deepEqual(vphoned.originRefusals, []);
+});
+
+test("a full input queue drops new presses but still releases what is held, and says so once", async (t) => {
+  let answer!: () => void;
+  const answers = new Promise<void>((resolve) => (answer = resolve));
+  const rpc = { "input.hid": {}, "input.button": {}, "input.type": {} };
+  const slow = await startFakeVphoned({ token: GUEST_TOKEN, rpc, answersAfter: answers });
+  const warnings: string[] = [];
+  const client = new VphoneGuestClient({ port: slow.port, token: GUEST_TOKEN });
+  const relay = new VphoneBridge({ token: BRIDGE_TOKEN, device: () => ({ client, screen: null }), logger: { ...quiet, warn: (line: string) => void warnings.push(line) } });
+  const ws = new WebSocket(`${(await relay.start()).replace("http", "ws")}/vendor/serve-sim/helper/ws?device=orq-lease1`, { headers: { authorization: `Bearer ${BRIDGE_TOKEN}` } });
+  t.after(async () => {
+    ws.terminate();
+    await relay.close();
+    await slow.close();
+  });
+  const send = (tag: number, payload: unknown) => ws.send(Buffer.concat([Buffer.from([tag]), Buffer.from(JSON.stringify(payload))]));
+  await once(ws, "message");
+  send(SERVE_SIM_TAG.key, { type: "down", usage: 4 });
+  await slow.waitForCall("input.hid");
+
+  // The first key waits for its answer; 256 more fill the queue.
+  for (let i = 0; i < 255; i++) send(SERVE_SIM_TAG.key, { type: i % 2 === 0 ? "down" : "up", usage: 5 });
+  send(SERVE_SIM_TAG.button, { button: "home" });
+  send(SERVE_SIM_TAG.key, { type: "down", usage: 6 });
+  send(SERVE_SIM_TAG.key, { type: "up", usage: 6 });
+  send(SERVE_SIM_TAG.key, { type: "up", usage: 5 });
+  send(SERVE_SIM_TAG.key, { type: "up", usage: 4 });
+  ws.ping();
+  await once(ws, "pong");
+
+  answer();
+  await slow.waitForCall("input.button");
+  ws.send(JSON.stringify({ type: "text", text: "end" }));
+  await slow.waitForCall("input.type");
+  const at = slow.calls.findIndex((call) => call.method === "input.button");
+  assert.equal(at, 256);
+  assert.deepEqual(
+    slow.calls.slice(at + 1).map((call) => call.params),
+    [{ page: 7, usage: 5, down: false }, { page: 7, usage: 4, down: false }, { text: "end" }]
+  );
+  assert.deepEqual(warnings, ["[devices] vphone input dropped: the research iPhone is not keeping up"]);
 });

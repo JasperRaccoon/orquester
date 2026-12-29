@@ -44,16 +44,6 @@ pub const FIXTURE_KEY_AU: &[u8] = &[
 /// One P slice.
 pub const FIXTURE_DELTA_AU: &[u8] = &[0x00, 0x00, 0x00, 0x06, 0x41, 0x9a, 0x2c, 0x4c, 0x43, 0xff];
 
-/// NAL units as one access unit, each after its 4-byte big-endian length.
-pub fn length_prefixed(nals: &[&[u8]]) -> Bytes {
-    let mut out = Vec::new();
-    for nal in nals {
-        out.extend_from_slice(&(nal.len() as u32).to_be_bytes());
-        out.extend_from_slice(nal);
-    }
-    out.into()
-}
-
 /// A `/v1/host/screen` answer as vphone-vm builds it (`VPhoneHostScreenProtocol.message`).
 pub fn encode_screen_reply(header: &Value, payload: &[u8]) -> Bytes {
     let json = rt::json::stringify(header);
@@ -78,17 +68,9 @@ pub struct AvccChunk {
     pub payload: Bytes,
 }
 
-/// [`avcc_demux`]'s answer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AvccDemuxed {
-    pub chunks: Vec<AvccChunk>,
-    /// Bytes of an envelope still incomplete.
-    pub rest: usize,
-}
-
 /// `AvccDemuxer.push` over one buffer (same loop, same tags, unknown tags skipped).
-pub fn avcc_demux(bytes: &[u8]) -> AvccDemuxed {
-    let mut out = AvccDemuxed::default();
+pub fn avcc_demux(bytes: &[u8]) -> Vec<AvccChunk> {
+    let mut chunks = Vec::new();
     let mut rest = bytes;
     while let Some((length, after)) = rest.split_first_chunk::<4>() {
         let length = u32::from_be_bytes(*length) as usize;
@@ -104,12 +86,11 @@ pub fn avcc_demux(bytes: &[u8]) -> AvccDemuxed {
                 4 => Some(AvccChunkType::Seed),
                 _ => None,
             };
-            out.chunks.extend(type_.map(|type_| AvccChunk { type_, payload: Bytes::copy_from_slice(payload) }));
+            chunks.extend(type_.map(|type_| AvccChunk { type_, payload: Bytes::copy_from_slice(payload) }));
         }
         rest = next;
     }
-    out.rest = rest.len();
-    out
+    chunks
 }
 
 // Fake vphoned
@@ -146,9 +127,6 @@ pub struct FakeScreenReply {
     pub payload: Option<Bytes>,
 }
 
-/// `screen(request, index)`.
-pub type FakeScreen = Rc<dyn Fn(&Map<String, Value>, usize) -> FakeScreenReply>;
-
 /// What [`start_fake_vphoned`] takes.
 #[derive(Clone, Default)]
 pub struct FakeVphonedOptions {
@@ -159,8 +137,8 @@ pub struct FakeVphonedOptions {
     pub unhealthy_first: i64,
     /// Told of each such 503 (TS wraps the real client's `health` to see its failures).
     pub on_unhealthy: Option<Rc<dyn Fn()>>,
-    /// Override the screen answers. Default: a key frame with its avcC first, then deltas, an `unchanged` every fourth.
-    pub screen: Option<FakeScreen>,
+    /// The `/v1/events` answers wait for this.
+    pub answers_after: Option<Deferred<()>>,
 }
 
 /// A running fake vphoned. The lists grow as requests arrive.
@@ -172,8 +150,6 @@ pub struct FakeVphoned {
     pub uploads: Rc<RefCell<IndexMap<String, Bytes>>>,
     /// Requests refused for an Origin header (should stay empty).
     pub origin_refusals: Rc<RefCell<Vec<String>>>,
-    /// Requests refused for a missing or wrong token.
-    pub token_refusals: Rc<RefCell<Vec<String>>>,
     /// Every request head's headers, for assertions.
     pub heads: Rc<RefCell<Vec<Rc<HttpHeaders>>>>,
     /// Emits each call as it is made.
@@ -234,7 +210,6 @@ struct FakeGuest {
     screen_requests: Rc<RefCell<Vec<Map<String, Value>>>>,
     uploads: Rc<RefCell<IndexMap<String, Bytes>>>,
     origin_refusals: Rc<RefCell<Vec<String>>>,
-    token_refusals: Rc<RefCell<Vec<String>>>,
     heads: Rc<RefCell<Vec<Rc<HttpHeaders>>>>,
     made: Emitter<FakeVphonedCall>,
 }
@@ -243,7 +218,6 @@ impl FakeGuest {
     fn refusal(&self, request: &IncomingMessage) -> Option<i64> {
         self.heads.borrow_mut().push(request.headers());
         if request.header("authorization") != Some(format!("Bearer {}", self.options.token)) {
-            self.token_refusals.borrow_mut().push(request.url());
             return Some(401);
         }
         if request.headers().has("origin") {
@@ -313,8 +287,19 @@ impl FakeGuest {
                 ws.on_message(move |data, _| {
                     let message = rt::json::parse_bytes(data).unwrap_or_default();
                     let answer = this.respond(&message, FakeVphonedVia::Ws);
-                    if let Some(ws) = peer.upgrade() {
-                        let _ = ws.send(answer);
+                    let (after, peer) = (this.options.answers_after.clone(), peer.clone());
+                    let send = move || {
+                        if let Some(ws) = peer.upgrade() {
+                            let _ = ws.send(answer);
+                        }
+                    };
+                    match after {
+                        Some(after) => rt::spawn(async move {
+                            after.promise().await;
+                            send();
+                        })
+                        .detach(),
+                        None => send(),
                     }
                 });
             }
@@ -329,7 +314,7 @@ impl FakeGuest {
                     let Ok(Value::Object(request)) = rt::json::parse_bytes(data) else { return };
                     this.screen_requests.borrow_mut().push(request.clone());
                     let at = index.replace(index.get() + 1);
-                    let reply = this.options.screen.as_ref().map_or_else(|| default_screen(&request, at), |screen| screen(&request, at));
+                    let reply = default_screen(&request, at);
                     let _ = ws.send_with(encode_screen_reply(&reply.header, &reply.payload.unwrap_or_default()), SendOptions::binary(true));
                 });
             }
@@ -349,7 +334,6 @@ pub async fn start_fake_vphoned(options: FakeVphonedOptions) -> rt::Result<Rc<Fa
         screen_requests: Rc::default(),
         uploads: Rc::default(),
         origin_refusals: Rc::default(),
-        token_refusals: Rc::default(),
         heads: Rc::default(),
         made: Emitter::new(),
     });
@@ -394,7 +378,6 @@ pub async fn start_fake_vphoned(options: FakeVphonedOptions) -> rt::Result<Rc<Fa
         screen_requests: guest.screen_requests.clone(),
         uploads: guest.uploads.clone(),
         origin_refusals: guest.origin_refusals.clone(),
-        token_refusals: guest.token_refusals.clone(),
         heads: guest.heads.clone(),
         made: guest.made.clone(),
         server,
@@ -589,13 +572,6 @@ pub struct FakeMacExec {
     pub detach: Option<String>,
 }
 
-/// One request the fake Mac was sent.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FakeMacRequest {
-    pub method: String,
-    pub params: Value,
-}
-
 /// A port forwarded from the fake Mac (to itself).
 pub struct FakeMacForward {
     pub box_port: u16,
@@ -620,7 +596,6 @@ pub struct FakeMacLink {
     this: Weak<Self>,
     pub sys: Rc<BoxSysInfo>,
     pub execs: RefCell<Vec<FakeMacExec>>,
-    pub requests: RefCell<Vec<FakeMacRequest>>,
     pub forwards: RefCell<Vec<Rc<FakeMacForward>>>,
     pub vphoneds: RefCell<Vec<Rc<FakeVphoned>>>,
     pub launches: RefCell<Vec<Rc<FakeProcess>>>,
@@ -645,7 +620,6 @@ impl FakeMacLink {
             this: this.clone(),
             sys: Rc::new(local_sys_info(sys)),
             execs: RefCell::default(),
-            requests: RefCell::default(),
             forwards: RefCell::default(),
             vphoneds: RefCell::default(),
             launches: RefCell::default(),
@@ -693,8 +667,7 @@ impl BoxConnection for FakeMacLink {
     fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
         Vec::new()
     }
-    async fn request_raw(&self, method: &str, params: Value, _options: BoxRequestOptions) -> rt::Result<Value> {
-        self.requests.borrow_mut().push(FakeMacRequest { method: method.to_owned(), params });
+    async fn request_raw(&self, _method: &str, _params: Value, _options: BoxRequestOptions) -> rt::Result<Value> {
         Ok(Value::Null)
     }
     fn exec(&self, options: BoxExecOptions) -> rt::Result<Rc<dyn BoxProcess>> {
