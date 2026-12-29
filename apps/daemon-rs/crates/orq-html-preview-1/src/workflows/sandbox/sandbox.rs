@@ -222,7 +222,7 @@ impl Runner {
         // a moment at most.
         let ready = join(&[&handle.attempt_dir, "runner.json"]);
         let ready_by = self.now() + RUNNER_READY_TIMEOUT_MS as f64;
-        while fs::stat(&ready).await.is_err() && is_alive(handle) && self.now() < ready_by {
+        while !fs::exists(&ready).await && is_alive(handle) && self.now() < ready_by {
             self.sleep(10).await;
         }
         // The runner leads a group of its own (itself); its SIGTERM handler ends the work's group, SIGKILLs it after the grace and records the exit.

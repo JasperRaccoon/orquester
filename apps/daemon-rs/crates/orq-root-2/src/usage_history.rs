@@ -24,7 +24,7 @@ use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use orq_root_1::usage_pricing::{PricedSlice, SliceTokens, UsageRateSource, canonical_model, override_for, price_slice, resolve_pricing_key};
 use rt::console::Logger;
 use rt::date::{self, Date};
-use rt::fs::{self, constants, sync};
+use rt::fs::{self, sync};
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions, locale_compare};
 use rt::json::{self, Value};
 use rt::time::{Timer, set_timeout};
@@ -627,7 +627,7 @@ impl UsageHistory {
         let from = &self.opts.path;
         let mut to = format!("{base}{suffix}");
         let mut n = 1;
-        while fs::access(&to, constants::F_OK).await.is_ok() {
+        while fs::exists(&to).await {
             to = format!("{base}-{n}{suffix}");
             n += 1;
         }

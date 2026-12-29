@@ -24,7 +24,7 @@ use orq_knowledge_linking_2::knowledge::linking::service::KnowledgeLinkingOption
 use orq_session_profiles_1::session_profiles::store::{StoredSessionProfile, StoredSessionProfileList};
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::events::Emitter;
-use rt::fs::write_file;
+use rt::fs::{stat, write_file};
 use rt::json::Value;
 use rt::testing::{TempDir, temp_dir};
 
