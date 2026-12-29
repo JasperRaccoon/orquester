@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -66,7 +67,7 @@ async function setup(t: TestContext, auth: Record<string, unknown>) {
   return { peer, appdir, connection, sync, fake, box, hostEnv };
 }
 
-function boxPool() {
+function boxPool(onStderr?: (line: string) => void) {
   const abort = new AbortController();
   const pool = new OpenCodeServerPool({
     logger: quiet,
@@ -74,7 +75,8 @@ function boxPool() {
     buildEnv: () => {
       throw new Error("a box server never builds the host's env");
     },
-    signal: abort.signal
+    signal: abort.signal,
+    onStderr: (_projectDir, line) => onStderr?.(line.text)
   });
   return { pool, abort };
 }
@@ -189,6 +191,34 @@ test("opencode serve runs in the box, reached through a forwarded port; API keys
     abort.abort();
     await pool.stopAll();
     peer.cleanup();
+  }
+});
+
+test("an OpenCode server in a box whose port was taken before it bound it is started on another one, its bridges kept", async (t) => {
+  const { peer, appdir, connection, fake, box, hostEnv } = await setup(t, {});
+  t.after(() => peer.cleanup());
+  // The first server's port, bound here before that server binds it.
+  let taken: Server | undefined;
+  const { pool, abort } = boxPool((line) => {
+    const [, port, pid] = /will bind port (\d+) \(pid (\d+)\)/.exec(line) ?? [];
+    if (pid === undefined) return;
+    const bind = () => void process.kill(Number(pid), "SIGUSR2");
+    if (taken === undefined) taken = createServer().listen(Number(port), "127.0.0.1", bind);
+    else bind();
+  });
+  try {
+    const start = { threadId: "t1", home: { kind: "system" as const, path: hostEnv.HOME }, cwd: hostEnv.HOME, box };
+    const server = await prepareOpenCodeBoxServer({ context: fake.context, start, hostEnv: { ...hostEnv, MOCK_MODE: "late" } });
+    const handle = await pool.acquire(hostEnv.HOME, undefined, server);
+    assert.ok(taken !== undefined);
+    const reported = await handle.client(hostEnv.HOME).get<{ OPENCODE_CONFIG_CONTENT: string }>("/__peer/env", { label: "peer env", timeoutMs: 10_000 });
+    const { mcp } = JSON.parse(reported?.OPENCODE_CONFIG_CONTENT ?? "{}") as { mcp?: unknown };
+    assert.deepEqual(await hostCommands(appdir, connection.boxId, mcp), { github: "gh-mcp" });
+    handle.release();
+  } finally {
+    await pool.stopAll();
+    abort.abort();
+    taken?.close();
   }
 });
 

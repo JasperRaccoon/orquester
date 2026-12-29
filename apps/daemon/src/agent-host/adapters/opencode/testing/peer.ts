@@ -36,6 +36,11 @@ import { MINIMUM_OPENCODE_VERSION } from "../semver.ts";
  *                   says on stderr that it is not ready, with its pid, and
  *                   prints the readiness line only on `SIGUSR2` — so the test
  *                   decides when the start ends, not a clock
+ *   `late`        — like `ok`, but it says on stderr which port it will bind,
+ *                   with its pid, and binds it only on `SIGUSR2` — so the test
+ *                   can take the port first
+ *
+ * `MOCK_BIND_ERROR` is what it prints when the port is taken, instead of Node's own `EADDRINUSE`.
  *
  * `MOCK_PROVIDER_STATUS` makes `GET /provider` answer that status instead of a
  * catalogue, which is how a catalogue failure is told apart from a start
@@ -162,7 +167,14 @@ if (mode === "silent") {
     }
     res.writeHead(200, { "content-type": "application/json" }).end("{}");
   });
-  server.listen(port, host, async () => {
+  // The real CLI does not say why it could not bind.
+  if (process.env.MOCK_BIND_ERROR) {
+    server.on("error", () => {
+      process.stderr.write(process.env.MOCK_BIND_ERROR + "\\n");
+      process.exit(1);
+    });
+  }
+  const listen = () => server.listen(port, host, async () => {
     origin = "http://" + host + ":" + server.address().port;
     if (upstream !== undefined) await announceUpstream();
     const announce = () => {
@@ -182,6 +194,13 @@ if (mode === "silent") {
       announce();
     }
   });
+  if (mode === "late") {
+    process.on("SIGUSR2", listen);
+    setInterval(() => {}, 1000);
+    process.stderr.write("mock peer: will bind port " + port + " (pid " + process.pid + ")\\n");
+  } else {
+    listen();
+  }
 }
 `;
 

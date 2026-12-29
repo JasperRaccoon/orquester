@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -157,6 +158,38 @@ test("a peer that dies before printing a ready line fails with its stderr excerp
   } finally {
     await pool.stopAll();
     controller.abort();
+    peer.cleanup();
+  }
+});
+
+test("a server whose port was taken before it bound it is started on another one", async () => {
+  const peer = makePeer();
+  const controller = new AbortController();
+  // The first server's port, bound here before that server binds it.
+  let taken: Server | undefined;
+  const pool = new OpenCodeServerPool({
+    logger: silentLogger,
+    resolveBin: async () => peer.bin,
+    // What OpenCode 1.19.5 prints on a port in use.
+    buildEnv: () => ({ PATH: process.env.PATH ?? "", HOME: peer.dir, TMPDIR: peer.dir, MOCK_MODE: "late", MOCK_BIND_ERROR: "Error: Unexpected error\n\nServeError" }),
+    signal: controller.signal,
+    onStderr: (_projectDir, line) => {
+      const [, port, pid] = /will bind port (\d+) \(pid (\d+)\)/.exec(line.text) ?? [];
+      if (pid === undefined) return;
+      const bind = () => void process.kill(Number(pid), "SIGUSR2");
+      if (taken === undefined) taken = createServer().listen(Number(port), "127.0.0.1", bind);
+      else bind();
+    }
+  });
+  try {
+    const handle = await pool.acquire(peer.dir);
+    const { port } = taken!.address() as { port: number };
+    assert.notEqual(new URL(handle.url).port, String(port));
+    handle.release();
+  } finally {
+    await pool.stopAll();
+    controller.abort();
+    taken?.close();
     peer.cleanup();
   }
 });

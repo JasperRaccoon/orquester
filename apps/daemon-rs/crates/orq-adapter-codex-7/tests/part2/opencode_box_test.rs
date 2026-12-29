@@ -14,6 +14,7 @@ use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, create_ag
 use orq_agent_host_index_1::agent_host::boxes::testing::{RecordingSync, recording_sync, recording_tokens};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read_mcp_bridge_entry;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile, HostThreadServerPool};
+use orq_agent_host_support_1::agent_host::support::stderr::ClassifiedStderrLine;
 use orq_boxes_1::boxes::contracts::BoxConnection;
 use orq_boxes_client_1::boxes::testing::LocalBoxConnection;
 use orq_config_3::config_pkg::box_mcp::with_run_in_box;
@@ -21,9 +22,11 @@ use orq_config_3::config_pkg::box_mcp_settings_path;
 use rt::abort::AbortController;
 use rt::fs::sync;
 use rt::path::{dirname, join};
+use rt::process::{SIGUSR2, kill};
 use rt::testing::{TempDir, temp_dir};
-use rt::{Deferred, Env, Error, json};
+use rt::{Deferred, Env, Error, json, net};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 struct Setup {
@@ -90,14 +93,19 @@ impl Setup {
 }
 
 fn box_pool() -> (Rc<OpenCodeServerPool>, AbortController) {
+    box_pool_hearing(None)
+}
+
+fn box_pool_hearing(on_stderr: Option<Rc<dyn Fn(&str)>>) -> (Rc<OpenCodeServerPool>, AbortController) {
     let abort = AbortController::new();
-    let pool = OpenCodeServerPool::new(OpenCodeServerPoolOptions::new(
+    let mut options = OpenCodeServerPoolOptions::new(
         Rc::new(Quiet),
         Rc::new(|| Box::pin(async { Err(Error::new("a box server never resolves the host's binary")) })),
         Rc::new(|_| Err(Error::new("a box server never builds the host's env"))),
         abort.signal(),
-    ));
-    (pool, abort)
+    );
+    options.on_stderr = on_stderr.map(|heard| Rc::new(move |_: &str, line: &ClassifiedStderrLine, _: &str| heard(&line.text)) as _);
+    (OpenCodeServerPool::new(options), abort)
 }
 
 /// The host commands the bridged servers of a config content's `mcp` run, by name.
@@ -209,6 +217,43 @@ async fn opencode_serve_runs_in_the_box() {
     assert_eq!(read_mcp_bridge_entry(&s.appdir, s.connection.box_id(), server_id).await, None);
     abort.abort();
     pool.stop_all().await.unwrap();
+    s.peer.cleanup();
+}
+
+/// an OpenCode server in a box whose port was taken before it bound it is started on another one, its bridges kept
+#[rt::test]
+async fn an_open_code_server_in_a_box_whose_port_was_taken_is_started_on_another_one() {
+    let mut s = setup(json!({}));
+    s.host_env.insert("MOCK_MODE".to_owned(), "late".to_owned());
+    // The first server's port, bound here before that server binds it.
+    let taken: Rc<RefCell<Option<net::Server>>> = Rc::default();
+    let first = taken.clone();
+    let (pool, abort) = box_pool_hearing(Some(Rc::new(move |line| {
+        let Some(found) = rt::re!(r"will bind port (\d+) \(pid (\d+)\)").exec(line) else { return };
+        let (port, pid) = (found.str(1).parse::<u16>().unwrap(), found.str(2).parse().unwrap());
+        if first.borrow().is_some() {
+            return kill(pid, SIGUSR2).unwrap();
+        }
+        let server = net::create_server(net::ServerOptions::default(), |_| {});
+        first.replace(Some(server.clone()));
+        rt::spawn(async move {
+            server.listen((port, "127.0.0.1")).await.unwrap();
+            kill(pid, SIGUSR2).unwrap();
+        })
+        .detach();
+    })));
+    let server = prepare_open_code_box_server(s.input(&s.home)).await.unwrap();
+    let handle = pool.acquire(&s.home, None, Some(server)).await.unwrap();
+    let taken = taken.take().expect("the first server's port was taken");
+    let mut options = OpenCodeRequestOptions::new(10_000);
+    options.label = Some("peer env".to_owned());
+    let reported: Value = handle.client(&s.home, None).get("/__peer/env", options).await.unwrap();
+    let content = json::parse(reported["OPENCODE_CONFIG_CONTENT"].as_str().unwrap_or("{}")).unwrap();
+    assert_eq!(host_commands(&s, &content["mcp"]).await, json!({ "github": "gh-mcp" }));
+    handle.release();
+    pool.stop_all().await.unwrap();
+    abort.abort();
+    taken.close().await.unwrap();
     s.peer.cleanup();
 }
 

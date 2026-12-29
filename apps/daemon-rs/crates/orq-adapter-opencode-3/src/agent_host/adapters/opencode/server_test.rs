@@ -10,7 +10,7 @@ use super::*;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::{Peer, make_peer};
 use orq_agent_host_boxes_1::agent_host::adapter_testing::Warnings;
 use rt::abort::AbortController;
-use rt::process::{SIGKILL, kill};
+use rt::process::{SIGKILL, SIGUSR2, kill};
 use rt::time::advance;
 
 /// A peer, and a pool of its servers.
@@ -190,6 +190,38 @@ async fn a_peer_that_dies_fails_with_its_stderr_excerpt() {
     let message = w.refusal(None).await;
     assert!(message.contains("exited with code 3"), "{message}");
     assert!(message.contains("mock peer: fatal error"), "{message}");
+    w.end().await;
+}
+
+/// a server whose port was taken before it bound it is started on another one
+#[rt::test]
+async fn a_server_whose_port_was_taken_is_started_on_another_one() {
+    // What OpenCode 1.19.5 prints on a port in use.
+    let env = [("MOCK_MODE", "late"), ("MOCK_BIND_ERROR", "Error: Unexpected error\n\nServeError")];
+    // The first server's port, bound here before that server binds it.
+    let taken: Rc<RefCell<Option<net::Server>>> = Rc::default();
+    let first = taken.clone();
+    let w = World::with(&env, |options| {
+        options.on_stderr = Some(Rc::new(move |_, line, _| {
+            let Some(found) = rt::re!(r"will bind port (\d+) \(pid (\d+)\)").exec(&line.text) else { return };
+            let (port, pid) = (found.str(1).parse::<u16>().unwrap(), found.str(2).parse().unwrap());
+            if first.borrow().is_some() {
+                return kill(pid, SIGUSR2).unwrap();
+            }
+            let server = net::create_server(net::ServerOptions::default(), |_| {});
+            first.replace(Some(server.clone()));
+            rt::spawn(async move {
+                server.listen((port, "127.0.0.1")).await.unwrap();
+                kill(pid, SIGUSR2).unwrap();
+            })
+            .detach();
+        }));
+    });
+    let handle = w.acquire().await;
+    let taken = taken.take().expect("the first server's port was taken");
+    assert_ne!(Url::parse(&handle.url).unwrap().port(), taken.port().to_string());
+    handle.release();
+    taken.close().await.unwrap();
     w.end().await;
 }
 

@@ -150,6 +150,13 @@ const SERVER_IDLE_CLOSE_MS = 30_000;
  * defaults to 2 s, which doubles teardown latency on host shutdown.
  */
 const OPENCODE_KILL_GRACE_MS = 1_000;
+/** Another process can bind a port between its probe and the server's own bind: tries, each on a fresh one. */
+const PORT_ATTEMPTS = 3;
+/** What a bind failure prints (Node, Bun); OpenCode 1.19 says only "Unexpected error", so the port is looked at too. */
+const PORT_TAKEN_RE = /EADDRINUSE|address already in use/i;
+
+/** The server's child was gone before it printed its readiness line. */
+class ExitedBeforeReadyError extends Error {}
 
 /**
  * Scrape the readiness URL out of accumulated stdout. Line-oriented on
@@ -183,12 +190,12 @@ function trimToLastLines(text: string, maxChars: number): string {
   return text.slice(start);
 }
 
-/** Bind :0, read the assigned port, release it. */
-async function probeFreePort(host: string): Promise<number> {
+/** Bind `port` (0: any free one), read the assigned port, release it. */
+async function probeFreePort(host: string, port = 0): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const probe = createServer();
     probe.once("error", reject);
-    probe.listen({ host, port: 0, exclusive: true }, () => {
+    probe.listen({ host, port, exclusive: true }, () => {
       const address = probe.address();
       if (address === null || typeof address === "string") {
         probe.close(() => reject(new Error("could not read a probed port")));
@@ -528,7 +535,6 @@ export class OpenCodeServerPool {
     // boxes: the project's server runs in its box, reached through a forwarded port.
     if (entry.box !== undefined) return this.startInBox(entry, entry.box);
     const bin = await this.options.resolveBin();
-    const port = await probeFreePort(this.hostname);
     const password = randomBytes(24).toString("base64url");
 
     // The global server's env is exactly `buildEnv`'s, as it always was; a
@@ -554,21 +560,48 @@ export class OpenCodeServerPool {
       OPENCODE_SERVER_PASSWORD: password
     };
 
-    const child = spawnProviderChild({
-      command: bin,
-      args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
-      env: childEnv,
-      cwd: projectDir,
-      // The whole process group is what a kill must signal: `opencode
-      // serve` is a Bun binary that spawns its own children.
-      killGraceMs: OPENCODE_KILL_GRACE_MS
+    return await this.serveOnFreePort(entry, {
+      freePort: () => probeFreePort(this.hostname),
+      isTaken: (port) => probeFreePort(this.hostname, port).then(() => false, (error: NodeJS.ErrnoException) => error.code === "EADDRINUSE"),
+      serve: async (port) => {
+        const child = spawnProviderChild({
+          command: bin,
+          args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
+          env: childEnv,
+          cwd: projectDir,
+          // The whole process group is what a kill must signal: `opencode
+          // serve` is a Bun binary that spawns its own children.
+          killGraceMs: OPENCODE_KILL_GRACE_MS
+        });
+        // A stop signals the server's whole group; its own exit (a crash) now does the same, by the
+        // launch marker and never a shared daemon (`support/provider-leftovers.ts`).
+        const leftovers = new ProviderLeftovers({ env: childEnv, label: "opencode", logger: this.options.logger });
+        void leftovers.watchGroup(child.pid);
+        void child.exited.then(() => leftovers.sweep());
+        return await this.awaitReady(entry, child, { homeDir: childEnv.HOME ?? "", password, contextMaximums });
+      }
     });
-    // A stop signals the server's whole group; its own exit (a crash) now does the same, by the
-    // launch marker and never a shared daemon (`support/provider-leftovers.ts`).
-    const leftovers = new ProviderLeftovers({ env: childEnv, label: "opencode", logger: this.options.logger });
-    void leftovers.watchGroup(child.pid);
-    void child.exited.then(() => leftovers.sweep());
-    return await this.awaitReady(entry, child, { homeDir: childEnv.HOME ?? "", password, contextMaximums });
+  }
+
+  /** `serve` on a port from `freePort`, again on a fresh one while another process took the port first. */
+  private async serveOnFreePort(
+    entry: PoolEntry,
+    input: { freePort: () => Promise<number>; isTaken: (port: number) => Promise<boolean>; serve: (port: number) => Promise<Started> }
+  ): Promise<Started> {
+    for (let attempt = 1; ; attempt += 1) {
+      const port = await input.freePort();
+      try {
+        return await input.serve(port);
+      } catch (error) {
+        if (attempt >= PORT_ATTEMPTS || !(error instanceof ExitedBeforeReadyError)) throw error;
+        if (!PORT_TAKEN_RE.test(error.message) && !(await input.isTaken(port))) throw error;
+        this.options.logger.warn("opencode server found its port taken; starting it on another", {
+          projectDir: entry.projectDir,
+          poolKey: entry.spec.key,
+          port
+        });
+      }
+    }
   }
 
   /**
@@ -590,11 +623,8 @@ export class OpenCodeServerPool {
     }
     // The bridged MCP servers belong to THIS server: registered now, released when it is gone.
     const config = await box.configContent(spec);
-    let configContent: string;
-    let contextMaximums: ReadonlyMap<string, number>;
-    let port: number;
     try {
-      ({ configContent, contextMaximums } = await this.withContextLimits(
+      const { configContent, contextMaximums } = await this.withContextLimits(
         projectDir,
         mergeOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT ?? "{}", config.content),
         (args, content) =>
@@ -605,43 +635,47 @@ export class OpenCodeServerPool {
             envUnset: box.envUnset,
             cwd: box.launch.toBox(projectDir)
           })
-      ));
-      port = await freeBoxPort(box.launch);
+      );
+      const childEnv: Record<string, string> = {
+        ...env,
+        OPENCODE_CONFIG_CONTENT: configContent,
+        OPENCODE_SERVER_PASSWORD: password
+      };
+      const started = await this.serveOnFreePort(entry, {
+        freePort: () => freeBoxPort(box.launch),
+        isTaken: async (port) => (await boxListeningPorts(box.launch)).has(port),
+        serve: async (port) => {
+          const child = box.launch.spawn({
+            command: box.launch.bin,
+            args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
+            env: childEnv,
+            envUnset: box.envUnset,
+            cwd: box.launch.toBox(projectDir),
+            killGraceMs: OPENCODE_KILL_GRACE_MS,
+            detached: true
+          });
+          let forward: BoxHostForward | null = null;
+          void child.exited.then(() => forward?.close().catch(() => undefined));
+          return await this.awaitReady(entry, child, {
+            homeDir: box.launch.sys.home,
+            password,
+            contextMaximums,
+            toHostUrl: async (scraped) => {
+              const boxPort = Number(new URL(scraped).port) || port;
+              const opened = await box.launch.connection.forwardToHost(boxPort);
+              forward = opened;
+              if (child.hasExited()) await opened.close().catch(() => undefined);
+              return `http://127.0.0.1:${opened.hostPort}`;
+            }
+          });
+        }
+      });
+      void started.child.exited.then(() => config.release());
+      return started;
     } catch (error) {
       await config.release();
       throw error;
     }
-    const childEnv: Record<string, string> = {
-      ...env,
-      OPENCODE_CONFIG_CONTENT: configContent,
-      OPENCODE_SERVER_PASSWORD: password
-    };
-    const child = box.launch.spawn({
-      command: box.launch.bin,
-      args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
-      env: childEnv,
-      envUnset: box.envUnset,
-      cwd: box.launch.toBox(projectDir),
-      killGraceMs: OPENCODE_KILL_GRACE_MS,
-      detached: true
-    });
-    let forward: BoxHostForward | null = null;
-    void child.exited.then(async () => {
-      await forward?.close().catch(() => undefined);
-      await config.release();
-    });
-    return await this.awaitReady(entry, child, {
-      homeDir: box.launch.sys.home,
-      password,
-      contextMaximums,
-      toHostUrl: async (scraped) => {
-        const boxPort = Number(new URL(scraped).port) || port;
-        const opened = await box.launch.connection.forwardToHost(boxPort);
-        forward = opened;
-        if (child.hasExited()) await opened.close().catch(() => undefined);
-        return `http://127.0.0.1:${opened.hostPort}`;
-      }
-    });
   }
 
   /**
@@ -730,7 +764,7 @@ export class OpenCodeServerPool {
       if (readyUrl === null) {
         const tail = stderr.excerpt().trim();
         rejectReady?.(
-          new Error(
+          new ExitedBeforeReadyError(
             `OpenCode server ${describeExit(reason)} before startup completed${
               tail.length > 0 ? `:\n${tail}` : "."
             }`
@@ -785,14 +819,18 @@ export class OpenCodeServerPool {
   }
 }
 
+/** boxes: the ports something listens on in the box; none when it does not say. */
+async function boxListeningPorts(launch: OpenCodeBoxServer["launch"]): Promise<Set<number>> {
+  const listening = await launch.connection.request("sys.ports", {}).catch(() => []);
+  return new Set(listening.map((entry) => entry.port));
+}
+
 /**
- * boxes: a port nothing listens on in the box, from its own listening-port list. Random in the
- * ephemeral range, so two servers starting at once rarely pick the same one — and a clash is the
- * server's own bind failure, reported like any failed start.
+ * boxes: a port nothing listens on in the box. Random in the ephemeral range, so two servers
+ * starting at once rarely pick the same one.
  */
 async function freeBoxPort(launch: OpenCodeBoxServer["launch"]): Promise<number> {
-  const listening = await launch.connection.request("sys.ports", {}).catch(() => []);
-  const taken = new Set(listening.map((entry) => entry.port));
+  const taken = await boxListeningPorts(launch);
   for (let attempt = 0; attempt < 64; attempt += 1) {
     const port = 20_000 + Math.floor(Math.random() * 40_000);
     if (!taken.has(port)) return port;
