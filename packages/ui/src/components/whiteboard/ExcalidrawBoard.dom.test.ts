@@ -84,6 +84,8 @@ describe("a whiteboard's unsaved edits", () => {
   /** `text:force` per save. */
   let saves: string[];
   let failure: Error | null;
+  /** While set, a save waits for it. */
+  let gate: Promise<void> | null;
   let lost: string[];
 
   beforeEach(async () => {
@@ -91,6 +93,7 @@ describe("a whiteboard's unsaved edits", () => {
     sync = { current: { text: "white", dirty: false } };
     saves = [];
     failure = null;
+    gate = null;
     lost = [];
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -106,7 +109,9 @@ describe("a whiteboard's unsaved edits", () => {
           sync,
           onSave: async (text, force) => {
             saves.push(`${text}:${force}`);
-            if (failure) throw failure;
+            const outcome = failure;
+            await gate;
+            if (outcome) throw outcome;
           },
           onReload: () => undefined,
           onLostEdits: (message) => lost.push(message)
@@ -145,6 +150,23 @@ describe("a whiteboard's unsaved edits", () => {
     assert.deepEqual(saves, ["red:false"]);
     assert.deepEqual(lost, [failure.message]);
   });
+
+  for (const { error, retried, notices } of [
+    { error: new Error("offline"), retried: ["red:false", "red:false"], notices: [] },
+    { error: new WhiteboardConflictError(), retried: ["red:false"], notices: [new WhiteboardConflictError().message] }
+  ]) {
+    it(`a save that fails (${error.name}) after the board closed reports only edits that stay unsaved, once`, async () => {
+      let release!: () => void;
+      gate = new Promise((resolve) => (release = resolve));
+      failure = error;
+      await paint("red");
+      await close();
+      failure = null;
+      await act(async () => release());
+      assert.deepEqual(saves, retried);
+      assert.deepEqual(lost, notices);
+    });
+  }
 
   it("undoing a change whose save failed clears the failure", async () => {
     failure = new Error("offline");

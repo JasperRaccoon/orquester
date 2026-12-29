@@ -96,18 +96,20 @@ const ExcalidrawBoard: React.FC<{
     if (waiting && mounted.current) return;
     const text = serializeAsJSON(scene.elements, scene.appState, scene.files, "local");
     const unchanged = text === sync.current.text;
+    sync.current.dirty = false;
     if (waiting) {
       // Closed before the user picked: the edits go with the board.
       if (!unchanged) onLostEdits(new WhiteboardConflictError().message);
       return;
     }
-    sync.current.dirty = false;
     // An overwrite writes even the text last saved: the file holds another version.
     if (unchanged && !force) {
       if (mounted.current) setStatus({ state: "idle" });
       return;
     }
-    if (mounted.current) setStatus({ state: "saving" });
+    // A save already running when the board closes reports nothing: the closing flush follows it.
+    const closing = !mounted.current;
+    if (!closing) setStatus({ state: "saving" });
     const run = onSave(text, force).then(
       () => {
         sync.current.text = text;
@@ -118,9 +120,9 @@ const ExcalidrawBoard: React.FC<{
         sync.current.dirty = true;
         const message = err instanceof Error ? err.message : String(err);
         if (err instanceof WhiteboardConflictError) conflicted.current = true;
-        if (!mounted.current) {
+        if (closing) {
           onLostEdits(message);
-        } else {
+        } else if (mounted.current) {
           setStatus(err instanceof WhiteboardConflictError ? { state: "conflict" } : { state: "failed", message });
         }
       }
