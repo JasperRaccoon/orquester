@@ -419,6 +419,23 @@ test("remove downloads is refused while enabled, then clears the versions but ne
   assert.equal("current" in stored || "previous" in stored || "skippedVersion" in stored, false);
 });
 
+test("remove downloads is refused while the plugin is being turned on", async (t) => {
+  const h = await harness(t);
+  await publish(h.registry, h.root, "0.7.0");
+  h.registry.latest = "0.7.0";
+  await enable(h);
+  await h.service.update(ID, { enabled: false });
+
+  const turnedOn = h.service.update(ID, { enabled: true });
+  await refusal(h.service.removeDownloads(ID), 409, "PLUGIN_ENABLED");
+  await turnedOn;
+  await h.service.settled();
+  const info = await plugin(h);
+  assert.equal(info.enabled, true);
+  assert.equal(info.current?.version, "0.7.0");
+  assert.deepEqual(await versions(h), ["0.7.0"]);
+});
+
 test("start turns a per-workspace record on for the whole server, keeping its list until turned off", async (t) => {
   const h = await harness(t, {
     start: false,

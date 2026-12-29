@@ -523,13 +523,14 @@ impl PluginsService {
         Self::assert_idle(&lane)?;
         let (this, own) = (self.this(), lane.clone());
         let run: Promise<Result<()>> = enqueue_on(&lane.job_queue, async move {
-            if this.state(id).enabled == Some(true) {
-                let message = "Turn the plugin off before removing its downloads.";
-                return Err(PluginsError::new(409, PluginsErrorCode::PluginEnabled, message).into());
-            }
             let updater = own.updater.clone();
+            // Checked on the fresh record: turning the plugin on may be queued ahead of this write.
             let cleared = this.mutate(async move |config: &mut PluginsConfig| {
                 let mut state = plugin_state_of(config, id.as_str())?;
+                if state.enabled == Some(true) {
+                    let message = "Turn the plugin off before removing its downloads.";
+                    return Err(PluginsError::new(409, PluginsErrorCode::PluginEnabled, message).into());
+                }
                 updater.clear_records(&mut state);
                 put_state(config, id, &state);
                 Ok(())

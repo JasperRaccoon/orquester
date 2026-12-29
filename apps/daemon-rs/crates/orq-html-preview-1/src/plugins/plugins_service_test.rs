@@ -480,6 +480,22 @@ async fn remove_downloads_clears_the_versions_but_never_the_preload() {
     assert!(["current", "previous", "skippedVersion"].iter().all(|key| stored.get(key).is_none()));
 }
 
+/// remove downloads is refused while the plugin is being turned on
+#[rt::test]
+async fn remove_downloads_is_refused_while_the_plugin_is_being_turned_on() {
+    let h = harness(Host::default()).await;
+    h.installed(&["0.7.0"]).await;
+    h.turn(false).await;
+
+    let (_, removed) = tokio::join!(h.turn(true), h.service.remove_downloads(ID));
+    refused(removed, 409, PluginsErrorCode::PluginEnabled);
+    h.service.settled().await;
+    let info = h.plugin().await;
+    assert!(info.enabled);
+    assert_eq!(version(&info.current), Some("0.7.0"));
+    assert_eq!(h.versions(h.engine).await, ["0.7.0"]);
+}
+
 /// start turns a per-workspace record on for the whole server, keeping its list until turned off
 #[rt::test]
 async fn start_turns_a_per_workspace_record_on() {

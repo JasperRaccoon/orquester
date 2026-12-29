@@ -397,11 +397,13 @@ export class PluginsService {
     await this.ensureReadable();
     this.assertIdle(lane);
     await this.onJobQueue(lane, async () => {
-      if (this.state(id).enabled === true) {
-        throw new PluginsError(409, "PLUGIN_ENABLED", "Turn the plugin off before removing its downloads.");
-      }
+      // Checked on the fresh record: turning the plugin on may be queued ahead of this write.
       await this.mutate((config) => {
-        lane.updater.clearRecords(stateIn(config, id));
+        const state = stateIn(config, id);
+        if (state.enabled === true) {
+          throw new PluginsError(409, "PLUGIN_ENABLED", "Turn the plugin off before removing its downloads.");
+        }
+        lane.updater.clearRecords(state);
       });
       this.emitChanged();
       await lane.updater.removeFiles();
