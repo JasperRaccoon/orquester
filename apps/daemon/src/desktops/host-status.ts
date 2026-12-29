@@ -144,8 +144,9 @@ export function systemAptGet(): HostAptGet {
         const keep = (chunk: Buffer) => {
           output = (output + chunk.toString("utf8")).slice(-16_384);
         };
-        child.stdout.on("data", keep);
-        child.stderr.on("data", keep);
+        // A child that could not start for want of file descriptors has no streams, only its "error".
+        child.stdout?.on("data", keep);
+        child.stderr?.on("data", keep);
         child.on("error", (error) => resolve({ code: -1, output: `${output}${error.message}\n` }));
         child.on("close", (code) => resolve({ code: code ?? -1, output }));
       });
