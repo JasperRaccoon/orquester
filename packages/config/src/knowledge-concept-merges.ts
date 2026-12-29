@@ -116,10 +116,9 @@ export function parseKnowledgeConceptMergesFile(raw: unknown): KnowledgeConceptM
   const checks = readRecords(outer.data.checks, knowledgeConceptMergeCheckSchema);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key. A `checks` that is
   // not a list is kept as it was (an unknown key's value).
-  const record = raw as Record<string, unknown>;
-  const checksIsList = Array.isArray(record.checks);
+  const checksIsList = Array.isArray((raw as Record<string, unknown>).checks);
   const extra = Object.fromEntries(
-    Object.entries(record).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
+    Object.entries(raw as object).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
   );
   return {
     version: 1,

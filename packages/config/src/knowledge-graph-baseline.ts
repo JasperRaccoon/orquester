@@ -10,7 +10,6 @@
 // from a guess.
 
 import { z } from "zod";
-
 import { firstProblem } from "./records.ts";
 
 export const KNOWLEDGE_GRAPH_BASELINE_VERSION = 1;

@@ -12,7 +12,6 @@
 // **Any change to an existing field's TYPE or MEANING must bump the record `version`.**
 
 import { z } from "zod";
-
 import { firstProblem } from "./records.ts";
 
 /** `kg_` + 10 lowercase characters (minted as base32, read as any lowercase alphanumeric). Also the graph's directory name. */
