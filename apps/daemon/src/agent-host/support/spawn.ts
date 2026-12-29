@@ -15,8 +15,9 @@
  * stale login — that only a user action fixes.
  */
 
-import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn as nodeSpawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
+import { Readable, Writable } from "node:stream";
 
 import { lifelineLaunch, releaseLifeline } from "./lifeline.ts";
 
@@ -111,6 +112,18 @@ export interface ProviderChild {
 }
 
 /**
+ * The three pipes of a child spawned with them. One that could not start for want of file
+ * descriptors has none, only its `error`: it gets a stdin that takes everything and outputs that end.
+ */
+export function childPipes(child: ChildProcess): Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr"> {
+  return {
+    stdin: child.stdin ?? new Writable({ write: (_chunk, _encoding, done) => done() }),
+    stdout: child.stdout ?? Readable.from([]),
+    stderr: child.stderr ?? Readable.from([])
+  };
+}
+
+/**
  * Spawn a provider child. `stdio` is always `pipe` on all three streams:
  * stderr is **captured, not discarded**, and a stdio pipe for stdin is
  * what every one of the four protocols needs.
@@ -132,7 +145,8 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
     // the binary verbatim, and there is nothing here that needs a shell.
     shell: false,
     windowsHide: true
-  }) as ChildProcessWithoutNullStreams;
+  });
+  const { stdin, stdout, stderr } = childPipes(child);
 
   const pid = child.pid;
   let reason: ChildExitReason | null = null;
@@ -154,7 +168,7 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
   });
   // A child that is gone breaks the pipe under a write still in flight; without a listener that
   // EPIPE would end the host. The exit is reported through `exited`.
-  child.stdin.on("error", () => undefined);
+  stdin.on("error", () => undefined);
   // Ended while the host lives: its watcher goes without signalling anything.
   child.once("exit", () => releaseLifeline(child.stdio[3]));
   child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
@@ -212,9 +226,9 @@ export function spawnProviderChild(options: SpawnProviderChildOptions): Provider
 
   return {
     pid,
-    stdin: child.stdin,
-    stdout: child.stdout,
-    stderr: child.stderr,
+    stdin,
+    stdout,
+    stderr,
     exited,
     hasExited: () => reason !== null,
     exitReason: () => reason,

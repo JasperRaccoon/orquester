@@ -770,10 +770,11 @@ export function createDeviceActionExecutor(deps: DeviceActionExecutorDeps): Devi
     const archive = new PassThrough();
     const fail = (reason: string) => archive.destroy(new DeviceError("UNAVAILABLE", `Packing ${name} failed: ${reason.slice(0, 300)}`));
     let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
       if (stderr.length < 1000) stderr += chunk;
     });
-    child.stdout.pipe(archive, { end: false });
+    child.stdout?.pipe(archive, { end: false });
     child.once("error", (error) => fail(error.message));
     child.once("close", (code) => {
       if (code === 0) archive.end();

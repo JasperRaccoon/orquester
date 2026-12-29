@@ -270,9 +270,10 @@ export function runGduExport(run: GduExportRun): Promise<void> {
       }
     };
     let stderr = "";
-    child.stdout.resume();
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (text: string) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.resume();
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (text: string) => {
       stderr = (stderr + text).slice(-STDERR_TAIL);
     });
     let killTimer: NodeJS.Timeout | null = null;

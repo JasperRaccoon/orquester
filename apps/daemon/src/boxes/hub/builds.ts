@@ -88,7 +88,8 @@ export function createBoxAgentBuilds(options: BoxAgentBuildsOptions): BoxAgentBu
           stdio: ["ignore", "ignore", "pipe"]
         });
         let stderr = "";
-        child.stderr.on("data", (chunk: Buffer) => {
+        // A child that could not start for want of file descriptors has no streams, only its "error".
+        child.stderr?.on("data", (chunk: Buffer) => {
           stderr = (stderr + chunk.toString("utf8")).slice(-4000);
         });
         child.once("error", reject);

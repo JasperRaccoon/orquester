@@ -777,6 +777,8 @@ export class TemporaryBoxTools {
         // COPYFILE_DISABLE: macOS bsdtar would add AppleDouble `._*` entries for extended attributes.
         const tar = spawn("tar", ["-cf", "-", "-C", local.value, "."], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COPYFILE_DISABLE: "1" } });
         const exited = tarExit(tar, tar.stderr, "close");
+        // One that did not start may have no streams: its error is the answer.
+        if (tar.pid === undefined) await exited;
         abortWith(options.signal, () => tar.kill("SIGTERM"));
         try {
           await connection.writeTar(remote, tar.stdout.pipe(counter.stream));
@@ -854,6 +856,11 @@ export class TemporaryBoxTools {
       // out with `..` or absolute names, and links cannot redirect writes into existing paths there).
       const tar = spawn("tar", ["-xf", "-", "-C", staging, "--no-same-owner"], { stdio: ["pipe", "ignore", "pipe"] });
       const exited = tarExit(tar, tar.stderr, "close");
+      if (tar.pid === undefined) {
+        // One that did not start may have no streams: its error is the answer.
+        source.destroy();
+        await exited;
+      }
       // Tar may stop at its end markers before the box finishes the stream. Keep reading and
       // counting that tail: a later box error or an oversized stream must still fail the download.
       const input = new PassThrough();
@@ -1835,13 +1842,13 @@ function abortWith(signal: AbortSignal | undefined, fn: () => void): void {
  */
 function tarExit(
   tar: { once(event: string, listener: (...args: any[]) => void): unknown },
-  stderr: Readable,
+  stderr: Readable | undefined,
   ended: "close" | "exit"
 ): Promise<{ code: number | null; stderr: string }> {
   const exited = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let held = 0;
-    stderr.on("data", (chunk: Buffer | string) => {
+    stderr?.on("data", (chunk: Buffer | string) => {
       if (held < 4096) {
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         chunks.push(bytes);

@@ -127,8 +127,9 @@ export function sendFolderZip(request: FastifyRequest, reply: FastifyReply, absD
   });
   // Drain stderr so a chatty tool (zip warns on e.g. empty dirs) can't block on
   // a full pipe. Kill the child if the client disconnects.
-  child.stdout.pipe(reply.raw, { end: false });
-  child.stderr.resume();
+  // A child that could not start for want of file descriptors has no streams, only its "error".
+  child.stdout?.pipe(reply.raw, { end: false });
+  child.stderr?.resume();
   child.on("error", () => reply.raw.destroy());
   // Only exit code 0 ends the response: a tool that failed (e.g. an unreadable
   // file) or was killed wrote an incomplete zip, so the transfer must fail

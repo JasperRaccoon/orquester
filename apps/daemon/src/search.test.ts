@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, symlink, rm, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { delimiter, join } from "node:path";
 import type { FsSearchResponse } from "@orquester/api";
 import { onPath } from "./archive.ts";
 import { write } from "./fs-testing.ts";
-import { searchProjectFiles as searchWithInstalledTools, listProjectFiles, FsSearchError } from "./search.ts";
+import { listWithRipgrep, searchProjectFiles as searchWithInstalledTools, listProjectFiles, FsSearchError } from "./search.ts";
 
 // Each module owns its normal executable-discovery cache. The fallback module
 // runs with a PATH holding only git (no ripgrep), exactly as on a host without rg.
@@ -652,4 +652,13 @@ test("listing: a pre-aborted signal rejects with REQUEST_ABORTED", async () => {
     const error = await refused(listFiles(fsRoot, { engine, signal: controller.signal }));
     assert.deepEqual([error.status, error.code], [499, "REQUEST_ABORTED"]);
   }
+});
+
+test("a file list whose tool got no file descriptors is an error, not the end of the daemon", async (t) => {
+  // As Node leaves a child on EMFILE: no streams, and its `error` on the next tick.
+  t.mock.method(ChildProcess.prototype as unknown as { spawn(): number }, "spawn", function (this: ChildProcess) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" })));
+    return -24;
+  });
+  await assert.rejects(listWithRipgrep(tmpdir(), false, new AbortController().signal), { code: "EMFILE" });
 });

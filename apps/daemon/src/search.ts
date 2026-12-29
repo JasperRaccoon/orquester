@@ -748,8 +748,9 @@ export async function runRipgrep(
       }
     };
 
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
       if (settled) return;
       stdoutBuf += chunk;
       let nl: number;
@@ -761,8 +762,8 @@ export async function runRipgrep(
       }
     });
 
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
       if (stderrBuf.length < 8192) stderrBuf += chunk;
     });
 
@@ -938,7 +939,8 @@ export function runPathLister(
     };
     signal.addEventListener("abort", onAbort, { once: true });
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (settled) return;
       const buffer = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
       // Decode up to the last terminator in one go; a multi-byte character can't
@@ -964,8 +966,8 @@ export function runPathLister(
         }
       }
     });
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
       if (stderr.length < 8192) stderr += chunk;
     });
     child.on("error", (error) => {

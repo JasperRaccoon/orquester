@@ -165,7 +165,8 @@ function bridgeStdio(entry: McpBridgeEntry, target: McpBridgeStdioTarget, stream
   child.on("close", () => stream.end());
   child.stdin?.on("error", () => undefined);
   child.stdout?.pipe(stream, { end: false });
-  stream.pipe(child.stdin!, { end: true });
+  // A child that could not start for want of file descriptors has no streams, only its "error".
+  if (child.stdin) stream.pipe(child.stdin, { end: true });
   const stop = (): void => {
     if (exited) return;
     child.kill("SIGTERM");

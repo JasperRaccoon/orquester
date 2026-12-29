@@ -309,12 +309,13 @@ function runProcess(executable: string, argv: readonly string[], env: Record<str
     timer.unref?.();
     const onAbort = () => stop(new DeviceError("CANCELLED", "The request was cancelled."));
     options.signal.addEventListener("abort", onAbort, { once: true });
-    child.stdout!.on("data", (chunk: Buffer) => {
+    // A child that could not start for want of file descriptors has no streams, only its "error".
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (outBytes >= STDOUT_CAP) return;
       out.push(chunk.subarray(0, STDOUT_CAP - outBytes));
       outBytes += Math.min(chunk.length, STDOUT_CAP - outBytes);
     });
-    child.stderr!.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       if (errBytes >= STDERR_CAP) return;
       err.push(chunk.subarray(0, STDERR_CAP - errBytes));
       errBytes += Math.min(chunk.length, STDERR_CAP - errBytes);

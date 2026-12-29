@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
 import test from "node:test";
 
 import { getPriority } from "node:os";
@@ -25,6 +26,21 @@ test("records the pid and resolves with the exit code", async () => {
   assert.deepEqual(reason, { kind: "exit", code: 3, signal: null });
   assert.equal(proc.hasExited(), true);
   assert.deepEqual(proc.exitReason(), reason);
+});
+
+test("a child that got no file descriptors is a spawn error, with streams that end", async (t) => {
+  // As Node leaves a child on EMFILE: no streams, and its `error` on the next tick.
+  t.mock.method(ChildProcess.prototype as unknown as { spawn(): number }, "spawn", function (this: ChildProcess) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" })));
+    return -24;
+  });
+  const proc = child("");
+  proc.stdin.end("input");
+  const chunks: Buffer[] = [];
+  for await (const chunk of proc.stdout) chunks.push(chunk as Buffer);
+  assert.deepEqual(chunks, []);
+  const reason = await proc.exited;
+  assert.equal(reason.kind === "spawn-error" && reason.error.message, "spawn EMFILE");
 });
 
 test("stderr is piped, not discarded", async () => {
