@@ -28,7 +28,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { gpuSizeLabel, hourly, isNotFound, isoTime, num, pollUntil, requireCredential, str, throwIfAborted, validateWith } from "./gpu-common.ts";
+import { gpuSizeLabel, hourly, isNotFound, isoTime, num, pollUntil, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { tableHourlyUsd } from "./gpu-price-tables.ts";
 import { ProviderHttpError, boxIdFromInstanceName, providerRequest } from "./http.ts";
 
@@ -285,7 +285,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
     if (!image) throw new Error(`${PROVIDER}: no Ubuntu CUDA image in ${request.region}`);
 
     const environment = await ensureEnvironment(credentials, request.region, options);
-    throwIfAborted(options.signal);
+    options.signal.throwIfAborted();
     const { status: keyStatus, data: keyData } = await providerRequest<{ keypair?: { id?: number; name?: string } }>(
       PROVIDER,
       {
@@ -386,7 +386,7 @@ export const hyperstackAdapter: BoxProviderAdapter = {
     const managed: ProviderManagedInstance[] = [];
     const pageSize = 100;
     for (let page = 1; ; page++) {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       const { data } = await providerRequest<{ instances?: HsInstance[]; count?: number }>(
         PROVIDER,
         { url: `${API}/core/virtual-machines?page=${page}&pageSize=${pageSize}`, headers: headers(credentials) },
