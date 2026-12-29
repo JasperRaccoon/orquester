@@ -32,9 +32,14 @@ fn reply(replies: &Value, q: &[u8], over: &str) -> Option<Vec<u8>> {
 }
 /// Serves the replies over UDP and TCP; the address, and how many questions came.
 async fn serve(replies: Value) -> (String, Rc<Cell<u32>>) {
-    let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let at = udp.local_addr().unwrap();
-    let tcp = tokio::net::TcpListener::bind(at).await.unwrap();
+    // The free UDP port may be taken for TCP: then another one.
+    let (udp, at, tcp) = loop {
+        let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let at = udp.local_addr().unwrap();
+        if let Ok(tcp) = tokio::net::TcpListener::bind(at).await {
+            break (udp, at, tcp);
+        }
+    };
     let asked = Rc::new(Cell::new(0));
     let (count, over_tcp) = (asked.clone(), replies.clone());
     tokio::task::spawn_local(async move {
