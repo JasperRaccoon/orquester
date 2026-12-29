@@ -76,7 +76,7 @@ export interface ComputeUpdatePreviewOptions {
   conceptsBefore: number;
 }
 
-type Entry = { meta: KnowledgeEntryMeta; body: string; size: number };
+type Entry = { meta: KnowledgeEntryMeta; size: number };
 
 interface Changed {
   id: string;
@@ -93,8 +93,8 @@ export async function computeUpdatePreview(
   const { baseline, unpacked } = options;
   const exact = baseline !== null;
   // Without their bodies: those of the listed changed documents are read one at a time, for their diffs.
-  const fileEntries = await readGraphEntryMetas(options.appdir, options.unpackedDir, { bodies: false });
-  const copyEntries = await readGraphEntryMetas(options.appdir, options.copyDir, { bodies: false });
+  const fileEntries = await readGraphEntryMetas(options.appdir, options.unpackedDir);
+  const copyEntries = await readGraphEntryMetas(options.appdir, options.copyDir);
   const copyCollections = await readCollections(options.appdir, options.copyDir);
 
   // Collection ids: the unpacked file already uses the copy's ids where they matched.
@@ -216,7 +216,6 @@ export async function computeUpdatePreview(
   const plan: KnowledgeGraphUpdatePlan = {
     fileEntryIds: [...fileEntries.keys()],
     ownEntryIds: own.map((doc) => doc.id),
-    removedEntryIds: removed.map((doc) => doc.id),
     hereCollectionIds: collectionsHere.map((c) => c.id!),
     removedCollectionIds: collectionsRemoved.map((c) => c.id!),
     collections: planCollections,

@@ -92,6 +92,8 @@ interface Scenario {
   lineageId?: string | null;
   exportedAt?: string | null;
   profiles?: Record<string, { id: string; name: string }[]>;
+  /** An entry of the copy that is there and cannot be read. */
+  unreadable?: string;
 }
 
 /** Unpacks the scenario's file as an update would (collection ids from `collectionIdForCopy`, else minted), then previews it. */
@@ -101,6 +103,7 @@ async function preview(root: string, scenario: Scenario): Promise<Awaited<Return
   const copyDir = join(root, "copy");
   const unpackedDir = join(root, "unpacked");
   await writeGraph(copyDir, scenario.copy, scenario.copyCollections);
+  if (scenario.unreadable) await mkdir(join(copyDir, "entries", `${scenario.unreadable}.md`));
   await writeGraph(unpackedDir, scenario.file, collections.map(({ id, name }) => ({ id, name })));
   const unpacked: UnpackedGraphFile = {
     graph: { name: "Legal", description: "", subject: "", prompts: "neutral" },
@@ -278,7 +281,6 @@ test("an exact copy: every row of the comparison table, with collections, profil
   assert.deepEqual(plan, {
     fileEntryIds: [eid("added"), eid("alike"), eid("bothchg"), eid("deleted"), eid("filechg"), eid("filed"), eid("herechg"), eid("moved"), eid("same")],
     ownEntryIds: [eid("own"), eid("ownsmall")],
-    removedEntryIds: [eid("removed")],
     hereCollectionIds: [MINE],
     removedCollectionIds: [DRAFTS, EVIDENCE],
     collections: { [SRC_CONTRACTS]: CONTRACTS, [SRC_CUSTOMERS]: CUSTOMERS, [SRC_SUPPLIERS]: suppliersId },
@@ -330,7 +332,6 @@ test("a copy without a baseline: collections matched by name, differences of unk
   });
   assert.deepEqual(result.localChanges.collections, [{ id: MINE, name: "Mine", profiles: [PERSONAL] }]);
   assert.equal(plan.collections[SRC_CONTRACTS], CONTRACTS);
-  assert.deepEqual(plan.removedEntryIds, []);
   assert.deepEqual(plan.removedCollectionIds, []);
   assert.deepEqual(plan.ownEntryIds, [eid("onlyhere")]);
   assert.deepEqual(plan.hereCollectionIds, [MINE]);
@@ -384,6 +385,11 @@ test("a file as received, with only the copy's own additions: nothing to update;
 
   const newer = await preview(root, { ...scenario, exportedAt: "2026-12-06T00:00:00.000Z" });
   assert.equal(newer.preview.older, false);
+});
+
+test("a document of the copy that cannot be read refuses the preview: the update would lose it unsaid", async (t) => {
+  const scenario: Scenario = { baseline: null, copy: [], copyCollections: [], file: [], fileCollections: [], unreadable: eid("own") };
+  await assert.rejects(preview(await tempRoot(t), scenario), { code: "EISDIR" });
 });
 
 test("lists carry at most the list max, by title, with the whole count", async (t) => {

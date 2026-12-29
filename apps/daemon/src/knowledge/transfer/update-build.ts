@@ -4,7 +4,7 @@
  * swaps it with the copy's directory (`graphs.ts`) and writes the record.
  */
 
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { KNOWLEDGE_COLLECTION_NAME_MAX, type KnowledgeGraphUpdateMode } from "@orquester/api";
 import {
@@ -29,7 +29,7 @@ import {
 
 import { parseEntryFile, serializeEntryFile, type ParsedEntryFile } from "../store/entry-file.ts";
 import { readTextOrNull, writeFileAtomic } from "../store/fs.ts";
-import { baselineOf, writeGraphBaseline } from "./baseline.ts";
+import { baselineOf, entryFileNames, writeGraphBaseline } from "./baseline.ts";
 import type { KnowledgeGraphUpdatePlan } from "./update-plan.ts";
 
 /** Entry files read or written at once. */
@@ -115,15 +115,10 @@ async function inBatches<T>(items: readonly T[], task: (item: T) => Promise<void
   }
 }
 
-/** The entry file in `entriesDir`, or null when it is not there or does not read. */
+/** The entry file in `entriesDir`, or null when it is not there. One that does not read throws: skipped, the swap would lose it. */
 async function readEntry(entriesDir: string, id: string): Promise<ParsedEntryFile | null> {
-  const text = await readFile(join(entriesDir, `${id}.md`), "utf8").catch(() => null);
-  if (text === null) return null;
-  try {
-    return parseEntryFile(text, id);
-  } catch {
-    return null;
-  }
+  const text = await readTextOrNull(join(entriesDir, `${id}.md`));
+  return text === null ? null : parseEntryFile(text, id);
 }
 
 async function listPending(path: string, ids: readonly string[], now: Date): Promise<void> {
@@ -142,7 +137,7 @@ async function listPending(path: string, ids: readonly string[], now: Date): Pro
 }
 
 async function readCollections(path: string): Promise<KnowledgeCollectionsFile | null> {
-  const text = await readTextOrNull(path).catch(() => null);
+  const text = await readTextOrNull(path);
   if (text === null) return null;
   try {
     return parseKnowledgeCollectionsConfig(JSON.parse(text));
@@ -195,8 +190,7 @@ async function keepCollections(copyPath: string, dirPath: string, keep: (id: str
 
 /** For every file entry the copy also has: its memberships in `keptIds`, added to the entry in the new directory. */
 async function carryMemberships(copyEntries: string, dirEntries: string, fileEntryIds: ReadonlySet<string>, keptIds: ReadonlySet<string>): Promise<void> {
-  const names = await readdir(copyEntries).catch(() => [] as string[]);
-  const shared = names.filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)).filter((id) => fileEntryIds.has(id) && isKnowledgeEntryId(id));
+  const shared = (await entryFileNames(copyEntries)).map((name) => name.slice(0, -3)).filter((id) => fileEntryIds.has(id));
   await inBatches(shared, async (id) => {
     const inCopy = await readEntry(copyEntries, id);
     const memberships = inCopy?.meta.collections.filter((collection) => keptIds.has(collection)) ?? [];
@@ -214,7 +208,7 @@ async function carryMemberships(copyEntries: string, dirEntries: string, fileEnt
 
 /** The file as this build reads it; null when it is not there or is not this build's to rewrite. */
 async function readMerges(path: string): Promise<KnowledgeConceptMergesFile | null> {
-  const text = await readTextOrNull(path).catch(() => null);
+  const text = await readTextOrNull(path);
   if (text === null) return null;
   try {
     return parseKnowledgeConceptMergesFile(JSON.parse(text));

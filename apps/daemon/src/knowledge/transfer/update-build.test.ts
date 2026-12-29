@@ -158,7 +158,6 @@ async function fixture(t: TestContext): Promise<{ appdir: string; copyDir: strin
   const plan: KnowledgeGraphUpdatePlan = {
     fileEntryIds: [FILE_A, FILE_B],
     ownEntryIds: [OWN_B, OWN_A, VANISHED],
-    removedEntryIds: [REMOVED],
     hereCollectionIds: [HERE_NOTES, HERE_MINE],
     removedCollectionIds: [REMOVED_KEPT, REMOVED_GONE],
     collections: { [SOURCE_CONTRACTS]: CONTRACTS, [SOURCE_NOTES]: FILE_NOTES },
@@ -275,6 +274,17 @@ test("both choices write a baseline of exactly the file's entries as the file ha
     assert.equal(baseline.exportedAt, plan.exportedAt, mode);
     assert.equal(baseline.receivedAt, NOW.toISOString(), mode);
     assert.equal((await stat(join(dir, "origin.json"))).mode & 0o777, 0o600, mode);
+  }
+});
+
+test("keep-own: something of the copy that cannot be read refuses the update instead of losing it", async (t) => {
+  for (const unreadable of [`entries/${OWN_A}.md`, `entries/${FILE_A}.md`, "collections.json", "concept-merges.json"]) {
+    const { appdir, copyDir, dir, plan } = await fixture(t);
+    // A directory in the file's place: it is there, and reading it fails.
+    await rm(join(copyDir, unreadable));
+    await mkdir(join(copyDir, unreadable));
+
+    await assert.rejects(buildUpdatedGraph({ appdir, copyDir, dir, plan, mode: "keep-own", now: NOW }), { code: "EISDIR" }, unreadable);
   }
 });
 

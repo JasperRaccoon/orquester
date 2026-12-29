@@ -7,7 +7,7 @@
 //! both (changed in the file, here, or both, by fingerprint against the baseline; `Unknown` without one), in the copy only (removed in the
 //! file when the baseline has it, else the copy's own). Lists carry at most `KNOWLEDGE_GRAPH_UPDATE_LIST_MAX` items by title; body diffs are
 //! computed for the listed items only.
-use super::baseline::{GraphEntryRead, ReadGraphEntryMetasOptions, fingerprint_knowledge_entry, read_graph_entry_body, read_graph_entry_metas, source_ids};
+use super::baseline::{GraphEntryRead, fingerprint_knowledge_entry, read_graph_entry_body, read_graph_entry_metas, source_ids};
 use super::graph_file::{CollectionIdFor, GraphFileCollectionName, UnpackedGraphFile};
 use super::text_diff::paragraph_diff;
 use super::update_build::name_key;
@@ -89,9 +89,8 @@ pub async fn compute_update_preview(options: ComputeUpdatePreviewOptions) -> Res
     let ComputeUpdatePreviewOptions { appdir, copy_dir, unpacked_dir, unpacked, baseline, profiles_for, concepts_before } = &options;
     let baseline = baseline.as_ref();
     // Without their bodies: those of the listed changed documents are read one at a time, for their diffs.
-    let no_bodies = ReadGraphEntryMetasOptions { bodies: Some(false) };
-    let file_entries = read_graph_entry_metas(appdir, unpacked_dir, no_bodies).await;
-    let copy_entries = read_graph_entry_metas(appdir, copy_dir, no_bodies).await;
+    let file_entries = read_graph_entry_metas(appdir, unpacked_dir).await?;
+    let copy_entries = read_graph_entry_metas(appdir, copy_dir).await?;
     let copy_collections = read_collections(appdir, copy_dir).await?;
 
     // Collection ids: the unpacked file already uses the copy's ids where they matched.
@@ -192,11 +191,9 @@ pub async fn compute_update_preview(options: ComputeUpdatePreviewOptions) -> Res
     };
 
     let ids_of = |list: &[KnowledgeGraphUpdateCollection]| list.iter().filter_map(|collection| collection.id.clone()).collect();
-    let doc_ids = |list: &[KnowledgeGraphUpdateDoc]| list.iter().map(|doc| doc.id.clone()).collect();
     let plan = KnowledgeGraphUpdatePlan {
         file_entry_ids: file_entries.keys().cloned().collect(),
-        own_entry_ids: doc_ids(&own),
-        removed_entry_ids: doc_ids(&removed),
+        own_entry_ids: own.iter().map(|doc| doc.id.clone()).collect(),
         here_collection_ids: ids_of(&collections_here),
         removed_collection_ids: ids_of(&collections_removed),
         collections: unpacked.collections.iter().map(|collection| (collection.source_id.clone(), collection.id.clone())).collect(),

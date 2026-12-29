@@ -10,10 +10,11 @@ use orq_config_3::config_pkg::{
     parse_knowledge_linking_state, serialize_knowledge_linking_state,
 };
 use rt::date::Date;
-use rt::fs::{MkdirOptions, WriteFileOptions, mkdir, read_file_to_string, readdir, readdir_types, stat, write_file_with};
+use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file_to_string, readdir, readdir_types, rm, stat, write_file_with};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
 use rt::testing::{TempDir, temp_dir};
+use rt::Result;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
@@ -115,6 +116,9 @@ struct Fixture {
 }
 impl Fixture {
     async fn build(&self, mode: KnowledgeGraphUpdateMode) -> BuiltUpdatedGraph {
+        self.try_build(mode).await.unwrap()
+    }
+    async fn try_build(&self, mode: KnowledgeGraphUpdateMode) -> Result<BuiltUpdatedGraph> {
         let options = BuildUpdatedGraphOptions {
             appdir: self.appdir.clone(),
             copy_dir: self.copy_dir.clone(),
@@ -123,7 +127,7 @@ impl Fixture {
             mode,
             now: Date::parse(NOW),
         };
-        build_updated_graph(options).await.unwrap()
+        build_updated_graph(options).await
     }
 }
 
@@ -203,7 +207,6 @@ async fn fixture() -> Fixture {
     let plan = KnowledgeGraphUpdatePlan {
         file_entry_ids: strings(&[FILE_A, FILE_B]),
         own_entry_ids: strings(&[OWN_B, OWN_A, VANISHED]),
-        removed_entry_ids: strings(&[REMOVED]),
         here_collection_ids: strings(&[HERE_NOTES, HERE_MINE]),
         removed_collection_ids: strings(&[REMOVED_KEPT, REMOVED_GONE]),
         collections: [(SOURCE_CONTRACTS, CONTRACTS), (SOURCE_NOTES, FILE_NOTES)].map(|(source, local)| (source.to_owned(), local.to_owned())).into(),
@@ -324,6 +327,20 @@ async fn both_choices_write_a_baseline_of_exactly_the_files_entries_as_the_file_
         assert_eq!(Some(baseline.exported_at), f.plan.exported_at, "{mode:?}");
         assert_eq!(baseline.received_at, NOW, "{mode:?}");
         assert_eq!(mode_of(&join(&[&f.dir, "origin.json"])).await, 0o600, "{mode:?}");
+    }
+}
+
+#[rt::test]
+async fn keep_own_something_of_the_copy_that_cannot_be_read_refuses_the_update_instead_of_losing_it() {
+    for unreadable in [format!("entries/{OWN_A}.md"), format!("entries/{FILE_A}.md"), "collections.json".to_owned(), "concept-merges.json".to_owned()] {
+        let f = fixture().await;
+        // A directory in the file's place: it is there, and reading it fails.
+        let path = join(&[&f.copy_dir, &unreadable]);
+        rm(&path, RmOptions::default()).await.unwrap();
+        mkdir(&path, MkdirOptions::RECURSIVE).await.unwrap();
+
+        let refused = f.try_build(KnowledgeGraphUpdateMode::KeepOwn).await.expect_err(&unreadable);
+        assert_eq!(refused.code(), Some("EISDIR"), "{unreadable}");
     }
 }
 
