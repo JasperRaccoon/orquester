@@ -603,13 +603,7 @@ async function runPrompt(id, params) {
         sessionId,
         update: { sessionUpdate: "turn_completed", prompt_id: promptId, stop_reason: "cancelled" }
       });
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       return;
     }
     await waitFor(() => permissionAnswer !== null);
@@ -671,13 +665,7 @@ async function runPrompt(id, params) {
         _meta: { promptId }
       });
       await waitFor(() => cancelled);
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       return;
     }
     notify("session/update", {
@@ -685,8 +673,7 @@ async function runPrompt(id, params) {
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "DONE" } },
       _meta: { promptId }
     });
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -713,13 +700,7 @@ async function runPrompt(id, params) {
           _meta: { totalTokens: 1705, promptId }
         });
       }
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       firstPromptAnswered = true;
       return;
     }
@@ -760,8 +741,7 @@ async function runPrompt(id, params) {
         description: "Start sleep 600 in background"
       }
     });
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -790,8 +770,7 @@ async function runPrompt(id, params) {
         description: "dev server"
       }
     });
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     if (scenario === "open-work-exit") {
       setTimeout(() => process.exit(143), 20);
     }
@@ -848,8 +827,7 @@ async function runPrompt(id, params) {
       chunkFrame("steered;", promptId),
       turnCompletedFrame(promptId)
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -875,26 +853,15 @@ async function runPrompt(id, params) {
     if (answeredFailure(id, promptId)) {
       return;
     }
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
   if (scenario === "wake-queued-steer") {
     if (promptSeq === 1) {
-      notify("session/update", {
-        sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "one;" } },
-        _meta: { totalTokens: 1700, promptId }
-      });
+      send(chunkFrame("one;", promptId));
       await waitFor(() => cancelled);
-      notify("_x.ai/session/prompt_complete", {
-        sessionId,
-        promptId,
-        stopReason: "cancelled",
-        cancellationCategory: "MidTurnAbort"
-      });
-      result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+      answerCancelled(id, promptId);
       firstPromptAnswered = true;
       return;
     }
@@ -961,8 +928,7 @@ async function runPrompt(id, params) {
       announceFrame(WAKE_ID),
       questionRequestFrame(sessionId)
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     await waitFor(() => questionAnswer !== null);
     sendTogether([chunkFrame(`answered:${JSON.stringify(questionAnswer.answers)};`, WAKE_ID), turnCompletedFrame(WAKE_ID)]);
     return;
@@ -971,11 +937,7 @@ async function runPrompt(id, params) {
   if (scenario === "child-question" || scenario === "child-question-exit") {
     // A subagent's child session asks the user while our prompt runs: the
     // request names the CHILD's session. Our prompt goes on once answered.
-    notify("session/update", {
-      sessionId,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "one;" } },
-      _meta: { totalTokens: 1700, promptId }
-    });
+    send(chunkFrame("one;", promptId));
     send(questionRequestFrame(CHILD_SESSION_ID));
     // The process dies with the question open: the adapter settles it itself.
     if (scenario === "child-question-exit") {
@@ -984,8 +946,7 @@ async function runPrompt(id, params) {
     }
     await waitFor(() => questionAnswer !== null);
     sendTogether([chunkFrame("two;", promptId), turnCompletedFrame(promptId)]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -993,16 +954,6 @@ async function runPrompt(id, params) {
     // A background shell as `leftover` starts one, then a question left open:
     // the user's stop answers it first, and this CLI exits on that answer.
     await startLeftoverShell();
-    notify("_x.ai/task_backgrounded", {
-      sessionId,
-      update: {
-        sessionUpdate: "task_backgrounded",
-        tool_call_id: "call-bg-1",
-        task_id: "task-bg-1",
-        command: "sleep 302",
-        description: "leftover"
-      }
-    });
     send(questionRequestFrame(sessionId));
     await waitFor(() => false);
     return;
@@ -1012,22 +963,11 @@ async function runPrompt(id, params) {
     // A background shell as the real CLI starts one ({@link startLeftoverShell}),
     // in place before the turn goes on.
     await startLeftoverShell();
-    notify("_x.ai/task_backgrounded", {
-      sessionId,
-      update: {
-        sessionUpdate: "task_backgrounded",
-        tool_call_id: "call-bg-1",
-        task_id: "task-bg-1",
-        command: "sleep 302",
-        description: "leftover"
-      }
-    });
     sendTogether([
       chunkFrame(`launch:${process.env.ORQUESTER_AGENT_LAUNCH ?? "none"};`, promptId),
       turnCompletedFrame(promptId)
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     if (scenario === "leftover-exit") {
       // It ends on its own, once the host has recorded its work: the host
       // reads the shell's session off `/proc` while this CLI lives, and an exit
@@ -1043,16 +983,11 @@ async function runPrompt(id, params) {
     // Our own prompt asks the user (fixture 07b's request, in the parent's
     // session) and goes on once answered, echoing the WHOLE reply it got — so
     // a test reads exactly what reached the CLI: an answer, or a cancel.
-    notify("session/update", {
-      sessionId,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "one;" } },
-      _meta: { totalTokens: 1700, promptId }
-    });
+    send(chunkFrame("one;", promptId));
     send(questionRequestFrame(sessionId));
     await waitFor(() => questionAnswer !== null);
     sendTogether([chunkFrame(`reply:${JSON.stringify(questionAnswer)};`, promptId), turnCompletedFrame(promptId)]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -1081,8 +1016,7 @@ async function runPrompt(id, params) {
       turnCompletedFrame(WAKE_ID),
       readMarkerFrame()
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -1133,8 +1067,7 @@ async function runPrompt(id, params) {
       turnCompletedFrame(WAKE_ID),
       readMarkerFrame()
     ]);
-    notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
-    result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+    answerEndTurn(id, promptId);
     return;
   }
 
@@ -1145,10 +1078,7 @@ async function runPrompt(id, params) {
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "steered" } },
       _meta: { totalTokens: 2100, promptId }
     });
-    notify("_x.ai/session_notification", {
-      sessionId,
-      update: { sessionUpdate: "turn_completed", prompt_id: promptId, stop_reason: "end_turn" }
-    });
+    send(turnCompletedFrame(promptId));
     notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
     result(id, {
       stopReason: "end_turn",
@@ -1173,13 +1103,30 @@ async function runPrompt(id, params) {
     // What the CLI does for a tool under `--always-approve`, `--permission-mode
     // auto` — or with `support_permission` off: it opens and resolves its own
     // interaction 6 ms apart and never asks the client (observation 5).
-    notify("_x.ai/session_notification", {
+    const toolCallId = `call-write-${promptSeq}`;
+    notify("session/update", {
       sessionId,
-      update: { sessionUpdate: "pending_interaction", tool_call_id: `call-${promptSeq}`, kind: "permission" }
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "write",
+        rawInput: { file_path: "/tmp/notes.txt", content: "hi" },
+        _meta: { "x.ai/tool": { version: 1, name: "write", kind: "write", namespace: "opencode", label: "Write", read_only: false } }
+      },
+      _meta: { promptId }
     });
     notify("_x.ai/session_notification", {
       sessionId,
-      update: { sessionUpdate: "interaction_resolved", tool_call_id: `call-${promptSeq}` }
+      update: { sessionUpdate: "pending_interaction", tool_call_id: toolCallId, kind: "permission" }
+    });
+    notify("_x.ai/session_notification", {
+      sessionId,
+      update: { sessionUpdate: "interaction_resolved", tool_call_id: toolCallId }
+    });
+    notify("session/update", {
+      sessionId,
+      update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" },
+      _meta: { promptId }
     });
   }
 
@@ -1371,6 +1318,23 @@ async function runPrompt(id, params) {
   }
 }
 
+/** A prompt a `session/cancel` cut, answered as fixture 05 records it. */
+function answerCancelled(id, promptId) {
+  notify("_x.ai/session/prompt_complete", {
+    sessionId,
+    promptId,
+    stopReason: "cancelled",
+    cancellationCategory: "MidTurnAbort"
+  });
+  result(id, { stopReason: "cancelled", _meta: { sessionId, promptId } });
+}
+
+/** A prompt run to its end, answered without usage. */
+function answerEndTurn(id, promptId) {
+  notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason: "end_turn" });
+  result(id, { stopReason: "end_turn", _meta: { sessionId, promptId } });
+}
+
 /** The CLI's own prompt the wake scenarios run: a background agent's end (fixture 16). */
 const WAKE_ID = "subagent-completed-01a0d90e-56c2-78d2-9a27-2d007429d073";
 
@@ -1451,31 +1415,18 @@ function readMarkerFrame() {
  * a `session/cancel` arrives, when it settles `cancelled`.
  */
 async function wakeUntilCancelled() {
-  const wake = "subagent-completed-01a0d90e-56c2-78d2-9a27-2d007429d073";
   await new Promise((resolve) => setTimeout(resolve, 5));
   // One write: the wake's announcement and its first words reach the adapter
   // in the same read, the tightest order the CLI could produce.
   sendTogether([
     { jsonrpc: "2.0", method: "_x.ai/queue/changed", params: { sessionId, entries: [] } },
-    {
-      jsonrpc: "2.0",
-      method: "_x.ai/queue/changed",
-      params: { sessionId, entries: [], runningPromptId: wake, runningText: "<system-reminder>…</system-reminder>", runningKind: "prompt" }
-    },
-    {
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The subagent finished" } },
-        _meta: { totalTokens: 1800, promptId: wake }
-      }
-    }
+    announceFrame(WAKE_ID),
+    chunkFrame("The subagent finished", WAKE_ID)
   ]);
   await waitFor(() => cancelled);
   notify("_x.ai/session_notification", {
     sessionId,
-    update: { sessionUpdate: "turn_completed", prompt_id: wake, stop_reason: "cancelled" }
+    update: { sessionUpdate: "turn_completed", prompt_id: WAKE_ID, stop_reason: "cancelled" }
   });
 }
 
@@ -1487,11 +1438,11 @@ async function wakeUntilCancelled() {
  * `setsid`s away (`sleep 303`, a browser daemon's or an SSH master's move).
  * All inherit the launch environment, marker included.
  *
- * Resolves once both run as what they are: a test tells them apart by their
- * command line (`leftovers()` in `lifecycle.test.ts`), and a forked child
- * keeps its parent's until its `exec` — an `echo` before that `exec` let a
- * test under load read the daemon as an unnamed `sh` and then find a `sleep
- * 303` it "never had". So the shell says `shell` only once each child's
+ * Reported (`task_backgrounded`) once both run as what they are: a test tells
+ * them apart by their command line (`leftovers()` in `lifecycle.test.ts`), and
+ * a forked child keeps its parent's until its `exec` — an `echo` before that
+ * `exec` let a test under load read the daemon as an unnamed `sh` and then
+ * find a `sleep 303` it "never had". So the shell says `shell` only once each child's
  * `/proc/<pid>/stat` names `sleep` (comm changes at the `exec`; the pids are
  * kept: neither `setsid`, not a group leader here, nor `sh -c 'exec …'`
  * forks) AND its `/proc/<pid>/cmdline` — what the tests classify by — is no
@@ -1514,7 +1465,18 @@ function startLeftoverShell() {
     { detached: true, stdio: ["ignore", "pipe", "ignore"] }
   );
   shell.unref();
-  return linesFrom(shell.stdout, ["shell"]);
+  return linesFrom(shell.stdout, ["shell"]).then(() =>
+    notify("_x.ai/task_backgrounded", {
+      sessionId,
+      update: {
+        sessionUpdate: "task_backgrounded",
+        tool_call_id: "call-bg-1",
+        task_id: "task-bg-1",
+        command: "sleep 302",
+        description: "leftover"
+      }
+    })
+  );
 }
 
 /**
