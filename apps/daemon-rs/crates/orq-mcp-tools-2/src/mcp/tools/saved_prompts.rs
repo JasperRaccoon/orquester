@@ -37,8 +37,8 @@ use orq_api_5::api_pkg::{
     UpdateSavedPromptRequest,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{daemon_error, tool_error};
-use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
+use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, clip_text, fit_json_bytes, quoted, result_bytes};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, TargetClass, canonical_project, classify_target, own_project_name, project_names_for, resolve_project};
 use orq_mcp_4::mcp::reads::list_sessions;
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, danger, diff, fields, row, text, untitled_fields};
@@ -103,7 +103,7 @@ async fn listing(api: &dyn DaemonApi, place: &Place, how: Listed) -> Result<(Vec
         query.insert("usedByWorkflows".to_owned(), "omit".to_owned());
     }
     let opts = DaemonRequestOptions { query: (!query.is_empty()).then_some(query), ..Default::default() };
-    let mut body = accepted(api.request(DaemonMethod::Get, ROUTE, opts).await?)?;
+    let mut body: Value = expect_ok(api.request(DaemonMethod::Get, ROUTE, opts).await?)?;
     let repo_key = json::non_empty(json::get_str(&body, &["projectRepoKey"])).map(str::to_owned);
     let prompts = match body.get_mut("prompts").map(Value::take) {
         Some(prompts @ Value::Array(_)) => json::from_value(prompts)?,
@@ -112,17 +112,12 @@ async fn listing(api: &dyn DaemonApi, place: &Place, how: Listed) -> Result<(Vec
     Ok((prompts, repo_key))
 }
 
-/// A daemon answer that is not an error.
-fn accepted(res: DaemonResponse) -> Result<Value> {
-    if res.status >= 400 { Err(daemon_error(&res, None).into()) } else { Ok(res.body) }
-}
-
 /// The prompt `id` among the global prompts and `place`'s (read-only; its uses are not read: see [`target_of`]).
 async fn find_prompt(api: &dyn DaemonApi, place: &Place, id: &str) -> Result<SavedPrompt> {
     let (prompts, _) = listing(api, place, Listed::WithoutUses).await?;
     prompts.into_iter().find(|prompt| prompt.id == id).ok_or_else(|| {
         let places = if place.project_path.is_some() { format!("the global prompts or {}'s", place.label) } else { "the global prompts".to_owned() };
-        let shown = json::quote(&clip_text(id, MAX_ECHO_CHARS));
+        let shown = quoted(id);
         let message = format!("No saved prompt with id {shown} among {places}; list_saved_prompts shows the ids — pass the prompt's project.");
         tool_error("SAVED_PROMPT_NOT_FOUND", message)
     })
@@ -802,7 +797,7 @@ async fn run_update_saved_prompts(args: UpdateArgs, ctx: CallContext) -> Result<
             pinned: args.pinned,
         };
         let opts = DaemonRequestOptions { body: Some(json::to_value(&body)), ..Default::default() };
-        let made = json::from_value(accepted(api.request(DaemonMethod::Post, ROUTE, opts).await?)?)?;
+        let made = expect_ok(api.request(DaemonMethod::Post, ROUTE, opts).await?)?;
         return Ok(written(made, &place, &ctx).await);
     };
     // The uses this call was judged on (its card's, or the Act the recheck confirmed), re-checked by the store in the write's own step:
@@ -816,7 +811,7 @@ async fn run_update_saved_prompts(args: UpdateArgs, ctx: CallContext) -> Result<
             let why = "changed after the check; nothing was done. Call update_saved_prompts again.";
             return Err(tool_error("PREVIEW_STALE", format!("The workflows that use the saved prompt \"{title}\" {why}")));
         }
-        accepted(res)
+        expect_ok::<Value>(res)
     };
     if args.action == Action::Delete {
         let query = expected.map(|ids| [("expectWorkflowUses".to_owned(), ids.join(","))].into());
