@@ -129,7 +129,7 @@ pub fn gui_probe_script(parts: GuiProbeParts) -> String {
             r#"  kv "lib:$l" "$f""#.into(),
             "done".into(),
             // The package lists are trusted only when they have openbox, which every supported distro ships beside the optional packages: a fresh
-            // box often has no lists, or only part of them.
+            // box often has no lists, or only part of them. dnf and yum name an installed openbox without any list, under "Installed Packages".
             "names=; known=".into(),
             "case $pm in".into(),
             format!("  apt-get) names='{}'", optional_package_names(BoxPackageManager::Apt)),
@@ -137,7 +137,7 @@ pub fn gui_probe_script(parts: GuiProbeParts) -> String {
             format!("  dnf | yum) names='{}'", optional_package_names(BoxPackageManager::Dnf)),
             r#"    as_root=; [ "$(id -u)" = 0 ] || as_root="sudo -n""#.into(),
             r#"    if list=$($as_root "$pm" -C -q list openbox $names 2>/dev/null </dev/null); then"#.into(),
-            r#"      known=$(printf '%s\n' "$list" | awk '{ sub(/\.[^.]*$/, "", $1); print $1 }')"#.into(),
+            r#"      known=$(printf '%s\n' "$list" | awk '/^[A-Z][a-z]+ [Pp]ackages$/ { skip = $1 == "Installed"; next } !skip { sub(/\.[^.]*$/, "", $1); print $1 }')"#.into(),
             "    fi ;;".into(),
             "esac".into(),
             r#"known=" $(echo $known) ""#.into(),

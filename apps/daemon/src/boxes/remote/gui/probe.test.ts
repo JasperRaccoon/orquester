@@ -181,6 +181,26 @@ test("the probe names the optional packages the box's lists lack or that are ins
   assert.deepEqual(optional("pulseaudio"), ["openbox", "pulseaudio", "libx264-164", "libyuv0"], "incomplete lists prove nothing");
 });
 
+test("dnf's lists count only when they offer openbox: an installed one is listed without them", async (t) => {
+  const bin = await mkdtemp(join(tmpdir(), "orq-gui-probe-"));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const stub = (name: string, text: string) => writeFile(join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  await stub("sudo", 'shift; exec "$@"');
+  await stub("ffmpeg", "exit 0");
+  await stub("rpm", "exit 1");
+  await stub("dnf", 'printf "$ROWS"');
+  // This machine may have apt-get too.
+  const script = guiProbeScript({ desktop: true, browser: false }).replace("in apt-get dnf", "in dnf");
+  const uninstallable = (rows: string) => {
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, ROWS: rows };
+    return parseGuiProbe(execFileSync("/bin/sh", ["-c", script], { env, encoding: "utf8" })).uninstallable;
+  };
+  const installed = "Installed Packages\\nopenbox.x86_64 3.6.1-26.fc41 @fedora\\n";
+  assert.deepEqual(uninstallable(installed), []);
+  const offered = uninstallable("Available Packages\\nopenbox.x86_64 3.6.1-26.fc41 fedora\\nxterm.x86_64 390-1.fc41 fedora\\n");
+  assert.ok(offered.includes("pulseaudio") && !offered.includes("xterm"), offered.join(" "));
+});
+
 test("package managers and Chrome architectures", () => {
   assert.equal(packageManagerOf({ packageCommand: "apt-get" }), "apt");
   assert.equal(packageManagerOf({ packageCommand: "dnf" }), "dnf");

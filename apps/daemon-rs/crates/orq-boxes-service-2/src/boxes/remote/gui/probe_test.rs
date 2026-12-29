@@ -204,6 +204,29 @@ async fn uninstallable_packages_are_left_out() {
     assert_eq!(optional("pulseaudio"), ["openbox", "pulseaudio", "libx264-164", "libyuv0"], "incomplete lists prove nothing");
 }
 
+/// dnf's lists count only when they offer openbox: an installed one is listed without them
+#[rt::test]
+async fn dnf_lists_count_only_when_they_offer_openbox() {
+    let bin = rt::testing::temp_dir("orq-gui-probe-");
+    for (name, text) in [("sudo", r#"shift; exec "$@""#), ("ffmpeg", "exit 0"), ("rpm", "exit 1"), ("dnf", r#"printf "$ROWS""#)] {
+        let path = bin.write(name, &format!("#!/bin/sh\n{text}\n"));
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    // This machine may have apt-get too.
+    let script = gui_probe_script(GuiProbeParts { desktop: true, browser: false }).replace("in apt-get dnf", "in dnf");
+    let uninstallable = |rows: &str| {
+        let mut env = rt::process::env();
+        env.insert("PATH".into(), format!("{}:{}", bin.path(), rt::process::env_var("PATH").unwrap_or_default()));
+        env.insert("ROWS".into(), rows.into());
+        let output = exec_file_sync("/bin/sh", &["-c", &script], SpawnSyncOptions { env: Some(env), ..Default::default() }).unwrap();
+        parse_gui_probe(&output).uninstallable
+    };
+    let installed = "Installed Packages\\nopenbox.x86_64 3.6.1-26.fc41 @fedora\\n";
+    assert!(uninstallable(installed).is_empty());
+    let offered = uninstallable("Available Packages\\nopenbox.x86_64 3.6.1-26.fc41 fedora\\nxterm.x86_64 390-1.fc41 fedora\\n");
+    assert!(offered.iter().any(|name| name == "pulseaudio") && !offered.iter().any(|name| name == "xterm"), "{offered:?}");
+}
+
 /// package managers and Chrome architectures
 #[test]
 fn package_managers_and_chrome_architectures() {
