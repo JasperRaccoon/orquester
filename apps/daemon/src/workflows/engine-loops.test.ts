@@ -404,16 +404,22 @@ describe("engine: loop edges", () => {
   });
 
   test("a run that ends as a source finishes on its loop handle takes no loop", async () => {
-    const agent = controlledExecutor("agent");
+    const agent = scripted("agent", {
+      // Its answer is ready as the run is cancelled.
+      Rev: (ctx) =>
+        new Promise((resolve) => {
+          ctx.signal.addEventListener("abort", () => resolve({ status: "succeeded", output: { text: "again" }, handle: "outcome:changes" }), { once: true });
+        })
+    });
     const h = createHarness({ workflows: [fixReview(2)], executors: { agent } });
     const { runId } = await h.engine.run("w1", {});
     await flush();
-    agent.calls[0]!.resolve({ status: "succeeded", output: { text: "fixed" } });
-    await flush();
+    assert.deepEqual(agent.seen, ["Fix", "Rev"]);
     await h.engine.cancel(runId!);
     await h.engine.waitForRun(runId!);
     const cancelled = (await h.engine.getRun(runId!))!;
     assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.blocks.Rev!.handle, "outcome:changes");
     assert.equal(cancelled.loopCounters, undefined);
     assert.equal(cancelled.blocks.Fix!.pass, undefined);
   });
