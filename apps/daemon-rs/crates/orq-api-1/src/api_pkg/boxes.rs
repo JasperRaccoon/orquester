@@ -636,9 +636,9 @@ pub struct BoxLocalTailscale {
     pub serve_port: u16,
     /// `tailscale serve` proxies `servePort` on this machine's name to the daemon.
     pub serving: bool,
-    /// `https://<dnsName>[:<servePort>]`, the address boxes should dial.
+    /// `https://<dnsName>[:<servePort>]`, the address boxes should dial; null without a MagicDNS name, or when the served ports could not be read.
     pub suggested_url: Option<String>,
-    /// The command that serves Orquester on `servePort` (null when Tailscale is not installed).
+    /// The command that serves Orquester on `servePort` (null when Tailscale is not installed or the served ports could not be read).
     pub serve_command: Option<String>,
     /// The daemon's user is Tailscale's operator, so `tailscale serve` changes need no sudo. Absent: not checked.
     #[serde(skip_serializing_if = "Option::is_none")]

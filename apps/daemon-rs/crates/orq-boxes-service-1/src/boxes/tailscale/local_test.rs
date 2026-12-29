@@ -89,24 +89,6 @@ fn parse_status_state_name_and_first_ipv4() {
     assert_eq!(parse_tailscale_status("not json"), None);
 }
 
-/// parseServeStatus: finds the port proxied to the daemon, not one serving another target
-#[test]
-fn parse_serve_status_finds_the_daemons_port() {
-    let status = |json: &str| parse_serve_status(json, Some(NAME), &daemon());
-    assert_eq!(status(&serve_daemon()), ParsedServe { daemon_ports: vec![10000], used_ports: vec![10000] });
-    assert_eq!(status(&serve_other()), ParsedServe { daemon_ports: vec![], used_ports: vec![10000] });
-    assert_eq!(status("{}"), ParsedServe::default());
-    // Short proxy forms, another machine name, and a TLS-terminated TCP forward.
-    let short = json!({ "Web": { format!("{NAME}:443"): { "Handlers": { "/": { "Proxy": "localhost:47831" } } } } }).to_string();
-    assert_eq!(status(&short).daemon_ports, [443]);
-    let other_name = json!({ "Web": { "other.taila64f1b.ts.net:443": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:47831" } } } } }).to_string();
-    assert_eq!(status(&other_name).daemon_ports, [0; 0]);
-    let tcp = json!({ "TCP": { "8443": { "TCPForward": "127.0.0.1:47831", "TerminateTLS": NAME } } }).to_string();
-    assert_eq!(status(&tcp).daemon_ports, [8443]);
-    // A daemon bound to its LAN address is not reached through loopback.
-    assert_eq!(parse_serve_status(&serve_daemon(), Some(NAME), &address("192.168.1.5", 47831)).daemon_ports, [0; 0]);
-}
-
 /// parseServeRoutes: each port's kind and proxy target, files and paths without one
 #[test]
 fn parse_serve_routes_kinds_and_targets() {
@@ -178,7 +160,71 @@ async fn state_stopped_or_down() {
 #[rt::test]
 async fn an_unreadable_serve_response_is_not_known() {
     let runner = FakeRunner::new(|line| ok(if line == "tailscale status --json" { status_running() } else { "The Tailscale GUI failed to start".into() }));
-    assert!(!create_local_tailscale(deps(&runner)).snapshot(CACHED).await.serve_known);
+    let local = create_local_tailscale(deps(&runner));
+    assert!(!local.snapshot(CACHED).await.serve_known);
+    let state = local.state(CACHED).await;
+    assert_eq!((state.running, state.serving, state.suggested_url, state.serve_command), (true, false, None, None));
+}
+
+/// state: a port serves the daemon by any proxy form or a TLS-terminated forward, never on another machine's name or an address the
+/// daemon isn't bound to
+#[rt::test]
+async fn state_finds_the_daemons_port() {
+    async fn state_of(serve: String, daemon: DaemonHttpAddress) -> BoxLocalTailscale {
+        let runner = FakeRunner::new(move |line| ok(if line == "tailscale status --json" { status_running() } else { serve.clone() }));
+        let deps = LocalTailscaleDeps { run: Some(runner.run()), ..LocalTailscaleDeps::new(Rc::new(move || daemon.clone())) };
+        create_local_tailscale(deps).state(CACHED).await
+    }
+    let web = |host_port: String, proxy: &str| json!({ "Web": { host_port: { "Handlers": { "/": { "Proxy": proxy } } } } }).to_string();
+    let short = state_of(web(format!("{NAME}:443"), "localhost:47831"), daemon()).await;
+    assert_eq!((short.serving, short.serve_port, short.suggested_url), (true, 443, Some(format!("https://{NAME}"))));
+    let forward = json!({ "TCP": { "8443": { "TCPForward": "127.0.0.1:47831", "TerminateTLS": NAME } } }).to_string();
+    let tcp = state_of(forward, daemon()).await;
+    assert_eq!((tcp.serving, tcp.serve_port), (true, 8443));
+    assert!(!state_of(web("other.taila64f1b.ts.net:443".into(), "http://127.0.0.1:47831"), daemon()).await.serving);
+    // A daemon bound to its LAN address is not reached through loopback.
+    assert!(!state_of(serve_daemon(), address("192.168.1.5", 47831)).await.serving);
+    let nothing = state_of("{}".into(), daemon()).await;
+    assert_eq!((nothing.serving, nothing.serve_port), (false, 10000));
+}
+
+/// state: a read begun before a serve change is neither joined nor cached after it
+#[rt::test]
+async fn a_read_begun_before_a_change_is_dropped() {
+    let serving = Rc::new(Cell::new(false));
+    let served = serving.clone();
+    let runner = FakeRunner::new(move |line| match line {
+        "tailscale status --json" => ok(status_running()),
+        "tailscale serve status --json" => ok(if served.get() { serve_daemon() } else { "{}".into() }),
+        _ => {
+            served.set(served.get() || line.starts_with("tailscale serve --bg"));
+            ok("{}")
+        }
+    });
+    let (at_prefs, release) = (Deferred::new(), Deferred::new());
+    let (reached, released, first, answer) = (at_prefs.clone(), release.promise(), Cell::new(true), runner.run());
+    let run: CommandRunner = Rc::new(move |file, args, options| {
+        let waits = (args.contains(&"prefs".to_owned()) && first.replace(false)).then(|| released.clone());
+        if waits.is_some() {
+            reached.resolve(());
+        }
+        let answer = answer(file, args, options);
+        Box::pin(async move {
+            if let Some(released) = waits {
+                released.await;
+            }
+            answer.await
+        })
+    });
+    let local = create_local_tailscale(LocalTailscaleDeps { run: Some(run), ..deps_as_orquester(&runner) });
+    let reader = local.clone();
+    let before = rt::spawn(async move { reader.state(CACHED).await });
+    at_prefs.promise().await;
+    assert!(local.serve(10000).await.is_ok());
+    assert!(local.state(LocalTailscaleReadOptions { fresh: true }).await.serving);
+    release.resolve(());
+    assert!(!before.await.serving);
+    assert!(local.cached().unwrap().serving);
 }
 
 /// state: serving the daemon, cached until fresh is asked
@@ -289,6 +335,21 @@ async fn serve_failure_has_tailscales_line_and_link() {
     assert_eq!(runner.calls().len(), 1);
 }
 
+/// a command killed by its timeout is reported as Tailscale not answering
+#[rt::test]
+async fn a_timed_out_command_says_so() {
+    let runner = FakeRunner::new(|line| {
+        let base = ExecException::new(format!("Command failed: {line}\n"));
+        Err(ExecException { killed: true, signal: Some(rt::process::SIGTERM), ..base }.into())
+    });
+    let local = create_local_tailscale(deps_as_orquester(&runner));
+    let message = "tailscale serve failed: Tailscale did not answer in time".to_owned();
+    assert_eq!(local.serve(10000).await, Err(ServeRefusal { reason: ChangeRefusalReason::Failed, message, commands: vec![] }));
+    let refusal = local.set_operator().await.unwrap_err();
+    let message = "tailscale set --operator failed: Tailscale did not answer in time";
+    assert_eq!((refusal.reason, refusal.message.as_str()), (ChangeRefusalReason::Failed, message));
+}
+
 /// state: operatorOk follows Tailscale's OperatorUser, and is absent when it can't be told
 #[rt::test]
 async fn operator_ok_follows_tailscales_operator_user() {
@@ -321,6 +382,19 @@ async fn set_operator_through_sudo_or_names_the_command() {
     let refusal = create_local_tailscale(deps_as_orquester(&runner)).set_operator().await.unwrap_err();
     assert_eq!(refusal.reason, ChangeRefusalReason::Permission);
     assert_eq!(refusal.command, "sudo tailscale set --operator=orquester");
+}
+
+/// setOperator: another failure is reported with Tailscale's own line
+#[rt::test]
+async fn set_operator_reports_another_failure() {
+    const STDERR: &str = "failed to connect to local tailscaled; it doesn't appear to be running";
+    let runner = FakeRunner::new(|line| {
+        let base = ExecException::new(format!("Command failed: {line}\n{STDERR}"));
+        Err(ExecException { exit_code: Some(1), stderr: STDERR.into(), ..base }.into())
+    });
+    let refusal = create_local_tailscale(deps_as_orquester(&runner)).set_operator().await.unwrap_err();
+    let command = "sudo tailscale set --operator=orquester".to_owned();
+    assert_eq!(refusal, ChangeRefusal { reason: ChangeRefusalReason::Failed, message: STDERR.into(), command });
 }
 
 /// unserve: removes one port's handler, through sudo -n when Tailscale refuses the user

@@ -281,22 +281,9 @@ export function parseServeRoutes(json: string, dnsName: string | null): Pick<Tai
   return { serveKnown: true, routes: [...routes.values()].sort((a, b) => a.port - b.port), usedPorts: [...usedPorts].sort((a, b) => a - b) };
 }
 
-export interface ParsedServe {
-  /** HTTPS ports of this machine's name that proxy `/` to the daemon. */
-  daemonPorts: number[];
-  /** Ports that serve something (anything) already. */
-  usedPorts: number[];
-}
-
 /** Which ports of {@link parseServeRoutes} serve the daemon over HTTPS. */
 function daemonPortsOf(routes: readonly ServeRoute[], daemon: DaemonHttpAddress): number[] {
   return routes.filter((route) => route.https && route.target !== null && reachesDaemon(route.target, daemon)).map((route) => route.port);
-}
-
-/** `tailscale serve status --json` (also its `Foreground` sessions): which ports serve the daemon. */
-export function parseServeStatus(json: string, dnsName: string | null, daemon: DaemonHttpAddress): ParsedServe {
-  const { routes, usedPorts } = parseServeRoutes(json, dnsName);
-  return { daemonPorts: daemonPortsOf(routes, daemon), usedPorts };
 }
 
 export function tailnetUrl(dnsName: string, port: number): string {
@@ -316,15 +303,19 @@ export function isPermissionError(text: string): boolean {
   return /access denied|must be root|operator|permission denied|not permitted/i.test(text);
 }
 
+/** What a failed command said, without the command line its error message begins with. */
 function outputOf(error: unknown): string {
-  const record = (error ?? {}) as { stderr?: unknown; stdout?: unknown; message?: unknown };
-  return [record.stderr, record.stdout, record.message].filter((part): part is string => typeof part === "string" && part.trim().length > 0).join("\n");
+  const record = (error ?? {}) as { stderr?: unknown; stdout?: unknown; message?: unknown; killed?: unknown };
+  const message = typeof record.message === "string" ? record.message.replace(/^Command failed:.*/, "") : null;
+  // Killed by its timeout, which `execFile` tells only in this field.
+  const timedOut = record.killed === true ? "timed out" : null;
+  return [record.stderr, record.stdout, message, timedOut].filter((part): part is string => typeof part === "string" && part.trim().length > 0).join("\n");
 }
 
 /** The first line of Tailscale's answer, and the page it points at (e.g. "enable Serve on your tailnet"). */
 function failureLine(text: string, fallback: string): string {
-  let line = text.split("\n").map((part) => part.trim()).find((part) => part.length > 0 && !/^Command failed:/.test(part)) ?? fallback;
-  if (/timed out|ETIMEDOUT|SIGTERM/.test(text) && !/https:\/\//.test(text)) line = `${fallback}: Tailscale did not answer in time`;
+  let line = text.split("\n").map((part) => part.trim()).find((part) => part.length > 0) ?? fallback;
+  if (/timed out|ETIMEDOUT/.test(text) && !/https:\/\//.test(text)) line = `${fallback}: Tailscale did not answer in time`;
   if (line.length > 300) line = `${line.slice(0, 297)}…`;
   const link = /https:\/\/login\.tailscale\.com\/\S+/.exec(text)?.[0];
   return link && !line.includes(link) ? `${line} ${link}` : line;
@@ -345,7 +336,11 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
   let changes: Promise<unknown> = Promise.resolve();
 
   const exclusive = <T>(task: () => Promise<T>): Promise<T> => {
-    const next = changes.then(task, task);
+    const next = changes.then(task, task).finally(() => {
+      // Neither the last read nor one still running is known to have seen this change.
+      cache = null;
+      inflight = null;
+    });
     changes = next.catch(() => undefined);
     return next;
   };
@@ -401,16 +396,18 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
   const snapshot = (options: { fresh?: boolean } = {}): Promise<TailscaleSnapshot> => {
     if (!options.fresh && cache && now() - cache.at < CACHE_MS) return Promise.resolve(cache.value);
     if (inflight) return inflight;
-    inflight = read()
+    const reading: Promise<TailscaleSnapshot> = read()
       .catch(() => base(false))
       .then((value) => {
-        cache = { at: now(), value };
+        // A change made meanwhile dropped this read: its value goes to those who asked before, not to the cache.
+        if (inflight === reading) {
+          cache = { at: now(), value };
+          inflight = null;
+        }
         return value;
-      })
-      .finally(() => {
-        inflight = null;
       });
-    return inflight;
+    inflight = reading;
+    return reading;
   };
 
   const boxState = (snap: TailscaleSnapshot): BoxLocalTailscale => {
@@ -422,6 +419,8 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
       : snap.running
         ? (SERVE_PORT_CANDIDATES.find((port) => !snap.usedPorts.includes(port)) ?? DEFAULT_TAILSCALE_SERVE_PORT)
         : DEFAULT_TAILSCALE_SERVE_PORT;
+    // Without the served ports, `servePort` may be another app's: no address or command is offered.
+    const portKnown = !snap.running || snap.serveKnown;
     return {
       installed: snap.installed,
       running: snap.running,
@@ -429,8 +428,8 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
       tailnetIp: snap.tailnetIp,
       servePort,
       serving,
-      suggestedUrl: snap.dnsName ? tailnetUrl(snap.dnsName, servePort) : null,
-      serveCommand: snap.installed ? serveCommand(servePort, daemon) : null,
+      suggestedUrl: snap.dnsName && portKnown ? tailnetUrl(snap.dnsName, servePort) : null,
+      serveCommand: snap.installed && portKnown ? serveCommand(servePort, daemon) : null,
       ...(snap.running && snap.operatorOk !== null ? { operatorOk: snap.operatorOk } : {})
     };
   };
@@ -439,7 +438,6 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
   const change = (args: string[], timeoutMs: number, label: string): Promise<ChangeResult> =>
     exclusive(async () => {
       const command = `sudo tailscale ${args.join(" ")}`;
-      cache = null;
       try {
         await run("tailscale", args, { timeoutMs });
         changedWithoutSudo = true;
@@ -495,7 +493,6 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
       const name = user();
       const command = operatorCommand();
       if (!SAFE_USER.test(name)) return { ok: false, reason: "failed", message: `This server's user name (${JSON.stringify(name)}) can't be passed to Tailscale.`, command };
-      cache = null;
       const args = ["set", `--operator=${name}`];
       try {
         if (isRoot()) await run("tailscale", args, { timeoutMs: RUN_TIMEOUT_MS });
