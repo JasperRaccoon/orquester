@@ -72,8 +72,9 @@ pub fn answers_to_xai_response(params: &XaiAskUserQuestionParams, answers: &Map<
         if values.is_empty() {
             continue;
         }
-        // The last of two options with one label wins.
-        let resolved: Vec<_> = values.iter().map(|value| (*value, question.options.iter().rfind(|option| option.label == *value))).collect();
+        // Trimmed like the answers: the card sends a padded label back as it is. The last of two options with one label wins.
+        let resolved: Vec<_> =
+            values.iter().map(|value| (*value, question.options.iter().rfind(|option| str16::trim(&option.label) == *value))).collect();
 
         let selected: Vec<String> = resolved.iter().filter_map(|(_, option)| Some(option.as_ref()?.label.clone())).collect();
         let notes: Vec<&str> = resolved.iter().filter(|(_, option)| option.is_none()).map(|(value, _)| *value).collect();

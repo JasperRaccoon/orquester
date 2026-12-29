@@ -75,7 +75,8 @@ export function answersToXaiResponse(
     if (values.length === 0) {
       continue;
     }
-    const byLabel = new Map(question.options.map((option) => [option.label, option]));
+    // Trimmed like the answers: the card sends a padded label back as it is.
+    const byLabel = new Map(question.options.map((option) => [option.label.trim(), option]));
     const resolved = values.map((value) => ({ value, option: byLabel.get(value) }));
 
     const selected = resolved

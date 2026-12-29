@@ -42,6 +42,18 @@ test("an array of answers is accepted, trimmed, and blanks dropped", () => {
   });
 });
 
+test("an option whose label has surrounding whitespace is still the user's pick", () => {
+  const padded: XaiAskUserQuestionParams = {
+    ...REAL,
+    questions: [{ question: TEXT, options: [{ label: "alpha.txt ", preview: "creates alpha" }], multiSelect: null }]
+  };
+  assert.deepEqual(answersToXaiResponse(padded, { [TEXT]: "alpha.txt " }), {
+    outcome: "accepted",
+    answers: { [TEXT]: ["alpha.txt "] },
+    annotations: { [TEXT]: { preview: "creates alpha" } }
+  });
+});
+
 test("free text that matches no option becomes `Other` plus a note", () => {
   const response = answersToXaiResponse(REAL, { [TEXT]: "gamma.txt" });
   assert.deepEqual(response.answers, { [TEXT]: ["Other"] });

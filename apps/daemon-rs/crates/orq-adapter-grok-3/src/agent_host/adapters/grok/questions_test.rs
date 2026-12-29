@@ -51,6 +51,17 @@ fn an_array_of_answers_is_trimmed_and_blanks_dropped() {
     assert_eq!(response, json!({ "outcome": "accepted", "answers": { (TEXT): ["alpha.txt", "beta.txt"] } }));
 }
 
+/// an option whose label has surrounding whitespace is still the user's pick
+#[test]
+fn an_option_with_a_padded_label_is_still_the_users_pick() {
+    let mut params = real();
+    params.questions[0].options =
+        vec![XaiAskUserQuestionOption { label: "alpha.txt ".into(), preview: Some("creates alpha".into()), ..Default::default() }];
+    let response = respond(&params, json!({ (TEXT): "alpha.txt " }));
+    assert_eq!(response.answers, answers(&["alpha.txt "]));
+    assert_eq!(annotation(&response), Some(XaiAnswerAnnotation { notes: None, preview: Some("creates alpha".into()) }));
+}
+
 /// free text that matches no option becomes `Other` plus a note
 #[test]
 fn free_text_becomes_other_plus_a_note() {
