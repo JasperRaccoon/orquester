@@ -10,7 +10,7 @@ import {
   Input,
   Modal
 } from "../ui";
-import { ApiError } from "../../lib/api-client";
+import { apiErrorText } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { DialogHeader } from "../right-rail/workflows/dialog-parts";
 import { Field, SelectTrigger } from "./dialog-parts";
@@ -56,7 +56,7 @@ export const NewWorkspaceModal: React.FC<{ open: boolean; onClose: () => void }>
       await createWorkspace(name.trim(), accountId ?? undefined);
       close();
     } catch (err) {
-      setError((err instanceof ApiError ? err.serverMessage : null) ?? "Could not create the workspace. Try again.");
+      setError(apiErrorText(err, "Could not create the workspace. Try again."));
     } finally {
       setBusy(false);
     }
