@@ -3,9 +3,9 @@
 //! The approval card of `control_desktop`. Pure: built from the frozen arguments and the desktop as `/api/desktops` lists it. Env values
 //! are shown in full: the agent wrote them, so masking would only hide them from the user. Keys that change which code runs
 //! ([`LOADER_KEYS`]) get a warning.
-use super::{caution, code, fields, row, text, untitled_fields};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, DesktopAppSummary, DesktopSize, DesktopWindow, agent_adapter_label};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, fields, row, text, untitled_fields};
 use orq_mcp_catalog_1::mcp::catalog::contract::ApprovalPreview;
 use rt::str16;
 

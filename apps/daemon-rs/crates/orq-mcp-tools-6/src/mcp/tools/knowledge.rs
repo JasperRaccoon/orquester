@@ -39,7 +39,7 @@ use orq_api_5::api_pkg::{
     UpdateKnowledgeEntryRequest, knowledge_citation, knowledge_routes, knowledge_worker_text_size,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok, tool_error};
 use orq_mcp_1::mcp::result::{cap_text, clip_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolAnnotations, ToolSpec,
@@ -128,10 +128,6 @@ const CONCEPT_ENTRY_IDS_MAX: usize = 200;
 
 /// Collection id → name.
 type Names = IndexMap<String, String>;
-
-fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
-    ToolError::new(code, message).into()
-}
 
 async fn call<T: DeserializeOwned>(api: &dyn DaemonApi, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<T> {
     expect_ok(api.request(method, path, opts).await?)

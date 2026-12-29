@@ -10,11 +10,10 @@
 //!
 //! The steer-and-await path (`dispatch_turn` with `wait`, `await_turn`) serves an old agent host's `thread_send {wait}` alias;
 //! `reply: "none"` is `dispatch_turn` without the wait.
-use super::{object_of, row, set, set_text, spread};
 use indexmap::IndexMap;
 use orq_agent_chat_2::agent_chat::waits::as_waiter;
 use orq_api_5::api_pkg::{
-    AgentConversationHome, ApprovalPreviewFieldRow, ApprovalPreviewSection, CreateSessionRequest, RegistryKind, SessionStatus,
+    AgentConversationHome, ApprovalPreviewFieldRow, CreateSessionRequest, RegistryKind, SessionStatus,
     SessionSummary, ToolsetId,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -29,7 +28,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes, to_safe_tool_error};
 use orq_mcp_2::mcp::addressing::{caller_host_path, canonical_project, real_path_in_sandbox, resolve_project};
 use orq_mcp_2::mcp::attachments::{ATTACHMENT_INPUT_SCHEMA, AttachmentInput, MAX_ATTACHMENTS, UploadInlineAttachmentsOptions, upload_inline_attachments};
@@ -41,9 +40,10 @@ use orq_mcp_4::mcp::profiles::{ResolvedProfile, resolve_profile_arg};
 use orq_mcp_4::mcp::reads::{SendCommandOptions, list_sessions, read_session, read_thread, read_thread_head, require_chat_session, send_command};
 use orq_mcp_4::mcp::views::{PendingRequestViews, SessionDetail, build_view_context, chat_detail, fit_detail};
 use orq_mcp_5::mcp::wait::{
-    Off, TurnBaseline, TurnOutcome, WaitForTurnOptions, WaitWhileWorkingOptions, WorkState, await_reply_subscription, pause, remaining_from, turn_baseline,
+    SessionEvents, TurnBaseline, TurnOutcome, WaitForTurnOptions, WaitWhileWorkingOptions, WorkState, await_reply_subscription, remaining_from, turn_baseline,
     wait_for_turn, wait_while_working,
 };
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ProvenanceOptions, ScopeClaim, ScopeContext, ScopeReads,
     ScopeSelf, ThreadCaller, Tier, ToolSpec, define_tool,
@@ -52,13 +52,13 @@ use orq_mcp_gate_1::mcp::gate::turn_policy::{NEW_SESSION, opened_thread_runtime_
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BOX_ACCOUNT_PIN, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
 use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, agent_label, chat_thread_ref, session_card, session_claim};
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA, RUNTIME_MODE_SCHEMA};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set, set_text};
 use rt::path::{is_absolute, relative, resolve};
 use rt::promise::Deferred;
 use rt::time::monotonic_ms;
 use rt::{Promise, Result, crypto, date, fs, str16};
 use serde::{Deserialize, Serialize};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use zod::z;
@@ -249,53 +249,12 @@ fn turns_over_before(checked: &ThreadSnapshotPayload, summary: &SessionSummary) 
     turns.filter(|(_, state)| SETTLED_TURN_STATES.contains(state)).filter_map(|(id, _)| json::non_empty(id.as_deref()).map(str::to_owned)).collect()
 }
 
-/// What the bus says about one session while a wait on it goes on.
-#[derive(Default)]
-struct Heard {
-    events: Cell<u64>,
-    closed: Cell<bool>,
-    wake: RefCell<Option<Deferred<()>>>,
-}
-
-impl Heard {
-    /// Listens until the returned guard drops.
-    fn listen(api: &dyn DaemonApi, session_id: &str) -> (Rc<Self>, Off) {
-        let heard = Rc::new(Self::default());
-        let (listener, id) = (heard.clone(), session_id.to_owned());
-        let off = Off(api.subscribe(Rc::new(move |event| {
-            if event.channel != "sessions" || json::get_str(&event.payload, &["id"]) != Some(&id) {
-                return Ok(());
-            }
-            listener.events.set(listener.events.get() + 1);
-            if event.r#type == "session.closed" {
-                listener.closed.set(true);
-            }
-            let wake = listener.wake.take();
-            if let Some(wake) = wake {
-                wake.resolve(());
-            }
-            Ok(())
-        })));
-        (heard, off)
+/// The refusal of a wait whose session was closed.
+fn check_open(events: &SessionEvents, session_id: &str) -> Result<()> {
+    if events.closed() {
+        return Err(ToolError::new("SESSION_NOT_FOUND", format!("Session \"{session_id}\" was closed while waiting.")).into());
     }
-
-    fn check_open(&self, session_id: &str) -> Result<()> {
-        if self.closed.get() {
-            return Err(ToolError::new("SESSION_NOT_FOUND", format!("Session \"{session_id}\" was closed while waiting.")).into());
-        }
-        Ok(())
-    }
-
-    /// Until the next event about the session, `ms` or an abort; at once when one came after `seen` was read.
-    async fn next(&self, seen: u64, ms: f64, ctx: &ScopeContext) {
-        if self.events.get() != seen {
-            return;
-        }
-        let wake = Deferred::new();
-        self.wake.replace(Some(wake.clone()));
-        pause(ms, &ctx.signal, wake).await;
-        self.wake.replace(None);
-    }
+    Ok(())
 }
 
 /// The wait, then the detail the result is built from. A needs-input the snapshot does not confirm is no outcome: the summary trails
@@ -311,10 +270,10 @@ async fn await_turn(
     timeout_ms: f64,
 ) -> Result<(TurnOutcome, SessionDetail)> {
     let remaining = remaining_from(timeout_ms, &ctx.now);
-    let (heard, _off) = Heard::listen(&*ctx.api, session_id);
+    let events = SessionEvents::new(&*ctx.api, [session_id]);
     loop {
-        heard.check_open(session_id)?;
-        let seen = heard.events.get();
+        check_open(&events, session_id)?;
+        let seen = events.count();
         let opts = WaitForTurnOptions { timeout_ms: remaining().max(0.0), signal: ctx.signal.clone(), now: ctx.now.clone() };
         let waited = wait_for_turn(&*ctx.api, session_id, &baseline, opts).await?;
         let outcome = waited.outcome;
@@ -336,7 +295,7 @@ async fn await_turn(
             return Ok((TurnOutcome::Timeout, session));
         }
         // Nothing about the session moved since that verdict: wait until something does.
-        heard.next(seen, left.min(STALE_RECHECK_MS), ctx).await;
+        events.next(seen, left.min(STALE_RECHECK_MS), &ctx.signal).await;
     }
 }
 
@@ -489,13 +448,13 @@ async fn await_goal_answer(
             failed: rows.iter().any(|r| r.failed),
         })
     };
-    let (heard, _off) = Heard::listen(&*ctx.api, session_id);
+    let events = SessionEvents::new(&*ctx.api, [session_id]);
     // Since when the session has been up, and since when the first goal update has been in.
     let mut up = None;
     let mut settling = None;
     loop {
-        heard.check_open(session_id)?;
-        let events = heard.events.get();
+        check_open(&events, session_id)?;
+        let heard = events.count();
         let snap = read_thread(&*ctx.api, session_id).await?;
         let rows = goal_answer_rows(&snap.items, input, seen);
         if rows.iter().any(|r| r.settles) {
@@ -512,12 +471,8 @@ async fn await_goal_answer(
             return Ok(answer_of(&rows));
         }
         // Nothing about the session moved during that read: wait until something does, or look again shortly.
-        heard.next(events, left.min(GOAL_ANSWER_RECHECK_MS), ctx).await;
+        events.next(heard, left.min(GOAL_ANSWER_RECHECK_MS), &ctx.signal).await;
     }
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// The plan the GUI's Implement button sends: the LATEST proposed plan, unless a later user message already implemented it. That is the
@@ -743,7 +698,7 @@ async fn converse(ctx: &CallContext, caller: &ThreadCaller, target: &Target, inp
             wait_failure(&failure.code, &failure.message)
         }
     };
-    spread(&mut result, answer);
+    result.extend(answer);
     Ok(result)
 }
 
@@ -1071,7 +1026,7 @@ async fn send_from_chat(
             if planned {
                 set(&mut result, "planMode", true);
             }
-            spread(&mut result, reference);
+            result.extend(reference);
             return Ok(result);
         }
         // The legacy `thread_send {wait}` alias: the old semantics: a working target is steered and that turn waited on; a timeout
@@ -1084,14 +1039,14 @@ async fn send_from_chat(
             set(&mut result, "notice", UNTRUSTED_NOTICE);
         }
         set(&mut result, "sessionId", &summary.id);
-        spread(&mut result, object_of(&sent));
+        result.extend(object_of(&sent));
         if let Some(words) = words {
             set(&mut result, "reply", words);
             if truncated {
                 set(&mut result, "replyTruncated", true);
             }
         }
-        spread(&mut result, reference);
+        result.extend(reference);
         return Ok(result);
     }
     let input = ConverseInput { text: input, reply, origin: ThreadMessageOrigin::Sent, interaction_mode, attachments, timeout_seconds, tool: "send_message" };
@@ -1100,11 +1055,11 @@ async fn send_from_chat(
         set(&mut result, "notice", notice);
     }
     set(&mut result, "sessionId", &summary.id);
-    spread(&mut result, answered);
+    result.extend(answered);
     if planned {
         set(&mut result, "planMode", true);
     }
-    spread(&mut result, reference);
+    result.extend(reference);
     Ok(result)
 }
 
@@ -1566,9 +1521,9 @@ async fn approve_create_session(args: CreateArgs, ctx: ScopeContext) -> Result<A
         let default = if args.delegate { ThreadReplyMode::Notify } else { ThreadReplyMode::None };
         rows.push(row("Reply", args.reply.unwrap_or(default).as_str()));
     }
-    let mut sections = vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows }];
+    let mut sections = vec![fields("Request", rows)];
     if let Some(prompt) = &args.prompt {
-        sections.push(ApprovalPreviewSection::Text { title: Some("First message".to_owned()), text: prompt.clone(), partial: None });
+        sections.push(titled_text("First message", prompt));
     }
     let base = ApprovalPreview {
         title: format!("{} wants to open a chat in {place}", agent_label(&ctx.caller)),
@@ -1873,7 +1828,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
         chat_thread_ref(&ctx.caller, &sessions, &summary, Some(relation))
     };
     let Some(prompt) = &args.prompt else {
-        spread(&mut created, reference);
+        created.extend(reference);
         return Ok(created);
     };
     let origin = if args.delegate { ThreadMessageOrigin::Delegated } else { ThreadMessageOrigin::Opened };
@@ -1899,9 +1854,9 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     if let Some(notice) = json::delete(&mut first, "notice") {
         set(&mut result, "notice", notice);
     }
-    spread(&mut result, created);
-    spread(&mut result, first);
-    spread(&mut result, reference);
+    result.extend(created);
+    result.extend(first);
+    result.extend(reference);
     Ok(result)
 }
 

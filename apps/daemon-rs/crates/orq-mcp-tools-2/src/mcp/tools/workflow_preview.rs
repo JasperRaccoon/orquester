@@ -17,10 +17,10 @@
 //! The last two read the daemon's reference index (`workflow_routes.workflow_references` / `prompt_references`), which the workflow
 //! store keeps in step with every save; an answer the index cannot give (a definition this build cannot read) is `None` here, and
 //! callers fail closed.
-use super::{caution, code, diff, fields, flagged_row, is_full_access, row, titled_text};
+use super::is_full_access;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewSection, ApprovalPreviewWarningLevel,
+    ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewSection,
     GetWorkflowResponse, GitRepoRef, GraphLike, NodeConfigView, NodeLike, TriggerSummaryOptions, WORKFLOW_LIMITS, Workflow, WorkflowEdge,
     WorkflowInputDecl, WorkflowInputError, WorkflowInputType, WorkflowLoopSessionMode, WorkflowMembers, WorkflowNode, WorkflowNodeConfig,
     WorkflowNodeType, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, downstream_of, is_trigger_type, members_of,
@@ -31,6 +31,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonR
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
 use orq_mcp_1::mcp::result::clip_text;
 use orq_mcp_2::mcp::addressing::{canonical_project, project_names_for};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, diff, fields, flagged_row, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, CallApprovalOutcome, PendingProject, ScopeClaim, ToolCaller};
 use rt::uri::encode_uri_component;
 use rt::{Regex, Result, crypto, json, num, re, sort, str16};
@@ -637,10 +638,8 @@ pub fn changes_secret_use<G: GraphLike + ?Sized>(after: &G, touched: &IndexSet<S
 }
 
 /// The card's note when [`changes_secret_use`]: why no grant is offered.
-pub static SECRET_USE_NOTE: LazyLock<ApprovalPreviewSection> = LazyLock::new(|| ApprovalPreviewSection::Warning {
-    level: ApprovalPreviewWarningLevel::Caution,
-    text: "This changes a block that reads a workflow secret (or what feeds it): a chat grant never covers such a change, so it asks you every time."
-        .into(),
+pub static SECRET_USE_NOTE: LazyLock<ApprovalPreviewSection> = LazyLock::new(|| {
+    caution("This changes a block that reads a workflow secret (or what feeds it): a chat grant never covers such a change, so it asks you every time.")
 });
 
 /// Whether a chat grant could be offered on this card at all (the executor and the port decide; this only keeps the card's wording

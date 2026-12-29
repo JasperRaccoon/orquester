@@ -93,7 +93,7 @@ fn read_activity(activity: &Value) -> SessionActivity {
 }
 
 /// Ends the subscription with the wait, however it ends (`finally { off(); }`).
-pub struct Off(pub Subscription);
+struct Off(Subscription);
 impl Drop for Off {
     fn drop(&mut self) {
         self.0.off();
@@ -102,7 +102,7 @@ impl Drop for Off {
 
 /// Until `wake` settles, `ms` (cut to whole milliseconds, as Node's timers do) passes, or `signal` aborts from now on. Its timer and
 /// its abort listener end with it.
-pub async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
+async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
     struct End<'a>(&'a AbortSignal, u64, Timer);
     impl Drop for End<'_> {
         fn drop(&mut self) {
@@ -121,13 +121,72 @@ pub async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
     wake.promise().await
 }
 
-/// `opts.timeoutMs` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are real, and
+/// `timeout_ms` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are real, and
 /// a frozen `now` (the tools' test contexts) must never stop a timeout.
 pub fn remaining_from(timeout_ms: f64, now: &NowFn) -> impl Fn() -> f64 + use<> {
     let now = now.clone();
     let started_at = now();
     let started_mono = monotonic_ms();
     move || timeout_ms - ((now() - started_at) as f64).max(monotonic_ms() - started_mono)
+}
+
+/// What a [`SessionEvents`] and its bus listener share.
+#[derive(Default)]
+struct Heard {
+    count: Cell<u64>,
+    closed: Cell<bool>,
+    wake: RefCell<Option<Deferred<()>>>,
+}
+
+/// What the bus says about some sessions while a wait on them goes on, until it drops.
+pub struct SessionEvents {
+    heard: Rc<Heard>,
+    _off: Off,
+}
+
+impl SessionEvents {
+    /// Listens to the sessions `ids`.
+    pub fn new(api: &dyn DaemonApi, ids: impl IntoIterator<Item: Into<String>>) -> Self {
+        let watched: IndexSet<String> = ids.into_iter().map(Into::into).collect();
+        let heard = Rc::new(Heard::default());
+        let listener = heard.clone();
+        let off = Off(api.subscribe(Rc::new(move |event| {
+            if event.channel != "sessions" || !json::get_str(&event.payload, &["id"]).is_some_and(|id| watched.contains(id)) {
+                return Ok(());
+            }
+            listener.count.set(listener.count.get() + 1);
+            if event.r#type == "session.closed" {
+                listener.closed.set(true);
+            }
+            let wake = listener.wake.take();
+            if let Some(wake) = wake {
+                wake.resolve(());
+            }
+            Ok(())
+        })));
+        Self { heard, _off: off }
+    }
+
+    /// Events so far: read before the reads a wait decides by, and given to [`Self::next`].
+    pub fn count(&self) -> u64 {
+        self.heard.count.get()
+    }
+
+    /// One of them was closed.
+    pub fn closed(&self) -> bool {
+        self.heard.closed.get()
+    }
+
+    /// Until the next event, `ms` or an abort; at once when one came after `seen` was read.
+    pub async fn next(&self, seen: u64, ms: f64, signal: &AbortSignal) {
+        if self.count() != seen {
+            return;
+        }
+        let wake = Deferred::new();
+        self.heard.wake.replace(Some(wake.clone()));
+        pause(ms, signal, wake).await;
+        self.heard.wake.replace(None);
+    }
 }
 
 struct Watch<T> {
@@ -750,33 +809,13 @@ pub struct WaitWhileWorkingResult {
 pub async fn wait_while_working(api: &dyn DaemonApi, ids: &[String], opts: WaitWhileWorkingOptions) -> Result<WaitWhileWorkingResult> {
     let WaitWhileWorkingOptions { timeout_ms, signal, now, until, after_next_event } = opts;
     let until = until.unwrap_or_else(|| Rc::new(|state| state != WorkState::Working));
-    let watched: IndexSet<String> = ids.iter().cloned().collect();
     let remaining = remaining_from(timeout_ms, &now);
-    let events = Rc::new(Cell::new(0_u64));
-    let wake: Rc<RefCell<Option<Deferred<()>>>> = Rc::default();
-    let (counted, woken) = (events.clone(), wake.clone());
-    let _off = Off(api.subscribe(Rc::new(move |event| {
-        if event.channel != "sessions" || !json::get_str(&event.payload, &["id"]).is_some_and(|id| watched.contains(id)) {
-            return Ok(());
-        }
-        counted.set(counted.get() + 1);
-        let wake = woken.take();
-        if let Some(wake) = wake {
-            wake.resolve(());
-        }
-        Ok(())
-    })));
-    let until_event = async |left: f64| {
-        let resume = Deferred::new();
-        wake.replace(Some(resume.clone()));
-        pause(left.min(WORK_RECHECK_MS), &signal, resume).await;
-        wake.replace(None);
-    };
+    let events = SessionEvents::new(api, ids);
     if after_next_event && !signal.aborted() && remaining() > 0.0 {
-        until_event(remaining()).await;
+        events.next(events.count(), remaining().min(WORK_RECHECK_MS), &signal).await;
     }
     loop {
-        let seen = events.get();
+        let seen = events.count();
         let sessions = list_sessions(api, None).await?;
         // A summary that says busy (no open request) is working whatever the thread says: no thread read.
         let plainly_working = |id: &str| {
@@ -810,9 +849,7 @@ pub async fn wait_while_working(api: &dyn DaemonApi, ids: &[String], opts: WaitW
             }
             return Ok(WaitWhileWorkingResult { reports, timed_out: !ended && !signal.aborted(), cancelled: !ended && signal.aborted() });
         }
-        if events.get() == seen {
-            until_event(left).await;
-        }
+        events.next(seen, left.min(WORK_RECHECK_MS), &signal).await;
     }
 }
 

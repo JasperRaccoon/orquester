@@ -10,7 +10,6 @@ use super::session_access::{
     SessionCardMore, by_attention, canonical_projects, chat_frame, chat_notice, chat_thread_ref, has_content_rights, project_card, session_among_tabs,
     session_card, session_claim,
 };
-use super::{object_of, row, set};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{RegistryKind, SYSTEM_ACCOUNT_ID, SessionActivityState, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -29,6 +28,8 @@ use orq_mcp_4::mcp::reads::{SendCommandName, SendCommandOptions, find_session, l
 use orq_mcp_4::mcp::views::{
     CONTENT_OMITTED_HINT, build_view_context, chat_detail, detail_without_content, fit_detail, row_without_content, session_detail, session_view,
 };
+use orq_mcp_5::mcp::wait::{SessionEvents, remaining_from};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext,
     ScopeReads, ScopeSelf, Tier, ToolAnnotations, ToolSpec, define_tool,
@@ -36,12 +37,9 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 use orq_mcp_gate_1::mcp::gate::turn_policy::runtime_modes_up_to;
 use orq_mcp_tools_1::mcp::history::{ReadOlderHistoryOptions, read_older_history, unavailable_hint};
 use orq_mcp_tools_1::mcp::tools::boxes::{ACCOUNT_SPEND, BoxAccountExposure, box_account_card, exposed_box, require_box_account_card};
-use rt::events::Subscription;
-use rt::json::{self, Map, Value};
-use rt::time::{Timer, monotonic_ms, set_timeout};
-use rt::{Deferred, Result, intl, num, str16, uri};
+use rt::json::{self, Map, Value, object_of, set};
+use rt::{Result, intl, num, str16, uri};
 use serde::Deserialize;
-use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
@@ -1027,43 +1025,6 @@ struct RewindTarget<'a> {
     seq: i64,
 }
 
-/// Until `wake` settles, `ms` (cut to whole milliseconds, as Node's timers do) passes, or `signal` aborts from now on. Its timer and its
-/// abort listener end with it.
-async fn pause(ms: f64, signal: &rt::abort::AbortSignal, wake: Deferred<()>) {
-    struct End<'a>(&'a rt::abort::AbortSignal, u64, Timer);
-    impl Drop for End<'_> {
-        fn drop(&mut self) {
-            self.2.clear();
-            self.0.off(self.1);
-        }
-    }
-    let (timed, aborted) = (wake.clone(), wake.clone());
-    let timer = set_timeout(ms as i64, move || {
-        timed.resolve(());
-    });
-    let listener = signal.on_abort(move |_| {
-        aborted.resolve(());
-    });
-    let _end = End(signal, listener, timer);
-    wake.promise().await
-}
-
-/// What the bus said about the session while [`await_rewind`] waits.
-#[derive(Default)]
-struct Heard {
-    events: Cell<u64>,
-    closed: Cell<bool>,
-    wake: RefCell<Option<Deferred<()>>>,
-}
-
-/// Ends the subscription with the wait, however it ends.
-struct Off(Subscription);
-impl Drop for Off {
-    fn drop(&mut self) {
-        self.0.off();
-    }
-}
-
 /// The host answers `/revert` with `{seq}` long before the rollback runs: that is an effect (`orchestrator.rs` `revert_effect`), and an
 /// adapter's refusal leaves only a `checkpoint.revert.failed` row. So, as the GUI does (`waitForRewind`), the outcome is read off the
 /// thread: the rewind landed once at most `keep_turns` turns are started, or the first dropped one is gone (a turn sent right after the
@@ -1072,10 +1033,7 @@ impl Drop for Off {
 /// once. The bus listener, the timer and the abort listener are always removed.
 async fn await_rewind(ctx: &CallContext, session_id: &str, target: RewindTarget<'_>, known_failures: &HashSet<String>) -> Result<()> {
     let RewindTarget { keep_turns, first_dropped_turn_id, seq } = target;
-    // Elapsed time as wait.rs counts it: the larger of the caller's clock and the monotonic one.
-    let started_at = ctx.now();
-    let started_mono = monotonic_ms();
-    let remaining = || REWIND_WAIT_MS as f64 - ((ctx.now() - started_at) as f64).max(monotonic_ms() - started_mono);
+    let remaining = remaining_from(REWIND_WAIT_MS as f64, &ctx.now);
     // A retry would take a late failure row of THIS rewind for its own (the row names no command), and get_session shows no failure: so
     // the text says how to tell the outcome instead.
     let in_progress = || {
@@ -1084,31 +1042,16 @@ async fn await_rewind(ctx: &CallContext, session_id: &str, target: RewindTarget<
         );
         ToolError::with_detail("SESSION_BUSY", message, seq_detail(seq))
     };
-    let heard = Rc::new(Heard::default());
-    let (listener, id) = (heard.clone(), session_id.to_owned());
-    let _off = Off(ctx.api.subscribe(Rc::new(move |event| {
-        if event.channel != "sessions" || json::get_str(&event.payload, &["id"]) != Some(&id) {
-            return Ok(());
-        }
-        listener.events.set(listener.events.get() + 1);
-        if event.r#type == "session.closed" {
-            listener.closed.set(true);
-        }
-        let wake = listener.wake.take();
-        if let Some(wake) = wake {
-            wake.resolve(());
-        }
-        Ok(())
-    })));
+    let events = SessionEvents::new(&*ctx.api, [session_id]);
     loop {
-        if heard.closed.get() {
+        if events.closed() {
             let message = format!("Session \"{session_id}\" was closed while rewinding.");
             return Err(ToolError::with_detail("SESSION_NOT_FOUND", message, seq_detail(seq)).into());
         }
         if ctx.signal.aborted() {
             return Err(in_progress().into());
         }
-        let seen = heard.events.get();
+        let seen = events.count();
         let snap = read_thread(&*ctx.api, session_id).await?;
         let started = started_turns(&snap.turns);
         if started.len() <= keep_turns || !started.iter().any(|turn| turn.turn_id == first_dropped_turn_id) {
@@ -1122,12 +1065,7 @@ async fn await_rewind(ctx: &CallContext, session_id: &str, target: RewindTarget<
             return Err(in_progress().into());
         }
         // Nothing about the session moved during that read: wait until something does, or look again shortly.
-        if heard.events.get() == seen {
-            let wake = Deferred::new();
-            heard.wake.replace(Some(wake.clone()));
-            pause(left.min(REWIND_RECHECK_MS as f64), &ctx.signal, wake).await;
-            heard.wake.replace(None);
-        }
+        events.next(seen, left.min(REWIND_RECHECK_MS as f64), &ctx.signal).await;
     }
 }
 

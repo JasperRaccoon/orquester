@@ -7,7 +7,7 @@ use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
     BoxProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsEntryKind, ProjectFsLocation, locate_project_fs,
 };
 use orq_config_3::config_pkg::fs::{FsSandboxError, assert_inside_fs_root};
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
 use orq_mcp_1::mcp::result::whole_utf8_length;
 use rt::fs::{self, Dirent, FileHandle};
 use rt::path::{is_absolute, join};
@@ -44,11 +44,6 @@ impl ErrorClass for FsDirectoryError {
     fn own_keys(&self) -> &'static [&'static str] {
         &["code", "detail", "name"]
     }
-}
-
-/// `new ToolError("INVALID_ARGUMENT", message)`.
-fn invalid(message: &str) -> Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// The box error of a box that cannot be used, as the tools answer it.

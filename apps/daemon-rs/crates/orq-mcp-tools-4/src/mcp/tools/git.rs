@@ -2,18 +2,18 @@
 //!
 //! Catalog family module `git` (get_git_state): read-only views over the
 //! daemon's git routes, capped like get_turn_diff. No git write tools.
-use super::{object, set, tool_error};
+use super::object;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{GitDiffResponse, GitWorkingDiffResponse, ToolsetId};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, fitting_rows, result_bytes};
 use orq_mcp_2::mcp::addressing::{ProjectRef, caller_host_path, named_or_own_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolSpec, define_tool,
 };
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use rt::path::{is_absolute, relative, resolve};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;

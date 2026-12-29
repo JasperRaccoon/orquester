@@ -1427,6 +1427,23 @@ pub fn deep_equal(a: &Value, b: &Value) -> bool {
         _ => a == b,
     }
 }
+/// `object[key] = value`.
+pub fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
+    object.insert(key.to_owned(), to_value(&value));
+}
+/// `if (value) object[key] = value`.
+pub fn set_text(object: &mut Map<String, Value>, key: &str, value: Option<&str>) {
+    if let Some(value) = non_empty(value) {
+        set(object, key, value);
+    }
+}
+/// `{ ...value }` of something that serialises to an object; anything else spreads to nothing.
+pub fn object_of(value: &(impl Serialize + ?Sized)) -> Map<String, Value> {
+    match to_value(value) {
+        Value::Object(object) => object,
+        _ => Map::new(),
+    }
+}
 /// `{ ...target, ...source }` / `Object.assign(target, source)`: a key already there keeps its place. A source that is no object adds nothing.
 pub fn spread(target: &mut Map<String, Value>, source: &Value) {
     if let Value::Object(m) = source {

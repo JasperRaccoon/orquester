@@ -6,7 +6,7 @@
 //!
 //! The agent host loads this module statically (the catalog), so it reaches the daemon only through `ctx.api`: the preview browser,
 //! the page store and the image inlining all run in the daemon (`../../html-preview/`, `../../agent_chat/html_render_publish.rs`).
-use super::{chat_caller, object, object_of, own_chat_claim, set, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageReference, HTML_PREVIEW_MAX_WIDTH, HTML_PREVIEW_MIN_WIDTH, HTML_RENDER_COLUMN_WIDTH, HTML_RENDER_MAX_HEIGHT, HTML_RENDER_MAX_HTML_CHARS,
     HTML_RENDER_MAX_TITLE_LENGTH, HTML_RENDER_MIN_HEIGHT, HTML_RENDER_THEME_TOKENS, HTML_RENDER_TOOL_NAME, HtmlRenderAppearance,
@@ -21,7 +21,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use serde::Deserialize;
 use serde_json::json;
 use std::rc::Rc;

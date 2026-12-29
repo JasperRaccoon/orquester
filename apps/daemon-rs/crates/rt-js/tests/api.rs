@@ -152,9 +152,15 @@ fn json_helpers() {
     let mut map = json!({ "a": 1, "b": 2, "c": 3 }).as_object().cloned().unwrap();
     json::spread(&mut map, &json!({ "b": 9, "d": 4 }));
     json::spread(&mut map, &Value::Null);
+    json::set(&mut map, "c", 5);
+    json::set_text(&mut map, "e", Some("text"));
+    json::set_text(&mut map, "f", Some(""));
+    json::set_text(&mut map, "f", None);
     assert_eq!(json::delete(&mut map, "a"), Some(json!(1)));
     // `delete` keeps the order of the rest, and a value written again keeps its place.
-    assert_eq!(stringify(&map), r#"{"b":9,"c":3,"d":4}"#);
+    assert_eq!(stringify(&map), r#"{"b":9,"c":5,"d":4,"e":"text"}"#);
+    assert_eq!(json::object_of(&map), map);
+    assert!(json::object_of("text").is_empty());
     assert_eq!(json::string(&json!([1, null, "x", [2]])), "1,,x,2");
 }
 

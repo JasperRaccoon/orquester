@@ -5,10 +5,9 @@
 use super::session_access::{
     SessionCardMore, agent_label, by_attention, chat_thread_ref, has_content_rights, session_card, session_claim, thread_caller,
 };
-use super::{object_of, row, set};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_2::agent_chat::waits::register_wait;
-use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary, ToolsetId};
+use orq_api_5::api_pkg::{SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::UNTRUSTED_NOTICE;
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
@@ -18,11 +17,12 @@ use orq_mcp_4::mcp::views::{CONTENT_OMITTED_HINT, SessionView, build_view_contex
 use orq_mcp_5::mcp::wait::{
     WaitForAttentionOptions, WaitWhileWorkingOptions, WatchScope, WorkReport, read_work_report, wait_for_attention, wait_while_working,
 };
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
     ToolSpec, define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::{Result, date, path};
 use serde::Deserialize;
 use std::rc::Rc;
@@ -295,10 +295,7 @@ async fn approve_wait_for_session(args: WaitArgs, ctx: ScopeContext) -> Result<A
     Ok(ApprovalPreview {
         title: format!("{} wants to wait on chats in another project", agent_label(&ctx.caller)),
         scope_label: "Another project".to_owned(),
-        sections: vec![ApprovalPreviewSection::Fields {
-            title: Some("Request".to_owned()),
-            rows: vec![row("Action", "wait on the status of"), row(label, place), timeout],
-        }],
+        sections: vec![fields("Request", vec![row("Action", "wait on the status of"), row(label, place), timeout])],
         ..Default::default()
     })
 }

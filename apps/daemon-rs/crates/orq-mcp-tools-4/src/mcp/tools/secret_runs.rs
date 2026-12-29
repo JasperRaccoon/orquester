@@ -14,23 +14,24 @@
 //!
 //! Everything goes through `DaemonApi`: the list route, and the run operations (`secret_run_start` / `secret_run_read` /
 //! `secret_run_cancel`, bound to the calling chat's principal).
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, titled_text, tool_error, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AdminFamily, ApprovalPreviewSection, MachineResponse, SECRET_COMMAND_MAX_CHARS, SECRET_RUN_DEFAULT_TIMEOUT_MINUTES, SECRET_RUN_MAX_ENV,
+    AdminFamily, MachineResponse, SECRET_COMMAND_MAX_CHARS, SECRET_RUN_DEFAULT_TIMEOUT_MINUTES, SECRET_RUN_MAX_ENV,
     SECRET_RUN_MAX_SECRETS, SECRET_RUN_MAX_TIMEOUT_MINUTES, SECRET_RUN_OUTPUT_TAIL_BYTES, SecretRunShape, SecretRunStatus, SecretRunSummary,
     SecretSummary, SecretsListResponse, ToolApprovalRememberOption, ToolsetId, machine_routes, secret_allowed_command_allows, secrets_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonApi, DaemonApiOptional, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, SecretRunApproval, SecretRunStartRequest,
 };
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallApprovalOutcome, CallContext, MUTATING, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext,
     ScopeReads, ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolSpec, define_tool,
 };
 use rt::Result;
-use rt::json::{Map, Value};
+use rt::json::{Map, Value, set};
 use rt::path::{basename, join};
 use serde::Deserialize;
 use serde_json::json;
@@ -211,13 +212,7 @@ fn run_card(args: &RunArgs, check: RunCheck, caller: &ThreadCaller) -> ApprovalP
     let directory = args.cwd.as_deref().unwrap_or(if args.machine_id.is_some() { "The machine user's home" } else { "The project folder" });
     let limit = args.timeout_minutes.unwrap_or(SECRET_RUN_DEFAULT_TIMEOUT_MINUTES);
     let rows = vec![row("Secrets", &names), row("Runs on", &machine_name), row("Directory", directory), row("Time limit", format!("{limit} minutes"))];
-    let command = ApprovalPreviewSection::Code {
-        title: "Command".into(),
-        language: Some("bash".into()),
-        text: args.command.clone(),
-        partial: None,
-        sha256: None,
-    };
+    let command = code("Command", "bash", &args.command);
     let mut sections = vec![fields("The run", rows), command];
     if let Some(env) = args.env.as_ref().filter(|env| !env.is_empty()) {
         sections.push(fields("Plain variables", env.iter().map(|(name, value)| row(name, value)).collect()));

@@ -28,25 +28,26 @@
 //! Every read before an approval (scope, the card) is read-only: `?readOnly=1` lists upgrade no stored record.
 use super::desktop_preview::agent_label;
 use super::workflow_preview::workflows_referencing_prompt;
-use super::{caution, diff, fields, is_full_access, own_project_ref, plain_code, row, set, text, untitled_fields};
+use super::{is_full_access, plain_code};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    AdminFamily, ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewSection, ApprovalPreviewWarningLevel,
+    AdminFamily, ApprovalPreviewChange, ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewSection,
     CreateSavedPromptRequest, SAVED_PROMPT_BODY_MAX, SAVED_PROMPT_DESCRIPTION_MAX, SAVED_PROMPT_TAG_MAX, SAVED_PROMPT_TAGS_MAX, SAVED_PROMPT_TITLE_MAX,
     SAVED_PROMPT_WORKFLOW_USES_CHANGED, SavedPrompt, SavedPromptCreatorKind, SavedPromptWorkflowUse, TOOL_APPROVAL_REASON_MAX_CHARS, ToolsetId,
     UpdateSavedPromptRequest,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{daemon_error, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
-use orq_mcp_2::mcp::addressing::{CanonicalProject, TargetClass, canonical_project, classify_target, project_names_for, resolve_project};
+use orq_mcp_2::mcp::addressing::{CanonicalProject, TargetClass, canonical_project, classify_target, own_project_name, project_names_for, resolve_project};
 use orq_mcp_4::mcp::reads::list_sessions;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, danger, diff, fields, row, text, untitled_fields};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
     ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolSpec, closed_world, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::agent_profile_preview::unified_diff;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use rt::path::join;
 use rt::uri::encode_uri_component;
 use rt::{Result, intl, sort, str16};
@@ -56,10 +57,6 @@ use std::rc::Rc;
 use zod::z;
 
 const ROUTE: &str = "/api/saved-prompts";
-
-fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
-    ToolError::new(code, message).into()
-}
 
 // Reads
 
@@ -74,7 +71,7 @@ struct Place {
 /// `project` resolved; a chat caller naming none means its own project (none: the global prompts).
 async fn place_of(project: Option<&str>, ctx: &ScopeContext) -> Result<Place> {
     let caller = ctx.caller.thread();
-    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_ref(caller)) else { return Ok(Place::default()) };
+    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_name(caller)) else { return Ok(Place::default()) };
     let names = resolve_project(&*ctx.api, &r#ref, caller).await?;
     let (Some(workspace), Some(name)) = (json::non_empty(names.workspace.as_deref()), json::non_empty(names.name.as_deref())) else {
         return Err(tool_error("PROJECT_NOT_FOUND", "Saved prompts belong to a project inside a workspace."));
@@ -594,7 +591,7 @@ async fn preview(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPreview>
     if !uses.is_empty() {
         let who = if uses.len() == 1 { "A workflow runs".to_owned() } else { format!("{} workflows run", uses.len()) };
         let effect = if deletes { "deleting it breaks their agent blocks" } else { "the change applies to their next runs" };
-        sections.push(ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Danger, text: format!("{who} this prompt: {effect}.") });
+        sections.push(danger(format!("{who} this prompt: {effect}.")));
         let item = |r#use: &SavedPromptWorkflowUse| ApprovalPreviewChange {
             label: r#use.name.clone(),
             change: ApprovalPreviewChangeKind::Changed,

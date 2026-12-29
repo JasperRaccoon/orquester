@@ -5,7 +5,6 @@
 //! `project: "all"` is never carded: below Full access it is narrowed to the projects the caller may read without one (`auto`: its
 //! workspace; below: its own project).
 use super::session_access::{canonical_projects, project_card};
-use super::{row, set};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{RegistryKind, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -16,10 +15,11 @@ use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, cap_text, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::list_sessions;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolSpec, define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use rt::{Result, str16};
 use serde::Deserialize;
 use std::rc::Rc;

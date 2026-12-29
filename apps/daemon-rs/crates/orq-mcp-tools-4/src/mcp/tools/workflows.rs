@@ -13,11 +13,11 @@
 //! re-verifies them (`PREVIEW_STALE`). `set_workflow_secret` takes no value from a chat caller: the user types it into the card.
 //! External callers are full trust (no card).
 use super::workflows_guide::WORKFLOW_AUTHORING_GUIDE;
-use super::{caution, fields, object, object_of, row, set, titled_text, tool_error, with_body, with_query};
+use super::{object, with_body, with_query};
 use futures::future::select;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
-    AdminFamily, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewSection, ApprovalPreviewWarningLevel, EXPRESSION_PREVIEW_LIMITS,
+    AdminFamily, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewSection, EXPRESSION_PREVIEW_LIMITS,
     GATE_NOT_DECIDER_MESSAGE, PatchEnvironment, TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES, ToolApprovalSecretField, ToolsetId, ValidateWorkflowInputOptions,
     WORKFLOW_LIMITS, WORKFLOW_NODE_NAME_PATTERN, WORKFLOWS_CHANNEL, Workflow, WorkflowInputDecl, WorkflowNode, WorkflowNodeType,
     WorkflowPatchError, WorkflowProblem, WorkflowProblemSeverity, WorkflowProject, WorkflowRunStatus, apply_workflow_patch, approval_preview_bytes,
@@ -25,9 +25,10 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::{WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, json_bytes, result_bytes, whole_utf8_length};
-use orq_mcp_2::mcp::addressing::resolve_project;
+use orq_mcp_2::mcp::addressing::{own_project_name, resolve_project};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, fields, flagged_row, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim,
     ScopeContext, ScopeReads, ThreadCaller, Tier, ToolArgs, ToolCaller, ToolSpec, define_tool,
@@ -42,8 +43,7 @@ use orq_mcp_tools_2::mcp::tools::workflow_preview::{
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
-use rt::json::{self, Map, Value};
-use rt::path::{basename, join};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::time::{monotonic_ms, timeout};
 use rt::{Deferred, Regex, Result, buffer, str16};
 use serde::Deserialize;
@@ -79,10 +79,6 @@ const INPUTS_NOTE: &str = "run_workflow's input must be an object of these input
 const PREVIEW_TRUNCATION_NOTE: &str = "Results listed in truncatedFields were cut to fit (they end in \"… [truncated]\"); preview fewer templates, or a narrower path, to see more.";
 /// The card's masked field: the one place a chat caller's secret value comes from.
 const SECRET_FIELD: &str = "value";
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    tool_error("INVALID_ARGUMENT", message)
-}
 
 // The daemon's JSON: TS only casts it, so the views read it as it is
 
@@ -165,12 +161,6 @@ async fn home_read(ctx: &ScopeContext, project: Option<&WorkflowProject>) -> Sco
 async fn workflow_home(ctx: &ScopeContext, workflow_id: &str) -> Result<ScopeClaim> {
     let workflow = read_workflow(&*ctx.api, workflow_id).await?.workflow;
     Ok(home_read(ctx, Some(&workflow.project)).await)
-}
-
-/// The caller's own project as a `project` argument, for chat callers that named none.
-fn own_project_arg(ctx: &ScopeContext) -> Option<String> {
-    let caller = ctx.caller.thread().filter(|caller| !caller.project_path.is_empty() && !caller.workspace.is_empty())?;
-    Some(join(&[&ctx.api.workspaces_dir(), &caller.workspace, &basename(&caller.project_path)]))
 }
 
 fn run_summary_view(run: &Value) -> Map<String, Value> {
@@ -1390,13 +1380,9 @@ struct ListWorkflowsArgs {
 
 /// The path of the named project, else (chat) of the caller's own; `None`: neither.
 async fn project_path(ctx: &ScopeContext, project: Option<&str>) -> Result<Option<String>> {
-    if let Some(project) = project {
-        return Ok(Some(resolve_project(&*ctx.api, project, ctx.caller.thread()).await?.path));
-    }
-    match own_project_arg(ctx) {
-        Some(own) => Ok(Some(resolve_project(&*ctx.api, &own, None).await?.path)),
-        None => Ok(None),
-    }
+    let caller = ctx.caller.thread();
+    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_name(caller)) else { return Ok(None) };
+    Ok(Some(resolve_project(&*ctx.api, &r#ref, caller).await?.path))
 }
 
 /// list_workflows' project: the argument, else (chat) the caller's own; `None` = every workflow (external only).
@@ -1715,7 +1701,7 @@ async fn update_card(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
     }
     sections.extend(diff.sections);
     sections.extend(callers.sections);
-    sections.push(json_code("Ops", json::stringify_pretty(&args.ops, 2)));
+    sections.push(code("Ops", "json", json::stringify_pretty(&args.ops, 2)));
     sections.push(workflow_fields(&after, &dir, Some("The workflow after the change")));
     let children_join_grant = !secret_use && union_grantable(api, &union, &ctx.caller).await;
     sections.extend(union_sections(api, &union, &ctx.caller, UnionSectionsOptions { children_join_grant }).await);
@@ -1746,11 +1732,6 @@ async fn update_card(args: UpdateArgs, ctx: ScopeContext) -> Result<ApprovalPrev
         preview.ungrantable = Some(true);
     }
     Ok(preview)
-}
-
-/// A JSON text of a card.
-fn json_code(title: &str, text: String) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Code { title: title.to_owned(), language: Some("json".to_owned()), text, partial: None, sha256: None }
 }
 
 async fn run_update(args: UpdateArgs, ctx: CallContext) -> Result<Map<String, Value>> {
@@ -1889,14 +1870,11 @@ async fn delete_card(args: WorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     let callers = caller_parts(caller_list.as_deref(), CallerVerb::Delete);
     let cancels = if runs.active > 0 { format!(", cancels its {} active run(s)", runs.active) } else { String::new() };
     let mut sections = vec![
-        ApprovalPreviewSection::Warning {
-            level: ApprovalPreviewWarningLevel::Danger,
-            text: format!(
-                "Deletes the workflow for good{cancels} and removes its {} recorded run(s) and {} own secret(s). This cannot be undone.",
-                runs.total,
-                own.len()
-            ),
-        },
+        danger(format!(
+            "Deletes the workflow for good{cancels} and removes its {} recorded run(s) and {} own secret(s). This cannot be undone.",
+            runs.total,
+            own.len()
+        )),
         workflow_fields(&workflow, &api.workspaces_dir(), None),
         fields(
             "Removed with it",
@@ -2179,10 +2157,6 @@ struct RunWorkflowArgs {
     force: bool,
 }
 
-fn flagged_row(label: &str, value: &str) -> ApprovalPreviewFieldRow {
-    ApprovalPreviewFieldRow { state: Some(ApprovalPreviewFieldState::Flagged), ..row(label, value) }
-}
-
 async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
     let api = &*ctx.api;
     let read = read_workflow(api, &args.workflow_id).await?;
@@ -2213,7 +2187,7 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     // With declared inputs, the input as the run stores it (defaults applied).
     let title = if checked.is_some() { "Input ({{ trigger.input }}, defaults applied)" } else { "Input ({{ trigger.input }})" };
     let run_input = checked.map_or(args.input, |checked| checked.value);
-    let input_section = json_code(title, run_input.map_or_else(|| "null".to_owned(), |input| json::stringify_pretty(&input, 2)));
+    let input_section = code(title, "json", run_input.map_or_else(|| "null".to_owned(), |input| json::stringify_pretty(&input, 2)));
     let problem_parts = problem_sections(&read.problems);
     // (Callers are not checked here: running a workflow another workflow calls does not change what that one runs; only an update or a
     // delete does.)
@@ -2256,10 +2230,7 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     let outline: Vec<String> =
         blocks.map(|node| format!("{} · {}{}", node.node_type(), node.name, if node.disabled == Some(true) { " (disabled)" } else { "" })).collect();
     let mut compact = vec![
-        ApprovalPreviewSection::Warning {
-            level: ApprovalPreviewWarningLevel::Danger,
-            text: "This workflow is too large to show here — open it in Workflows to review every block before approving.".to_owned(),
-        },
+        danger("This workflow is too large to show here — open it in Workflows to review every block before approving."),
         run_fields,
         input_section,
     ];

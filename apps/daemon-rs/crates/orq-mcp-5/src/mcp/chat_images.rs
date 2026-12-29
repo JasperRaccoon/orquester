@@ -26,7 +26,7 @@ use orq_config_3::config_pkg::{agent_chat_pending_attachments_dir, agent_chat_th
 use orq_contracts_1::mcp::daemon_api_contract::{
     ChatImageRoots, DaemonApi, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse, UploadAttachmentMeta,
 };
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_4::mcp::reads::read_thread;
 use orq_mcp_catalog_1::mcp::catalog::contract::{ThreadCaller, ToolCaller};
@@ -75,10 +75,6 @@ pub struct ResolvedChatImage {
 /// How many pages of older history `recent:N` reads past the retained window before giving up.
 const RECENT_HISTORY_PAGES: usize = 5;
 const CAP_MIB: i64 = MAX_TURN_IMAGE_BYTES / (1024 * 1024);
-
-fn invalid(message: impl Into<String>) -> Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
-}
 
 fn not_allowed() -> Error {
     ToolError::new("PATH_NOT_ALLOWED", "path is not allowed: only the workspaces, this chat's attachments and the temp folders.").into()

@@ -6,8 +6,9 @@
 //! Scope: a project's lists claim that project (the gate's matrix). A workspace's own lists belong to no project: they claim
 //! that workspace (`ScopeClaim::workspaces`). In the caller's own workspace they are the caller's; in another workspace the same rule
 //! applies as for a project there — a read below Full access is a card, a write always a card — and never a grant.
-use super::{object, object_of, set, tool_error};
+use super::object;
 use orq_api_5::api_pkg::{TodoItemRef, ToolsetId, UpdateTodoRequest};
+use orq_mcp_1::mcp::errors::tool_error;
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
 use orq_mcp_1::mcp::todo_tools::{
     TodoProjection, TodoSelector, create_todo_list, delete_todo_list, list_todo_lists, todo_list_ref, toggle_todo_item, update_todo_list,
@@ -18,7 +19,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
     define_tool,
 };
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::path::{basename, join};
 use serde::Deserialize;
 use serde_json::json;

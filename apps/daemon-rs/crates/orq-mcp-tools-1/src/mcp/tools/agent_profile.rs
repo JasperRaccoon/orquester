@@ -18,7 +18,6 @@ use super::agent_profile_preview::{
     Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, dropped_update_fields, edit_preview, profile_client, redact_url_credentials,
     validate_changes, verify_pins,
 };
-use super::{set, set_text};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENTS, AGENT_PROFILE_CREATABLE_KINDS, AGENT_PROFILE_KINDS, AdminFamily, CreateProfileItemRequest, HookDraft, MCP_ADVANCED_FIELDS, MCP_TRANSPORTS,
@@ -27,15 +26,15 @@ use orq_api_5::api_pkg::{
     ProfileImportPicks, ProfileInstructionsInfo, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemKind, ProfileMutationResponse, SecretEntryDraft,
     SecretEntryView, ToolsetId,
 };
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec,
     define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set, set_text};
 use rt::{Result, str16};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use zod::{Schema, z};
@@ -56,10 +55,6 @@ pub const MAX_PROFILE_CHANGES: usize = 10;
 /// Agent profiles are global: no project, no session.
 fn global_scope(writes: bool) -> ScopeClaim {
     ScopeClaim { reads: if writes { ScopeReads::None } else { ScopeReads::Metadata }, writes, ..Default::default() }
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 // Views

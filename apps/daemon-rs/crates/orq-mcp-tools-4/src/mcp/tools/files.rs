@@ -2,16 +2,17 @@
 //!
 //! Catalog family module `files` (read_file): a file (paged) or a directory listing, through
 //! `DaemonApi::read_file_range` / `list_directory`.
-use super::{object, object_of, set, tool_error};
+use super::object;
 use orq_api_5::api_pkg::ToolsetId;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonApiOptional, ListFilesResult, ReadFileWindowOptions, ReadFileWindowResult};
+use orq_mcp_1::mcp::errors::tool_error;
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, fitting_rows, result_bytes};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_3::mcp::fs_tools::{DEFAULT_READ_BYTES, FsDirectoryError, MAX_FS_ENTRIES, MAX_READ_BYTES};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolCaller, ToolSpec, define_tool,
 };
-use rt::json::{Map, Value};
+use rt::json::{Map, Value, object_of, set};
 use rt::{LocalBoxFuture, Result};
 use serde::Deserialize;
 use serde_json::json;

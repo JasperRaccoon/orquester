@@ -20,7 +20,7 @@
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::{CallToolResult, ContentBlock};
 use orq_api_5::api_pkg::{
-    AdminFamily, ApprovalFamily, ApprovalKind, ApprovalPreviewSection, GRANT_TABLE, GrantOptionsInput, TOOL_APPROVAL_DENY_REASON_MAX_CHARS,
+    AdminFamily, ApprovalFamily, ApprovalKind, GRANT_TABLE, GrantOptionsInput, TOOL_APPROVAL_DENY_REASON_MAX_CHARS,
     TOOL_APPROVAL_FULL_PREVIEW_MAX_BYTES, TOOL_APPROVAL_REASON_MAX_CHARS, TOOL_APPROVAL_REFERENCE_KEY, ToolApprovalGrantScope,
     ToolApprovalReference, ToolApprovalReferenceOutcome, ToolApprovalScope, ToolApprovalScopeProject, approval_preview_bytes, grant_options_for,
     sanitize_approval_label,
@@ -32,9 +32,10 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, argument_problems, clip_text, ok, to_safe_tool_error};
-use orq_mcp_2::mcp::addressing::{CanonicalProject, TargetClass, canonical_project, project_names_for};
+use orq_mcp_2::mcp::addressing::{CanonicalProject, TargetClass, canonical_project, own_project_name, project_names_for};
 use orq_mcp_4::mcp::reads::read_thread_head;
 use orq_mcp_6::mcp::daemon_api::with_principal;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{code, text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalCancelReason, ApprovalOutcome, ApprovalPort, ApprovalPreview, ApprovalRequest, ApprovedOutcome, Audience,
     CallApproval, CallApprovalOutcome, CallContext, CallTurn, CommitGrant, GrantQuery, NowFn, ScopeClaim, ScopeContext, ThreadCaller, ToolArgs,
@@ -215,14 +216,8 @@ async fn git_account_labels(api: &Rc<dyn DaemonApi>) -> HashMap<String, String> 
 fn boundary_preview(tool: &AnyOrquesterTool, caller: &ThreadCaller, args: &ToolArgs, decision: &GateCard, place: &str) -> ApprovalPreview {
     let agent = agent_adapter_label(caller.agent_id.as_str());
     let sections = vec![
-        ApprovalPreviewSection::Text { title: None, text: format!("{agent} asks for {} with {}.", decision.reason, tool.name), partial: None },
-        ApprovalPreviewSection::Code {
-            title: "Arguments".to_owned(),
-            language: Some("json".to_owned()),
-            text: json::stringify_pretty(args, 2),
-            partial: None,
-            sha256: None,
-        },
+        text(format!("{agent} asks for {} with {}.", decision.reason, tool.name)),
+        code("Arguments", "json", json::stringify_pretty(args, 2)),
     ];
     let within = if place.is_empty() { String::new() } else { format!(" in {place}") };
     let scope_label = if place.is_empty() { "Another project" } else { place }.to_owned();
@@ -781,11 +776,7 @@ async fn record_in_grant(port: &dyn ApprovalPort, caller: &ThreadCaller, workflo
 async fn turn_for(deps: &ExecutorDeps, tool: &AnyOrquesterTool, caller: &ToolCaller, scope: &ScopeClaim, api: &dyn DaemonApi) -> Result<CallTurn> {
     // External turns carry no `caused_by` (a fresh exchange) and no provenance header.
     let ToolCaller::Thread(caller) = caller else { return Ok(CallTurn::external()) };
-    let from_project = if caller.workspace.is_empty() || caller.project_path.is_empty() {
-        None
-    } else {
-        Some(format!("{}/{}", caller.workspace, rt::path::basename(&caller.project_path)))
-    };
+    let from_project = own_project_name(Some(caller));
     let (title, session_id) = (caller.title.clone(), caller.thread_id.clone());
     let mut turn = CallTurn {
         interaction_mode: if caller.planning { InteractionMode::Plan } else { InteractionMode::Default },

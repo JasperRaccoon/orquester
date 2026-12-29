@@ -22,7 +22,7 @@
 //!   transcript.
 //!
 //! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, tool_error, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_5::api_pkg::{
     DEVICE_ACTION_KINDS, DEVICE_DIRECTIONS, DEVICE_LOGS_MAX_SECONDS, DEVICE_METRO_PORT, DEVICE_PRESS_KEYS, DEVICE_PROFILES, DEVICE_TEXT_MAX_CHARS,
     DEVICE_WAIT_MAX_MS, DeviceActionInput, DeviceActionKind, DeviceAppearance, DeviceCapacity, DeviceController, DeviceDirection, DeviceHostKind,
@@ -32,14 +32,16 @@ use orq_api_5::api_pkg::{
 use orq_contracts_1::mcp::daemon_api_contract::{
     DeviceCallOptions, DeviceToolCloseInput, DeviceToolForwardAction, DeviceToolForwardInput, DeviceToolInstallInput, DeviceToolList, DeviceToolOpenInput,
 };
+use orq_mcp_1::mcp::errors::tool_error;
 use orq_mcp_2::mcp::addressing::caller_host_path;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeResolution,
     ThreadCaller, Tier, ToolAnnotations, ToolArgs, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::boxes::money;
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use rt::{Result, num, str16};
 use serde::Deserialize;
 use serde_json::json;

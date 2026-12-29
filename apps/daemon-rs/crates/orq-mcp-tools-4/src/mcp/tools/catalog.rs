@@ -2,7 +2,7 @@
 //!
 //! Catalog family module `catalog` (Discovery:
 //! list_projects, list_agents, list_conversations).
-use super::{object, object_of, set, tolerate_rows, tool_error, with_query};
+use super::{object, tolerate_rows, with_query};
 use futures::future::join_all;
 use orq_api_5::api_pkg::{
     AccountSummary, AgentConversationHome, AgentConversationSummary, AgentConversationsResponse, ProjectSummary, RecentProjectSummary, ToolsetId, WorkspaceGitAccount,
@@ -10,7 +10,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODE_HINTS, RUNTIME_MODE_LABELS, RUNTIME_MODES, RuntimeMode, ThreadHeadQuery};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, tool_error};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, result_bytes};
 use orq_mcp_2::mcp::addressing::named_or_own_project;
 use orq_mcp_3::mcp::agents::{
@@ -23,7 +23,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
     define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::runtime_modes_up_to;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::path::basename;
 use rt::promise::{finish2, finish4};
 use rt::uri::encode_uri_component;

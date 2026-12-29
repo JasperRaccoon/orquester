@@ -9,19 +9,20 @@
 //! Every call goes through the daemon's own routes (`agent_chat_routes` fork, merge_back, merge_back_item), so the GUI's checks and the
 //! host's refusals apply unchanged.
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{AgentAdapterId, ApprovalPreviewFieldRow, SessionStatus, SessionSummary, ToolsetId};
+use orq_api_5::api_pkg::{AgentAdapterId, SessionStatus, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ForkSessionRequest, InteractionMode, MergeBackAction, MergeBackActionRequest, MergeBackRequest, ModelSelection, ProviderOptionSelectionValue,
     SETTLED_TURN_STATES, ThreadForkRole, ThreadHeadQuery, ThreadLineage, ThreadLineageRelation, ThreadToolRelation, agent_chat_routes, started_turns,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, to_safe_tool_error};
 use orq_mcp_2::mcp::addressing::canonical_project;
 use orq_mcp_3::mcp::agents::{LoadAgentsOptions, ModelSelectionInput, find_agent, find_model, load_agents, resolve_model_selection, validate_account_id};
 use orq_mcp_4::mcp::profiles::{profile_names, profile_ref, resolve_profile_arg};
 use orq_mcp_4::mcp::reads::{SendCommandOptions, list_sessions, post_idempotent, read_session, read_thread, read_thread_head, require_chat_session};
 use orq_mcp_4::mcp::views::chat_detail;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, Tier,
     ToolSpec, define_tool,
@@ -31,32 +32,11 @@ use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_thread_r
 use orq_mcp_tools_3::mcp::tools::sessions::{MAX_RUNNING_SESSIONS_PER_PROJECT, OPTIONS_SCHEMA};
 use orq_mcp_tools_5::mcp::tools::messages::{create_in_turn, launch_model};
 use rt::Result;
-use rt::json::{self, Map, Value};
-use serde::{Deserialize, Serialize};
+use rt::json::{self, Map, Value, object_of, set};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::rc::Rc;
 use zod::{Schema, z};
-
-fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
-    ToolError::new(code, message).into()
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    tool_error("INVALID_ARGUMENT", message)
-}
-
-/// `object[key] = value`.
-fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
-    object.insert(key.to_owned(), json::to_value(&value));
-}
-
-/// `{ ...answer }`: a route's answer as the tool's result. An answer that is no object spreads to nothing, never to a failure: what was
-/// asked is done by then.
-fn spread(answer: &Value) -> Map<String, Value> {
-    let mut result = Map::new();
-    json::spread(&mut result, answer);
-    result
-}
 
 // --- fork_session ---
 
@@ -254,11 +234,6 @@ async fn scope_fork_session(args: ForkArgs, ctx: ScopeContext) -> Result<ScopeCl
     let summary = require_chat_session(&*ctx.api, target).await?;
     let resolved = fork_box_account(&args, &*ctx.api, &summary).await?.map(|_| ACCOUNT_SPEND);
     Ok(ScopeClaim { resolved, ..claim })
-}
-
-/// A card's `fields` row.
-fn row(label: &str, value: impl Into<String>) -> ApprovalPreviewFieldRow {
-    ApprovalPreviewFieldRow { label: label.to_owned(), value: value.into(), state: None }
 }
 
 async fn approve_fork_session(args: ForkArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
@@ -516,7 +491,7 @@ async fn run_merge_back_session(args: MergeArgs, ctx: CallContext) -> Result<Map
     if let (Some(merge_id), Some(action)) = (&args.merge_id, args.action) {
         let opts = DaemonRequestOptions { body: Some(json::to_value(&MergeBackActionRequest { action })), ..Default::default() };
         let done: Value = expect_ok(api.request(DaemonMethod::Post, &agent_chat_routes::merge_back_item(&target, merge_id), opts).await?)?;
-        return Ok(spread(&done));
+        return Ok(object_of(&done));
     }
     let summary = require_chat_session(api, &target).await?;
     let lineage = fork_lineage(summary.lineage.as_ref(), caller.is_some())?;
@@ -535,7 +510,8 @@ async fn run_merge_back_session(args: MergeArgs, ctx: CallContext) -> Result<Map
     // A fresh commandId (the merge's id), re-sent unchanged on a 503: a retry is the same merge.
     let body = MergeBackRequest { text: args.text, interaction_mode, caused_by: ctx.turn.caused_by.clone(), ..Default::default() };
     let answer: Value = post_idempotent(api, &agent_chat_routes::merge_back(&target), body, SendCommandOptions::default()).await?;
-    let mut result = spread(&answer);
+    // An answer that is no object adds nothing and fails nothing: what was asked is done by now.
+    let mut result = object_of(&answer);
     if caller.is_some() {
         let sessions = list_sessions(api, None).await?;
         let parent = result.get("parentSessionId").and_then(Value::as_str).and_then(|id| sessions.iter().find(|s| s.id == id));

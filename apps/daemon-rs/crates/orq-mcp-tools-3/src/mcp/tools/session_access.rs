@@ -4,7 +4,6 @@
 //! frame (`notice`, `threadRef`), the boundary cards of a session- or project-addressed call, and the Attention Center order. A
 //! module of its own, below every family that uses it (`sessions.rs`, `output.rs`, `requests.rs`, `search.rs`, `messages.rs`,
 //! `lineage.rs`, `watch.rs`), so none of them imports another for these.
-use super::{row, set};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -16,9 +15,10 @@ use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::{find_session, list_sessions};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller};
 use orq_mcp_gate_1::mcp::gate::turn_policy::breadth;
-use rt::json::{Map, Value};
+use rt::json::{Map, Value, set};
 use rt::{Result, date, str16};
 use std::cmp::Ordering;
 
@@ -188,9 +188,9 @@ pub async fn session_card(ctx: &ScopeContext, session_id: &str, action: &str, ro
     let title = clip_text(&str16::one_line(name), 80);
     let mut request = vec![row("Action", action), row("Session", format!("{name} · {session_id}")), row("Project", &place)];
     request.extend(rows);
-    let mut sections = vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows: request }];
+    let mut sections = vec![fields("Request", request)];
     if let Some(text) = more.text {
-        sections.push(ApprovalPreviewSection::Text { title: Some("Message".to_owned()), text, partial: None });
+        sections.push(titled_text("Message", text));
     }
     sections.extend(more.sections);
     Ok(ApprovalPreview {
@@ -210,7 +210,7 @@ pub async fn project_card(ctx: &ScopeContext, project: &str, action: &str, rows:
     Ok(ApprovalPreview {
         title: format!("{} wants to {action} {place}", agent_label(&ctx.caller)),
         scope_label: format!("Project {place}"),
-        sections: vec![ApprovalPreviewSection::Fields { title: Some("Request".to_owned()), rows: request }],
+        sections: vec![fields("Request", request)],
         ..Default::default()
     })
 }

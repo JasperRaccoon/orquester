@@ -7,7 +7,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     provider_picker_view,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod};
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, result_bytes};
 use rt::Result;
 use rt::json::{self, record};
@@ -453,10 +453,7 @@ fn without_options(model: &Value) -> Value {
 
 impl AgentPlan {
     fn new<A: Serialize>(agent: &A) -> Self {
-        let mut agent = match json::to_value(agent) {
-            Value::Object(agent) => agent,
-            _ => Map::new(),
-        };
+        let mut agent = json::object_of(agent);
         // Replaced in place: `models` keeps its position among the keys.
         let models = match agent.insert("models".into(), Value::Array(Vec::new())) {
             Some(Value::Array(models)) => models,
@@ -522,11 +519,6 @@ pub fn name_list<S: AsRef<str>>(names: &[S]) -> String {
     }
     let listed: Vec<&str> = names.iter().take(40).map(AsRef::as_ref).collect();
     format!("{}{}", listed.join(", "), if names.len() > 40 { ", …" } else { "" })
-}
-
-/// `INVALID_ARGUMENT` with this message.
-fn invalid(message: String) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// The ids of a list, as a refusal joins them.

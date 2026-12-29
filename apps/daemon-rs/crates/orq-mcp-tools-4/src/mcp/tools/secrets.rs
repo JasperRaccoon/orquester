@@ -12,16 +12,17 @@
 //!
 //! What Orquester cannot reach: the provider's own transcript (in the thread's account home) and the model provider's API keep the
 //! result as the agent saw it. The description tells the agent to use the value without repeating it.
-use super::{chat_caller, object, own_chat_claim, set, tool_error};
+use super::{chat_caller, object, own_chat_claim};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     SECRET_REQUEST_NAME_MAX_CHARS, SECRET_REQUEST_PROMPT_MAX_CHARS, SECRET_REQUEST_PURPOSE_MAX_CHARS, SECRET_REQUEST_RESULT_KEY,
     SECRET_REQUEST_TIMEOUT_MS, SECRET_REQUEST_TOOL_NAME, SECRET_REQUEST_VALUE_KEY, SecretRequestOutcome, SecretRequestRecord,
 };
+use orq_mcp_1::mcp::errors::tool_error;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec, ToolsetId, define_tool,
 };
 use orq_session_tools_1::session_tools::contract::{SessionSecretRequestInput, SessionSecretRequestResult};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use serde::Deserialize;
 use serde_json::json;
 use std::borrow::Cow;

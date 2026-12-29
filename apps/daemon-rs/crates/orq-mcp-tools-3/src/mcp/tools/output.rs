@@ -4,7 +4,6 @@
 //! `chat-extras` for chat callers.
 use super::session_access::{SessionCardMore, chat_frame, session_among_tabs, session_card, session_claim};
 use super::sessions::SESSION_ID_FIELD;
-use super::{object_of, row, set};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     THREAD_ITEM_OUTPUT_MAX_BYTES, ThreadItemOutputResponse, ThreadItemOutputWindowResponse, agent_chat_routes, is_thread_item_output_window,
@@ -14,10 +13,11 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonR
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, result_bytes};
 use orq_mcp_4::mcp::reads::require_chat_session;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, Tier, ToolSpec, define_tool,
 };
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::{Result, num};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;

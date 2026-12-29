@@ -4,17 +4,18 @@
 //! It answers PROVIDER requests only — the questions and tool approvals in the thread snapshot.
 //! Orquester cards (tool approvals, boundary and secret cards, an older build's toolset cards) have their own ids, are never in
 //! that snapshot, and are answered only on their card route: an id of one is not found here.
-use super::{fields, object, row, tool_error};
+use super::object;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{ApprovalPreviewFieldRow, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatCommandName, ApprovalDecision, AttachmentRef};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid, tool_error};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_2::mcp::attachments::{ATTACHMENT_INPUT_SCHEMA, AttachmentInput, MAX_ATTACHMENTS, UploadInlineAttachmentsOptions, upload_inline_attachments};
 use orq_mcp_4::mcp::reads::{SendCommandOptions, read_thread, require_chat_session, send_command};
 use orq_mcp_4::mcp::views::{PendingApprovalView, PendingQuestionView, QuestionView, chat_detail, pending_approval_views, pending_question_views};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{fields, row};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
     ToolCaller, ToolSpec, define_tool,
@@ -41,10 +42,6 @@ const DECISIONS: &[ApprovalDecision] = &[
 const MAX_QUOTED_VALUES: usize = 5;
 
 const OWN_CHILDREN_RESPOND: &str = "respond_to_request answers only the questions of chats this chat created (create_session, fork_session); the user answers the rest.";
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    tool_error("INVALID_ARGUMENT", message)
-}
 
 /// The caller's values as a refusal quotes them: each cut to MAX_ECHO_CHARS, at most MAX_QUOTED_VALUES of them, then how many more.
 /// A caller's text is of any length: quoted whole it would push a refusal past the 4 000-character backstop, which cuts the part

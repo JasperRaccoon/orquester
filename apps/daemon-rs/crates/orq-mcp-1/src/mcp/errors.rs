@@ -26,6 +26,16 @@ impl ToolError {
     }
 }
 
+/// `new ToolError(code, message)`, as thrown.
+pub fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
+    ToolError::new(code, message).into()
+}
+
+/// `new ToolError("INVALID_ARGUMENT", message)`, as thrown.
+pub fn invalid(message: impl Into<String>) -> rt::Error {
+    tool_error("INVALID_ARGUMENT", message)
+}
+
 impl ErrorClass for ToolError {
     fn name(&self) -> Cow<'static, str> {
         "ToolError".into()

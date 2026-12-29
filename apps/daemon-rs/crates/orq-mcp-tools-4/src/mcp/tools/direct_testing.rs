@@ -15,7 +15,7 @@ pub(super) fn tool(family: Rc<[AnyOrquesterTool]>, name: &str) -> AnyOrquesterTo
 
 /// `{ ...base, ...over }`.
 pub(super) fn with(base: impl Serialize, over: Value) -> Value {
-    let mut out = super::object_of(&base);
+    let mut out = json::object_of(&base);
     out.extend(super::object(over));
     out.into()
 }

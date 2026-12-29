@@ -13,7 +13,6 @@
 //! desktop's project is its target; a chat caller's `cwd` must lie inside a project. `desktop_action` (screen,
 //! pointer, keys, clipboard) raises no card: Read for screenshot / wait / clipboard_get, Act otherwise.
 use super::desktop_preview::{DesktopPreviewAction, DesktopPreviewInput, DesktopPreviewTarget, agent_label, desktop_preview};
-use super::{own_project_ref, set};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     AdminFamily, ChatImageMimeType, CreateDesktopRequest, DESKTOP_ACTION_KINDS, DESKTOP_CLIPBOARD_MAX_BYTES, DESKTOP_CONTROLLED_BY_USER_CODE,
@@ -25,15 +24,15 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::{DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, json_bytes};
-use orq_mcp_2::mcp::addressing::{caller_host_path, project_names_for, resolve_project};
+use orq_mcp_2::mcp::addressing::{caller_host_path, own_project_name, project_names_for, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier,
     ToolAnnotations, ToolCaller, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use rt::path::resolve;
 use rt::{Result, re, str16};
 use serde::{Deserialize, Serialize};
@@ -62,10 +61,6 @@ fn error_hint(code: &str) -> &'static str {
         DESKTOP_NOT_RUNNING_CODE => " get_desktops {desktopId} shows its status.",
         _ => "",
     }
-}
-
-fn invalid(message: impl Into<String>) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// A failed desktop route as a [`ToolError`]: the daemon's code passes through ([`daemon_error`]), a hint appended. A 409
@@ -154,7 +149,7 @@ fn project_path_of(desktop: &Value) -> String {
 /// `project` resolved to the path desktops are keyed by; a chat caller naming none means its own (`None`: none).
 async fn project_of(project: Option<&str>, ctx: &ScopeContext) -> Result<Option<String>> {
     let caller = ctx.caller.thread();
-    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_ref(caller)) else { return Ok(None) };
+    let Some(r#ref) = project.map(str::to_owned).or_else(|| own_project_name(caller)) else { return Ok(None) };
     Ok(Some(resolve_project(&*ctx.api, &r#ref, caller).await?.path))
 }
 
@@ -306,13 +301,9 @@ struct ControlArgs {
 
 /// The fields a call gives beside its action and the desktop every action names, in the input's order.
 fn given_fields(args: &impl Serialize) -> Map<String, Value> {
-    match json::to_value(args) {
-        Value::Object(mut given) => {
-            json::delete(&mut given, "action");
-            given
-        }
-        _ => Map::new(),
-    }
+    let mut given = object_of(args);
+    json::delete(&mut given, "action");
+    given
 }
 
 /// The fields an action takes: required, then allowed.

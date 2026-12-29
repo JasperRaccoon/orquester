@@ -10,20 +10,20 @@
 //! through slimming) the chat row shows inline.
 //!
 //! Everything goes through `DaemonApi`: this module imports types, pure contracts and the DaemonApi-only chat-images helpers.
-use super::{chat_caller, object, own_chat_claim, set, tool_error, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_5::api_pkg::ToolsetId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ChatImageReference, GENERATE_IMAGE_TOOL_NAME, IMAGE_CAPTION_MAX_LENGTH, ImageToolReference, bound_image_tool_reference, chat_image_markdown,
     parse_chat_image_source,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{GptImageCallOptions, GptImageToolImage, GptImageToolInput};
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, tool_error};
 use orq_mcp_5::mcp::chat_images::{ChatImageInput, resolve_chat_images, store_chat_image};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolRunResult, ToolSpec, define_tool,
 };
 use orq_session_tools_1::session_tools::results::{SessionToolImage, image_result};
-use rt::json;
+use rt::json::{self, set};
 use rt::{Result, base64, str16};
 use serde::Deserialize;
 use serde_json::json;

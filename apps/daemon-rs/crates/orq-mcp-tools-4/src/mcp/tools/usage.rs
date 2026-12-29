@@ -2,13 +2,13 @@
 //!
 //! Catalog family module `usage` (get_usage): quota windows, cost
 //! by day or ISO week, and one chat session's tokens and cost.
-use super::{object_of, set, tolerate_rows, tool_error, with_query};
+use super::{tolerate_rows, with_query};
 use futures::future::join_all;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentAccount, AgentUsage, ChatThreadUsageRow, ToolsetId, UsageResponse, UsageTokenRow, UsageTokensResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
 use orq_mcp_2::mcp::addressing::canonical_project;
 use orq_mcp_3::mcp::agents::provider_rows;
 use orq_mcp_3::mcp::usage_view::{CostBucket, CostChats, CostViewOptions, UsageViewOptions, cost_view, session_usage_view, usage_view};
@@ -17,7 +17,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolSpec, define_tool,
 };
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, object_of, set};
 use serde::Deserialize;
 use std::rc::Rc;
 use zod::z;

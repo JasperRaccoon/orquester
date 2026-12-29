@@ -20,7 +20,6 @@
 //!   mismatch.
 //!
 //! Pure: reaches the daemon only through `DaemonApi` (the catalog's import-graph rule).
-use super::{caution, row};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{
     Frontmatter, FrontmatterYamlOptions, frontmatter_from_json, frontmatter_to_json, merge_frontmatter, serialize_markdown_document,
@@ -28,7 +27,7 @@ use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_CREATABLE_KINDS, AgentProfileAgentId, AgentProfileOverviewResponse, AgentProfileRecord, AgentProfileSnapshot, ApprovalPreviewChange,
     ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewFileFlag, ApprovalPreviewSection,
-    ApprovalPreviewWarningLevel, CopyProfileItemRequest, CreateProfileItemRequest,
+    CopyProfileItemRequest, CreateProfileItemRequest,
     DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckRequest, DaemonMcpCheckResponse, DaemonPointingReason, MarketplacePluginsResponse,
     MarketplaceSource, McpTransport, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy, ProfileCopyPreviewResponse, ProfileCopyableKind, ProfileDocumentKind,
     ProfileImportDetailResponse, ProfileImportGitRequest, ProfileImportScanResponse, ProfileImportSource, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
@@ -37,8 +36,9 @@ use orq_api_5::api_pkg::{
     WriteProfileInstructionsRequest, agent_adapter_label, agent_profile_preview_routes, agent_profile_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, danger, diff, fields, row, text, titled_text, untitled_fields};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeContext, ToolCaller};
 use rt::{Result, json, str16};
 use serde::de::DeserializeOwned;
@@ -308,10 +308,6 @@ pub const fn is_ask(value: &SecretInput) -> bool {
 /// The one kind object a create/update carries.
 pub fn change_kind(change: &ProfileChange) -> Option<ProfileItemKind> {
     KIND_KEYS.iter().copied().find(|&kind| change.has(kind))
-}
-
-fn invalid(message: String) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 /// `a, b, c`.
@@ -1415,26 +1411,6 @@ fn row_if(label: &str, value: Option<&str>) -> Option<ApprovalPreviewFieldRow> {
     json::non_empty(value).map(|value| row(label, value))
 }
 
-const fn fields(rows: Vec<ApprovalPreviewFieldRow>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Fields { title: None, rows }
-}
-
-fn text(text: impl Into<String>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Text { title: None, text: text.into(), partial: None }
-}
-
-fn danger(text: impl Into<String>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Danger, text: text.into() }
-}
-
-fn code(title: impl Into<String>, language: &str, text: impl Into<String>) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Code { title: title.into(), language: Some(language.to_owned()), text: text.into(), partial: None, sha256: None }
-}
-
-fn diff(title: impl Into<String>, unified_diff: String) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Diff { title: title.into(), unified_diff, partial: None }
-}
-
 /// A tree's files as card sections: text in full (with its hash), executables and binaries flagged.
 fn file_sections(files: &[ProfilePreviewFile], prefix: &str) -> Vec<ApprovalPreviewSection> {
     let mut sections = Vec::new();
@@ -1605,7 +1581,7 @@ fn mcp_sections(agent: Agent, index: usize, mcp: &McpChange, fact: &ChangeFacts)
         Value::String(value) => row(key, value),
         value => row(key, json::stringify(&value)),
     }));
-    let mut sections = vec![ApprovalPreviewSection::Fields { title: Some(format!("MCP server {name}")), rows }];
+    let mut sections = vec![fields(format!("MCP server {name}"), rows)];
     sections.extend(command);
     if !flagged.is_empty() {
         let looks = if flagged.len() == 1 { "looks" } else { "look" };
@@ -1652,7 +1628,7 @@ fn item_fields(item: &ProfileItem) -> ApprovalPreviewSection {
     ];
     rows.extend(json::non_empty(item.description.as_deref()).map(|description| row("Description", clip_text(description, 500))));
     rows.extend(row_if("Path", item.path.as_deref()));
-    fields(rows)
+    untitled_fields(rows)
 }
 
 fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSection> {
@@ -1660,13 +1636,13 @@ fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSec
         Some(ProfileItemDetail::Hook { hook, .. }) => {
             let mut rows = vec![row("Event", &hook.event)];
             rows.extend(row_if("Matcher", hook.matcher.as_deref()));
-            vec![fields(rows), code("Command it runs", "bash", &hook.command)]
+            vec![untitled_fields(rows), code("Command it runs", "bash", &hook.command)]
         }
         Some(ProfileItemDetail::Mcp { mcp, .. }) => {
             let mut rows = vec![row("Transport", mcp.transport.to_string())];
             rows.extend(json::non_empty(mcp.url.as_deref()).map(|url| row("URL", redact_url_credentials(url))));
             rows.extend(mcp.env.iter().flatten().chain(mcp.headers.iter().flatten()).map(|entry| row(&entry.key, "set")));
-            let mut sections = vec![fields(rows)];
+            let mut sections = vec![untitled_fields(rows)];
             if let Some(command) = json::non_empty(mcp.command.as_deref()) {
                 sections.push(code("Command it runs", "bash", command_line(command, mcp.args.iter().flatten())));
             }
@@ -1676,7 +1652,7 @@ fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSec
             let mut rows = vec![row("Plugin", &plugin.id)];
             rows.extend(row_if("Version", plugin.version.as_deref()));
             rows.extend(row_if("Marketplace", plugin.marketplace.as_deref()));
-            vec![fields(rows)]
+            vec![untitled_fields(rows)]
         }
         Some(ProfileItemDetail::Marketplace { marketplace, .. }) => {
             let kind = match &marketplace.source {
@@ -1684,7 +1660,7 @@ fn detail_sections(detail: Option<&ProfileItemDetail>) -> Vec<ApprovalPreviewSec
                 MarketplaceSource::Git { .. } => "git",
                 MarketplaceSource::Path { .. } => "path",
             };
-            vec![fields(vec![row("Marketplace", &marketplace.name), row("Source", format!("{kind} {}", source_place(&marketplace.source)))])]
+            vec![untitled_fields(vec![row("Marketplace", &marketplace.name), row("Source", format!("{kind} {}", source_place(&marketplace.source)))])]
         }
         Some(ProfileItemDetail::Skill { .. } | ProfileItemDetail::Command { .. }) | None => Vec::new(),
     }
@@ -1726,7 +1702,7 @@ fn plugin_sections(plugin: &ProfilePluginPreviewResponse, pointing: Option<&[Plu
     } else {
         row("Marketplace commit", plugin.commit.as_deref().unwrap_or("not a git checkout"))
     });
-    let mut sections = vec![fields(rows)];
+    let mut sections = vec![untitled_fields(rows)];
     let tree = match &plugin.source {
         ProfilePluginPreviewSource::Local(tree) => tree,
         ProfilePluginPreviewSource::Remote { description, .. } => {
@@ -1804,7 +1780,7 @@ impl Card<'_> {
             rows.extend(row_if("Matcher", hook.matcher.as_ref().and_then(Option::as_deref)));
             rows.extend(hook.timeout_sec.flatten().filter(|seconds| *seconds != 0.0).map(|seconds| row("Timeout", format!("{} s", rt::num::to_string(seconds)))));
             self.sections.extend([
-                fields(rows),
+                untitled_fields(rows),
                 code("Command it runs", "bash", hook.command.as_deref().unwrap_or_default()),
                 caution(format!("The command runs on every {} event in every {} chat.", clip_text(event, 40), CLI_LABELS[agent])),
             ]);
@@ -1829,7 +1805,7 @@ impl Card<'_> {
             rows.extend(row_if("Ref", ref_));
             rows.push(row("Commit", if local { "the directory as it is" } else { "whatever the source holds when it is added" }));
             self.sections.extend([
-                fields(rows),
+                untitled_fields(rows),
                 danger(if local {
                     "This approval does not pin the directory: Orquester cannot show the marketplace's contents before it is added, and they may change after."
                 } else {
@@ -1886,7 +1862,7 @@ impl Card<'_> {
             }
             let command = hook.command.as_ref().unwrap_or(&current.command);
             self.sections.extend([
-                fields(rows),
+                untitled_fields(rows),
                 diff("Command", unified_diff(&format!("{}\n", current.command), &format!("{command}\n"), "a/command", "b/command")),
                 code("Command it will run", "bash", command),
             ]);
@@ -1920,8 +1896,7 @@ impl Card<'_> {
         }
         if let Some(copy) = &fact.copy {
             let was = if copy.name == item.name { String::new() } else { format!(" (converted or kept both: was \"{}\")", item.name) };
-            self.sections
-                .push(ApprovalPreviewSection::Fields { title: Some(format!("As written to {to}")), rows: vec![row("Name", format!("{}{was}", copy.name))] });
+            self.sections.push(fields(format!("As written to {to}"), vec![row("Name", format!("{}{was}", copy.name))]));
             if !copy.notes.is_empty() {
                 self.sections.push(text(clipped_notes(&copy.notes)));
             }
@@ -1957,7 +1932,7 @@ impl Card<'_> {
         let name = path.rsplit('/').next().unwrap_or("instructions");
         let changed = unified_diff(&current.text, change.text.as_deref().unwrap_or_default(), &format!("a/{name}"), &format!("b/{name}"));
         self.sections.extend([
-            fields(vec![row("File", path), row("Revision", json::non_empty(Some(&current.info.revision)).unwrap_or("(new file)"))]),
+            untitled_fields(vec![row("File", path), row("Revision", json::non_empty(Some(&current.info.revision)).unwrap_or("(new file)"))]),
             diff(name, changed),
             text(format!("Every {} chat reads this file.", CLI_LABELS[self.agent])),
         ]);
@@ -1967,7 +1942,7 @@ impl Card<'_> {
     fn import_pick(&mut self, change: &ProfileChange, fact: &ChangeFacts) -> Result<()> {
         let label = CLI_LABELS[self.agent];
         let detail = need(fact.import_detail.as_ref(), "the import")?;
-        self.sections.push(fields(match &detail.source {
+        self.sections.push(untitled_fields(match &detail.source {
             ProfileImportSource::Git { url, ref_, commit } => {
                 let mut rows = vec![row("Repository", redact_url_credentials(url))];
                 rows.extend(row_if("Ref", ref_.as_deref()));
@@ -1989,7 +1964,7 @@ impl Card<'_> {
             } else {
                 format!("New in {label}.")
             };
-            self.sections.push(ApprovalPreviewSection::Text { title: Some(format!("{} {written}", kind_one(candidate.kind.into()))), text: status, partial: None });
+            self.sections.push(titled_text(format!("{} {written}", kind_one(candidate.kind.into())), status));
             if let Some(notes) = candidate.notes.as_deref().filter(|notes| !notes.is_empty()) {
                 self.sections.push(text(format!("As imported: {}", clipped_notes(notes))));
             }
@@ -2016,7 +1991,7 @@ impl Card<'_> {
             ProfileAction::WriteInstructions => self.instructions(change, fact),
             ProfileAction::ImportScan => {
                 self.sections.extend([
-                    fields(vec![row("Repository", change.url.as_deref().unwrap_or_default())]),
+                    untitled_fields(vec![row("Repository", change.url.as_deref().unwrap_or_default())]),
                     caution(
                         "Orquester downloads this repository from the network to list what it holds. Nothing is installed: importing an item needs another approval showing its files.",
                     ),

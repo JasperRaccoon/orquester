@@ -16,20 +16,21 @@
 //! here filters or knows about Hidden machines.
 //!
 //! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
-use super::{caution, chat_caller, fields, object, own_chat_claim, row, set, titled_text, tool_error, unwrap};
+use super::{chat_caller, object, own_chat_claim, unwrap};
 use orq_api_5::api_pkg::{
     MACHINE_OS_LABELS, MachineResponse, MachineState, MachineSummary, MachineVisibility, MachinesResponse, SpendFamily, ToolsetId, WakeMachineResponse,
     machine_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMachineCallOptions, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_1::mcp::errors::{expect_ok, tool_error};
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier,
     ToolAnnotations, ToolArgs, ToolSpec, define_tool,
 };
 use orq_mcp_tools_1::mcp::tools::boxes::UNATTENDED_WARNING;
 use rt::Result;
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set};
 use serde::Deserialize;
 use serde_json::json;
 use std::rc::Rc;

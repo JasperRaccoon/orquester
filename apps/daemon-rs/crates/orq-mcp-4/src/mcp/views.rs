@@ -20,7 +20,7 @@ use orq_mcp_3::mcp::agents::{AgentSupports, provider_rows, supports_from};
 use orq_mcp_3::mcp::transcript::{
     FitRosterRow, SUBAGENT_TEXT_CHARS, WorkflowProgress, cut_tail, fit_roster, grouped_roster, proposed_plan, sized, workflow_fields,
 };
-use rt::json::{delete, get, get_bool, get_num, get_str, non_empty, stringify, to_value, truthy_opt};
+use rt::json::{delete, get, get_bool, get_num, get_str, non_empty, object_of, stringify, to_value, truthy_opt};
 use rt::{Result, num, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -876,14 +876,6 @@ pub fn session_detail(s: &SessionSummary, snap: &ThreadSnapshotPayload, ctx: &Vi
 
 /// Where the content a metadata read left out can be asked for.
 pub const CONTENT_OMITTED_HINT: &str = "read_transcript asks for content access";
-
-/// `value` as the JSON object it is written as.
-fn object_of(value: &impl Serialize) -> Map<String, Value> {
-    match to_value(value) {
-        Value::Object(object) => object,
-        _ => Map::new(),
-    }
-}
 
 /// Leaves of `chat.goal` its texts (objective, phase, last check) out: status and counters only.
 fn goal_without_text(chat: Option<&mut Value>) {

@@ -13,25 +13,7 @@ use zod::ZodError;
 /// Claude Code discards MCP results above ~25k tokens; stay well under.
 pub const MAX_RESULT_BYTES: i64 = 60_000;
 
-/// A prefix of a text, and whether anything was left out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CappedText<'a> {
-    pub text: &'a str,
-    pub truncated: bool,
-}
-
-/// Cut `text` to at most `max_chars` characters, counted and cut in code points.
-pub fn cap_text(text: &str, max_chars: i64) -> CappedText<'_> {
-    if text.len() as i64 <= max_chars {
-        return CappedText { text, truncated: false }; // never more code points than bytes
-    }
-    for (chars, (end, _)) in text.char_indices().enumerate() {
-        if chars as i64 >= max_chars {
-            return CappedText { text: &text[..end], truncated: true };
-        }
-    }
-    CappedText { text, truncated: false }
-}
+pub use orq_api_agent_chat_13::api_pkg::agent_chat::{CappedText, cap_code_points as cap_text};
 
 /// `text` in at most `max` code points, ending in "…" when cut.
 pub fn clip_text(text: &str, max: i64) -> String {

@@ -27,7 +27,6 @@
 //!   are resolved BEFORE the card and pinned; no token ever passes through this module.
 //!
 //! Everything goes through `DaemonApi`: this module uses types and pure contracts only.
-use super::{caution, row, set, set_text};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AccountLend, AccountLendsResponse, ApprovalPreviewSection, BOX_KIND_LABELS, BOX_KINDS, BOX_LEND_MAX_ACCOUNTS, BOX_LEND_MAX_MINUTES, BOX_LEND_MIN_MINUTES,
@@ -41,15 +40,16 @@ use orq_boxes_temporary_1::boxes::temporary::contract::{BoxExecRequest, BoxExecR
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse,
 };
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error, unwrap};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid, unwrap};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads,
     ScopeResolution, ThreadCaller, Tier, ToolAnnotations, ToolSpec, chat_caller, define_tool, own_chat_claim,
 };
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions};
-use rt::json::{self, Map, Value};
+use rt::json::{self, Map, Value, set, set_text};
 use rt::promise::finish2;
 use rt::{Result, date, num};
 use serde::de::DeserializeOwned;
@@ -91,10 +91,6 @@ const SETUP_HINT: &str = "Settings › Plugins › Ephemeral AI VMs";
 
 zod::schema! {
     static BOX_ID_FIELD = z::string().trim().min(1).max(100).describe("A box id from create_box or list_boxes.");
-}
-
-fn invalid(message: String) -> rt::Error {
-    ToolError::new("INVALID_ARGUMENT", message).into()
 }
 
 fn unwired() -> rt::Error {
@@ -367,15 +363,15 @@ pub fn byo_machine_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> Appr
     let machine = &plan.size.label;
     let mut sections = vec![
         purpose_section(purpose),
-        ApprovalPreviewSection::Fields {
-            title: Some("Your machine".to_owned()),
-            rows: vec![
+        fields(
+            "Your machine",
+            vec![
                 row("Machine", machine),
                 row("Kind", BOX_KIND_LABELS.get(plan.kind)),
                 row("Time limit", duration_label(plan.lifetime_minutes)),
                 row("Cost", "Free (your own machine)"),
             ],
-        },
+        ),
     ];
     if unattended {
         sections.push(caution(UNATTENDED_WARNING));
@@ -394,7 +390,7 @@ pub fn byo_machine_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> Appr
 }
 
 fn purpose_section(purpose: &str) -> ApprovalPreviewSection {
-    ApprovalPreviewSection::Text { title: Some("Purpose".to_owned()), text: purpose.to_owned(), partial: None }
+    titled_text("Purpose", purpose)
 }
 
 /// The card: what is rented, what it costs per hour and at worst.
@@ -410,7 +406,7 @@ pub fn box_card(plan: &BoxPlan, purpose: &str, unattended: bool) -> ApprovalPrev
     rows.push(row("Time limit", &whole));
     let worst = plan.hourly_usd.map(|usd| usd * plan.lifetime_minutes as f64 / 60.0);
     rows.push(row("Worst case", worst.map_or_else(|| "unknown".to_owned(), |usd| format!("{} if it runs the whole {whole}", money(usd)))));
-    let mut sections = vec![purpose_section(purpose), ApprovalPreviewSection::Fields { title: Some("The box".to_owned()), rows }];
+    let mut sections = vec![purpose_section(purpose), fields("The box", rows)];
     if plan.hourly_usd.is_none() {
         sections.push(caution(format!("{provider} reported no price for this size: check its pricing before approving.")));
     }
@@ -1017,11 +1013,8 @@ fn lend_card(box_id: &str, plan: &LendAccountsPreviewResponse, purpose: &str, ca
     let limit = if own_vm { "" } else { ", at most until the VM's own time limit" };
     let mut sections = vec![
         purpose_section(purpose),
-        ApprovalPreviewSection::Fields {
-            title: Some("The VM".to_owned()),
-            rows: vec![row("VM", &plan.box_label), row("Time limit", format!("{} from approval{limit}", duration_label(plan.minutes)))],
-        },
-        ApprovalPreviewSection::Fields { title: Some("Accounts".to_owned()), rows: accounts },
+        fields("The VM", vec![row("VM", &plan.box_label), row("Time limit", format!("{} from approval{limit}", duration_label(plan.minutes)))]),
+        fields("Accounts", accounts),
     ];
     if is_unattended(caller) {
         sections.push(caution(UNATTENDED_WARNING));
@@ -1276,10 +1269,7 @@ pub const ACCOUNT_SPEND: ScopeResolution = ScopeResolution { tier: Tier::Act, ad
 /// The tool's own card, led by what approving really gives the VM.
 pub fn box_account_card(base: ApprovalPreview, exposure: &BoxAccountExposure, caller: &ThreadCaller) -> ApprovalPreview {
     let label = &exposure.label;
-    let mut sections = vec![ApprovalPreviewSection::Fields {
-        title: Some("The login".to_owned()),
-        rows: vec![row("Account", label), row("VM", &exposure.r#box.label)],
-    }];
+    let mut sections = vec![fields("The login", vec![row("Account", label), row("VM", &exposure.r#box.label)])];
     sections.extend(base.sections);
     if is_unattended(caller) {
         sections.push(caution(UNATTENDED_WARNING));
