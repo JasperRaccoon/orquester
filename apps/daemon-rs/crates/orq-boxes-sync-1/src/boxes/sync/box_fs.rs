@@ -6,7 +6,7 @@
 //!
 //! Every function takes HOST paths and maps them with `host_to_box_path` itself, so callers never build a box path (Windows boxes put host
 //! paths under `C:\orq\`).
-use super::host_fs::MAX_SYNC_FILE_BYTES;
+use super::host_fs::{MAX_SYNC_FILE_BYTES, is_absent_error};
 use super::rules::is_safe_entry_name;
 use super::tar::{TarFileEntry, pack_tar};
 use futures::StreamExt;
@@ -72,13 +72,23 @@ struct Listed {
     mtime_ms: f64,
 }
 
-/// The dir's entries whose name is text; none when it cannot be listed.
+/// The box's answer, or `None` when it says that the path is not there or closed to its agent. Any other failure (a lost link, a timeout)
+/// says nothing about the path and is returned.
+fn or_closed<T>(answer: Result<T>) -> Result<Option<T>> {
+    match answer {
+        Ok(answer) => Ok(Some(answer)),
+        Err(error) if is_absent_error(&error) || matches!(error.code(), Some("EACCES" | "EPERM")) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The entries of a box dir whose name is text; none when it is gone or closed to the box's agent.
 async fn list_box_dir(connection: &dyn BoxConnection, host_path: &str, signal: Option<&AbortSignal>) -> Result<Vec<Listed>> {
     let params = rt::json::to_value(&BoxPathParams { path: box_path_of(connection, host_path)? });
-    let entries = match connection.request_value("fs.readdir", params, request_options(signal)).await {
-        Ok(Value::Array(entries)) => entries,
-        Ok(_) => return Err(Error::type_error("entries is not iterable")),
-        Err(_) => Vec::new(),
+    let entries = match or_closed(connection.request_value("fs.readdir", params, request_options(signal)).await)? {
+        Some(Value::Array(entries)) => entries,
+        Some(_) => return Err(Error::type_error("entries is not iterable")),
+        None => Vec::new(),
     };
     let listed = |entry: &Value| {
         Some(Listed {
@@ -138,7 +148,7 @@ pub async fn walk_box(
                         }
                     }
                     "symlink" if accept(&child, false) => {
-                        let target = box_stat(connection, &child, signal).await.ok().flatten();
+                        let target = or_closed(box_stat(connection, &child, signal).await)?.flatten();
                         if let Some(target) = target
                             && target.kind == BoxFsKind::File
                         {
@@ -193,37 +203,27 @@ fn larger_than(max_bytes: i64) -> Error {
 /// Options of [`read_box_file`].
 #[derive(Clone, Default)]
 pub struct ReadBoxFileOptions {
-    pub offset: Option<i64>,
-    pub length: Option<i64>,
-    /// Default [`MAX_SYNC_FILE_BYTES`]. Anything but a safe non-negative integer is a `RangeError`.
-    pub max_bytes: Option<f64>,
+    /// Default [`MAX_SYNC_FILE_BYTES`].
+    pub max_bytes: Option<i64>,
     pub signal: Option<AbortSignal>,
 }
 
-/// A whole box file (or `length` bytes from `offset`); `None` when it does not exist. At most `max_bytes` are accepted, whatever size the box
-/// claims: a file the stat already shows past it fails before any byte is read. The read always names its `length` (the stat's size from
-/// `offset` when the caller gave none), so the box sends no more than that: a file that grew since the stat is read up to the stat's size.
+/// A whole box file; `None` when it does not exist. At most `max_bytes` are accepted, whatever size the box claims: a file the stat already
+/// shows past it fails before any byte is read. The read names the stat's size as its `length`, so a file that grew since the stat is read up
+/// to that size.
 pub async fn read_box_file(connection: &dyn BoxConnection, host_path: &str, options: ReadBoxFileOptions) -> Result<Option<Bytes>> {
-    let max_bytes = options.max_bytes.unwrap_or(MAX_SYNC_FILE_BYTES as f64);
-    let Some(max_bytes) = rt::num::safe_int(max_bytes).filter(|max_bytes| *max_bytes >= 0) else {
-        return Err(Error::range_error(format!("maxBytes must be a byte count (got {})", rt::num::to_string(max_bytes))));
-    };
-    let offset = options.offset.unwrap_or(0);
+    let max_bytes = options.max_bytes.unwrap_or(MAX_SYNC_FILE_BYTES);
     let info = match box_stat(connection, host_path, options.signal.as_ref()).await? {
         Some(info) if info.kind == BoxFsKind::File => info,
         _ => return Ok(None),
     };
-    let available = (info.size - offset).max(0);
-    if options.length.unwrap_or(available).min(available) > max_bytes {
+    if info.size > max_bytes {
         return Err(larger_than(max_bytes));
     }
-    // An explicit `length` past the stat's size may still find bytes (the file grew): ask for at most one past `max_bytes` so `collect` can
-    // tell such a file from one at the limit.
-    let length = options.length.map_or(available, |length| length.min(max_bytes + 1));
-    if length == 0 {
+    if info.size <= 0 {
         return Ok(Some(Bytes::new()));
     }
-    let read = BoxReadFileOptions { offset: (offset != 0).then_some(offset), length: Some(length), signal: options.signal };
+    let read = BoxReadFileOptions { length: Some(info.size), signal: options.signal, ..Default::default() };
     let stream = connection.read_file(&box_path_of(connection, host_path)?, read).await?;
     collect(stream, max_bytes).await.map(Some)
 }
@@ -416,13 +416,12 @@ pub struct RunBoxProcessOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxProcessResult {
     pub code: Option<i64>,
-    pub stdout: String,
-    pub stderr: String,
-    pub stdout_bytes: Bytes,
+    pub stdout: Bytes,
 }
 
-/// Run one box process to completion with a deadline.
+/// Run one box process to completion with a deadline. An abort or the deadline fails with its own reason.
 pub async fn run_box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptions, signal: Option<&AbortSignal>) -> Result<BoxProcessResult> {
+    signal.map_or(Ok(()), AbortSignal::throw_if_aborted)?;
     let controller = AbortController::new();
     let (expired, timeout_ms) = (controller.clone(), options.timeout_ms);
     let timer = rt::time::set_timeout(timeout_ms, move || expired.abort_with(Error::new(format!("box process timed out after {timeout_ms} ms")))).unref();
@@ -433,7 +432,8 @@ pub async fn run_box_process(connection: &dyn BoxConnection, options: RunBoxProc
     if let (Some(signal), Some(listener)) = (signal, listener) {
         signal.off(listener);
     }
-    result
+    // The process only says "The operation was aborted".
+    result.map_err(|error| controller.signal().reason().unwrap_or(error))
 }
 
 async fn box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptions, signal: AbortSignal) -> Result<BoxProcessResult> {
@@ -445,12 +445,11 @@ async fn box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptio
         signal: Some(signal),
         ..Default::default()
     })?;
-    let (out, err): (Rc<RefCell<Vec<u8>>>, Rc<RefCell<Vec<u8>>>) = Default::default();
+    let out: Rc<RefCell<Vec<u8>>> = Rc::default();
     let (stdout, stderr) = (child.stdout(), child.stderr());
     let to = out.clone();
     stdout.on_data(move |chunk| to.borrow_mut().extend_from_slice(chunk));
-    let to = err.clone();
-    stderr.on_data(move |chunk| to.borrow_mut().extend_from_slice(chunk));
+    stderr.resume();
     let exited: Deferred<Result<Option<i64>>> = Deferred::new();
     let failed = exited.clone();
     child.once_error(move |error| {
@@ -469,8 +468,7 @@ async fn box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptio
     let code = exited.promise().await?;
     // Output streams may still hold their last chunks after the exit event.
     rt::promise::all_settled([finished(&stdout), finished(&stderr)]).await;
-    let (stdout_bytes, stderr) = (Bytes::from(out.take()), rt::buffer::to_utf8(&err.take()));
-    Ok(BoxProcessResult { code, stdout: rt::buffer::to_utf8(&stdout_bytes), stderr, stdout_bytes })
+    Ok(BoxProcessResult { code, stdout: out.take().into() })
 }
 
 fn finished(stream: &Readable) -> rt::Promise<()> {
@@ -535,7 +533,7 @@ async fn exec_hash_batch(connection: &dyn BoxConnection, items: &[BoxHashItem], 
     if result.code != Some(0) {
         return Ok(None);
     }
-    Ok(parse_hash_lines(&result.stdout, items.len()))
+    Ok(parse_hash_lines(&rt::buffer::to_utf8(&result.stdout), items.len()))
 }
 
 /// Hash by reading the bytes over the file channel (no hash tool in the box).
