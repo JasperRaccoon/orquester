@@ -13,6 +13,8 @@ import {
   RUNTIME_MODES,
   startedTurns,
   UNTRUSTED_NOTICE,
+  type AgentChatCommandName,
+  type CheckpointFile,
   type ModelSelection,
   type RuntimeMode,
   type StartedTurn,
@@ -57,13 +59,13 @@ export const sessionIdField = z.string().min(1).describe("The session id (list_s
 // Turn and goal state (shared by update_session and control_session)
 // ---------------------------------------------------------------------------
 
+/** What these checks read of a thread: its head or its whole snapshot alike. */
+type ThreadState = Pick<ThreadSnapshotPayload, "head" | "goal" | "pending">;
+
 /**
  * A turn is starting or running. The summary can trail the host by a beat, so the thread head just
  * read counts too — the fields the host's own `identitySwitchRefusal` reads.
  */
-/** What these checks read of a thread: its head or its whole snapshot alike. */
-type ThreadState = Pick<ThreadSnapshotPayload, "head" | "goal" | "pending">;
-
 function isTurnActive(s: SessionSummary, snap: ThreadState): boolean {
   if (s.chatSessionStatus === "starting" || s.chatSessionStatus === "running" || s.latestTurn?.state === "running" || s.latestTurn?.state === "pending") return true;
   const { status, activeTurnId } = snap.head.session;
@@ -144,7 +146,6 @@ const listSessionsTool = defineTool({
   },
   approval: (args, ctx) => projectCard(ctx, args.project ?? "", "list the chats of"),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const all = args.project === "all";
     // `!== undefined`, as wait_for_session tests it: an empty project is refused by resolveProject, never "every project".
@@ -226,7 +227,6 @@ const getSession = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "metadata", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read the status of"),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);
     const ref = chatThreadRef(caller, sessions, summary);
@@ -301,7 +301,7 @@ function beforeTurnRefusal(turnCount: number): string {
 
 interface TranscriptArgs { sessionId: string; turns: number; beforeTurn?: number; agentId?: string; include: ("reasoning" | "tools" | "activity")[]; maxChars: number }
 
-/** The transcript as read_transcript has always answered it (the pre-catalog tool, moved here from `messages.ts`). */
+/** The transcript within `maxChars`, before the chat frame. */
 async function readTranscriptRecord(api: DaemonApi, args: TranscriptArgs): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
@@ -346,7 +346,6 @@ const readTranscript = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "content", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read the transcript of", [{ label: "Turns", value: args.beforeTurn !== undefined ? `${args.turns} before turn ${args.beforeTurn}` : `the latest ${args.turns}` }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     if (caller.kind !== "thread") return readTranscriptRecord(api, args);
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);
@@ -369,8 +368,8 @@ const readTranscript = defineTool({
 const MIN_DIFF_FILES_BYTES = 20_000;
 
 /** A checkpoint's changed files: the head whose JSON fits `budget` bytes, and how many were left out. */
-function fitFiles(files: readonly { path: string; additions: number; deletions: number }[], budget: number): { files: { path: string; additions: number; deletions: number }[]; omitted: number } {
-  const kept: { path: string; additions: number; deletions: number }[] = [];
+function fitFiles(files: readonly CheckpointFile[], budget: number): { files: CheckpointFile[]; omitted: number } {
+  const kept: CheckpointFile[] = [];
   let used = 2; // the brackets
   for (const f of files) {
     const row = { path: f.path, additions: f.additions, deletions: f.deletions };
@@ -382,7 +381,7 @@ function fitFiles(files: readonly { path: string; additions: number; deletions: 
   return { files: kept, omitted: files.length - kept.length };
 }
 
-/** A turn's diff within `budget` bytes of result (the pre-catalog get_turn_diff's answer at the full cap). */
+/** A turn's diff within `budget` bytes of result. */
 async function turnDiff(api: DaemonApi, sessionId: string, turn: number | undefined, ignoreWhitespace: boolean, budget: number): Promise<Record<string, unknown>> {
   await requireChatSession(api, sessionId);
   const snap = await readThread(api, sessionId);
@@ -419,7 +418,6 @@ const getTurnDiff = defineTool({
   scope: (args, ctx) => sessionClaim(ctx, args.sessionId, { reads: "content", writes: false, self: "allow" }),
   approval: (args, ctx) => sessionCard(ctx, args.sessionId, "read a turn's file changes in", [{ label: "Turn", value: args.turn !== undefined ? String(args.turn) : "the latest checkpointed" }]),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const ignoreWhitespace = args.ignoreWhitespace === true;
     if (caller.kind !== "thread") return turnDiff(api, args.sessionId, args.turn, ignoreWhitespace, MAX_RESULT_BYTES);
@@ -501,7 +499,6 @@ const updateSession = defineTool({
     return exposure && ctx.caller.kind === "thread" ? boxAccountCard(base, exposure, ctx.caller) : base;
   },
   annotations: MUTATING_IDEMPOTENT,
-  resultKind: "json",
   async run(args, { api, approval, caller }) {
     const summary = await requireChatSession(api, args.sessionId);
     const snap = await readThreadHead(api, args.sessionId);
@@ -701,7 +698,7 @@ async function awaitRewind(ctx: Pick<CallContext, "api" | "signal" | "now">, ses
   }
 }
 
-/** The GUI's "Rewind to here" (the pre-catalog revert_session). */
+/** The GUI's "Rewind to here". */
 async function rewind(ctx: CallContext, sessionId: string, keepTurns: number): Promise<Record<string, unknown>> {
   const { api } = ctx;
   const summary = await requireChatSession(api, sessionId);
@@ -790,7 +787,6 @@ const controlSession = defineTool({
     ]),
   // close and rewind discard, and an interrupt retried goes on to stop background work: the most dangerous action names the hints.
   annotations: { ...DESTRUCTIVE, idempotentHint: false },
-  resultKind: "json",
   async run(args, ctx) {
     const { api, caller } = ctx;
     const problem = controlArgsProblem(args);
@@ -806,6 +802,11 @@ const controlSession = defineTool({
 
 async function control(ctx: CallContext, args: { sessionId: string; action: ControlAction; taskId?: string; keepTurns?: number }): Promise<Record<string, unknown>> {
   const { api } = ctx;
+  const command = async (name: AgentChatCommandName, body: Record<string, unknown>) => {
+    await requireChatSession(api, args.sessionId);
+    const { seq } = await sendCommand(api, args.sessionId, name, body);
+    return { seq, session: await chatDetail(api, args.sessionId) };
+  };
   switch (args.action) {
     case "interrupt": {
       await requireChatSession(api, args.sessionId);
@@ -816,21 +817,12 @@ async function control(ctx: CallContext, args: { sessionId: string; action: Cont
       const { seq } = await sendCommand(api, args.sessionId, "interrupt", turnId ? { turnId } : {});
       return { seq, session: await chatDetail(api, args.sessionId) };
     }
-    case "stop_task": {
-      await requireChatSession(api, args.sessionId);
-      const { seq } = await sendCommand(api, args.sessionId, "task/stop", { taskId: args.taskId! });
-      return { seq, session: await chatDetail(api, args.sessionId) };
-    }
-    case "stop_process": {
-      await requireChatSession(api, args.sessionId);
-      const { seq } = await sendCommand(api, args.sessionId, "session/stop", {});
-      return { seq, session: await chatDetail(api, args.sessionId) };
-    }
-    case "compact": {
-      await requireChatSession(api, args.sessionId);
-      const { seq } = await sendCommand(api, args.sessionId, "compact", {});
-      return { seq, session: await chatDetail(api, args.sessionId) };
-    }
+    case "stop_task":
+      return command("task/stop", { taskId: args.taskId! });
+    case "stop_process":
+      return command("session/stop", {});
+    case "compact":
+      return command("compact", {});
     case "rewind":
       return rewind(ctx, args.sessionId, args.keepTurns!);
     case "close": {
