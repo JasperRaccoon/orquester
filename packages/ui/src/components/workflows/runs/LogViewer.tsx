@@ -15,6 +15,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { ArrowDown, Download, Loader2 } from "lucide-react";
 
 import { cn } from "../../../lib/cn";
+import { errorText } from "../../../lib/error-text";
 import { downloadBlob } from "../../../lib/files";
 import { formatBytes } from "../../system/system-format";
 import { ActivityPulse } from "../../ui/activity-pulse";
@@ -30,7 +31,7 @@ import {
   type LogBufferState
 } from "./log-buffer";
 import { readWholeLog, startLogFollower, type LogFollower } from "./log-follower";
-import { errorText, FOCUS_RING, type RunsVariant, type WorkflowRunsApi } from "./shared";
+import { FOCUS_RING, type RunsVariant, type WorkflowRunsApi } from "./shared";
 
 /** Bytes per window when downloading the whole log (the daemon's maximum). */
 const LOG_DOWNLOAD_WINDOW_BYTES = 4 * 1024 * 1024;
@@ -206,7 +207,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
   );
 };
 
-export interface LogViewerProps {
+interface LogViewerProps {
   api: WorkflowRunsApi;
   runId: string;
   nodeId: string;

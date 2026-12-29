@@ -10,13 +10,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import type { WorkflowRunSummary } from "@orquester/api";
 
+import { errorText } from "../../../lib/error-text";
 import { useWorkflowRuns } from "../../../lib/workflows/hooks";
 import { mergeRunPages } from "../../../lib/workflows/run-view";
 import { sanitizeRunList } from "../../../lib/workflows/sanitize";
 import { loadWorkflowRuns, workflowsStore, type WorkflowsState } from "../../../lib/workflows/store";
-import { errorText, type WorkflowRunsApi } from "./shared";
+import type { WorkflowRunsApi } from "./shared";
 
-export const RUN_HISTORY_PAGE = 25;
+const RUN_HISTORY_PAGE = 25;
 
 export interface RunHistory {
   runs: WorkflowRunSummary[];

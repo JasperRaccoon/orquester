@@ -61,13 +61,14 @@ function entry(block: WorkflowBlockRun): WorkflowRunEntry {
 let mount: HTMLDivElement;
 let root: Root;
 let logReads: number[];
+let outputRead: Promise<unknown>;
 
 const api = {
   readWorkflowNodeLogWindow: (_runId: string, _nodeId: string, request: { offset?: number }) => {
     logReads.push(request.offset ?? 0);
     return new Promise(() => undefined);
   },
-  getWorkflowNodeOutput: async () => ({ output: { text: "whole" } })
+  getWorkflowNodeOutput: () => outputRead
 } as never;
 
 function render(initialPass?: number, block = looped, initialTab: "logs" | "output" = "logs"): void {
@@ -90,6 +91,7 @@ beforeEach(() => {
   dom.window.document.body.replaceChildren(mount);
   root = createRoot(mount);
   logReads = [];
+  outputRead = Promise.resolve({ output: { text: "whole" } });
 });
 
 afterEach(() => {
@@ -117,6 +119,28 @@ describe("a looped block's logs", () => {
     render(undefined, { ...looped, status: "running", attempt: 1 });
     assert.deepEqual(logReads, [0, 0]);
   });
+});
+
+describe("Load full output", () => {
+  for (const failed of [false, true]) {
+    it(`a late ${failed ? "failure" : "answer"} is not shown as a newer pass's`, async () => {
+      let resolve!: (response: unknown) => void;
+      let reject!: (error: Error) => void;
+      outputRead = new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      const { passes: _, ...first } = { ...looped, attempt: 1, pass: 1, output: { text: "cut" }, outputTruncated: true };
+      render(undefined, first, "output");
+      const load = [...mount.querySelectorAll("button")].find((button) => button.textContent?.includes("Load full output"));
+      assert.ok(load);
+      act(() => load.click());
+      render(undefined, { ...looped, attempt: 1, output: { text: "second" }, outputTruncated: true }, "output");
+      await act(async () => (failed ? reject(new Error("too late")) : resolve({ output: { text: "whole" } })));
+      assert.match(mount.textContent ?? "", /second/);
+      assert.doesNotMatch(mount.textContent ?? "", /whole|too late/);
+    });
+  }
 });
 
 describe("a picked output row", () => {

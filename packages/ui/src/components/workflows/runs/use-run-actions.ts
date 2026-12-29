@@ -9,9 +9,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { WorkflowRunSummary, WorkflowTriggerPayload } from "@orquester/api";
 
+import { errorText } from "../../../lib/error-text";
 import { retryFromFailedRequest, retryRunRequest } from "../../../lib/workflows/run-view";
 import { loadWorkflowRun, runWorkflowNow } from "../../../lib/workflows/store";
-import { errorText, type WorkflowRunsApi } from "./shared";
+import type { WorkflowRunsApi } from "./shared";
 
 export type RunActionKind = "cancel" | "retry" | "retry-failed" | "delete-temp";
 

@@ -143,6 +143,15 @@ describe("a waiting gate, asked for after an earlier pass of another step was op
     assert.match(passShown() ?? "", /^#2/);
   });
 
+  it("its notification leaves the earlier pass picked in the gate's own open details", async () => {
+    await open(false);
+    act(() => requestGateFocus({ runId: "r1", gateId: "g1" }));
+    click('[role="group"][aria-label="Passes"] button');
+    assert.match(passShown() ?? "", /^#1/);
+    act(() => requestGateFocus({ runId: "r1", gateId: "g1" }));
+    assert.match(passShown() ?? "", /^#2/);
+  });
+
   it("on a phone, its notification opens the pass that waits", async () => {
     await open(true);
     click('[aria-label="Review — passes"] button');
@@ -159,7 +168,7 @@ describe("a run that was picked and cannot be loaded", () => {
   for (const phone of [false, true]) {
     it(`says why, and Try again loads it${phone ? " (phone)" : ""}`, async () => {
       store.resetWorkflows();
-      const gone = Object.assign(new Error("No workflow run with id r1."), { status: 404, code: "RUN_NOT_FOUND" });
+      const gone = Object.assign(new Error("HTTP 404"), { status: 404, code: "RUN_NOT_FOUND", serverMessage: "No workflow run with id r1." });
       let failing = true;
       const { definition: _definition, blocks: _blocks, gates: _gates, ...row } = run;
       await open(phone, {

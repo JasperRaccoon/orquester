@@ -86,9 +86,12 @@ function useRunsView(context: WorkflowRunsModeProps) {
   const [picked, setPicked] = useState<string | null>(null);
   /** The pass a step's pass chip asked for (null: the latest). */
   const [pass, setPass] = useState<number | null>(null);
+  /** How often a block was opened: opening the one on screen again leaves the pass picked in its details. */
+  const [opened, setOpened] = useState(0);
   const pick = useCallback((nodeId: string | null, nodePass?: number): void => {
     setPicked(nodeId);
     setPass(nodePass ?? null);
+    setOpened((count) => count + 1);
   }, []);
   useEffect(() => pick(null), [runId, pick]);
 
@@ -146,7 +149,7 @@ function useRunsView(context: WorkflowRunsModeProps) {
         .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt)),
     [gates]
   );
-  return { api, history, runId, entry, runError, reloadRun, now, definition, items, overlay, blockId, pick, pass, actions, filter, setFilter, focused, gateCanvas, waiting };
+  return { api, history, runId, entry, runError, reloadRun, now, definition, items, overlay, blockId, pick, pass, opened, actions, filter, setFilter, focused, gateCanvas, waiting };
 }
 
 const RUN_PANES: ReadonlyArray<SegmentedOption<PhoneRunPane>> = [
@@ -341,6 +344,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             nodeId={blockId}
             now={now}
             {...(view.pass !== null ? { initialPass: view.pass } : {})}
+            opened={view.opened}
             onEdit={() => context.openEditor(blockId)}
             onOpenRun={(id) => context.selectRun(id)}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -573,6 +577,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             now={now}
             variant="sheet"
             {...(view.pass !== null ? { initialPass: view.pass } : {})}
+            opened={view.opened}
             onOpenSession={openSession}
             onOpenRun={(id) => {
               setDetailsFor(null);

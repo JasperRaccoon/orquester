@@ -14,13 +14,14 @@
  * everything below them is the picked pass (`BlockPasses`).
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Loader2, MessageSquare, PencilRuler, TriangleAlert } from "lucide-react";
 
 import type { AgentHop, WorkflowBlockRun, WorkflowNode } from "@orquester/api";
 
 import { getRegistryIcon } from "../../../icons";
 import { cn } from "../../../lib/cn";
+import { errorText } from "../../../lib/error-text";
 import { blockAgent } from "../../../lib/workflows/catalog-ui";
 import {
   accountText,
@@ -59,7 +60,6 @@ import { JsonTree } from "./JsonTree";
 import { LogViewer } from "./LogViewer";
 import { focusWorkflowSession, type OpenSessionResult } from "./open-run";
 import {
-  errorText,
   FOCUS_RING,
   RunSectionLabel,
   StatusGlyph,
@@ -72,7 +72,7 @@ export type BlockDetailsTab = "input" | "output" | "logs";
 
 const TAB_LABEL: Record<BlockDetailsTab, string> = { input: "Input", output: "Output", logs: "Logs" };
 
-export interface BlockRunDetailsProps {
+interface BlockRunDetailsProps {
   api: WorkflowRunsApi;
   /** The run as the store holds it (`useWorkflowRun`). */
   entry: WorkflowRunEntry;
@@ -89,6 +89,8 @@ export interface BlockRunDetailsProps {
   initialTab?: BlockDetailsTab;
   /** The pass to show first (a loop ran the block again); else the latest, following new passes. */
   initialPass?: number;
+  /** Changes each time the user opens the block, which shows `initialPass` (or the latest) again. */
+  opened?: number;
   className?: string;
 }
 
@@ -99,7 +101,7 @@ type FullOutput =
   | { status: "error"; error: string };
 
 /** The tab a block opens on: its log while it writes one (or when that says why it failed), else its output. */
-export function defaultBlockTab(
+function defaultBlockTab(
   block: WorkflowBlockRun | undefined,
   type: WorkflowNode["type"] | undefined
 ): BlockDetailsTab {
@@ -122,6 +124,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   onEdit,
   initialTab,
   initialPass,
+  opened,
   className
 }) => {
   const sheet = variant === "sheet";
@@ -131,7 +134,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   // The latest pass, as the run holds it; `block` below is the pass shown (null: follow the latest).
   const latest = entry.blocks[nodeId];
   const [pickedPass, setPickedPass] = useState<number | null>(initialPass ?? null);
-  useEffect(() => setPickedPass(initialPass ?? null), [runId, nodeId, initialPass]);
+  useEffect(() => setPickedPass(initialPass ?? null), [runId, nodeId, initialPass, opened]);
   const passShown = shownPass(latest, pickedPass);
   const block = blockAtPass(latest, pickedPass === null ? null : passShown);
   const earlierPass = block !== latest;
@@ -144,17 +147,25 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   const [full, setFull] = useState<FullOutput>({ status: "idle" });
   const [sessionNote, setSessionNote] = useState<string | null>(null);
 
-  // A retried block's new attempt (or another pass) has another output: a loaded whole one is stale.
+  // A retried block's new attempt (or another pass) has another output: a whole one loaded or on its way is stale.
   const attempt = block?.attempt ?? 0;
-  useEffect(() => setFull({ status: "idle" }), [attempt, passShown]);
+  const fullRequest = useRef(0);
+  useEffect(() => {
+    fullRequest.current += 1;
+    setFull({ status: "idle" });
+  }, [api, runId, nodeId, attempt, passShown]);
 
   const loadFull = useCallback(() => {
-    setFull({ status: "loading" });
+    const request = ++fullRequest.current;
+    const settle = (next: FullOutput): void => {
+      if (request === fullRequest.current) setFull(next);
+    };
+    settle({ status: "loading" });
     api
       .getWorkflowNodeOutput(runId, nodeId)
-      .then((response) => setFull({ status: "loaded", value: (response as { output?: unknown })?.output }))
+      .then((response) => settle({ status: "loaded", value: (response as { output?: unknown })?.output }))
       .catch((error: unknown) =>
-        setFull({ status: "error", error: errorText(error, "The whole output could not be read.") })
+        settle({ status: "error", error: errorText(error, "The whole output could not be read.") })
       );
   }, [api, runId, nodeId]);
 

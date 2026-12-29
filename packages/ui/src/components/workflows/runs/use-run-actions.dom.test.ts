@@ -5,6 +5,7 @@ import type { Root } from "react-dom/client";
 
 import type { WorkflowRunSummary } from "@orquester/api";
 
+import { ApiError } from "../../../lib/api-client";
 import type { RunActionsState } from "./use-run-actions";
 import { installDom } from "../../../testing/dom";
 
@@ -28,7 +29,7 @@ it("an action's answer belongs to the run it was asked for", async () => {
   const fail = new Map<string, () => Promise<void>>();
   const api = {
     cancelWorkflowRun: (id: string) =>
-      new Promise((_resolve, reject) => fail.set(id, () => act(async () => reject(new Error(`${id} would not stop`)))))
+      new Promise((_resolve, reject) => fail.set(id, () => act(async () => reject(new ApiError(409, "POST", `/api/workflow-runs/${id}/cancel`, undefined, { error: { code: "RUN_BUSY", message: `${id} would not stop` } })))))
   } as never;
   let actions!: RunActionsState;
   const Probe = ({ id }: { id: string }) => {
