@@ -344,7 +344,7 @@ fn answering() -> (Rc<BoxMux>, Sent) {
 /// "an unwatch asked while the link is down is not undone by the next link's replay"
 #[rt::test]
 async fn an_unwatch_asked_while_the_link_is_down_is_not_undone_by_the_replay() {
-    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true) });
+    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true), ..Default::default() });
     let (first, _) = answering();
     connection.attach_link(&first, info(), None);
     let watch = |watch_id: &str, path: &str| BoxFsWatchParams { watch_id: watch_id.into(), path: path.into(), recursive: false, ignore: None };
@@ -368,6 +368,61 @@ async fn an_unwatch_asked_while_the_link_is_down_is_not_undone_by_the_replay() {
         .collect();
     requests.sort();
     assert_eq!(requests, [("fs.unwatch".to_owned(), "w1".to_owned()), ("fs.watch".to_owned(), "w2".to_owned())]);
+}
+
+/// A mux that answers a request by failing it while `failures` last, and the watches asked for on it.
+fn failing(failures: usize) -> (Rc<BoxMux>, Rc<RefCell<Vec<String>>>) {
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let slot: Rc<RefCell<Weak<BoxMux>>> = Rc::default();
+    let (out, this, left) = (asked.clone(), slot.clone(), Cell::new(failures));
+    let transport = Transport(Box::new(move |message| {
+        let BoxControlMessage::Req(request) = message else { return };
+        if request.method == "fs.watch" {
+            out.borrow_mut().push(request.params["watchId"].as_str().unwrap().to_owned());
+        }
+        let answer = if left.get() > 0 {
+            left.set(left.get() - 1);
+            BoxResponseMessage::Err { id: request.id, error: Some(BoxRpcError { code: "ENOENT".into(), message: "no such directory".into() }) }
+        } else {
+            BoxResponseMessage::Ok { id: request.id, result: Value::Null }
+        };
+        let mux = this.borrow().clone();
+        rt::spawn(async move {
+            immediate().await;
+            if let Some(mux) = mux.upgrade() {
+                mux.receive_control(BoxControlMessage::Res(answer));
+            }
+        })
+        .detach();
+    }));
+    let mux = BoxMux::new(Rc::new(transport), MuxHandlers::default());
+    slot.replace(Rc::downgrade(&mux));
+    (mux, asked)
+}
+
+/// "a watch the box fails to restore on a new link is told once and asked for again until the box has it"
+#[rt::test(paused)]
+async fn a_watch_the_box_fails_to_restore_is_asked_for_again() {
+    let lost: Rc<RefCell<Vec<String>>> = Rc::default();
+    let told = lost.clone();
+    let on_watch_lost: OnWatchLost = Rc::new(move |watch_id, error| told.borrow_mut().push(format!("{watch_id} {}", error.code().unwrap())));
+    let connection = LinkedBoxConnection::new("b1", info(), LinkedBoxConnectionOptions { replay: Some(true), on_watch_lost: Some(on_watch_lost) });
+    let (first, _) = failing(0);
+    connection.attach_link(&first, info(), None);
+    let watch = |watch_id: &str, path: &str| BoxFsWatchParams { watch_id: watch_id.into(), path: path.into(), recursive: false, ignore: None };
+    connection.request(box_methods::FsWatch, watch("w1", "/d"), BoxRequestOptions::default()).await.unwrap();
+    connection.request(box_methods::FsWatch, watch("w2", "/e"), BoxRequestOptions::default()).await.unwrap();
+    connection.detach_link(Some(&first));
+
+    // Both fail twice; w2 is given up between its second and third time.
+    let (second, asked) = failing(4);
+    connection.attach_link(&second, info(), None);
+    rt::time::sleep(1_500).await;
+    assert_eq!(*asked.borrow(), ["w1", "w2", "w1", "w2"]);
+    assert_eq!(*lost.borrow(), ["w1 ENOENT", "w2 ENOENT"]);
+    connection.request(box_methods::FsUnwatch, BoxFsUnwatchParams { watch_id: "w2".into() }, BoxRequestOptions::default()).await.unwrap();
+    rt::time::sleep(120_000).await;
+    assert_eq!(*asked.borrow(), ["w1", "w2", "w1", "w2", "w1"]);
 }
 
 /// "an `exit` that arrives together with `opened` still comes after spawn"

@@ -241,6 +241,58 @@ test("an unwatch asked while the link is down is not undone by the next link's r
   );
 });
 
+test("a watch the box fails to restore on a new link is told once and asked for again until the box has it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const info = { sys: localSysInfo(), paths: { kind: "identity" as const }, agentVersion: "v", procs: [] };
+  /** A mux that answers a request by failing it while `failures` last; `asked` lists the watches asked for on it. */
+  const answering = (failures: number) => {
+    const asked: string[] = [];
+    const mux: BoxMux = new BoxMux({
+      sendText: (text) => {
+        const message = parseControlMessage(text)!;
+        if (message.t !== "req") return;
+        if (message.method === "fs.watch") asked.push((message.params as { watchId: string }).watchId);
+        const failed = failures-- > 0;
+        const answer = failed
+          ? { t: "res" as const, id: message.id, ok: false as const, error: { code: "ENOENT", message: "no such directory" } }
+          : { t: "res" as const, id: message.id, ok: true as const, result: null };
+        setImmediate(() => mux.receiveControl(answer));
+      },
+      sendBinary: () => {}
+    });
+    return { mux, asked };
+  };
+  const lost: string[] = [];
+  const connection = new LinkedBoxConnection("b1", info, {
+    replay: true,
+    onWatchLost: (watchId, error) => lost.push(`${watchId} ${(error as Error & { code: string }).code}`)
+  });
+  const first = answering(0);
+  connection.attachLink(first.mux, info);
+  await connection.request("fs.watch", { watchId: "w1", path: "/d", recursive: false });
+  await connection.request("fs.watch", { watchId: "w2", path: "/e", recursive: false });
+  connection.detachLink(first.mux);
+
+  const settled = async (): Promise<void> => {
+    await immediate();
+    await immediate();
+  };
+  // Both fail twice; w2 is given up between its second and third time.
+  const second = answering(4);
+  connection.attachLink(second.mux, info);
+  await settled();
+  t.mock.timers.tick(1_000);
+  await settled();
+  assert.deepEqual(second.asked, ["w1", "w2", "w1", "w2"]);
+  assert.deepEqual(lost, ["w1 ENOENT", "w2 ENOENT"]);
+  await connection.request("fs.unwatch", { watchId: "w2" });
+  t.mock.timers.tick(2_000);
+  await settled();
+  t.mock.timers.tick(60_000);
+  await settled();
+  assert.deepEqual(second.asked, ["w1", "w2", "w1", "w2", "w1"]);
+});
+
 test("an `exit` that arrives together with `opened` still comes after spawn", async () => {
   const { connection, mux, sent, nextOpen } = linked();
   const proc = connection.exec({ command: "x" });

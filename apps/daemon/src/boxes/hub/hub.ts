@@ -504,7 +504,11 @@ export function createBoxHub(deps: BoxHubDeps): BoxHubServer {
       ...(nics ? { nics } : {})
     };
     if (!connection) {
-      connection = new LinkedBoxConnection(boxId, info, { replay: true });
+      connection = new LinkedBoxConnection(boxId, info, {
+        replay: true,
+        onWatchLost: (watchId, error) =>
+          logger.warn("box file watch not restored; asking again", { boxId, watchId, code: (error as BoxError).code })
+      });
       connections.set(boxId, connection);
     }
     connection.attachLink(mux, info);

@@ -36,6 +36,9 @@ import { BOX_DISCONNECTED, BoxError, disconnectedError, type BoxMux, type MuxCha
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** How long exec/attach/open wait for a link before failing. */
 export const CHANNEL_OPEN_TIMEOUT_MS = 30_000;
+/** The pause before a watch the box did not restore is asked for again; doubles up to the maximum. */
+const WATCH_RETRY_MIN_MS = 1_000;
+const WATCH_RETRY_MAX_MS = 60_000;
 
 export interface LinkInfo {
   sys: BoxSysInfo;
@@ -370,6 +373,8 @@ type Waiter = { resolve: (mux: BoxMux) => void; reject: (error: Error) => void; 
 export interface LinkedBoxConnectionOptions {
   /** Re-issue active `fs.watch` requests on every new link. */
   replay?: boolean;
+  /** A new link's box failed to restore this watch, which is asked for again until it does. Told once per link. */
+  onWatchLost?: (watchId: string, error: Error) => void;
 }
 
 export class LinkedBoxConnection implements BoxConnection {
@@ -381,12 +386,16 @@ export class LinkedBoxConnection implements BoxConnection {
   private readonly status = new EventEmitter();
   private readonly anyEvent = new Set<(name: string, data: unknown) => void>();
   private readonly watches = new Map<string, BoxMethodParams<BoxHostToBoxMethods, "fs.watch">>();
+  /** Those of `watches` the box may not have, from a new link until it answered for them. */
+  private readonly unrestored = new Set<string>();
   private readonly replay: boolean;
+  private readonly onWatchLost: LinkedBoxConnectionOptions["onWatchLost"];
 
   constructor(boxId: string, info: LinkInfo, options: LinkedBoxConnectionOptions = {}) {
     this.boxId = boxId;
     this.info = info;
     this.replay = options.replay ?? false;
+    this.onWatchLost = options.onWatchLost;
     this.events.setMaxListeners(0);
     this.status.setMaxListeners(0);
   }
@@ -437,7 +446,8 @@ export class LinkedBoxConnection implements BoxConnection {
       waiter.resolve(mux);
     }
     this.status.emit("status", true);
-    if (options.replay ?? this.replay) this.replayState(mux);
+    if (options.replay ?? this.replay) for (const watchId of this.watches.keys()) this.unrestored.add(watchId);
+    for (const watchId of this.unrestored) void this.restoreWatch(mux, watchId);
   }
 
   /** Update what the latest hello said without a reconnect. */
@@ -453,9 +463,20 @@ export class LinkedBoxConnection implements BoxConnection {
     this.status.emit("status", false);
   }
 
-  private replayState(mux: BoxMux): void {
-    for (const params of this.watches.values()) {
-      mux.request("fs.watch", params, { timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS }).catch(() => undefined);
+  /** Ask for the watch until the box has it, the link is gone or nobody wants it. */
+  private async restoreWatch(mux: BoxMux, watchId: string): Promise<void> {
+    const wanted = (): boolean => this.currentMux() === mux && this.unrestored.has(watchId);
+    for (let pause = WATCH_RETRY_MIN_MS; wanted(); pause = Math.min(pause * 2, WATCH_RETRY_MAX_MS)) {
+      try {
+        const params = this.watches.get(watchId);
+        await mux.request("fs.watch", params, { timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS });
+        if (this.currentMux() === mux) this.unrestored.delete(watchId);
+        return;
+      } catch (error) {
+        if (!wanted()) return;
+        if (pause === WATCH_RETRY_MIN_MS) this.onWatchLost?.(watchId, error as Error);
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, pause).unref());
     }
   }
 
@@ -539,9 +560,11 @@ export class LinkedBoxConnection implements BoxConnection {
     switch (method) {
       case "fs.watch":
         this.watches.set(String(p.watchId), params as BoxMethodParams<BoxHostToBoxMethods, "fs.watch">);
+        this.unrestored.delete(String(p.watchId));
         break;
       case "fs.unwatch":
         this.watches.delete(String(p.watchId));
+        this.unrestored.delete(String(p.watchId));
         break;
     }
   }

@@ -5,7 +5,7 @@
 //! a relay socket). Requests made while disconnected wait for the next link until their timeout.
 use super::mux::{BOX_DISCONNECTED, BoxError, BoxMux, MuxChannel, MuxRequestOptions, disconnected_error};
 use async_trait::async_trait;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     BOX_NICS_EVENT, BOX_STREAM_FROM_BOX, BOX_STREAM_STDERR, BOX_STREAM_TO_BOX, BoxAgentCapability, BoxChannelSpec, BoxDetachedProcInfo, BoxExecSpec, BoxNic,
     BoxPathMap, BoxRpcError, BoxSysInfo, parse_box_nics,
@@ -29,6 +29,9 @@ use std::rc::{Rc, Weak};
 pub const DEFAULT_REQUEST_TIMEOUT_MS: i64 = 30_000;
 /// How long exec/attach/open wait for a link before failing.
 pub const CHANNEL_OPEN_TIMEOUT_MS: i64 = 30_000;
+/// The pause before a watch the box did not restore is asked for again; doubles up to the maximum.
+const WATCH_RETRY_MIN_MS: i64 = 1_000;
+const WATCH_RETRY_MAX_MS: i64 = 60_000;
 
 /// What the latest hello said.
 #[derive(Clone, Debug)]
@@ -500,11 +503,16 @@ impl Waiter {
     }
 }
 
+/// Told of a watch by its id, and why the box did not restore it.
+pub type OnWatchLost = Rc<dyn Fn(&str, &Error)>;
+
 /// Options of [`LinkedBoxConnection::new`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct LinkedBoxConnectionOptions {
     /// Re-issue active `fs.watch` requests on every new link (default false).
     pub replay: Option<bool>,
+    /// A new link's box failed to restore this watch, which is asked for again until it does. Told once per link.
+    pub on_watch_lost: Option<OnWatchLost>,
 }
 
 /// The connection to one box, whatever its link is right now.
@@ -521,7 +529,10 @@ pub struct LinkedBoxConnection {
     any_event: Emitter<(String, Value)>,
     /// Active `fs.watch` params by `watchId`.
     watches: RefCell<IndexMap<String, Value>>,
+    /// Those of `watches` the box may not have, from a new link until it answered for them.
+    unrestored: RefCell<IndexSet<String>>,
     replay: bool,
+    on_watch_lost: Option<OnWatchLost>,
 }
 impl LinkedBoxConnection {
     /// A connection without a link yet.
@@ -537,7 +548,9 @@ impl LinkedBoxConnection {
             status: Emitter::new(),
             any_event: Emitter::new(),
             watches: RefCell::default(),
+            unrestored: RefCell::default(),
             replay: options.replay.unwrap_or(false),
+            on_watch_lost: options.on_watch_lost,
         })
     }
 
@@ -559,7 +572,11 @@ impl LinkedBoxConnection {
         }
         self.status.emit(&true);
         if replay.unwrap_or(self.replay) {
-            self.replay_state(mux);
+            self.unrestored.borrow_mut().extend(self.watches.borrow().keys().cloned());
+        }
+        let unrestored = self.unrestored.borrow().clone();
+        for watch_id in unrestored {
+            self.restore_watch(mux, watch_id);
         }
     }
     /// Update what the latest hello said without a reconnect.
@@ -578,12 +595,39 @@ impl LinkedBoxConnection {
         self.status.emit(&false);
     }
 
-    fn replay_state(&self, mux: &Rc<BoxMux>) {
-        let options = MuxRequestOptions { timeout_ms: DEFAULT_REQUEST_TIMEOUT_MS, signal: None };
-        let watches: Vec<_> = self.watches.borrow().values().cloned().collect();
-        for params in watches {
-            mux.request("fs.watch", params, options.clone()).detach();
-        }
+    /// The watch's params while `mux` is the live link and the box may not have the watch.
+    fn wanted_watch(&self, mux: &Rc<BoxMux>, watch_id: &str) -> Option<Value> {
+        let live = self.current_mux().is_some_and(|current| Rc::ptr_eq(&current, mux));
+        let wanted = live && self.unrestored.borrow().contains(watch_id);
+        self.watches.borrow().get(watch_id).filter(|_| wanted).cloned()
+    }
+    /// Ask for the watch until the box has it, the link is gone or nobody wants it. The first request is sent from this call.
+    fn restore_watch(&self, mux: &Rc<BoxMux>, watch_id: String) {
+        let ask = |mux: &Rc<BoxMux>, params| mux.request("fs.watch", params, MuxRequestOptions { timeout_ms: DEFAULT_REQUEST_TIMEOUT_MS, signal: None });
+        let Some(params) = self.wanted_watch(mux, &watch_id) else { return };
+        let (this, mux, mut asked) = (self.this.clone(), mux.clone(), ask(mux, params));
+        rt::spawn(async move {
+            let mut pause = WATCH_RETRY_MIN_MS;
+            loop {
+                let answer = asked.await;
+                let Some(connection) = this.upgrade().filter(|this| this.wanted_watch(&mux, &watch_id).is_some()) else { return };
+                let Err(error) = answer else {
+                    connection.unrestored.borrow_mut().shift_remove(&watch_id);
+                    return;
+                };
+                if pause == WATCH_RETRY_MIN_MS
+                    && let Some(on_watch_lost) = &connection.on_watch_lost
+                {
+                    on_watch_lost(&watch_id, &error);
+                }
+                drop(connection);
+                rt::time::sleep(pause).await;
+                pause = (pause * 2).min(WATCH_RETRY_MAX_MS);
+                let Some(params) = this.upgrade().and_then(|this| this.wanted_watch(&mux, &watch_id)) else { return };
+                asked = ask(&mux, params);
+            }
+        })
+        .detach();
     }
 
     /// Feed a box event (from the mux's `on_event`).
@@ -657,8 +701,9 @@ impl LinkedBoxConnection {
         match method {
             "fs.watch" => drop(self.watches.borrow_mut().insert(watch_id(), params.clone())),
             "fs.unwatch" => drop(self.watches.borrow_mut().shift_remove(&watch_id())),
-            _ => {}
+            _ => return,
         }
+        self.unrestored.borrow_mut().shift_remove(&watch_id());
     }
 
     /// A download channel (file-read, tar-read): stream 1 as a Readable; errors on a failed close. A `file-read` with a
