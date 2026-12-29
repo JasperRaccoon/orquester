@@ -4,9 +4,10 @@ use super::create_antigravity_adapter;
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::CallToolResult;
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AgentAdapter, Clock, IdGen, SendTurnInput, StartSessionInput,
+    AdapterContext, AgentAdapter, IdGen, SendTurnInput, StartSessionInput,
 };
 use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_session_tools_1::agent_host::session_tools::mcp_server::SessionToolsListSource;
 use orq_agent_host_session_tools_2::agent_host::session_tools::{
     InProcessSessionTools, LiveSessionToolsListener, PreparedSessionTools, PreparedSessionToolsSource, SessionToolsApplied, SessionToolsCallInput,
@@ -18,21 +19,10 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, InteractionMode, ModelSelection, default_runtime_mode_for,
 };
 use rt::abort::AbortSignal;
-use rt::date::Date;
 use rt::testing::{TempDir, temp_dir};
 use rt::{Env, Error, Promise, Result};
 use std::ops::Deref;
 use std::rc::Rc;
-
-struct Now;
-impl Clock for Now {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        Date::now().to_iso_string().unwrap()
-    }
-}
 
 /// What the adapter asks of a session-tools host: a grant per session.
 struct GrantingTools;
@@ -114,7 +104,7 @@ pub(super) async fn setup_with(cli: &str, ids: Rc<dyn IdGen>) -> Setup {
     let env_dir = dir.clone();
     let image = cwd.join("image");
     let adapter = create_antigravity_adapter(AdapterContext {
-        clock: Rc::new(Now),
+        clock: system_clock(),
         ids,
         resolve_bin: Rc::new(move |ref_id| {
             let bin = (ref_id == "agy").then(|| bin.clone());

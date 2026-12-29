@@ -68,6 +68,7 @@ import {
   workflowsPath
 } from "@orquester/config";
 
+import { resolveAgentHomes } from "../../agent-profile/homes.ts";
 import { daemonRoutesForHost } from "../../agent-host/host-protocol.ts";
 import { registerLineageRoutes, registerReplySubscriptionRoutes } from "../../agent-chat/lineage-routes.ts";
 import { LineageService } from "../../agent-chat/lineage.ts";
@@ -495,10 +496,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
   for (const [workspace, projects] of Object.entries(seed.projects)) {
     for (const project of projects) await mkdir(join(workspacesDir, workspace, project), { recursive: true });
   }
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   await mkdir(homes.claudeDir, { recursive: true });
   const project = (name: string): string => {
     const [workspace, name2] = name.split("/");

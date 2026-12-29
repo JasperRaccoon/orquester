@@ -8,11 +8,12 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_1::agent_profile::convert::{ProfileConverterOptions, create_profile_converter};
 use orq_agent_profile_1::agent_profile::import::{ProfileImportStore, ProfileImportStoreOptions};
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::{AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions};
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::{ClaudeProfileAdapter, ClaudeProfileAdapterDeps};
 use orq_agent_profile_import_1::agent_profile::import::git_clone::GitCloneFn;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{
-    AgentHomes, PluginFetchSource, PluginSource, PluginSourceLocation, PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
+    PluginFetchSource, PluginSource, PluginSourceLocation, PortableItem, ProfileAdapter, ProfileAdapterContext, ProfileLogger,
 };
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_agent_profile_infra_1::agent_profile::infra::backups::{ProfileBackups, ProfileBackupsOptions};
@@ -34,7 +35,7 @@ use rt::fs::{self, CpOptions, MkdirOptions};
 use rt::json::{self, Value};
 use rt::path::{dirname, join};
 use rt::testing::{TempDir, temp_dir};
-use rt::{Error, Result, crypto, re};
+use rt::{Env, Error, Result, crypto, re};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -218,15 +219,7 @@ async fn harness_with(make_global: MakeGlobal) -> Harness {
     remotes.borrow_mut().insert("https://github.com/acme/remote-plug.git".into(), remote_plug);
 
     let context = ProfileAdapterContext {
-        homes: AgentHomes {
-            home: home.clone(),
-            claude_dir: claude_dir.clone(),
-            claude_json: join(&[&home, ".claude.json"]),
-            codex_home: join(&[&home, ".codex"]),
-            grok_home: join(&[&home, ".grok"]),
-            opencode_dir: join(&[&home, ".config", "opencode"]),
-            agents_skills_dir: join(&[&home, ".agents", "skills"]),
-        },
+        homes: resolve_agent_homes(&Env::new(), Some(&home)),
         appdir: appdir.clone(),
         bin: None,
         account_homes: Rc::new(|| Box::pin(async { Ok(Vec::new()) })),

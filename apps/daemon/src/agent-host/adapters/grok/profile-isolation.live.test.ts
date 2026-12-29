@@ -31,9 +31,10 @@ import { after, describe, it } from "node:test";
 import { writePreparedManifest } from "../../../session-profiles/manifest.ts";
 import { grokPreparer } from "../../../session-profiles/preparers/grok.ts";
 import type { ResolvedAgentProfile } from "../../../session-profiles/resolve.ts";
-import type { AgentHomes } from "../../../agent-profile/adapters/types.ts";
+import { resolveAgentHomes } from "../../../agent-profile/homes.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import type { HostThreadProfile } from "../../host-protocol.ts";
+import { systemClock } from "../../orchestration/runtime-seams.ts";
 import { createGrokAdapter } from "./index.ts";
 import { prepareGrokProfileSpawn } from "./profile-launch.ts";
 
@@ -153,15 +154,7 @@ async function world(options: { seedHome?: boolean } = {}) {
     plugins: [{ id: "pl1", name: "probe-plugin", cacheDir: plugin }],
     skipped: []
   };
-  const systemHomes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: globalGrok,
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const systemHomes = { ...resolveAgentHomes({}, home), grokHome: globalGrok };
   const preparedDir = join(root, "appdir", "prepared", "live", "grok", "shared", "v-1");
   await mkdir(preparedDir, { recursive: true, mode: 0o700 });
   const section = await grokPreparer.prepare({
@@ -268,7 +261,7 @@ describe("Grok profile isolation (live)", { skip }, () => {
     };
     const { context, abort } = createFakeContext({
       logger: { debug: log, info: log, warn: log, error: log },
-      clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
+      clock: systemClock,
       logRawFrame: (_threadId, entry) => {
         const frame = (entry as { frame?: { method?: string; params?: { update?: { sessionUpdate?: string; availableCommands?: Array<{ name: string }> } } } }).frame;
         const update = frame?.params?.update;

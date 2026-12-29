@@ -26,18 +26,6 @@ impl ProfileLogger for Quiet {
     fn warn(&self, _message: &str) {}
 }
 
-/// The agents' homes under that home directory.
-pub fn homes(home: &str) -> AgentHomes {
-    AgentHomes {
-        home: home.to_owned(),
-        claude_dir: join(&[home, ".claude"]),
-        claude_json: join(&[home, ".claude.json"]),
-        codex_home: join(&[home, ".codex"]),
-        grok_home: join(&[home, ".grok"]),
-        opencode_dir: join(&[home, ".config", "opencode"]),
-        agents_skills_dir: join(&[home, ".agents", "skills"]),
-    }
-}
 /// An adapter's context with no account homes.
 pub fn context(homes: &AgentHomes, appdir: &str, bin: &str) -> ProfileAdapterContext {
     ProfileAdapterContext {

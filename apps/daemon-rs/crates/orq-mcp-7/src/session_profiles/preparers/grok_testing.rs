@@ -4,15 +4,14 @@
 //! runtime settings AND item sections, shared `sessions/` and `trusted_folders.toml`) and `~/.claude/skills` holding a real, a symlinked and
 //! a dangling entry; a profile source (instructions, a skill, a nested command, a Grok plugin in the profile's cache, MCP servers with secret
 //! values, hooks) and the [`ResolvedAgentProfile`] `resolve_for_agent` would answer for it, plus a prepare context.
-use super::claude_testing::{FixtureLogger, entry, fields, hook, stdio_server, system_homes, write, write_skill_and_command};
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use super::claude_testing::{FixtureLogger, entry, fields, hook, stdio_server, write, write_skill_and_command};
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings, ResolvedMcpServer, ResolvedPlugin};
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePrepareContext;
-use rt::Result;
 use rt::fs::{self, MkdirOptions};
-use rt::json;
 use rt::path::join;
+use rt::{Env, Result, json};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -74,7 +73,7 @@ impl GrokProfileFixture {
             agent: SessionProfileAgentId::Grok,
             account_key: "shared".to_owned(),
             account_home: None,
-            system_homes: AgentHomes { grok_home: self.global_home.clone(), ..system_homes(&self.home) },
+            system_homes: resolve_agent_homes(&Env::new(), Some(&self.home)),
             staging_dir: staging_dir.to_owned(),
             prepared_dir: prepared_dir.to_owned(),
             appdir: self.appdir.clone(),

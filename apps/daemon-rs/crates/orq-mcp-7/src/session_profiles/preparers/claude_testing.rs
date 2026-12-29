@@ -4,16 +4,16 @@
 //! a Claude plugin in the profile's cache with its own skill, command and `.mcp.json`, MCP servers with secret values, hooks and
 //! instructions) and the [`ResolvedAgentProfile`] `resolve_for_agent` would answer for it, plus a prepare context.
 use indexmap::IndexMap;
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
 use orq_root_3::session_profiles::resolve::{
     ResolvedAgentProfile, ResolvedAgentSettings, ResolvedCommand, ResolvedHook, ResolvedMcpServer, ResolvedPlugin, ResolvedSkill,
 };
 use orq_session_profiles_3::session_profiles::preparer::{SessionProfilePrepareContext, SessionProfilePrepareLogger};
-use rt::Result;
 use rt::fs::{self, MkdirOptions};
 use rt::json::{self, Map, Value};
 use rt::path::join;
+use rt::{Env, Result};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -50,7 +50,7 @@ impl ClaudeProfileFixture {
             agent: SessionProfileAgentId::Claude,
             account_key: "shared".to_owned(),
             account_home: None,
-            system_homes: system_homes(&join(&[&self.root, "home"])),
+            system_homes: resolve_agent_homes(&Env::new(), Some(&join(&[&self.root, "home"]))),
             staging_dir: staging_dir.to_owned(),
             prepared_dir: prepared_dir.to_owned(),
             appdir: join(&[&self.root, "appdir"]),
@@ -66,19 +66,6 @@ impl SessionProfilePrepareLogger for FixtureLogger {
     fn info(&self, _message: &str) {}
     fn warn(&self, message: &str) {
         self.0.borrow_mut().push(message.to_owned());
-    }
-}
-
-/// Every agent's home under a daemon user's `home`.
-pub(super) fn system_homes(home: &str) -> AgentHomes {
-    AgentHomes {
-        home: home.to_owned(),
-        claude_dir: join(&[home, ".claude"]),
-        claude_json: join(&[home, ".claude.json"]),
-        codex_home: join(&[home, ".codex"]),
-        grok_home: join(&[home, ".grok"]),
-        opencode_dir: join(&[home, ".config", "opencode"]),
-        agents_skills_dir: join(&[home, ".agents", "skills"]),
     }
 }
 

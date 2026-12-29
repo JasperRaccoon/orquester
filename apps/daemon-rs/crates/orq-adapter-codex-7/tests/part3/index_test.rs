@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpDetector, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources, register_daemon_mcp_servers_routes,
 };
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::AgentProfileService;
 use orq_agent_profile_adapters_3::agent_profile::adapters::codex::codex_config_client::{CodexAppServerClient, CodexAppServerClientOptions};
 use orq_agent_profile_adapters_3::agent_profile::adapters::codex::{CodexProfileAdapter, CodexProfileAdapterDeps};
@@ -13,6 +14,7 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::ProfileAdapter;
 use orq_api_5::api_pkg::{AgentProfileAgentId, ProfileConflictPolicy};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::FakeApprovalPort;
 use orq_mcp_catalog_1::mcp::catalog::contract::ApprovalOutcome;
+use rt::Env;
 use rt::fs::{self, RmOptions};
 use rt::testing::{fixture_path, temp_dir};
 
@@ -26,7 +28,7 @@ const NEVER_MS: i64 = 24 * 3_600_000;
 async fn enabling_an_installed_plugin_reads_its_version_directory() {
     let root = temp_dir("codex-profile-");
     let (home, appdir, mkt, log) = (root.join("home"), root.join("appdir"), root.join("mkt"), root.join("requests.ndjson"));
-    let homes = homes(&home);
+    let homes = resolve_agent_homes(&Env::new(), Some(&home));
     // Marketplace with plugins that ship a skill.
     let source = |name: &str| json!({ "name": name, "source": { "source": "local", "path": format!("./plugins/{name}") } });
     let manifest = json!({ "name": "test-mkt", "interface": { "displayName": "Test marketplace" }, "plugins": [source("hello"), source("other")] });

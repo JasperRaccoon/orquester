@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { ProfileItem, ProfileItemDraft, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { resolveAgentHomes } from "../../homes.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, runAgentCliOrThrow } from "../../infra/index.ts";
 import type { AgentHomes } from "../types.ts";
@@ -145,15 +146,7 @@ function inspectReport(fx: { homes: AgentHomes; demoPluginPath: string }): unkno
 async function setup(t: test.TestContext, state: FakeState = {}, options: { realInspect?: boolean } = {}): Promise<Fixture> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orquester-grok-profile-")));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config/opencode"),
-    agentsSkillsDir: join(home, ".agents/skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const g = homes.grokHome;
   await write(join(g, "config.toml"), CONFIG);
   const orquesterHooks = `${JSON.stringify(

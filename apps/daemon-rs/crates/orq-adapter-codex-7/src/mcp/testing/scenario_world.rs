@@ -29,6 +29,7 @@ use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpDetector, DaemonMcpIdentity, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources, list_project_dirs,
     register_daemon_mcp_servers_routes,
 };
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::routes::{AgentProfileRouteDeps, register_agent_profile_routes};
 use orq_agent_profile_2::agent_profile::service::{AgentInstallInfo, AgentProfileService, AgentProfileServiceOptions};
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::{ClaudeProfileAdapter, ClaudeProfileAdapterDeps};
@@ -89,7 +90,7 @@ use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::{dirname, join};
 use rt::promise::{Deferred, race};
 use rt::time::now_ms;
-use rt::{Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16, uri};
+use rt::{Env, Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16, uri};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
@@ -1301,15 +1302,7 @@ pub async fn scenario_world(seed: WorkspaceSeed) -> Result<Rc<ScenarioWorld>> {
             fs::mkdir(&join(&[&workspaces_dir, workspace, project]), MkdirOptions::RECURSIVE).await?;
         }
     }
-    let homes = AgentHomes {
-        home: home.clone(),
-        claude_dir: join(&[&home, ".claude"]),
-        claude_json: join(&[&home, ".claude.json"]),
-        codex_home: join(&[&home, ".codex"]),
-        grok_home: join(&[&home, ".grok"]),
-        opencode_dir: join(&[&home, ".config", "opencode"]),
-        agents_skills_dir: join(&[&home, ".agents", "skills"]),
-    };
+    let homes = resolve_agent_homes(&Env::new(), Some(&home));
     fs::mkdir(&homes.claude_dir, MkdirOptions::RECURSIVE).await?;
     let the_workspaces_dir: Rc<dyn Fn() -> String> = {
         let dir = workspaces_dir.clone();

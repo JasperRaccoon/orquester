@@ -16,9 +16,11 @@
 //! SessionStart hook leaves a file proving it ran.
 use super::create_grok_adapter;
 use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{GrokProfileSpawnInput, prepare_grok_profile_spawn};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, LogDetail, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeMode};
@@ -180,15 +182,7 @@ async fn world(seed_home: bool) -> World {
         plugins: vec![ResolvedPlugin { id: "pl1".to_owned(), name: "probe-plugin".to_owned(), cache_dir: plugin, ..ResolvedPlugin::default() }],
         skipped: Vec::new(),
     };
-    let system_homes = AgentHomes {
-        home: home.clone(),
-        claude_dir: join(&[&home, ".claude"]),
-        claude_json: join(&[&home, ".claude.json"]),
-        codex_home: join(&[&home, ".codex"]),
-        grok_home: global_grok,
-        opencode_dir: join(&[&home, ".config", "opencode"]),
-        agents_skills_dir: join(&[&home, ".agents", "skills"]),
-    };
+    let system_homes = AgentHomes { grok_home: global_grok, ..resolve_agent_homes(&Env::new(), Some(&home)) };
     let prepared_dir = at(&["appdir", "prepared", "live", "grok", "shared", "v-1"]);
     fs::mkdir(&prepared_dir, MkdirOptions::RECURSIVE.mode(0o700)).unwrap();
     let section = GrokPreparer
@@ -358,15 +352,6 @@ impl AdapterLogger for Verbose {
         Self::log(message, detail.as_ref());
     }
 }
-struct Now;
-impl Clock for Now {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        Date::now().to_iso_string().unwrap()
-    }
-}
 
 /// a real session (no prompt): the catalog includes profile/repo skills, excludes Global skills and runs the profile hook
 #[rt::test]
@@ -384,7 +369,7 @@ async fn a_real_sessions_catalog_and_hook() {
     child_env.insert("TMPDIR".to_owned(), world.root.clone());
     let adapter = create_grok_adapter(AdapterContext {
         logger: Rc::new(Verbose),
-        clock: Rc::new(Now),
+        clock: system_clock(),
         log_raw_frame: Rc::new(move |_, entry| {
             let Some(update) = json::get(entry, &["frame", "params", "update"]) else { return };
             if update["sessionUpdate"] == "available_commands_update" {

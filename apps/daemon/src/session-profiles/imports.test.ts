@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { AgentProfileSnapshot, ProfileItem, SessionProfileDetail } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import { ClaudeProfileAdapter } from "../agent-profile/adapters/claude/index.ts";
 import type { PluginSourceLocation, PortableItem } from "../agent-profile/adapters/types.ts";
 import { createProfileConverter } from "../agent-profile/convert.ts";
@@ -146,15 +147,7 @@ async function harness(options: { global?: (claude: AgentProfileService) => Sess
 
   const claude = new ClaudeProfileAdapter(
     {
-      homes: {
-        home,
-        claudeDir,
-        claudeJson: join(home, ".claude.json"),
-        codexHome: join(home, ".codex"),
-        grokHome: join(home, ".grok"),
-        opencodeDir: join(home, ".config", "opencode"),
-        agentsSkillsDir: join(home, ".agents", "skills")
-      },
+      homes: resolveAgentHomes({}, home),
       appdir,
       bin: null,
       accountHomes: async () => [],

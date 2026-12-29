@@ -10,6 +10,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::SessionToolsManifestPur
 use orq_agent_profile_2::agent_profile::daemon_mcp::{
     DaemonMcpDetector, DaemonMcpRoutesMode, DaemonMcpServersRoutesDeps, DaemonMcpSources, register_daemon_mcp_servers_routes,
 };
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::AgentProfileAgentId;
 use orq_auth_1::session_tools::session_tools_refresh::{SessionToolsRefreshDeps, SessionToolsRefreshThread, SessionToolsRefresher, ThreadManifest};
 use orq_config_3::config_pkg::AgentAdapterId;
@@ -17,6 +18,7 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonR
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, FakeDaemonApiOverrides};
 use orq_mcp_catalog_1::mcp::catalog::contract::Audience;
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
+use rt::Env;
 use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
 
@@ -67,7 +69,7 @@ struct Tree {
 }
 fn tree(prefix: &str) -> Tree {
     let root = temp_dir(prefix);
-    let (homes, workspaces) = (homes(&root.join("home")), root.join("workspaces"));
+    let (homes, workspaces) = (resolve_agent_homes(&Env::new(), Some(&root.join("home"))), root.join("workspaces"));
     let project = join(&[&workspaces, "acme", "api"]);
     mkdir(&project);
     Tree { homes, workspaces, project, root }

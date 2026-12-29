@@ -22,6 +22,7 @@ orq-boxes-1.workspace = true
 orq-github-links-1.workspace = true
 
 [dev-dependencies]
+orq-agent-profile-2.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
 orq-agent-profile-infra-1.workspace = true

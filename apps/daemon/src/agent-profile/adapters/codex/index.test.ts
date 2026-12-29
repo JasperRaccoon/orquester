@@ -8,6 +8,7 @@ import { parse as parseToml } from "@decimalturn/toml-patch";
 import type { ProfileItem } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileImportsDir } from "@orquester/config";
 import Fastify from "fastify";
+import { resolveAgentHomes } from "../../homes.ts";
 import { Broadcaster } from "../../../broadcaster.ts";
 import { FakeApprovalPort } from "../../../mcp/catalog/approval-double.ts";
 import type { ThreadCaller } from "../../../mcp/catalog/contract.ts";
@@ -179,15 +180,7 @@ async function makeFixture(
     return options.wrap ? options.wrap(client) : client;
   };
   const ctx: ProfileAdapterContext = {
-    homes: {
-      home,
-      claudeDir: join(home, ".claude"),
-      claudeJson: join(home, ".claude.json"),
-      codexHome,
-      grokHome: join(home, ".grok"),
-      opencodeDir: join(home, ".config", "opencode"),
-      agentsSkillsDir: join(home, ".agents", "skills")
-    },
+    homes: resolveAgentHomes({}, home),
     appdir,
     bin: "/usr/local/bin/codex",
     accountHomes: async () => {

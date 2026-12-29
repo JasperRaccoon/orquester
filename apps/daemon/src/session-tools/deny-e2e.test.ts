@@ -15,6 +15,7 @@ import test, { type TestContext } from "node:test";
 import Fastify from "fastify";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { DaemonMcpDetector, listProjectDirs, registerDaemonMcpServersRoutes } from "../agent-profile/daemon-mcp.ts";
 import { catalogFor } from "../mcp/catalog/index.ts";
@@ -28,11 +29,6 @@ async function write(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, text);
 }
-
-const homesOf = (home: string): AgentHomes => ({
-  home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-  grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-});
 
 /** The real detector behind its real route, read through the daemon's in-process API shape. */
 async function detectorApi(
@@ -67,7 +63,7 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-e2e-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes = homesOf(home);
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   await mkdir(project, { recursive: true });
@@ -142,7 +138,7 @@ test("Codex: a project-level server is denied in every home, trusted or not", as
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-trust-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes = homesOf(home);
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   await mkdir(join(project, ".git"), { recursive: true });
@@ -183,7 +179,7 @@ test("a chat whose cwd resolves outside its project, or whose project's real pat
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-escape-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes = homesOf(home);
+  const homes = resolveAgentHomes({}, home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   const target = join(workspaces, "acme", "web", "deep");

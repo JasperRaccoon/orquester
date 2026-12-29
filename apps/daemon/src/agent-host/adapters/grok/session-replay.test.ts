@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
+import { systemClock } from "../../orchestration/runtime-seams.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { GROK_FIXTURES_DIR } from "./fixtures.ts";
@@ -43,7 +44,7 @@ async function replayRig(fixture: string): Promise<ReplayRig> {
   const waiters: Array<() => void> = [];
   const { context, abort } = createFakeContext({
     // The registry observes the same ordered event timestamps as the host.
-    clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
+    clock: systemClock,
     buildEnv: () => ({
       PATH: process.env["PATH"] ?? "",
       HOME: cwd,

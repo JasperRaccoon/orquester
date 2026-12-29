@@ -37,6 +37,7 @@ use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{
 };
 use orq_agent_host_server_1::agent_host::server::http_server::{AgentHostServer, AgentHostServerOptions, create_agent_host_server};
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, agent_host_auth_value};
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
 use orq_api_5::api_pkg::{CreateSessionProfileRequest, SESSION_PROFILE_AGENTS, SessionProfileAgentId, SessionSummary};
 use orq_config_3::config_pkg::{agent_host_socket_path, agent_host_token_path, parse_sessions_config};
@@ -114,15 +115,7 @@ impl World {
         let root = temp_dir("orq-ap-e2e-");
         let home = root.join("home");
         let at = |parts: &[&str]| join_path(&[&[home.as_str()], parts].concat());
-        let homes = AgentHomes {
-            claude_dir: at(&[".claude"]),
-            claude_json: at(&[".claude.json"]),
-            codex_home: at(&[".codex"]),
-            grok_home: at(&[".grok"]),
-            opencode_dir: at(&[".config", "opencode"]),
-            agents_skills_dir: at(&[".agents", "skills"]),
-            home: home.clone(),
-        };
+        let homes = resolve_agent_homes(&Env::new(), Some(&home));
         let link = |target: &str, path: &str| fs::sync::symlink(target, path).unwrap();
         // Dotfile-managed skills, linked into the agents' skill dirs (real setups do this; Grok follows links).
         root.write("home/dotfiles/global-linked-skill/SKILL.md", skill_md("global-linked-skill"));

@@ -4,15 +4,16 @@ use crate::session_profiles::manifest::claude::ClaudePreparedSection;
 use crate::session_profiles::manifest::codex::CodexPreparedSection;
 use crate::session_profiles::manifest::{ExpectedPreparedManifest, PreparedSections, read_prepared_manifest};
 use crate::session_profiles::service::{SessionProfileService, SessionProfileServiceOptions};
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::{
     CreateSessionProfileRequest, SessionProfileDetail, SessionProfileItemDraft, SessionProfilePrepareState as State, UpdateSessionProfileRequest,
 };
 use orq_config_3::config_pkg::session_profile_dir;
 use orq_root_3::session_profiles::layout::profile_layout;
 use orq_session_profiles_1::session_profiles::store::SessionProfileStoreOptions;
-use rt::LocalBoxFuture;
 use rt::fs::WatchOptions;
 use rt::testing::{TempDir, temp_dir};
+use rt::{Env, LocalBoxFuture};
 use serde_json::json;
 use std::cell::OnceCell;
 
@@ -23,16 +24,7 @@ const GROK: SessionProfileAgentId = SessionProfileAgentId::Grok;
 
 /// The agent homes of a daemon user at `home`.
 pub(in crate::session_profiles) fn homes_in(home: &str) -> AgentHomes {
-    let at = |path: &str| join(&[home, path]);
-    AgentHomes {
-        home: home.to_owned(),
-        claude_dir: at(".claude"),
-        claude_json: at(".claude.json"),
-        codex_home: at(".codex"),
-        grok_home: at(".grok"),
-        opencode_dir: at(".config/opencode"),
-        agents_skills_dir: at(".agents/skills"),
-    }
+    resolve_agent_homes(&Env::new(), Some(home))
 }
 
 /// A logger that keeps its lines.

@@ -7,7 +7,7 @@ import type { AgentProfileErrorCode, ProfileItem } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileImportsDir, agentProfileStashDir } from "@orquester/config";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, pathKind } from "../../infra/index.ts";
-import type { AgentHomes } from "../types.ts";
+import { resolveAgentHomes } from "../../homes.ts";
 import { OpenCodeProfileAdapter } from "./index.ts";
 import { parseJsoncObject } from "./jsonc.ts";
 
@@ -103,15 +103,7 @@ async function setup(t: test.TestContext, options: { config?: string | null } = 
     "---\nname: pdf\ndescription: Work with PDFs\n---\nBody\n"
   );
   await put(join(home, ".agents", "skills", "shared-one", "SKILL.md"), "---\nname: shared-one\ndescription: Shared\n---\n");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: dir,
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   let tick = 0;
   const now = (): Date => new Date(Date.UTC(2026, 8, 28, 12, 0, tick++));
   const adapter = new OpenCodeProfileAdapter(

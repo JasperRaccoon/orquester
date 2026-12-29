@@ -11,6 +11,7 @@ import {
   sessionProfilePreparedRootDir,
   sessionProfileStagingDir
 } from "@orquester/config";
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { SessionProfileError } from "./errors.ts";
 import { profileLayout } from "./layout.ts";
@@ -98,15 +99,7 @@ async function setup(preparers: Partial<SessionProfilePreparers>, overrides: Par
   const appdir = await mkdtemp(join(tmpdir(), "orq-session-profile-lifecycle-"));
   roots.push(appdir);
   const home = join(appdir, "home");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   const store = new SessionProfileStore({ appdir });
   await store.init();
   const events: SessionProfilePrepareStatusResponse[] = [];

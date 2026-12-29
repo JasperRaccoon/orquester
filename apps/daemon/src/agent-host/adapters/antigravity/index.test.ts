@@ -10,6 +10,7 @@ import { createFakeContext } from "../codex/testing.ts";
 import { adapterFactory } from "../index.ts";
 import { pendingAntigravitySnapshot } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
+import { systemClock } from "../../orchestration/runtime-seams.ts";
 import { buildProviderEnv } from "../../support/env.ts";
 
 // A synthetic ACP v1 subprocess. It has no network access requirements or Google credentials.
@@ -93,7 +94,7 @@ async function setup(t: TestContext, loggedIn = true) {
   const tools = recordingSessionTools();
   const adapter = await adapterFactory("antigravity")(createFakeContext({
     sessionTools: tools,
-    clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
+    clock: systemClock,
     resolveBin: async refId => refId === "agy" ? bin : null,
     buildEnv: () => buildProviderEnv({
       adapter: "antigravity", sessionPath: process.env.PATH!, tmpDir: cwd, homeDir: cwd,

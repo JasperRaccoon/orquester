@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { ProfileItem, ProfileItemDetail, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
+import { resolveAgentHomes } from "../../homes.ts";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, parseMarkdownDocument } from "../../infra/index.ts";
 import type { AdapterSnapshot, ProfileAdapterContext } from "../types.ts";
@@ -236,15 +237,7 @@ async function fixture(t: test.TestContext): Promise<Fixture> {
 
   const makeAdapter = (options: { bin?: string | null; claudeDir?: string } = {}): ClaudeProfileAdapter => {
     const ctx: ProfileAdapterContext = {
-      homes: {
-        home,
-        claudeDir: options.claudeDir ?? claudeDir,
-        claudeJson,
-        codexHome: join(home, ".codex"),
-        grokHome: join(home, ".grok"),
-        opencodeDir: join(home, ".config", "opencode"),
-        agentsSkillsDir: join(home, ".agents", "skills")
-      },
+      homes: { ...resolveAgentHomes({}, home), claudeDir: options.claudeDir ?? claudeDir },
       appdir,
       bin: options.bin === undefined ? bin : options.bin,
       accountHomes: async () => [],

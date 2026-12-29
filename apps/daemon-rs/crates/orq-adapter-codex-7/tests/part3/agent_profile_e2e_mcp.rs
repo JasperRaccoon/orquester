@@ -9,6 +9,7 @@ use fastify::Fastify;
 use mcp_sdk::types::CallToolResult;
 use orq_adapter_codex_7::mcp::testing::scenario_world::out;
 use orq_agent_profile_1::agent_profile::import::{ProfileImportStore, ProfileImportStoreOptions};
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_agent_profile_2::agent_profile::service::{AgentProfileService, AgentProfileServiceOptions};
 use orq_agent_profile_adapters_1::agent_profile::adapters::opencode::{OpenCodeProfileAdapter, OpenCodeProfileAdapterDeps};
 use orq_agent_profile_adapters_2::agent_profile::adapters::claude::{ClaudeProfileAdapter, ClaudeProfileAdapterDeps};
@@ -20,6 +21,7 @@ use orq_mcp_6::mcp::daemon_api::DaemonApi;
 use orq_mcp_7::mcp::server::{McpDeps, register_mcp};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::{CardAnswer, FakeApprovalPort};
 use orq_mcp_catalog_1::mcp::catalog::contract::ApprovalOutcome;
+use rt::Env;
 use rt::fetch::{RequestInit, fetch};
 use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
@@ -44,7 +46,7 @@ fn claude_adapter(homes: &AgentHomes, appdir: &str) -> Rc<dyn ProfileAdapter> {
 async fn mcp_edits_persist_secrets_without_returning_them() {
     let root = temp_dir("orq-profile-mcp-e2e-");
     let appdir = root.join("appdir");
-    let homes = homes(&root.join("home"));
+    let homes = resolve_agent_homes(&Env::new(), Some(&root.join("home")));
     let config = root.write("home/.config/opencode/opencode.jsonc", "{}\n");
     let deps = OpenCodeProfileAdapterDeps { backups: backups(&appdir), stash: stash(&appdir) };
     let opencode = Rc::new(OpenCodeProfileAdapter::new(context(&homes, &appdir, "/unused/opencode"), deps));
@@ -133,7 +135,7 @@ async fn mcp_edits_persist_secrets_without_returning_them() {
 async fn a_chat_adds_a_skill_with_a_card_then_a_stale_update_is_refused() {
     let root = temp_dir("orq-profile-skill-e2e-");
     let appdir = root.join("appdir");
-    let homes = homes(&root.join("home"));
+    let homes = resolve_agent_homes(&Env::new(), Some(&root.join("home")));
     sync::mkdir(&homes.claude_dir, rt::fs::MkdirOptions::RECURSIVE).unwrap();
     let service = AgentProfileService::new(AgentProfileServiceOptions {
         homes: Some(homes.clone()),
@@ -213,7 +215,7 @@ fn cloned_tree(dest: &str) -> rt::Result<()> {
 async fn a_batch_writing_the_same_name_twice_shows_and_writes_the_same_suffixes() {
     let root: TempDir = temp_dir("orq-profile-batch-names-");
     let appdir = root.join("appdir");
-    let homes = homes(&root.join("home"));
+    let homes = resolve_agent_homes(&Env::new(), Some(&root.join("home")));
     root.write("home/.claude/skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Mine\n---\nmine\n");
     root.write("home/.claude/commands/deploy.md", "Deploy the existing version.\n");
     let imports = ProfileImportStore::new(ProfileImportStoreOptions {

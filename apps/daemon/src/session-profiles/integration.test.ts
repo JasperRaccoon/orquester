@@ -26,6 +26,7 @@ import type { RegistryEntry, SessionProfileAgentId, SessionSummary } from "@orqu
 import type { DomainEvent } from "@orquester/api/agent-chat";
 import { agentHostSocketPath, agentHostTokenPath, parseSessionsConfig } from "@orquester/config";
 
+import { resolveAgentHomes } from "../agent-profile/homes.ts";
 import type { StartSessionInput } from "../agent-host/adapter.ts";
 import { buildClaudeQueryOptions } from "../agent-host/adapters/claude/launch.ts";
 import { claudeProfileLaunchFiles, loadClaudeProfileLaunch } from "../agent-host/adapters/claude/profile-launch.ts";
@@ -97,15 +98,7 @@ async function makeWorld(): Promise<World> {
   const root = await mkdtemp(join(tmpdir(), "orq-ap-e2e-"));
   roots.push(root);
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home,
-    claudeDir: join(home, ".claude"),
-    claudeJson: join(home, ".claude.json"),
-    codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"),
-    opencodeDir: join(home, ".config", "opencode"),
-    agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = resolveAgentHomes({}, home);
   // Dotfile-managed skills, linked into the agents' skill dirs (real setups do this; Grok follows links).
   await write(join(home, "dotfiles", "global-linked-skill", "SKILL.md"), skillMd("global-linked-skill"));
   await write(join(home, "dotfiles", "global-agents-skill", "SKILL.md"), skillMd("global-agents-skill"));

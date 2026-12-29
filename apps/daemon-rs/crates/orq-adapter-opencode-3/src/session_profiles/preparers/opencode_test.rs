@@ -5,7 +5,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeReques
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::make_peer;
 use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadServerPool};
-use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_agent_profile_2::agent_profile::homes::resolve_agent_homes;
 use orq_api_5::api_pkg::SessionProfileAgentId;
 use orq_root_1::agent_hooks::{AgentHooks, OPENCODE_STATUS_PLUGIN_FILE, open_code_status_plugin_source};
 use orq_session_profiles_1::session_profiles::manifest::opencode::{
@@ -82,18 +82,6 @@ fn fake_opencode_bin(dir: &str, flags: &[&str]) -> String {
     let write = SpawnSyncOptions { input: Some(script.into_bytes()), ..Default::default() };
     exec_file_sync("/bin/sh", &["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh", &bin], write).unwrap();
     bin
-}
-
-fn homes(home: &str, opencode_dir: &str) -> AgentHomes {
-    AgentHomes {
-        home: home.into(),
-        claude_dir: join(&[home, ".claude"]),
-        claude_json: join(&[home, ".claude.json"]),
-        codex_home: join(&[home, ".codex"]),
-        grok_home: join(&[home, ".grok"]),
-        opencode_dir: opencode_dir.into(),
-        agents_skills_dir: join(&[home, ".agents", "skills"]),
-    }
 }
 
 impl Fixture {
@@ -184,7 +172,7 @@ impl Fixture {
             agent: SessionProfileAgentId::Opencode,
             account_key: "shared".into(),
             account_home: None,
-            system_homes: homes(&home, &global_dir),
+            system_homes: resolve_agent_homes(&Env::new(), Some(&home)),
             staging_dir: prepared_dir.clone(),
             prepared_dir: prepared_dir.clone(),
             appdir: root.join("appdir"),
@@ -324,7 +312,7 @@ fn shares_preparations_and_tracks_the_global_config() {
         agent: SessionProfileAgentId::Opencode,
         account_key: "shared".into(),
         account_home: None,
-        system_homes: homes("/h", "/h/.config/opencode"),
+        system_homes: resolve_agent_homes(&Env::new(), Some("/h")),
         appdir: "/a".into(),
     };
     assert_eq!(
