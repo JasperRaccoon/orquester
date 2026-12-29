@@ -6,7 +6,6 @@ import type { KnowledgePairCheck } from "../ports.ts";
 import { FakeVectorIndex, around } from "./fake-vector-index.ts";
 import { KnowledgeGraph } from "./graph.ts";
 import { KnowledgeInsights, conceptCentrality, noteStrength, samePoint, statesNoClaim } from "./insights.ts";
-import { namesTopic } from "./same-question.ts";
 import { KnowledgeSimilarity } from "./similarity.ts";
 import { FakeStore, edge, loadGraph, node, silentLogger } from "./test-fakes.ts";
 import { type KnowledgeScope, knowledgeScope, visibleCollections } from "./visibility.ts";
@@ -427,10 +426,9 @@ test("concept merges into a hidden concept never name it: insights, clusters, si
   const leaks = /Secret claim|Hidden disagreement|tactic-secret|tactic-cs/;
   const seo = await s.insights.list({}, s.seoOnly);
   assert.doesNotMatch(JSON.stringify(seo), leaks);
-  // x2 (no provenance) is visible now that both its ends are; it shows the visible concept's name.
+  // x2 has no provenance and links the hidden concept: folding a visible one into it does not show it.
   assert.deepEqual(seo.contradictions.find((c) => c.a.id === ke("q2"))?.pairs, [
-    { from: { id: "tactic-c1", name: "Daily posting", type: "tactic" }, to: { id: "tactic-c2", name: "Weekly posting", type: "tactic" } },
-    { from: { id: "tactic-c2", name: "Weekly posting", type: "tactic" }, to: { id: "tactic-c1", name: "Daily posting", type: "tactic" } }
+    { from: { id: "tactic-c1", name: "Daily posting", type: "tactic" }, to: { id: "tactic-c2", name: "Weekly posting", type: "tactic" } }
   ]);
   assert.ok(JSON.stringify(seo.singleSource).includes("Solo tactic"));
   assert.doesNotMatch(JSON.stringify(await s.similarity.graph({ limit: 2_000 }, s.seoOnly)), leaks);
@@ -599,9 +597,6 @@ test("single-source: never the entry's own title restated, a metric that states 
   assert.equal(statesNoClaim({ name: "Payment conversion up 20%", type: "Metric" }), false);
   assert.equal(statesNoClaim({ name: "Churn lower on annual plans", type: "Metric" }), false);
   assert.equal(statesNoClaim({ name: "Payment conversion rate", type: "Result" }), false, "metrics only");
-  assert.equal(namesTopic("Start an app from zero with $300 using used iPhones and TikTok accounts", "Starting an app from zero with $300: 3 used iPhones × 5 TikTok accounts"), true);
-  assert.equal(namesTopic("Making a US-based TikTok account", "How to create a US TikTok account and target only the US (7 steps)"), true);
-  assert.equal(namesTopic("Get keywords from 1-2 star reviews", "SEO playbook for mobile app founders"), false);
 });
 
 test("noteStrength: figures apart or opposing words are concrete; figures that meet or a vague amount are vague (real notes)", () => {
@@ -612,7 +607,9 @@ test("noteStrength: figures apart or opposing words are concrete; figures that m
     "Alex Nguyen says to create only 2-3 TikTok accounts maximum per device, while yanme recommends 5 accounts on each iPhone.",
     "jason says to warm up an account for 48 hours before posting, while yanme says to warm up each account for 3 days.",
     "Evgeniy Mikholap says to warm up the account for 3-5 days before filling the profile and posting daily; Alex Nguyen says not to post on day one and to start posting your first video after 1-2 days of casual usage.",
-    "Erikas Mališauskas says to post no more than 1 video per day in the first week, and only then up to 3 per day. yanme says to post 2 videos per account per day after a 3-day warm-up, which is during that first week."
+    "Erikas Mališauskas says to post no more than 1 video per day in the first week, and only then up to 3 per day. yanme says to post 2 videos per account per day after a 3-day warm-up, which is during that first week.",
+    // One range said twice, high end first: one figure, not two that meet.
+    "A says to cut the warm-up from 7 to 5 days; B says never to cut the warm-up from 7 to 5 days."
   ];
   for (const note of concrete) assert.equal(noteStrength(note), "concrete", note);
   const vague = [

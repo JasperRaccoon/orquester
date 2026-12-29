@@ -3,28 +3,24 @@
 //! Insights: what crossing the concept graph with the similarity graph
 //! shows that neither shows alone, over the entries a scope lets through.
 //! - Contradictions: [`find_contradictions`] over every visible pair, strongest first: checked ones; then a note that is not vague
-//!   ([`note_strength`]: figures that meet, "a few days"); saved posts by different authors before a note's side ([`sides_tier`]); concrete
-//!   opposing claims (figures apart, "only Gmail", "not to use NordVPN") before the rest; then by closeness in meaning plus [`CENTRALITY_WEIGHT`]
-//!   × how central the contradicting concepts are to both entries ([`concept_centrality`]). 126 real entries: "Alex (1–2 days) vs Erikas (a few
-//!   days)" was first, now Outlook vs Gmail; 5–7 vs 3–5 days last. One that makes the same point against the same entry as one ranked above it
-//!   ([`same_point`]) is folded into it as `also`, each entry once, and by the side it joins (`also_joins`): the side it does not disagree with
-//!   as well (an entry that disagrees with both sides joins neither, and its disagreements are shown).
+//!   ([`note_strength`]); then by [`sides_tier`]; concrete opposing claims before the rest; then by closeness in meaning plus
+//!   [`CENTRALITY_WEIGHT`] × how central the contradicting concepts are to both entries ([`concept_centrality`]). One that makes the same point
+//!   against the same entry as one ranked above it ([`same_point`]) is folded into it as `also`, each entry once, and by the side it joins
+//!   (`also_joins`): the side it does not disagree with as well (an entry that disagrees with both sides joins neither, and its disagreements are
+//!   shown).
 //! - Bridges: entries (never a survey: [`is_survey_entry`]) whose distinctive concepts (`distinctive_limit`, by id and by name in any type; never
 //!   a person, an organization, a product or an app: a named example) are shared with non-survey entries in at least 2 other clusters of two or
-//!   more, each cluster tied by a strong claim ([`bridge_strong`]: advice, or a result with a figure), or else by two concepts; most clusters
-//!   first, then most such concepts, then newest. 126 real entries: 36 bridges, the first eight surveys or hubs, many tied by "iOS" or "CAC"
-//!   alone; 6 after.
-//! - Single-source claims worth verifying: claims ([`SINGLE_SOURCE_TYPES`]) linked to exactly one visible entry (not a survey:
-//!   [`is_survey_entry`]) that sits in a cluster of 3 or more, that no other visible entry backs in other words
-//!   (`KnowledgeGraph::backing_concepts`), states the figure of (`stating`) or answers the same question of (`KnowledgeGraph::same_question`, or
-//!   for a compound claim its main step: `answered_elsewhere_test`; 126 real entries: 73 → 58, "Create a new iCloud account with fresh Gmail and
-//!   Apple ID" gone, its iCloud account step being Ema's too), that do not name the entry's or its cluster's topic (`names_topic`: its title, the
-//!   cluster's label, a concept most of the cluster's entries link to) nor are a metric that states nothing ([`states_no_claim`]), and whose
-//!   topic other entries of that cluster discuss: at least [`SINGLE_SOURCE_MIN_PEERS`] and [`SINGLE_SOURCE_MIN_SHARE`] of its other (non-survey)
-//!   entries link to a concept the claim is linked to (never a person or an organization, nor a concept on most entries). Peers that discuss the
-//!   topic and do not back the claim are what makes it worth checking. Ranked by what they came from (a saved post, thread or article before a
-//!   note: [`note_tier`]), then centrality: the share of the cluster's peers that discuss its topic; taken one per entry in turn (entries by
-//!   their most central claim), so one prolific entry does not fill the list.
+//!   more, each cluster tied by a strong claim ([`bridge_strong`]) or else by two concepts; most clusters first, then most such concepts, then
+//!   newest.
+//! - Single-source claims worth verifying: claims ([`SINGLE_SOURCE_TYPES`]) linked to exactly one visible entry (not a survey) that sits in a
+//!   cluster of 3 or more; that no other visible entry backs in other words (`KnowledgeGraph::backing_concepts`), states the figure of (`stating`)
+//!   or answers the same question of (`KnowledgeGraph::same_question`, or for a compound claim its main step: `answered_elsewhere_test`); that do
+//!   not name the entry's or its cluster's topic (`names_topic`: its title, the cluster's label, a concept most of the cluster's entries link to)
+//!   nor are a metric that states nothing ([`states_no_claim`]); and whose topic other entries of that cluster discuss: at least
+//!   [`SINGLE_SOURCE_MIN_PEERS`] and [`SINGLE_SOURCE_MIN_SHARE`] of its other (non-survey) entries link to a concept the claim is linked to (never
+//!   a person or an organization, nor a concept on most entries). Ranked by what they came from ([`note_tier`]), then centrality: the share of the
+//!   cluster's peers that discuss its topic; taken one per entry in turn (entries by their most central claim), so one prolific entry does not
+//!   fill the list.
 //! - Link gaps: [`find_link_gaps`] at the model's `strong` threshold over non-survey entries, and once concept vectors are ready only pairs a
 //!   claim of one is close to a claim of the other (`KnowledgeInsights::claims_close`); `queued` from the re-linker.
 //!
@@ -41,7 +37,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgePairCheckVerdict, KnowledgePairChecksPort, KnowledgeVectorIndex, KnowledgeVectorThresholds};
 use orq_knowledge_search_1::knowledge::search::contradictions::{
-    FindContradictionsOptions, KnowledgeContradictionFound, find_contradictions, is_survey_entry, pair_key_of,
+    FindContradictionsOptions, KnowledgeContradictionFound, find_contradictions, involvement_word, is_survey_entry, pair_key_of,
 };
 use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_1::knowledge::search::same_question::{AnsweredElsewhereTest, SameQuestion, answered_elsewhere_test, concepts_by_type, names_topic};
@@ -312,7 +308,6 @@ impl KnowledgeInsights {
                 minimum: thresholds.strong,
                 limit: usize::MAX,
                 exclude: None,
-                neighbours: None,
                 related: related.as_ref().map(|related| related as &dyn Fn(&str, &str) -> bool),
             };
             find_link_gaps(options).await.into()
@@ -457,9 +452,7 @@ impl KnowledgeInsights {
                     continue;
                 }
                 let side = if *joined == twin.found.a { &mut twin.joins_a } else { &mut twin.joins_b };
-                if !side.contains(other) {
-                    side.push(other.clone());
-                }
+                side.push(other.clone());
                 folded = true;
                 break;
             }
@@ -586,7 +579,7 @@ impl KnowledgeInsights {
                         let same: SameQuestion = Rc::new(move |a, b| graph.same_question(a, b));
                         same
                     });
-                    answered_elsewhere_test(concepts_by_type(meta_of.keys(), |id| concepts(id).to_vec(), None), same_question, graph.common_concept_words())
+                    answered_elsewhere_test(concepts_by_type(meta_of.keys(), |id| concepts(id).to_vec()), same_question, graph.common_concept_words())
                 })
             };
             for meta in visible {
@@ -682,7 +675,7 @@ impl KnowledgeInsights {
         let summaries = |ids: &[String]| ids.iter().map(|id| summary_of(id)).collect::<Vec<_>>();
         let contradiction = |item: RankedContradiction| {
             let joined = !item.joins_a.is_empty() || !item.joins_b.is_empty();
-            let also = item.joins_a.iter().chain(&item.joins_b).collect::<IndexSet<_>>().into_iter().map(|id| summary_of(id));
+            let also = item.joins_a.iter().chain(&item.joins_b).map(|id| summary_of(id));
             KnowledgeContradiction {
                 a: summary_of(&item.found.a),
                 b: summary_of(&item.found.b),
@@ -702,8 +695,7 @@ impl KnowledgeInsights {
                 concepts: bridge.concepts,
             }
         };
-        let seen = |pair: &&KnowledgeLinkGapPair| meta_of.contains_key(pair.a.as_str()) && meta_of.contains_key(pair.b.as_str());
-        let pairs: Vec<KnowledgeLinkGapPair> = gaps.iter().filter(seen).take(limit).cloned().collect();
+        let pairs: Vec<KnowledgeLinkGapPair> = gaps.iter().take(limit).cloned().collect();
         let gap = |pair: &KnowledgeLinkGapPair| KnowledgeLinkGap {
             a: summary_of(&pair.a),
             b: summary_of(&pair.b),
@@ -813,11 +805,12 @@ pub fn note_strength(note: Option<&str>) -> NoteStrength {
     let mut by_unit: IndexMap<&str, Vec<(f64, f64)>> = IndexMap::new();
     for found in figure.match_all(note) {
         let Some((unit, scale)) = unit_of(found.str(4)) else { continue };
-        let low = num::number(found.str(1)) * scale;
-        let high = found.get(2).map_or(low, |high| num::number(high) * scale);
+        let from = num::number(found.str(1)) * scale;
+        let to = found.get(2).map_or(from, |to| num::number(to) * scale);
+        let range = (from.min(to), from.max(to));
         let list = by_unit.entry(unit).or_default();
-        if !list.contains(&(low, high)) {
-            list.push((low.min(high), low.max(high)));
+        if !list.contains(&range) {
+            list.push(range);
         }
     }
     let mut apart = false;
@@ -865,15 +858,10 @@ static NOTE_FILLER: LazyLock<HashSet<String>> = LazyLock::new(|| {
 fn point_words(note: &str, names: &HashSet<String>) -> HashSet<String> {
     let mut out = HashSet::new();
     for token in tokenize(note) {
-        let length = str16::len(&token);
-        if length < 3 || NOTE_FILLER.contains(&token) || names.contains(&token) {
+        if str16::len(&token) < 3 || NOTE_FILLER.contains(&token) || names.contains(&token) {
             continue;
         }
-        let root = match token.strip_suffix("ing").filter(|_| length > 5) {
-            Some(root) => root,
-            None => token.strip_suffix("ed").filter(|_| length > 4).unwrap_or(&token),
-        };
-        out.insert(root.to_owned());
+        out.insert(involvement_word(&token).to_owned());
     }
     out
 }

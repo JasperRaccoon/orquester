@@ -3,37 +3,30 @@
  * the similarity graph shows that neither shows
  * alone, over the entries a scope lets through.
  *
- * - Contradictions: {@link findContradictions} over every visible pair, strongest first: checked
- *   ones; then a note that is not vague ({@link noteStrength}: figures that meet, "a few days");
- *   saved posts by different authors before a note's side ({@link sidesTier}); concrete opposing
- *   claims (figures apart, "only Gmail", "not to use NordVPN") before the rest; then by closeness in
- *   meaning plus {@link CENTRALITY_WEIGHT} × how central the contradicting concepts are to both
- *   entries ({@link conceptCentrality}). 126 real entries: "Alex (1–2 days) vs Erikas (a few days)"
- *   was first, now Outlook vs Gmail; 5–7 vs 3–5 days last. One that makes the same point against
- *   the same entry as one ranked above it ({@link samePoint}) is folded into it as `also`, each
- *   entry once, and by the side it joins (`alsoJoins`): the side it does not disagree with as well
- *   (an entry that disagrees with both sides joins neither, and its disagreements are shown).
+ * - Contradictions: {@link findContradictions} over every visible pair, strongest first: checked ones;
+ *   then a note that is not vague ({@link noteStrength}); then by {@link sidesTier}; concrete opposing
+ *   claims before the rest; then by closeness in meaning plus {@link CENTRALITY_WEIGHT} × how central
+ *   the contradicting concepts are to both entries ({@link conceptCentrality}). One that makes the
+ *   same point against the same entry as one ranked above it ({@link samePoint}) is folded into it as
+ *   `also`, each entry once, and by the side it joins (`alsoJoins`): the side it does not disagree
+ *   with as well (an entry that disagrees with both sides joins neither, and its disagreements are shown).
  * - Bridges: entries (never a survey: {@link isSurveyEntry}) whose distinctive concepts
  *   ({@link distinctiveLimit}, by id and by name in any type; never a person, an organization, a
  *   product or an app: a named example) are shared with non-survey entries in at least 2 other
- *   clusters of two or more, each cluster tied by a strong claim ({@link bridgeStrong}: advice, or
- *   a result with a figure), or else by two concepts; most clusters first, then most such concepts,
- *   then newest. 126 real entries: 36 bridges, the first eight surveys or hubs, many tied by "iOS"
- *   or "CAC" alone; 6 after.
+ *   clusters of two or more, each cluster tied by a strong claim ({@link bridgeStrong}) or else by two
+ *   concepts; most clusters first, then most such concepts, then newest.
  * - Single-source claims worth verifying: claims ({@link SINGLE_SOURCE_TYPES}) linked to exactly
- *   one visible entry (not a survey: {@link isSurveyEntry}) that sits in a cluster of 3 or more,
- *   that no other visible entry backs in other words (`KnowledgeGraph.backingConcepts`), states
- *   the figure of (`stating`) or answers the same question of (`KnowledgeGraph.sameQuestion`, or
- *   for a compound claim its main step: `answeredElsewhereTest`; 126 real entries: 73 → 58, "Create a
- *   new iCloud account with fresh Gmail and Apple ID" gone, its iCloud account step being Ema's
- *   too), that do not name the entry's or its cluster's topic (`namesTopic`: its title, the cluster's
- *   label, a concept most of the cluster's entries link to) nor are a metric
- *   that states nothing ({@link statesNoClaim}), and whose topic other entries of that cluster discuss: at least
- *   {@link SINGLE_SOURCE_MIN_PEERS} and {@link SINGLE_SOURCE_MIN_SHARE} of its other (non-survey)
- *   entries link to a concept the claim is linked to (never a person or an organization, nor a concept on most entries). Peers that
- *   discuss the topic and do not back the claim are what makes it worth checking. Ranked by what
- *   they came from (a saved post, thread or article before a note: {@link noteTier}), then centrality: the share of the cluster's peers that discuss its topic; taken one per entry in
- *   turn (entries by their most central claim), so one prolific entry does not fill the list.
+ *   one visible entry (not a survey) that sits in a cluster of 3 or more; that no other visible entry
+ *   backs in other words (`KnowledgeGraph.backingConcepts`), states the figure of (`stating`) or
+ *   answers the same question of (`KnowledgeGraph.sameQuestion`, or for a compound claim its main
+ *   step: `answeredElsewhereTest`); that do not name the entry's or its cluster's topic (`namesTopic`:
+ *   its title, the cluster's label, a concept most of the cluster's entries link to) nor are a metric
+ *   that states nothing ({@link statesNoClaim}); and whose topic other entries of that cluster
+ *   discuss: at least {@link SINGLE_SOURCE_MIN_PEERS} and {@link SINGLE_SOURCE_MIN_SHARE} of its other
+ *   (non-survey) entries link to a concept the claim is linked to (never a person or an organization,
+ *   nor a concept on most entries). Ranked by what they came from ({@link noteTier}), then centrality:
+ *   the share of the cluster's peers that discuss its topic; taken one per entry in turn (entries by
+ *   their most central claim), so one prolific entry does not fill the list.
  * - Link gaps: {@link findLinkGaps} at the model's `strong` threshold over non-survey entries, and
  *   once concept vectors are ready only pairs a claim of one is close to a claim of the other
  *   ({@link KnowledgeInsights.claimsClose}); `queued` from the re-linker.
@@ -60,7 +53,7 @@ import {
   type KnowledgeSingleSource
 } from "@orquester/api";
 import type { KnowledgePairChecksPort, KnowledgeStorePort, KnowledgeVectorIndex } from "../ports.ts";
-import { type ContradictionGraph, type KnowledgeContradictionFound, findContradictions, isSurveyEntry, pairKeyOf } from "./contradictions.ts";
+import { type ContradictionGraph, type KnowledgeContradictionFound, findContradictions, involvementWord, isSurveyEntry, pairKeyOf } from "./contradictions.ts";
 import { type KnowledgeLinkGapPair, findLinkGaps, linkGapConceptKey } from "./gaps.ts";
 import type { KnowledgeGraph } from "./graph.ts";
 import {
@@ -226,11 +219,12 @@ export class KnowledgeInsights {
       : Promise.resolve([]);
     const computed = await remember(this.cache, key, () => this.compute(visible, scope, limit, vectors?.index ?? null, gaps));
     const queued = this.options.linkGapQueued ?? (() => false);
+    // Copies: callers may change what they are given, and `computed` is cached.
     return {
-      contradictions: computed.contradictions.map(copy),
-      bridges: computed.bridges.map(copy),
-      singleSource: computed.singleSource.map(copy),
-      gaps: computed.gaps.map(({ pair, ...gap }) => ({ ...copy(gap), queued: queued(pair.a, pair.b) })),
+      contradictions: structuredClone(computed.contradictions),
+      bridges: structuredClone(computed.bridges),
+      singleSource: structuredClone(computed.singleSource),
+      gaps: computed.gaps.map(({ pair, ...gap }) => ({ ...structuredClone(gap), queued: queued(pair.a, pair.b) })),
       totals: { ...computed.totals }
     };
   }
@@ -360,8 +354,7 @@ export class KnowledgeInsights {
         const joined = shared === twin.a ? twin.b : twin.a;
         if (disagree.has(pairKeyOf(other, joined))) continue;
         if (!samePoint(twin, found, (id) => metaOf.get(id) ?? null, { agreed: agreed(other, joined) })) continue;
-        const side = joined === twin.a ? twin.joins.a : twin.joins.b;
-        if (!side.includes(other)) side.push(other);
+        (joined === twin.a ? twin.joins.a : twin.joins.b).push(other);
         folded = true;
         break;
       }
@@ -528,7 +521,7 @@ export class KnowledgeInsights {
           note: found.note,
           ...(found.joins.a.length + found.joins.b.length > 0
             ? {
-                also: [...new Set([...found.joins.a, ...found.joins.b])].map(summaryOf),
+                also: [...found.joins.a, ...found.joins.b].map(summaryOf),
                 alsoJoins: { a: found.joins.a.map(summaryOf), b: found.joins.b.map(summaryOf) }
               }
             : {})
@@ -543,7 +536,6 @@ export class KnowledgeInsights {
       ),
       singleSource,
       gaps: gaps
-        .filter((pair) => metaOf.has(pair.a) && metaOf.has(pair.b))
         .slice(0, limit)
         .map((pair) => ({ a: summaryOf(pair.a), b: summaryOf(pair.b), similarity: round(pair.similarity), pair })),
       totals: { contradictions: shown.length, bridges: bridges.length, singleSource: singleSourceTotal, gaps: gaps.length }
@@ -647,10 +639,11 @@ export function noteStrength(note: string | null): "concrete" | "plain" | "vague
   for (const match of note.matchAll(FIGURE)) {
     const unit = UNITS[match[4]!.toLowerCase().replace(/s$/, "")];
     if (!unit) continue;
-    const [lo, hi] = [Number(match[1]) * unit[1], Number(match[2] ?? match[1]) * unit[1]];
+    const ends = [Number(match[1]) * unit[1], Number(match[2] ?? match[1]) * unit[1]];
+    const [lo, hi] = [Math.min(...ends), Math.max(...ends)];
     let list = byUnit.get(unit[0]);
     if (!list) byUnit.set(unit[0], (list = []));
-    if (!list.some(([x, y]) => x === lo && y === hi)) list.push([Math.min(lo, hi), Math.max(lo, hi)]);
+    if (!list.some(([x, y]) => x === lo && y === hi)) list.push([lo, hi]);
   }
   let apart = false;
   let meet = false;
@@ -700,7 +693,7 @@ function pointWords(note: string, names: ReadonlySet<string>): Set<string> {
   const out = new Set<string>();
   for (const token of tokenize(note)) {
     if (token.length < 3 || NOTE_FILLER.has(token) || names.has(token)) continue;
-    out.add(token.length > 5 && token.endsWith("ing") ? token.slice(0, -3) : token.length > 4 && token.endsWith("ed") ? token.slice(0, -2) : token);
+    out.add(involvementWord(token));
   }
   return out;
 }
@@ -735,9 +728,4 @@ export function samePoint(
   if (shared >= SAME_POINT_NOTE_OVERLAP * Math.min(wx.size, wy.size)) return true;
   // Agreeing: `y`'s note is mostly in `x`'s (never `y`'s second point lost in `x`'s one).
   return options.agreed === true && shared >= SAME_POINT_AGREED_OVERLAP * wy.size;
-}
-
-/** A deep copy of a cached, JSON-shaped value (callers may change what they are given). */
-function copy<T>(value: T): T {
-  return structuredClone(value);
 }

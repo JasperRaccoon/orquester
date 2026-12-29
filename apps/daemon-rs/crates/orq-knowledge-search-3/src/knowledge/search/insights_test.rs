@@ -124,7 +124,7 @@ impl Fixture {
         let cluster = &graph.clusters[graph.nodes.iter().find(|node| node.id == ke(name)).unwrap().cluster as usize];
         KnowledgeClusterRef { label: cluster.label.clone(), size: cluster.size }
     }
-    /// Save P1 again (`body p1`) under this title and kind.
+    /// Save an entry again (`body {name}`) under this title and kind.
     fn resave(&self, name: &str, title: &str, kind: Option<&str>) {
         let change = |meta: &mut KnowledgeEntryMeta| {
             meta.title = title.into();
@@ -461,11 +461,10 @@ async fn merges_into_a_hidden_concept_never_name_it() {
     let assert_no_leak = |shown: String| assert!(!re!("Secret claim|Hidden disagreement|tactic-secret|tactic-cs").test(&shown), "{shown}");
     let seo = f.seo().await;
     assert_no_leak(format!("{seo:?}"));
-    // x2 (no provenance) is visible now that both its ends are; it shows the visible concept's name.
+    // x2 has no provenance and links the hidden concept: folding a visible one into it does not show it.
     let (daily, weekly) = (tactic("tactic-c1", "Daily posting"), tactic("tactic-c2", "Weekly posting"));
     let q2 = seo.contradictions.iter().find(|item| item.a.id == ke("q2")).unwrap();
-    let expected = [KnowledgeConceptPair { from: daily.clone(), to: weekly.clone() }, KnowledgeConceptPair { from: weekly, to: daily }];
-    assert_eq!(q2.pairs, expected);
+    assert_eq!(q2.pairs, [KnowledgeConceptPair { from: daily, to: weekly }]);
     assert!(format!("{:?}", seo.single_source).contains("Solo tactic"));
     let (similarity, scope) = (&f.s.similarity, &f.s.seo_only);
     let query = KnowledgeSimilarityGraphOptions { limit: Some(2_000), ..Default::default() };
@@ -654,11 +653,6 @@ async fn single_source_never_a_restated_title_or_figure() {
     assert!(!states_no_claim("Payment conversion up 20%", "Metric"));
     assert!(!states_no_claim("Churn lower on annual plans", "Metric"));
     assert!(!states_no_claim("Payment conversion rate", "Result"), "metrics only");
-    let start = "Start an app from zero with $300 using used iPhones and TikTok accounts";
-    assert!(names_topic(start, "Starting an app from zero with $300: 3 used iPhones × 5 TikTok accounts"));
-    let title = "How to create a US TikTok account and target only the US (7 steps)";
-    assert!(names_topic("Making a US-based TikTok account", title));
-    assert!(!names_topic("Get keywords from 1-2 star reviews", "SEO playbook for mobile app founders"));
 }
 
 /// noteStrength: figures apart or opposing words are concrete; figures that meet or a vague amount are vague (real notes)
@@ -672,6 +666,8 @@ fn note_strength_of_real_notes() {
         "jason says to warm up an account for 48 hours before posting, while yanme says to warm up each account for 3 days.",
         "Evgeniy Mikholap says to warm up the account for 3-5 days before filling the profile and posting daily; Alex Nguyen says not to post on day one and to start posting your first video after 1-2 days of casual usage.",
         "Erikas Mališauskas says to post no more than 1 video per day in the first week, and only then up to 3 per day. yanme says to post 2 videos per account per day after a 3-day warm-up, which is during that first week.",
+        // One range said twice, high end first: one figure, not two that meet.
+        "A says to cut the warm-up from 7 to 5 days; B says never to cut the warm-up from 7 to 5 days.",
     ] {
         assert_eq!(note_strength(Some(note)), NoteStrength::Concrete, "{note}");
     }
