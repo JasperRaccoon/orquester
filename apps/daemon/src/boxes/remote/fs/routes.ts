@@ -86,8 +86,8 @@ interface RouteContext {
 }
 
 interface BoxRoute {
-  /** The path that decides where the request goes; undefined = let the host handler answer (its 400). */
-  target(request: FastifyRequest): string | undefined;
+  /** The path that decides where the request goes; anything but a non-empty string = let the host handler answer (its 400). */
+  target(request: FastifyRequest): unknown;
   serve(context: RouteContext): Promise<void>;
   /** How a refusal is sent (uploads close the connection: their body may be unread). */
   upload?: true;
@@ -558,7 +558,7 @@ function routes(deps: BoxFsRoutingDeps): Record<string, BoxRoute> {
       // `relativePath=<box project>/a.txt` writes into the box project, never its host stub.
       target: (request) => {
         const { destDir, relativePath } = queryOf(request);
-        if (!destDir || !relativePath) return undefined;
+        if (typeof destDir !== "string" || typeof relativePath !== "string" || !destDir || !relativePath) return undefined;
         const segments = relativePath.split(/[\\/]+/).filter((segment) => segment.length > 0);
         // An invalid relativePath is refused by whichever handler answers (both refuse `..`).
         return segments.some((segment) => segment === "." || segment === "..") ? destDir : posix.join(destDir, ...segments);
@@ -725,7 +725,7 @@ export function registerBoxFsRouting(app: FastifyInstance, deps: BoxFsRoutingDep
     const route = table[`${method} ${request.routeOptions.url}`];
     if (!route) return;
     const target = route.target(request);
-    if (!target) return;
+    if (typeof target !== "string" || !target) return;
     const registry = deps.boxes();
     if (!registry) return;
     const refuse = (status: number, code: string, message: string) =>

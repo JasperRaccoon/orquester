@@ -3,7 +3,7 @@ use super::server::ServerContext;
 use fastify::{Payload, Reply, Request};
 use orq_config_3::config_pkg::fs::FsSandboxError;
 use orq_root_3::git::GitError;
-use rt::json::{Value, not_a_string};
+use rt::json::Value;
 use rt::{Error, ErrorClass, Result, json};
 use serde_json::json;
 use std::borrow::Cow;
@@ -131,9 +131,4 @@ fn field_error(reply: &Reply, error: Error) -> Result<Payload> {
         return Err(error);
     }
     refuse(reply, 400, "INVALID_REQUEST", error.message())
-}
-
-/// A path a file route is given: `resolve(value)`, which throws for anything but a string.
-fn path_argument(value: Option<&Value>) -> Result<String> {
-    value.and_then(Value::as_str).map(str::to_owned).ok_or_else(|| not_a_string("paths[0]", value))
 }

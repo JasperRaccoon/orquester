@@ -3786,6 +3786,9 @@ export function createServer(
     if (!body.path || typeof body.content !== "string") {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and content required." });
     }
+    if (typeof body.path !== "string") {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
+    }
     try {
       const safe = await assertInsideFsRoot(resolved.fsRoot, body.path);
       await writeFile(safe, body.content, "utf8");
@@ -3800,6 +3803,9 @@ export function createServer(
     const body = (request.body ?? {}) as Partial<FsCreateRequest>;
     if (!body.path || (body.kind !== "file" && body.kind !== "dir")) {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and kind required." });
+    }
+    if (typeof body.path !== "string") {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
     }
     try {
       const safe = await assertInsideFsRoot(resolved.fsRoot, body.path);
@@ -3831,6 +3837,9 @@ export function createServer(
     const body = (request.body ?? {}) as Partial<FsRenameRequest>;
     if (!body.path || typeof body.newName !== "string" || !body.newName.trim()) {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and newName required." });
+    }
+    if (typeof body.path !== "string") {
+      return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
     }
     const newName = body.newName.trim();
     if (/[\\/]/.test(newName) || newName === "." || newName === "..") {
@@ -3889,7 +3898,8 @@ export function createServer(
       "/api/fs/upload",
       async (request, reply): Promise<FsUploadResponse | void> => {
         const { destDir, relativePath, onConflict = "error" } = request.query;
-        if (!destDir || !relativePath) {
+        // A name given several times is an array.
+        if (typeof destDir !== "string" || typeof relativePath !== "string" || !destDir || !relativePath) {
           return refuseUpload(reply, 400, "INVALID_REQUEST", "destDir and relativePath required.");
         }
         if (onConflict !== "error" && onConflict !== "overwrite" && onConflict !== "rename") {
@@ -4004,8 +4014,8 @@ export function createServer(
   app.delete<{ Querystring: { path?: string } }>(
     "/api/fs",
     async (request, reply): Promise<{ ok: true } | void> => {
-      const path = request.query.path;
-      if (!path) {
+      const path: unknown = request.query.path;
+      if (typeof path !== "string" || !path) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
       }
       try {

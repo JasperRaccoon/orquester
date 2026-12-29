@@ -442,6 +442,38 @@ async fn write_create_rename_and_delete_act_in_the_box() {
     h.app.close().await.unwrap();
 }
 
+/// a path that is no string names no file, with boxes on or off
+#[rt::test]
+async fn a_path_that_is_no_string_names_no_file_with_boxes_on_or_off() {
+    let h = harness(Options::default()).await;
+    let plain_root = temp_dir("orq-boxfs-");
+    let plain = server(resolved(&plain_root.join("daemon"), &plain_root.join("workspaces")), Services::default(), LOCAL);
+    let mut cases = vec![
+        ("GET", "/api/fs?path=a&path=b", None, "path required."),
+        ("GET", "/api/fs/search?path=a&path=b&q=x", None, "path and q required."),
+        ("DELETE", "/api/fs?path=a&path=b", None, "path required."),
+        ("POST", "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", None, "destDir and relativePath required."),
+        ("POST", "/api/fs/upload?destDir=a&destDir=b&relativePath=c", None, "destDir and relativePath required."),
+    ];
+    for path in [json!(5), json!(["a"]), json!({ "a": 1 })] {
+        cases.push(("PUT", "/api/fs/write", Some(json!({ "path": path, "content": "" })), "path required."));
+        cases.push(("POST", "/api/fs/create", Some(json!({ "path": path, "kind": "dir" })), "path required."));
+        cases.push(("POST", "/api/fs/rename", Some(json!({ "path": path, "newName": "b" })), "path required."));
+    }
+    for (method, url, payload, message) in &cases {
+        for app in [&h.app, &plain] {
+            let refused = match payload {
+                Some(payload) => send(app, method, url, payload).await,
+                None => call(app, method, url).await,
+            };
+            let expected = json!({ "code": "INVALID_REQUEST", "message": message });
+            assert_eq!((refused.status_code, json_of(&refused)), (400, expected), "{method} {url}");
+        }
+    }
+    plain.close().await.unwrap();
+    h.app.close().await.unwrap();
+}
+
 /// a rename onto another hard link of the same file is refused, in the box and on the host
 #[rt::test]
 async fn a_rename_onto_another_hard_link_of_the_same_file_is_refused() {
@@ -979,30 +1011,5 @@ async fn a_windows_box_has_a_host_path_in_and_out() {
     assert_eq!(missing.status_code, 400);
     assert_eq!(json_of(&missing)["message"], format!("rename {denied} {denied}.bak: Access is denied."), "error messages name host paths");
     h.host_stub_is_empty().await;
-    h.app.close().await.unwrap();
-}
-
-/// A path to read that is given several times names no file: the handler's "path required". To delete or to upload, it says which machine holds
-/// the file and is read as text, so the request fails before any handler runs.
-#[rt::test]
-async fn a_path_given_several_times_names_no_file() {
-    let h = harness(Options::default()).await;
-    let text = "The \"paths[0]\" argument must be of type string. Received an instance of Array";
-    for (method, url, message) in [
-        ("DELETE", "/api/fs?path=a&path=b", text),
-        ("POST", "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", "relativePath.split is not a function"),
-        ("POST", "/api/fs/upload?destDir=a&destDir=b&relativePath=c", "The \"path\" argument must be of type string. Received an instance of Array"),
-    ] {
-        let refused = call(&h.app, method, url).await;
-        assert_eq!((refused.status_code, json_of(&refused)["message"].as_str()), (500, Some(message)), "{method} {url}");
-    }
-    for (url, message) in [
-        ("/api/fs?path=", "path required."),
-        ("/api/fs?path=a&path=b", "path required."),
-        ("/api/fs/search?path=a&path=b&q=x", "path and q required."),
-    ] {
-        let refused = call(&h.app, "GET", url).await;
-        assert_eq!((refused.status_code, json_of(&refused)["message"].as_str()), (400, Some(message)), "{url}");
-    }
     h.app.close().await.unwrap();
 }

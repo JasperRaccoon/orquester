@@ -1,6 +1,6 @@
 //! The file API: listing, search, previews, downloads, edits and project uploads, all inside the fs root. A path in a box project is
 //! answered by its box before these handlers run.
-use super::{answer, body, fs_error, on, path_argument, refuse, text};
+use super::{answer, body, fs_error, on, refuse, text};
 use crate::daemon_index::RAW_MAX_BYTES;
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::uploads::{file_on_folder_path, list_files, place_exclusive};
@@ -261,8 +261,9 @@ async fn write(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result
     let (true, Some(content)) = (truthy_opt(body.get("path")), text(&body, "content")) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and content required.");
     };
+    let Some(path) = text(&body, "path") else { return path_required(&reply) };
     let written = async {
-        let safe = checked(&ctx, &path_argument(body.get("path"))?).await?;
+        let safe = checked(&ctx, path).await?;
         fs::write_file(&safe, content).await?;
         Ok(None)
     };
@@ -275,8 +276,9 @@ async fn create(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     let (true, Some(kind @ ("file" | "dir"))) = (truthy_opt(body.get("path")), text(&body, "kind")) else {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and kind required.");
     };
+    let Some(path) = text(&body, "path") else { return path_required(&reply) };
     let created = async {
-        let safe = checked(&ctx, &path_argument(body.get("path"))?).await?;
+        let safe = checked(&ctx, path).await?;
         if kind == "dir" {
             fs::mkdir(&safe, MkdirOptions::RECURSIVE).await?;
             ctx.notify_workspaces_changed(&dirname(&safe)).await;
@@ -302,13 +304,14 @@ async fn rename(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     if !truthy_opt(body.get("path")) || new_name.is_empty() {
         return refuse(&reply, 400, "INVALID_REQUEST", "path and newName required.");
     }
+    let Some(path) = text(&body, "path") else { return path_required(&reply) };
     if new_name.contains(['\\', '/']) || new_name == "." || new_name == ".." {
         return refuse(&reply, 400, "INVALID_REQUEST", "newName must be a plain file or folder name.");
     }
     let renamed = async {
         let fs_root = ctx.resolved.fs_root();
         let real_root = fs::realpath(&fs_root).await.unwrap_or_else(|_| resolve(&[&fs_root]));
-        let resolved_path = resolve(&[&path_argument(body.get("path"))?]);
+        let resolved_path = resolve(&[path]);
         if resolved_path == real_root || resolved_path == resolve(&[&ctx.resolved.fs_root()]) {
             return refuse(&reply, 400, "FS_ERROR", "Cannot rename the workspaces root.").map(Some);
         }

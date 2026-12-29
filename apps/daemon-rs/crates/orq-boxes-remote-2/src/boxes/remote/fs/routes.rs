@@ -43,7 +43,7 @@ use rt::abort::{AbortController, AbortSignal};
 use rt::events::Subscription;
 use rt::path::posix;
 use rt::stream::Bytes;
-use rt::json::{self, Value};
+use rt::json;
 use rt::{Error, LocalBoxFuture, Regex, Result, buffer, num, regex, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -185,30 +185,29 @@ impl BoxRoute {
     }
 
     /// The path that decides where the request goes; `None` = let the host handler answer (its 400).
-    fn target(self, request: &Request) -> Result<Option<Value>> {
+    fn target(self, request: &Request) -> Option<String> {
         let query = request.query();
-        let given = |name: &str| query.to_value().get(name).filter(|value| json::truthy(value)).cloned();
-        let body_path = || request.body_value()?.get("path").filter(|path| json::truthy(path)).cloned();
-        Ok(match self {
-            Self::Search => given("q").and_then(|_| query_path(request)).map(Value::from),
+        let given = |name: &str| json::non_empty(query.get(name)).map(str::to_owned);
+        let body_path = || body_str(request, "path").filter(|path| !path.is_empty());
+        match self {
+            Self::Search => query.value("q").filter(|q| !q.to_string().is_empty()).and_then(|_| query_path(request)),
             Self::Write => body_path().filter(|_| body_str(request, "content").is_some()),
             Self::Create => body_path().filter(|_| matches!(body_str(request, "kind").as_deref(), Some("file" | "dir"))),
             Self::Rename => body_path().filter(|_| body_str(request, "newName").is_some_and(|name| !str16::trim(&name).is_empty())),
             // Routed on where the file lands, not on `destDir` alone: `destDir=<workspace>` with `relativePath=<box project>/a.txt`
             // writes into the box project, never its host stub.
             Self::Upload => {
-                let (Some(dest_dir), Some(relative_path)) = (given("destDir"), given("relativePath")) else { return Ok(None) };
-                let segments = path_segments(relative_path.as_str().ok_or_else(|| Error::type_error("relativePath.split is not a function"))?);
+                let (Some(dest_dir), Some(relative_path)) = (given("destDir"), given("relativePath")) else { return None };
+                let segments = path_segments(&relative_path);
                 // An invalid relativePath is refused by whichever handler answers (both refuse `..`).
                 if segments.iter().any(|segment| is_dots(segment)) {
-                    return Ok(Some(dest_dir));
+                    return Some(dest_dir);
                 }
-                let dest_dir = dest_dir.as_str().ok_or_else(|| json::not_a_string("path", Some(&dest_dir)))?;
-                Some(posix::join(&[&[dest_dir], segments.as_slice()].concat()).into())
+                Some(posix::join(&[&[dest_dir.as_str()], segments.as_slice()].concat()))
             }
             Self::Delete => given("path"),
-            _ => query_path(request).map(Value::from),
-        })
+            _ => query_path(request),
+        }
     }
 
     async fn serve(self, cx: &RouteContext) -> Result<Payload> {
@@ -746,13 +745,13 @@ async fn route_request(deps: BoxFsRoutingDeps, request: Request, reply: Reply) -
     let method = request.method();
     let method = if method == "HEAD" { "GET" } else { &method };
     let Some(route) = request.route_options().url.and_then(|url| BoxRoute::of(method, &url)) else { return Ok(Payload::Undefined) };
-    let Some(target) = route.target(&request)? else { return Ok(Payload::Undefined) };
+    let Some(target) = route.target(&request) else { return Ok(Payload::Undefined) };
     let Some(registry) = (deps.boxes)() else { return Ok(Payload::Undefined) };
     let refuse = |status: i64, code: &str, message: &str| match route {
         BoxRoute::Upload => refuse_upload(&reply, status, code, message),
         _ => reply.code(status).send(json!({ "code": code, "message": message })),
     };
-    let resolved = posix::resolve(&[target.as_str().ok_or_else(|| json::not_a_string("paths[0]", Some(&target)))?]);
+    let resolved = posix::resolve(&[&target]);
     // `None`: a host path that leads into a box project.
     let located = async {
         let location = locate_project_fs(Some(&*registry), &resolved)?;

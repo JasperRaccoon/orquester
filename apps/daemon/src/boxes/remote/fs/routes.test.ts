@@ -22,7 +22,7 @@ import { hostToBoxPath } from "@orquester/api";
 import yauzl from "yauzl";
 
 import { onPath } from "../../../archive.ts";
-import { testServer } from "../../../server-testing.ts";
+import { localServer, testServer } from "../../../server-testing.ts";
 import type { BoxProcess } from "../../contracts.ts";
 import { boxDiskConnection, fakeBoxRegistry, type BoxDiskConnection } from "./test-box.ts";
 
@@ -373,6 +373,29 @@ test("write, create, rename and delete act in the box", async (t) => {
   assert.equal(rootDelete.statusCode, 400);
   assert.ok(existsSync(h.local()), "the box project's folder is never deleted through the file browser");
   await hostStubIsEmpty(h);
+});
+
+test("a path that is no string names no file, with boxes on or off", async (t) => {
+  const boxed = await harness(t);
+  const plain = (await localServer(t)).app;
+  const cases: Array<{ method: "GET" | "PUT" | "POST" | "DELETE"; url: string; payload?: object; message: string }> = [
+    ...[5, ["a"], { a: 1 }].flatMap((path): typeof cases => [
+      { method: "PUT", url: "/api/fs/write", payload: { path, content: "" }, message: "path required." },
+      { method: "POST", url: "/api/fs/create", payload: { path, kind: "dir" }, message: "path required." },
+      { method: "POST", url: "/api/fs/rename", payload: { path, newName: "b" }, message: "path required." }
+    ]),
+    { method: "GET", url: "/api/fs?path=a&path=b", message: "path required." },
+    { method: "GET", url: "/api/fs/search?path=a&path=b&q=x", message: "path and q required." },
+    { method: "DELETE", url: "/api/fs?path=a&path=b", message: "path required." },
+    { method: "POST", url: "/api/fs/upload?destDir=a&relativePath=b&relativePath=c", message: "destDir and relativePath required." },
+    { method: "POST", url: "/api/fs/upload?destDir=a&destDir=b&relativePath=c", message: "destDir and relativePath required." }
+  ];
+  for (const { message, ...request } of cases) {
+    for (const app of [boxed, plain]) {
+      const res = await app.inject(request);
+      assert.deepEqual([res.statusCode, res.json()], [400, { code: "INVALID_REQUEST", message }], `${request.method} ${request.url}`);
+    }
+  }
 });
 
 test("a rename onto another hard link of the same file is refused, in the box and on the host", async (t) => {
