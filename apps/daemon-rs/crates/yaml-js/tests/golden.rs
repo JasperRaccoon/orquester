@@ -1,5 +1,5 @@
 //! The vectors of `tests/oracle/gen.mjs`: what the npm package did, against the port.
-//! `YAML_JS_GOLDEN_DIR=dir` runs the files of another directory too (`gen.mjs --fuzz N SEED dir`).
+//! `YAML_JS_GOLDEN_DIR=dir` with `-- --ignored` runs the files of another directory too (`gen.mjs --fuzz N SEED dir`).
 use rt_core::Error;
 use serde_json::Value as Json;
 use std::collections::HashMap;
@@ -273,8 +273,9 @@ fn fuzz() {
 }
 /// A larger local run.
 #[test]
+#[ignore = "needs YAML_JS_GOLDEN_DIR"]
 fn extra_directory() {
-    let Some(dir) = std::env::var_os("YAML_JS_GOLDEN_DIR") else { return };
+    let dir = std::env::var_os("YAML_JS_GOLDEN_DIR").expect("YAML_JS_GOLDEN_DIR is set");
     for entry in std::fs::read_dir(dir).expect("YAML_JS_GOLDEN_DIR") {
         run(&entry.expect("entry").path());
     }

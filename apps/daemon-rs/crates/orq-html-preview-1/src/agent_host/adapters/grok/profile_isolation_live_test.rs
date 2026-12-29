@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/grok/profile-isolation.live.test.ts
 //!
-//! Agent Profiles: Grok isolation against the REAL CLI. OPT-IN: runs only with `ORQUESTER_GROK_LIVE=1` (it spawns the
+//! Agent Profiles: Grok isolation against the REAL CLI. OPT-IN: runs only with `--ignored` and `ORQUESTER_GROK_LIVE=1` (it spawns the
 //! installed `grok`; `ORQUESTER_GROK_BIN` overrides it). Nothing else in the suite runs the real CLI. No prompt is ever sent.
 //!
 //! The daemon user's REAL `HOME` is read (never written) so its real Global setup is what must stay out: `~/.claude/skills` with its symlinked
@@ -45,17 +45,10 @@ fn grok_bin() -> Option<String> {
         path.split(':').map(|dir| join(&[dir, "grok"])).find(|bin| fs::access(bin, rt::fs::constants::X_OK).is_ok())
     })
 }
-/// The CLI the live tests run, or `None` (said on stdout) when they are not asked for.
-fn live_bin() -> Option<String> {
-    if rt::env::get("ORQUESTER_GROK_LIVE").as_deref() != Some("1") {
-        println!("skipped: set ORQUESTER_GROK_LIVE=1 to run against the real grok CLI");
-        return None;
-    }
-    let bin = grok_bin();
-    if bin.is_none() {
-        println!("skipped: no grok binary");
-    }
-    bin
+/// The CLI the live tests run.
+fn live_bin() -> String {
+    assert_eq!(rt::env::get("ORQUESTER_GROK_LIVE").as_deref(), Some("1"), "ORQUESTER_GROK_LIVE=1 is set");
+    grok_bin().expect("a grok binary")
 }
 fn live_home() -> String {
     rt::env::get("ORQUESTER_GROK_LIVE_HOME").unwrap_or_else(rt::os::homedir)
@@ -256,8 +249,9 @@ fn joined(items: &[Value], line: impl Fn(&Value) -> String) -> String {
 
 /// inspect in the repo under the profile home: profile + repo items only
 #[rt::test]
+#[ignore = "needs ORQUESTER_GROK_LIVE"]
 async fn inspect_under_the_profile_home_lists_profile_and_repo_only() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = world(false).await;
     let report = inspect_in(&bin, &world.repo, world.spawn_env(&bin).await);
     let config = fs::read_file_to_string(&join(&[&world.prepared_dir, "config.toml"])).unwrap();
@@ -302,8 +296,9 @@ async fn inspect_under_the_profile_home_lists_profile_and_repo_only() {
 
 /// inspect with a seeded HOME: no user skill or command (real or symlinked) loads; the repo's do
 #[rt::test]
+#[ignore = "needs ORQUESTER_GROK_LIVE"]
 async fn inspect_with_a_seeded_home_loads_no_user_skill() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = world(true).await;
     let report = inspect_in(&bin, &world.repo, world.spawn_env(&bin).await);
     let skills = list(&report, "skills");
@@ -355,12 +350,10 @@ impl AdapterLogger for Verbose {
 
 /// a real session (no prompt): the catalog includes profile/repo skills, excludes Global skills and runs the profile hook
 #[rt::test]
+#[ignore = "needs ORQUESTER_GROK_LIVE and ORQUESTER_GROK_LIVE_AUTH"]
 async fn a_real_sessions_catalog_and_hook() {
-    let Some(bin) = live_bin() else { return };
-    if rt::env::truthy("ORQUESTER_GROK_LIVE_AUTH").is_none() {
-        println!("skipped: set ORQUESTER_GROK_LIVE_AUTH to an account's auth.json");
-        return;
-    }
+    let bin = live_bin();
+    assert!(rt::env::truthy("ORQUESTER_GROK_LIVE_AUTH").is_some(), "ORQUESTER_GROK_LIVE_AUTH is set to an account's auth.json");
     let world = world(false).await;
     let commands_ready: Deferred<Vec<String>> = Deferred::new();
     let commands_seen = commands_ready.clone();

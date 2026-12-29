@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/session-profiles/preparers/opencode-isolation.live.test.ts
 //!
-//! Agent Profiles, OpenCode isolation against the REAL CLI, with no model call and no login. OPT-IN: runs only with
+//! Agent Profiles, OpenCode isolation against the REAL CLI, with no model call and no login. OPT-IN: runs only with `--ignored` and
 //! `ORQUESTER_OPENCODE_LIVE=1` (it spawns the installed `opencode`; `ORQUESTER_OPENCODE_BIN` overrides the binary, else `opencode` on PATH).
 //! Each `opencode debug …` takes a minute or more (OpenCode installs its plugin dependency into every config dir first; the registry is pointed
 //! at a closed port so it fails fast and offline).
@@ -26,21 +26,14 @@ use rt::testing::TempDir;
 use rt::Env;
 use std::rc::Rc;
 
-/// The CLI to run, or `None` (with the reason printed) when these tests are not asked for.
-fn live_bin() -> Option<String> {
-    if rt::env::get("ORQUESTER_OPENCODE_LIVE").as_deref() != Some("1") {
-        eprintln!("skipped: set ORQUESTER_OPENCODE_LIVE=1 to run against the real opencode CLI");
-        return None;
-    }
+/// The CLI to run.
+fn live_bin() -> String {
+    assert_eq!(rt::env::get("ORQUESTER_OPENCODE_LIVE").as_deref(), Some("1"), "ORQUESTER_OPENCODE_LIVE=1 is set");
     let on_path = || {
         let path = rt::env::get("PATH").unwrap_or_default();
         path.split(':').map(|dir| join(&[dir, "opencode"])).find(|bin| fs::sync::access(bin, fs::constants::X_OK).is_ok())
     };
-    let bin = rt::env::truthy("ORQUESTER_OPENCODE_BIN").or_else(on_path);
-    if bin.is_none() {
-        eprintln!("skipped: no opencode binary");
-    }
-    bin
+    rt::env::truthy("ORQUESTER_OPENCODE_BIN").or_else(on_path).expect("an opencode binary")
 }
 
 const CLI_TIMEOUT_MS: i64 = 8 * 60_000;
@@ -313,8 +306,9 @@ impl Observed {
 
 /// a profile server loads only the profile's items and the repo's own; Global loads the user's
 #[rt::test]
+#[ignore = "needs ORQUESTER_OPENCODE_LIVE"]
 async fn a_profile_server_loads_only_the_profiles_items_and_the_repos_own() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let w = world(bin).await;
     let global_dir = w.root.join("home/.config/opencode");
     let real_before = snapshot(&global_dir).await;
@@ -378,8 +372,9 @@ async fn a_profile_server_loads_only_the_profiles_items_and_the_repos_own() {
 
 /// instructions: the profile's and the repo's own (AGENTS.md, else CLAUDE.md) as in Global; never the user's
 #[rt::test]
+#[ignore = "needs ORQUESTER_OPENCODE_LIVE"]
 async fn instructions_are_the_profiles_and_the_repos_own_never_the_users() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let w = world(bin).await;
     let (as_profile, as_global) = (w.profile(), Launch::default());
     let profile_agents = "appdir/prepared/live/opencode/shared/v-live-1/opencode/AGENTS.md";

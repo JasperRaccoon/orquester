@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/adapters/claude/profile-isolation.live.test.ts
 //!
-//! Agent Profiles: Claude isolation against the REAL CLI, with no model call. OPT-IN: runs only with
+//! Agent Profiles: Claude isolation against the REAL CLI, with no model call. OPT-IN: runs only with `--ignored` and
 //! `ORQUESTER_CLAUDE_LIVE=1` (it spawns the installed `claude`; `ORQUESTER_CLAUDE_BIN` overrides the binary, else `claude` on PATH). Nothing
 //! else in the suite runs the real CLI.
 //!
@@ -42,17 +42,10 @@ fn claude_bin() -> Option<String> {
         path.split(':').map(|dir| join(&[dir, "claude"])).find(|bin| fs::access(bin, rt::fs::constants::X_OK).is_ok())
     })
 }
-/// The CLI the live tests run, or `None` (said on stdout) when they are not asked for.
-fn live_bin() -> Option<String> {
-    if rt::env::get("ORQUESTER_CLAUDE_LIVE").as_deref() != Some("1") {
-        println!("skipped: set ORQUESTER_CLAUDE_LIVE=1 to run against the real claude CLI");
-        return None;
-    }
-    let bin = claude_bin();
-    if bin.is_none() {
-        println!("skipped: no claude binary");
-    }
-    bin
+/// The CLI the live tests run.
+fn live_bin() -> String {
+    assert_eq!(rt::env::get("ORQUESTER_CLAUDE_LIVE").as_deref(), Some("1"), "ORQUESTER_CLAUDE_LIVE=1 is set");
+    claude_bin().expect("a claude binary")
 }
 
 fn write(path: &str, value: Value) {
@@ -352,8 +345,9 @@ fn has(list: &[String], name: &str) -> bool {
 
 /// a Global launch of the fixture sees the user's items (baseline)
 #[rt::test]
+#[ignore = "needs ORQUESTER_CLAUDE_LIVE"]
 async fn a_global_launch_sees_the_users_items() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = World::new(bin);
     let tools = session_tools();
     let options = build_claude_query_options(world.query_input(&tools, None)).options;
@@ -373,8 +367,9 @@ async fn a_global_launch_sees_the_users_items() {
 
 /// a profile launch sees only the profile's items, the project's own and Orquester's
 #[rt::test]
+#[ignore = "needs ORQUESTER_CLAUDE_LIVE"]
 async fn a_profile_launch_sees_only_the_profiles_items() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = World::new(bin);
     let (options, tools) = world.profile_options("-", FIXTURE_SETTINGS).await;
     let profile_hook = world.marker_appears("profile-hook");
@@ -394,8 +389,9 @@ async fn a_profile_launch_sees_only_the_profiles_items() {
 
 /// the Workflow tool off drops workflow-authoring; built-ins shown lifts the allow-list
 #[rt::test]
+#[ignore = "needs ORQUESTER_CLAUDE_LIVE"]
 async fn the_workflow_tool_off_and_builtins_shown() {
-    let Some(bin) = live_bin() else { return };
+    let bin = live_bin();
     let world = World::new(bin);
     let (options, tools) =
         world.profile_options("-off-", ResolvedAgentSettings { claude_workflow_tool: false, ..FIXTURE_SETTINGS }).await;

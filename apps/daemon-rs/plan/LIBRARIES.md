@@ -141,10 +141,10 @@ The commit also carried other agents' pending lines in `Cargo.lock` and `plan/ex
 - Crate root: `parse`, `parse_json`, `parse_document`, `stringify`, `set_warning_handler`.
 - Modules (main types also re-exported at the root): `value` (`Value`, `Object`), `options` (one `Options` struct with the members the daemon sets), `document` (`Document`: `to_js`, `to_string_with`), `node`, `tags` (`Tag`, `Schema`, `TagSpec`), `errors` (`YAMLError`), `directives`.
 
-**Tests:** `scripts/x test -p yaml-js`: 15 passed, 0 failed (8 API, 6 golden, 1 doctest).
+**Tests:** `scripts/x test -p yaml-js` (API, golden, 1 doctest).
 - About 6,700 golden cases are checked in, covering values, output text, and error code, message and position.
 - The last local fuzz round was about 1.36M cases with 4 differences, all in the self-reference gap below. About 1,100 SKILL.md front matters on this host also matched; neither set is checked in.
-- To fuzz again: `TZ=UTC node tests/oracle/gen.mjs --fuzz N SEED DIR`, then run the tests with `YAML_JS_GOLDEN_DIR=DIR`.
+- To fuzz again: `TZ=UTC node tests/oracle/gen.mjs --fuzz N SEED DIR`, then run the tests with `YAML_JS_GOLDEN_DIR=DIR` and `-- --ignored`.
 
 **What a user must know**
 - Keep `Value`, not `serde_json`, when writing back what was parsed: dates, `NaN`, `-0` and shared references survive only there. A repeated `Arc` is written as `&a1`/`*a1`, as in JS.
