@@ -298,6 +298,16 @@ test("create_box: a chosen provider, size, region and time limit are checked aga
   assert.ok(!overMax.ok && overMax.code === "INVALID_ARGUMENT" && overMax.message.includes("at most 240 with Vultr"));
 });
 
+test("create_box: a region whose label names its country already shows it once on the card", async () => {
+  const { api } = fakeApi();
+  const port = new FakeApprovalPort();
+  api.on("GET", boxRoutes.offers("hetzner", "linux"), { status: 200, body: { ...OFFERS, regions: [{ id: "nbg1", label: "us-east-nc-nr-1 (USA)", country: "USA" }] } });
+  assert.ok((await call(api, "create_box", createArgs, { port })).ok);
+  const fields = port.cards[0]!.sections.find((section) => section.kind === "fields");
+  assert.ok(fields && fields.kind === "fields");
+  assert.equal(fields.rows.find((row) => row.label === "Region")?.value, "us-east-nc-nr-1 (USA)");
+});
+
 test("create_box with no provider for the kind: a clear refusal naming what to set up, and no card", async () => {
   const { api } = fakeApi();
   const port = new FakeApprovalPort();

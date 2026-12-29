@@ -308,11 +308,13 @@ export async function planBox(
   const lifetimeMinutes = args.lifetime_minutes ?? Math.min(TEMPORARY_BOX_DEFAULT_LIFETIME_MINUTES, max);
   if (lifetimeMinutes > max) throw new ToolError("INVALID_ARGUMENT", `lifetime_minutes is at most ${max} with ${provider.label}.`);
   const image = offers.images[0] ? { id: offers.images[0].id, label: offers.images[0].label } : null;
+  // Some providers' labels name the country already.
+  const named = !region.country || region.label.includes(region.country);
   return {
     kind: args.kind,
     provider,
     size,
-    region: { id: region.id, label: region.country ? `${region.label} (${region.country})` : region.label },
+    region: { id: region.id, label: named ? region.label : `${region.label} (${region.country})` },
     image,
     lifetimeMinutes,
     hourlyUsd: size.hourlyUsd
