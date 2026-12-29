@@ -647,9 +647,16 @@ export class KnowledgeStore implements KnowledgeStorePort {
   private async removeEntry(id: string): Promise<void> {
     const stored = this.entries.get(id);
     if (!stored) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such entry.");
-    await removeIfExists(this.entryPath(id));
+    // The mirror first: when either file stays the entry is as it was, and the same delete can be sent again.
     await removeIfExists(this.mirrorPath(id));
     this.mirrorDigest.delete(id);
+    try {
+      await removeIfExists(this.entryPath(id));
+    } catch (error) {
+      const body = await this.readBody(id).catch(() => null);
+      if (body !== null) await this.writeMirror(stored.meta, body).catch(() => undefined);
+      throw error;
+    }
     this.unindex(id, stored.meta.contentHash, stored.urlKey);
     this.entries.delete(id);
     this.metaCache = null;

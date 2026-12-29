@@ -120,6 +120,15 @@ test("unknown collections are refused with the valid names, and nothing is writt
   assert.deepEqual(changes, []);
 });
 
+test("a title derived from a long first line never ends in half an emoji", async (t) => {
+  const { open } = await setup(t);
+  const { store } = await open();
+  // The emoji's first half is the last unit that fits before the "…".
+  const line = `${"a".repeat(78)}😀 and more`;
+  await store.save({ entries: [{ body: line, collections: ["SEO"] }], newCollections: [{ name: "SEO", description: "Search" }] });
+  assert.equal(store.listMeta()[0]!.title, `${"a".repeat(78)}…`);
+});
+
 test("limits use the contract's codes", async (t) => {
   const { open } = await setup(t);
   const { store } = await open();
@@ -318,6 +327,31 @@ test("an edit whose mirror file cannot be written changes nothing, and the same 
   await store.updateEntry(id, { body: "New text." });
   assert.deepEqual(changes, [{ kind: "edited", entryIds: [id] }]);
   assert.ok((await readFile(mirrorPath, "utf8")).includes("New text."));
+});
+
+test("a delete whose mirror file cannot be removed keeps the entry, and the same delete sent again is taken", async (t) => {
+  const { appdir, open } = await setup(t);
+  const { store, changes } = await open();
+  await store.createCollection({ name: "SEO" });
+  const { results } = await store.save({ entries: [{ body: POST, collections: ["SEO"] }, { body: "Something else entirely.", collections: ["SEO"] }] });
+  const [id, other] = results.map((r) => r.entryId) as [string, string];
+  const mirrorPath = join(knowledgeMykgInputDir(appdir), `${id}.md`);
+  const before = await store.getEntry(id);
+  changes.length = 0;
+
+  // A directory stands in for any I/O error.
+  await rm(mirrorPath);
+  await mkdir(mirrorPath);
+  await assert.rejects(store.deleteEntry(id));
+  const merged = await store.mergeEntries({ ids: [id, other], keep: other });
+  assert.deepEqual(merged.notDeleted, [{ id, message: "It could not be deleted." }]);
+  assert.deepEqual(await store.getEntry(id), before);
+  assert.deepEqual(changes, []);
+
+  await rm(mirrorPath, { recursive: true });
+  await store.deleteEntry(id);
+  assert.equal(await store.getEntry(id), null);
+  assert.deepEqual(changes, [{ kind: "deleted", entryIds: [id] }]);
 });
 
 test("deleting a collection relabels its entries; deleting an entry removes its mirror", async (t) => {
