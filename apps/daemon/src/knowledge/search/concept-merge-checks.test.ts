@@ -453,6 +453,7 @@ test("concept excerpts: the passage naming the concept (name or alias whole, els
   // Names in other scripts, one that writes no spaces between words too.
   assert.deepEqual(conceptExcerpt("Вступление.\nЗатем прогрев аккаунта.", { name: "Прогрев аккаунта", aliases: [] }), { text: "Затем прогрев аккаунта.", score: 2 });
   assert.deepEqual(conceptExcerpt("はじめに\n次に広告を出す", { name: "広告", aliases: [] }), { text: "次に広告を出す", score: 2 });
+  assert.deepEqual(conceptExcerpt("はじめに\n次にTikTokで広告を出す", { name: "TikTok", aliases: [] }), { text: "次にTikTokで広告を出す", score: 2 });
 });
 
 test("concept excerpts across entries: the first entries are searched, the best naming one is shown, a tie keeps the earlier", async () => {

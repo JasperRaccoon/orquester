@@ -277,6 +277,7 @@ async fn a_short_names_similar_concepts() {
         channel("channel-netflix", "Netflix"),
         channel("channel-ai", "AI"),
         channel("channel-ai-overviews", "AI Overviews"),
+        channel("channel-ai-ads-jp", "AI広告"),
         channel("channel-gmail", "Gmail"),
         channel("channel-ads-jp", "広告"),
         channel("channel-ad-costs-jp", "広告費"),
@@ -301,8 +302,8 @@ async fn a_short_names_similar_concepts() {
     // A name of one or two letters is in another only as a word of it, except in a script without spaces.
     graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-netflix", 0.95), ("channel-x-ads", 0.94)]))));
     assert_eq!(similar_names(&graph.concept("channel-x", &all).unwrap()), ["X Ads"]);
-    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-gmail", 0.95), ("channel-ai-overviews", 0.94)]))));
-    assert_eq!(similar_names(&graph.concept("channel-ai", &all).unwrap()), ["AI Overviews"]);
+    graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-gmail", 0.95), ("channel-ai-overviews", 0.94), ("channel-ai-ads-jp", 0.94)]))));
+    assert_eq!(similar_names(&graph.concept("channel-ai", &all).unwrap()), ["AI Overviews", "AI広告"]);
     graph.set_similar_concepts(Some(Rc::new(|_| hits(&[("channel-ad-costs-jp", 0.94)]))));
     assert_eq!(similar_names(&graph.concept("channel-ads-jp", &all).unwrap()), ["広告費"]);
     // Two long names: a shared topic word, or 0.97 and more ("Answer every comment within the hour" shares none with "Post three times a day on

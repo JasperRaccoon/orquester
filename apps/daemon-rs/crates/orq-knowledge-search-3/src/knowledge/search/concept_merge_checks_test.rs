@@ -601,6 +601,7 @@ fn an_excerpt_is_the_passage_naming_the_concept() {
     let whole = |text: &str| ConceptExcerpt { text: text.into(), score: 2.0 };
     assert_eq!(concept_excerpt("Вступление.\nЗатем прогрев аккаунта.", "Прогрев аккаунта", &[]), whole("Затем прогрев аккаунта."));
     assert_eq!(concept_excerpt("はじめに\n次に広告を出す", "広告", &[]), whole("次に広告を出す"));
+    assert_eq!(concept_excerpt("はじめに\n次にTikTokで広告を出す", "TikTok", &[]), whole("次にTikTokで広告を出す"));
 }
 
 /// concept excerpts across entries: the first entries are searched, the best naming one is shown, a tie keeps the earlier

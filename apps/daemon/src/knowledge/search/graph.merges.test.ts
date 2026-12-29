@@ -235,6 +235,7 @@ test("a short name's similar concepts: only related names (a shared word, one na
     node("channel-netflix", "Netflix", on, { type: "Channel" }),
     node("channel-ai", "AI", on, { type: "Channel" }),
     node("channel-ai-overviews", "AI Overviews", on, { type: "Channel" }),
+    node("channel-ai-ads-jp", "AI広告", on, { type: "Channel" }),
     node("channel-gmail", "Gmail", on, { type: "Channel" }),
     node("channel-ads-jp", "広告", on, { type: "Channel" }),
     node("channel-ad-costs-jp", "広告費", on, { type: "Channel" }),
@@ -259,8 +260,8 @@ test("a short name's similar concepts: only related names (a shared word, one na
   // A name of one or two letters is in another only as a word of it, except in a script without spaces.
   graph.setSimilarConcepts(() => [{ id: "channel-netflix", similarity: 0.95 }, { id: "channel-x-ads", similarity: 0.94 }]);
   assert.deepEqual(graph.concept("channel-x", scope)!.similarConcepts.map((s) => s.concept.name), ["X Ads"]);
-  graph.setSimilarConcepts(() => [{ id: "channel-gmail", similarity: 0.95 }, { id: "channel-ai-overviews", similarity: 0.94 }]);
-  assert.deepEqual(graph.concept("channel-ai", scope)!.similarConcepts.map((s) => s.concept.name), ["AI Overviews"]);
+  graph.setSimilarConcepts(() => [{ id: "channel-gmail", similarity: 0.95 }, { id: "channel-ai-overviews", similarity: 0.94 }, { id: "channel-ai-ads-jp", similarity: 0.94 }]);
+  assert.deepEqual(graph.concept("channel-ai", scope)!.similarConcepts.map((s) => s.concept.name), ["AI Overviews", "AI広告"]);
   graph.setSimilarConcepts(() => [{ id: "channel-ad-costs-jp", similarity: 0.94 }]);
   assert.deepEqual(graph.concept("channel-ads-jp", scope)!.similarConcepts.map((s) => s.concept.name), ["広告費"]);
   // Two long names: a shared topic word, or 0.97 and more ("Answer every comment within the hour"

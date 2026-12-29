@@ -38,9 +38,13 @@ export function foldAccents(text: string): string {
   return text.normalize("NFKD").replace(/[\u0300-\u036f\ufe00-\ufe0f\u20d0-\u20f0]/g, "").toLowerCase();
 }
 
-/** The words of a {@link foldAccents folded} text: runs of letters and digits of any script, with their marks. */
+/**
+ * The words of a {@link foldAccents folded} text: runs of letters and digits of any script, with
+ * their marks. Latin letters and digits are words apart from another script's letters beside them
+ * ("tiktok" in "次にtiktokで").
+ */
 export function scriptWords(folded: string): string[] {
-  return folded.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+  return folded.match(/[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}\p{M}]*|\p{L}(?:(?!\p{Script=Latin})[\p{L}\p{M}])*/gu) ?? [];
 }
 
 /** Letters of scripts that write no spaces between words. */

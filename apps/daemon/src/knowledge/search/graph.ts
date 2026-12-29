@@ -19,7 +19,7 @@ import { type KnowledgeConceptFamiliesPort, familyWords } from "./concept-famili
 import { commonNameWords } from "./concept-merges.ts";
 import { isSurveyEntry } from "./contradictions.ts";
 import { type SameQuestion, type SameQuestionConcept, sameQuestionByVectors, sameQuestionWithFamilies } from "./same-question.ts";
-import { attributeText, isShortWord, tokenize } from "./text.ts";
+import { attributeText, foldAccents, isShortWord, scriptWords, tokenize } from "./text.ts";
 import { type KnowledgeScope, entryInScope, visibleCollections } from "./visibility.ts";
 
 /** A concept as held in memory: the contract's fields plus the entries it came from. */
@@ -752,7 +752,7 @@ const squashed = (name: string): string => name.normalize("NFKD").replace(/\p{M}
 function nameContains(name: string, part: string): boolean {
   const key = squashed(part);
   if (key.length === 1 || (key.length === 2 && isShortWord(key))) {
-    const words = name.split(/[^\p{L}\p{M}\p{N}]+/u).map(squashed);
+    const words = scriptWords(foldAccents(name)).map(squashed);
     return words.some((word, i) => word === key || word + (words[i + 1] ?? "") === key);
   }
   return key.length > 0 && squashed(name).includes(key);

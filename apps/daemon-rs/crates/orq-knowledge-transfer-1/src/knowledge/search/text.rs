@@ -75,10 +75,19 @@ pub fn fold_accents(text: &str) -> String {
     str16::nfkd(text).chars().filter(|c| !accent(c)).collect::<String>().to_lowercase()
 }
 
-/// The words of a [folded](fold_accents) text: runs of letters and digits of any script, with their marks.
+/// The words of a [folded](fold_accents) text: runs of letters and digits of any script, with their marks. Latin letters and digits are words apart from
+/// another script's letters beside them ("tiktok" in "次にtiktokで").
 pub fn script_words(folded: &str) -> impl Iterator<Item = &str> {
-    let runs = folded.split(|c| !is(c, LETTER | MARK | NUMERIC));
-    runs.map(|run| run.trim_start_matches(|c| is(c, MARK))).filter(|word| !word.is_empty())
+    let mut rest = folded;
+    std::iter::from_fn(move || {
+        let start = rest.find(|c| is(c, LETTER | NUMERIC))?;
+        let latin = rest[start..].starts_with(|c| is(c, LATIN | NUMERIC));
+        let same = |c| is(c, MARK) || (is(c, LETTER | NUMERIC) && is(c, LATIN | NUMERIC) == latin);
+        let end = rest[start..].find(|c| !same(c)).map_or(rest.len(), |length| start + length);
+        let word = &rest[start..end];
+        rest = &rest[end..];
+        Some(word)
+    })
 }
 
 pub fn is_spaceless(word: &str) -> bool {
