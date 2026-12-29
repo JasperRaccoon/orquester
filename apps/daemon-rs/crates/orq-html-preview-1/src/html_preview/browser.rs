@@ -276,7 +276,8 @@ impl ConnectionTransport for PipeTransport {
 /// A Chromium this module started, from its first instant.
 #[derive(Clone)]
 struct Chromium {
-    transport: Rc<PipeTransport>,
+    /// `None` when it never started for want of file descriptors: such a child has no pipes, only its "error".
+    transport: Option<Rc<PipeTransport>>,
     /// Kills it and every process it started, now (until it has exited).
     kill: Rc<dyn Fn()>,
     /// Resolves once its process has exited; with the error when it never started (a missing binary).
@@ -329,8 +330,9 @@ fn start_chromium(executable: &str, args: &[String]) -> Result<Chromium> {
         forget();
         e.resolve(Some(error.clone()));
     });
-    let pipe = |fd: usize| child.stdio.get(fd).cloned().flatten().ok_or_else(|| Error::type_error(format!("Cannot read properties of undefined (reading '{fd}')")));
-    Ok(Chromium { transport: PipeTransport::new(pipe(3)?, pipe(4)?), kill, exited: exited.promise() })
+    let pipe = |fd: usize| child.stdio.get(fd).cloned().flatten();
+    let transport = pipe(3).zip(pipe(4)).map(|(to_chromium, from_chromium)| PipeTransport::new(to_chromium, from_chromium));
+    Ok(Chromium { transport, kill, exited: exited.promise() })
 }
 
 pub const PREVIEWS_BUSY_MESSAGE: &str = "Previews are busy right now; try again in a few seconds.";
@@ -701,8 +703,9 @@ impl HtmlPreviewBrowser {
         let chromium = start_chromium(executable, &args)?;
         started(chromium.clone());
         let connected = async {
+            let transport = chromium.transport.clone().ok_or_else(|| Error::new("Chromium has no pipes"))?;
             let options = ConnectOptions {
-                transport: Some(chromium.transport.clone()),
+                transport: Some(transport),
                 default_viewport: None,
                 deny_downloads: true,
                 ..Default::default()

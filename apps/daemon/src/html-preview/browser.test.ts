@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { ChildProcess, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, watch } from "node:fs";
 import { on } from "node:events";
 import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
@@ -649,6 +649,25 @@ describe("html preview browser: slots, queue and cancellation", () => {
     await assert.rejects(running, (error: unknown) => error instanceof HtmlPreviewError && error.code === "cancelled");
     assert.ok(args.includes("--remote-debugging-pipe"), args.join(" "));
     assert.ok(!args.includes("--no-sandbox"), args.join(" "));
+  });
+
+  it("names a browser that got no file descriptors as one that could not be started", async (t) => {
+    const own = await mkdtemp(join(tmpdir(), "orq-html-preview-emfile-"));
+    t.after(() => rm(own, { recursive: true, force: true }));
+    // As Node leaves a child on EMFILE: no streams, and its `error` on the next tick.
+    t.mock.method(ChildProcess.prototype as unknown as { spawn(): number }, "spawn", function (this: ChildProcess) {
+      process.nextTick(() => this.emit("error", Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" })));
+      return -24;
+    });
+    const browser = new HtmlPreviewBrowser({ resolveChromium: () => "/usr/bin/chromium", tmpDir: own });
+    await assert.rejects(
+      browser.capture({ html: FIXED(1), width: 320, urlFragment: "" }),
+      (error: unknown) =>
+        error instanceof HtmlPreviewError &&
+        error.code === "browser-unavailable" &&
+        error.message.includes("could not start the Chromium-family browser at /usr/bin/chromium (EMFILE)")
+    );
+    assert.deepEqual(await readdir(own), [], "no profile left");
   });
 
   it("tries the sandbox first at every launch: a Chromium that died as it started turns it off for no later page", async (t) => {

@@ -244,7 +244,8 @@ class PipeTransport implements ConnectionTransport {
 
 /** A Chromium this module started, from its first instant. */
 interface Chromium {
-  readonly transport: ConnectionTransport;
+  /** Null when it never started for want of file descriptors: such a child has no pipes, only its "error". */
+  readonly transport: ConnectionTransport | null;
   /** Kills it and every process it started, now (until it has exited). */
   kill(): void;
   /** Resolves once its process has exited; with the error when it never started (a missing binary). */
@@ -320,7 +321,9 @@ function startChromium(executable: string, args: string[]): Chromium {
       resolve(error);
     });
   });
-  return { transport: new PipeTransport(child.stdio[3] as Writable, child.stdio[4] as Readable), kill, exited };
+  const [, , , toChromium, fromChromium] = child.stdio ?? [];
+  const transport = toChromium && fromChromium ? new PipeTransport(toChromium as Writable, fromChromium as Readable) : null;
+  return { transport, kill, exited };
 }
 
 export const PREVIEWS_BUSY_MESSAGE = "Previews are busy right now; try again in a few seconds.";
@@ -610,6 +613,7 @@ export class HtmlPreviewBrowser {
       const chromium = startChromium(executable, [...args, "--remote-debugging-pipe"]);
       started(chromium);
       try {
+        if (chromium.transport === null) throw new Error("Chromium has no pipes");
         const browser = await untilStopped(
           puppeteer.connect({ transport: chromium.transport, defaultViewport: null, downloadBehavior: { policy: "deny" } })
         );

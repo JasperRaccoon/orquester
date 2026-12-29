@@ -662,6 +662,38 @@ async fn names_a_browser_binary_that_cannot_be_started_and_never_takes_it_for_a_
     assert!(!args.contains(&"--no-sandbox"), "{args:?}");
 }
 
+/// names a browser that got no file descriptors as one that could not be started
+#[rt::test]
+async fn names_a_browser_that_got_no_file_descriptors_as_one_that_could_not_be_started() {
+    // Every test of a process shares its open files: this one runs once more, alone and with a low limit.
+    const INNER: &str = "ORQ_HTML_PREVIEW_TEST_INNER";
+    if std::env::var_os(INNER).is_none() {
+        let name = "html_preview::browser::browser_test::names_a_browser_that_got_no_file_descriptors_as_one_that_could_not_be_started";
+        let exe = std::env::current_exe().unwrap();
+        let run = std::process::Command::new("sh").args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""]).arg(exe).args([name, "--exact"]).env(INNER, "1").output().unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+        return;
+    }
+    let own = temp_dir("orq-html-preview-emfile-");
+    let browser = HtmlPreviewBrowser::new(options("/usr/bin/chromium", &own));
+    let taken = Rc::<RefCell<Vec<std::fs::File>>>::default();
+    let files = taken.clone();
+    // Three are left: enough for the proxy, too few for Chromium's two pipes.
+    let html = HtmlSource::Make(Box::new(move || {
+        let mut files = files.borrow_mut();
+        files.extend(std::iter::from_fn(|| std::fs::File::open("/dev/null").ok()));
+        let left = files.len() - 3;
+        files.truncate(left);
+        Box::pin(async { Ok(fixed(1)) })
+    }));
+    let error = preview_error(browser.capture(page(html, 320)).await);
+    taken.borrow_mut().clear();
+    assert_eq!(error.code, HtmlPreviewErrorCode::BrowserUnavailable, "{}", error.message);
+    assert!(error.message.contains("could not start the Chromium-family browser at /usr/bin/chromium (EMFILE)"), "{}", error.message);
+    nothing_in(&own);
+}
+
 /// tries the sandbox first at every launch: a Chromium that died as it started turns it off for no later page
 #[rt::test]
 async fn tries_the_sandbox_first_at_every_launch() {
