@@ -898,7 +898,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         broadcaster: publisher.clone(),
         local_tailscale: Some(local_tailscale),
         agent_tools_changed: Some(tools_changed.clone()),
-        local_wake: None,
         logger: Some(logger.clone()),
     });
     machines.start().await;

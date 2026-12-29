@@ -872,6 +872,7 @@
    "apps/daemon/src/agent-hooks.ts",
    "apps/daemon/src/daemon-config.ts",
    "apps/daemon/src/subagent-cache-ttl.ts",
+   "apps/daemon/src/tolerant-json-store.ts",
    "apps/daemon/src/usage-pricing-store.ts",
    "apps/daemon/src/usage-pricing.ts"
   ],
@@ -3038,7 +3039,8 @@
    "apps/daemon/src/machines/pairing/index.test.ts",
    "apps/daemon/src/machines/registry.test.ts",
    "apps/daemon/src/machines/restart.test.ts",
-   "apps/daemon/src/machines/tailscale-peers.test.ts"
+   "apps/daemon/src/machines/tailscale-peers.test.ts",
+   "apps/daemon/src/machines/wiring.test.ts"
   ]
  },
  {

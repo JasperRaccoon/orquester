@@ -19,16 +19,16 @@ use async_trait::async_trait;
 use fastify::Fastify;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    BOX_NICS_EVENT, BoxDestroyedReason, BoxLocalTailscale, BoxProviderId, BoxSummary, MACHINES_CHANGED_EVENT, MACHINES_CHANNEL, RemoveByoMachineResponse,
+    BOX_NICS_EVENT, BoxDestroyedReason, BoxLocalTailscale, BoxNic, BoxProviderId, BoxSummary, MACHINES_CHANGED_EVENT, MACHINES_CHANNEL, RemoveByoMachineResponse,
     WakeMachineResponse, machine_os_of_box,
 };
-use orq_boxes_1::boxes::contracts::BoxRegistry;
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxRegistry};
 use orq_boxes_lends_1::boxes::wiring::DaemonBoxes;
 use orq_boxes_service_1::boxes::tailscale::local::{LocalTailscale, LocalTailscaleReadOptions};
 use orq_boxes_service_2::boxes::hub::BoxHubServer;
 use orq_boxes_service_2::boxes::service::BoxService;
 use orq_boxes_service_2::machines::ports::MachineAccessPort;
-use orq_boxes_service_2::machines::wake::{LocalWakeSender, LocalWakeSenderOptions, MachineWake, MachineWakeDeps, create_local_wake_sender};
+use orq_boxes_service_2::machines::wake::{MachineWake, MachineWakeDeps, create_local_wake_sender};
 use orq_config_3::config_pkg::{StoredBox, machines_store_path};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonOutcome, MachineWakeToolPort};
 use orq_root_3::broadcaster::EventPublisher;
@@ -51,8 +51,6 @@ pub struct DaemonMachinesDeps {
     /// Whether any machine is visible to agents changed: `list_machines` and its instruction line follow it. Called only after
     /// [`DaemonMachines::start`] (the daemon's boot refresh covers the start).
     pub agent_tools_changed: Option<Rc<dyn Fn()>>,
-    /// The daemon's own host as a Wake-on-LAN sender (default: its real network interfaces).
-    pub local_wake: Option<Rc<dyn LocalWakeSender>>,
     /// `warn` and `error` are used (default: `console`).
     pub logger: Option<Rc<dyn Logger>>,
 }
@@ -126,9 +124,6 @@ impl MachineRemoval for BoxSource {
     async fn remove_box(&self, box_id: &str) -> Result<RemoveByoMachineResponse> {
         self.service.byo.remove(box_id).await
     }
-    fn byo_box_ids(&self) -> Vec<String> {
-        self.byo_records().iter().map(|record| record.id.clone()).collect()
-    }
     fn pairing_enabled(&self) -> bool {
         self.service.enabled()
     }
@@ -136,25 +131,45 @@ impl MachineRemoval for BoxSource {
 
 /// Wake-on-LAN: each paired machine's NIC reports go into its record; the registry ignores boxes that are not paired machines.
 struct NicReports {
-    registry: Rc<MachineRegistry>,
-    hub: Rc<dyn BoxHubServer>,
-    /// Box id → its NIC listener (one per box link, which stays valid across reconnects).
+    connection: BoxConnectionOf,
+    record: RecordNics,
+    /// Box id → its NIC listener (one per connected box: a destroyed box never links again).
     listeners: RefCell<IndexMap<String, Subscription>>,
 }
+/// The hub's connection of a box id.
+type BoxConnectionOf = Rc<dyn Fn(&str) -> Option<Rc<dyn BoxConnection>>>;
+/// A box id and the NICs its box reported.
+type RecordNics = Rc<dyn Fn(&str, Vec<BoxNic>)>;
 impl NicReports {
-    fn record(registry: &Rc<MachineRegistry>, hub: &Rc<dyn BoxHubServer>, box_id: &str) {
-        let Some(nics) = hub.get(box_id).and_then(|connection| connection.nics()) else { return };
-        let (registry, box_id) = (registry.clone(), box_id.to_owned());
-        rt::spawn(async move { registry.record_nics(&box_id, &nics).await }).detach();
+    fn new(connection: BoxConnectionOf, record: RecordNics) -> Rc<Self> {
+        Rc::new(Self { connection, record, listeners: RefCell::default() })
+    }
+    fn on_connection_change(&self, box_id: &str, connected: bool) {
+        if connected { self.watch(box_id) } else { self.unwatch(box_id) }
     }
     fn watch(&self, box_id: &str) {
-        let Some(connection) = self.hub.get(box_id) else { return };
+        let Some(connection) = (self.connection)(box_id) else { return };
         if !self.listeners.borrow().contains_key(box_id) {
-            let (registry, hub, id) = (self.registry.clone(), self.hub.clone(), box_id.to_owned());
-            let listener = connection.on_event(BOX_NICS_EVENT, Rc::new(move |_| Self::record(&registry, &hub, &id)));
+            let (connection_of, record, id) = (self.connection.clone(), self.record.clone(), box_id.to_owned());
+            let listener = connection.on_event(
+                BOX_NICS_EVENT,
+                Rc::new(move |_| {
+                    if let Some(nics) = connection_of(&id).and_then(|connection| connection.nics()) {
+                        record(&id, nics);
+                    }
+                }),
+            );
             self.listeners.borrow_mut().insert(box_id.to_owned(), listener);
         }
-        Self::record(&self.registry, &self.hub, box_id);
+        if let Some(nics) = connection.nics() {
+            (self.record)(box_id, nics);
+        }
+    }
+    fn unwatch(&self, box_id: &str) {
+        let listener = self.listeners.borrow_mut().shift_remove(box_id);
+        if let Some(listener) = listener {
+            listener.off();
+        }
     }
 }
 
@@ -260,7 +275,6 @@ pub fn create_daemon_machines(deps: DaemonMachinesDeps) -> Rc<DaemonMachines> {
         ssh_binary: None,
         run: None,
         temp_dir: None,
-        now: None,
         logger: logger.clone(),
     })));
     registry.set_wake(Some(MachineWake::new(MachineWakeDeps {
@@ -272,16 +286,19 @@ pub fn create_daemon_machines(deps: DaemonMachinesDeps) -> Rc<DaemonMachines> {
             let hub = hub.clone();
             Rc::new(move |box_id| hub.get(box_id))
         },
-        local: Some(deps.local_wake.unwrap_or_else(|| create_local_wake_sender(LocalWakeSenderOptions::default()))),
+        local: Some(create_local_wake_sender()),
     })));
 
-    let nics = Rc::new(NicReports { registry: registry.clone(), hub: hub.clone(), listeners: RefCell::default() });
+    let (links, recorder) = (hub.clone(), registry.clone());
+    let nics = NicReports::new(
+        Rc::new(move |box_id| links.get(box_id)),
+        Rc::new(move |box_id, nics| {
+            let (registry, box_id) = (recorder.clone(), box_id.to_owned());
+            rt::spawn(async move { registry.record_nics(&box_id, &nics).await }).detach();
+        }),
+    );
     let watched = nics.clone();
-    let off_nic_links = hub.on_connection_change(Rc::new(move |box_id, connected| {
-        if connected {
-            watched.watch(box_id);
-        }
-    }));
+    let off_nic_links = hub.on_connection_change(Rc::new(move |box_id, connected| watched.on_connection_change(box_id, connected)));
 
     let access_state = Rc::new(AccessState::default());
     let (state, visible, agent_tools_changed) = (access_state.clone(), registry.clone(), deps.agent_tools_changed);
@@ -310,3 +327,7 @@ pub fn create_daemon_machines(deps: DaemonMachinesDeps) -> Rc<DaemonMachines> {
         off_nic_links,
     })
 }
+
+#[cfg(test)]
+#[path = "wiring_test.rs"]
+mod wiring_test;

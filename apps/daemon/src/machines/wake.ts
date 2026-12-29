@@ -331,11 +331,9 @@ function magicPacket(mac: string): Buffer {
 
 /**
  * The daemon's host as a sender: its non-internal, non-virtual IPv4 networks with a broadcast address, and
- * an IPv4 UDP broadcast with SO_BROADCAST from the address on that network. `ports`: where the
- * packet goes (default 9 and 7).
+ * an IPv4 UDP broadcast with SO_BROADCAST from the address on that network.
  */
-export function createLocalWakeSender(options: { ports?: readonly number[] } = {}): LocalWakeSender {
-  const ports = options.ports ?? WAKE_PORTS;
+export function createLocalWakeSender(): LocalWakeSender {
   const lans = (): WakeLan[] =>
     Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
       (entries ?? []).flatMap((entry): WakeLan[] => {
@@ -362,7 +360,7 @@ export function createLocalWakeSender(options: { ports?: readonly number[] } = {
           });
         });
         socket.setBroadcast(true);
-        for (const port of ports) {
+        for (const port of WAKE_PORTS) {
           await new Promise<void>((resolve, reject) => socket.send(packet, port, broadcast, (error) => (error ? reject(error) : resolve())));
         }
       } finally {

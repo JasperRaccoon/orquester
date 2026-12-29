@@ -385,22 +385,14 @@ fn magic_packet(mac: &str) -> Result<Vec<u8>> {
     }
     Ok([vec![0xff; 6], bytes.repeat(16)].concat())
 }
-/// Options of [`create_local_wake_sender`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LocalWakeSenderOptions {
-    /// Where the packet goes (default 9 and 7).
-    pub ports: Option<Vec<u16>>,
-}
 
 /// The daemon's host as a sender: its non-internal, non-virtual IPv4 networks with a broadcast address, and an IPv4 UDP broadcast with SO_BROADCAST
 /// from the address on that network.
-pub fn create_local_wake_sender(options: LocalWakeSenderOptions) -> Rc<dyn LocalWakeSender> {
-    Rc::new(HostWakeSender { ports: options.ports.unwrap_or_else(|| WAKE_PORTS.to_vec()) })
+pub fn create_local_wake_sender() -> Rc<dyn LocalWakeSender> {
+    Rc::new(HostWakeSender)
 }
 
-struct HostWakeSender {
-    ports: Vec<u16>,
-}
+struct HostWakeSender;
 #[async_trait(?Send)]
 impl LocalWakeSender for HostWakeSender {
     fn lans(&self) -> Vec<WakeLan> {
@@ -429,7 +421,7 @@ impl LocalWakeSender for HostWakeSender {
         let sent = async {
             socket.bind(0, Some(&lan.ipv4)).await?;
             socket.set_broadcast(true)?;
-            for port in &self.ports {
+            for port in WAKE_PORTS {
                 socket.send(packet.clone(), *port, Some(broadcast)).await?;
             }
             Ok(())
