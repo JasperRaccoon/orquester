@@ -17,28 +17,17 @@ interface SseFrame {
 
 /**
  * Incremental SSE parser. Feed decoded text; get back the frames it completed.
- * Carries a remainder across chunk boundaries and tolerates `\r\n`, a UTF-8
- * BOM and `:`-comment keep-alives.
+ * Carries a remainder across chunk boundaries and tolerates `\r\n` and
+ * `:`-comment keep-alives; the decoder that feeds it drops the stream's BOM.
  */
 class SseParser {
   private remainder = "";
   private event: string | undefined;
   private id: string | undefined;
   private data: string[] = [];
-  /**
-   * A BOM is only a BOM at the very start of the STREAM. Keying the strip on
-   * an empty remainder ran it again after every frame that ended on a chunk
-   * boundary, so a payload legitimately starting with U+FEFF lost it.
-   */
-  private sawFirstChunk = false;
 
   push(chunk: string): SseFrame[] {
-    if (!this.sawFirstChunk) {
-      this.sawFirstChunk = true;
-      this.remainder += chunk.replace(/^﻿/, "");
-    } else {
-      this.remainder += chunk;
-    }
+    this.remainder += chunk;
     const frames: SseFrame[] = [];
     let start = 0;
     for (;;) {
