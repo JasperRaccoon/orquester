@@ -15,6 +15,7 @@ import {
   type SecretFileRefusal,
   type SecretKeyChange
 } from "@orquester/api";
+import { errnoOf } from "../boxes/remote/fs/errors.ts";
 import { isInside } from "../path-probes.ts";
 
 /**
@@ -90,16 +91,11 @@ type Inspected =
   | { kind: "missing"; parentExists: true; abs: string; parentAbs: string; rootReal: string }
   | { kind: "refused"; refusal: CloneFileRefusal };
 
-function errorCode(error: unknown): string | undefined {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" ? code : undefined;
-}
-
 const UNREADABLE_CODES = new Set(["EACCES", "EPERM", "EIO", "ENAMETOOLONG", "EOVERFLOW", "ENXIO"]);
 
 /** Map an fs error met while resolving a path to a result, or rethrow it. */
 export function classifyPathError(error: unknown): "missing" | CloneFileRefusal {
-  const code = errorCode(error);
+  const code = errnoOf(error);
   if (code === "ENOENT" || code === "ENOTDIR") return "missing";
   if (code === "ELOOP") return "symlink";
   if (code && UNREADABLE_CODES.has(code)) return "unreadable";
@@ -316,7 +312,7 @@ export async function writeCloneFile(
     }
     // Re-check the target right before the rename (rename replaces a link, never follows it).
     const again = await lstat(abs).catch((error: unknown) => {
-      if (errorCode(error) === "ENOENT") return null;
+      if (errnoOf(error) === "ENOENT") return null;
       throw error;
     });
     if (again?.isSymbolicLink()) throw new CloneFileError(REFUSAL_MESSAGES.symlink, { refusal: "symlink" });
@@ -326,7 +322,7 @@ export async function writeCloneFile(
   } catch (error) {
     if (created) await unlink(tmp).catch(() => undefined);
     if (error instanceof CloneFileError) throw error;
-    const code = errorCode(error);
+    const code = errnoOf(error);
     if (code === "ELOOP") throw new CloneFileError(REFUSAL_MESSAGES.symlink, { refusal: "symlink" });
     if (code === "ENOENT" || code === "ENOTDIR") {
       throw new CloneFileError("The file's folder doesn't exist in this project.", { parentMissing: true });
@@ -366,15 +362,15 @@ export async function createFrom(tmp: string, abs: string, content: Uint8Array, 
     await io.link(tmp, abs);
     return;
   } catch (error) {
-    if (errorCode(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
-    if (!NO_LINK_CODES.has(errorCode(error) ?? "")) throw error;
+    if (errnoOf(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
+    if (!NO_LINK_CODES.has(errnoOf(error) ?? "")) throw error;
   }
   // No hard links here: an exclusive create still never replaces (the content lands non-atomically).
   let handle: FileHandle;
   try {
     handle = await open(abs, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW, fileMode);
   } catch (error) {
-    if (errorCode(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
+    if (errnoOf(error) === "EEXIST") throw new CloneFileError(EXISTS_MESSAGE, { exists: true });
     throw error;
   }
   let created: Stats | null = null;
