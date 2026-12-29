@@ -46,7 +46,7 @@ interface Session {
   emitter: EventEmitter;
   /** A size the attach PTY was resized to that tmux has not been seen to apply yet (tmux backend). */
   pendingSize?: { cols: number; rows: number };
-  /** The attach PTY could not be spawned on boot: the next resize or input tries again (tmux backend). */
+  /** No attach PTY while the pane runs on (not spawned on boot, or its client ended): the next resize or input attaches one (tmux backend). */
   attachPending?: boolean;
 }
 
@@ -703,12 +703,15 @@ export class SessionManager extends SessionStore implements ISessionManager {
         return;
       }
       // The attach PTY exits when the tmux SESSION ends (command exited, default
-      // remain-on-exit off) OR when the daemon dies and the master hangs up. We
-      // disambiguate via tmux: if the session is still alive the daemon is just
-      // shutting down — leave status running so the next boot reattaches.
+      // remain-on-exit off), when the daemon shuts down, OR when only the client
+      // ended (detached with prefix-d, killed). We disambiguate via tmux: while
+      // the session is alive the status stays running, and the next resize or
+      // input attaches again, or the next boot when this one is shutting down.
       void this.tmux.hasSession(id).then((alive) => {
         // Closed while tmux was asked: "closed" is out already, as above.
         if (alive || this.sessions.get(id) !== session) {
+          // shutdown() has taken the PTY already.
+          session.attachPending = session.pty !== null;
           session.pty = null;
           return;
         }
@@ -728,7 +731,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
     });
   }
 
-  /** Attach a session whose attach PTY could not be spawned on boot. */
+  /** Attach a session that runs on without an attach PTY. */
   private retryAttach(id: string): void {
     const session = this.sessions.get(id);
     if (!session?.attachPending) return;

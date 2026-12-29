@@ -202,6 +202,24 @@ async fn a_tab_whose_attach_pty_cannot_be_spawned_on_boot_keeps_its_record() {
     drain_session_index_writes(None).await;
 }
 
+/// "tmux: a tab whose attach client ended while its pane runs on is attached again by the next input"
+#[rt::test]
+async fn a_tab_whose_attach_client_ended_is_attached_again_by_the_next_input() {
+    let root = rt::testing::temp_dir("orquester-session-detached-");
+    let tmux = fake_tmux();
+    let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), root.join("sessions.json"), SessionManagerOptions::default());
+    let id = manager.create(sh_in(&root)).await.unwrap().id;
+    tmux.asked.promise().await;
+    tmux.alive.resolve(true);
+    rt::promise::after_microtasks(12).await;
+    assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Running);
+    assert_eq!(*tmux.attached.borrow(), [id.clone()]);
+    manager.input(&id, "x");
+    assert_eq!(*tmux.attached.borrow(), [id.clone(), id]);
+    manager.close_all();
+    drain_session_index_writes(None).await;
+}
+
 /// "tmux: the account of a pane that lost its record is held until the pane ends, and every account while it is unknown"
 #[rt::test]
 async fn the_account_of_a_pane_that_lost_its_record_is_held_until_it_ends() {

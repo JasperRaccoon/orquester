@@ -125,7 +125,7 @@ struct Session {
     closed: Emitter<()>,
     /// A size the attach PTY was resized to that tmux has not been seen to apply yet (tmux backend); told apart by identity.
     pending_size: RefCell<Option<Rc<TerminalSize>>>,
-    /// The attach PTY could not be spawned on boot: the next resize or input tries again (tmux backend).
+    /// No attach PTY while the pane runs on (not spawned on boot, or its client ended): the next resize or input attaches one (tmux backend).
     attach_pending: Cell<bool>,
 }
 
@@ -929,13 +929,14 @@ impl SessionManager {
                 return;
             }
             let exit_code = event.exit_code;
-            // The attach PTY exits when the tmux SESSION ends (command exited, default remain-on-exit off) OR when the daemon dies and the master
-            // hangs up. tmux tells: if the session is still alive the daemon is just shutting down, so leave status running and the next boot
-            // reattaches.
+            // The attach PTY exits when the tmux SESSION ends (command exited, default remain-on-exit off), when the daemon shuts down, OR when
+            // only the client ended (detached with prefix-d, killed). tmux tells: while the session is alive the status stays running, and the
+            // next resize or input attaches again, or the next boot when this one is shutting down.
             rt::spawn(async move {
                 // Closed while tmux was asked: "closed" is out already, as above.
                 if me.tmux.has_session(&session.id()).await || !me.sessions.is_current(&session) {
-                    session.pty.take();
+                    // `shutdown()` has taken the PTY already.
+                    session.attach_pending.set(session.pty.take().is_some());
                     return;
                 }
                 session.exited(exit_code, &me.lifecycle);
@@ -945,7 +946,7 @@ impl SessionManager {
         });
         Ok(())
     }
-    /// Attach a session whose attach PTY could not be spawned on boot.
+    /// Attach a session that runs on without an attach PTY.
     fn retry_attach(&self, id: &str) {
         if let Some(session) = self.sessions.find(id).filter(|session| session.attach_pending.get()) {
             // Still no PTY to be had: the next resize or input tries again.

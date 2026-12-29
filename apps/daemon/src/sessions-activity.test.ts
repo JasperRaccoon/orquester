@@ -178,6 +178,34 @@ test("tmux: a tab whose attach PTY cannot be spawned on boot keeps its record, a
   }
 });
 
+test("tmux: a tab whose attach client ended while its pane runs on is attached again by the next input", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-detached-"));
+  let asked!: () => void;
+  const checking = new Promise<void>((resolve) => (asked = resolve));
+  let attached = 0;
+  const tmux = {
+    ...fakeTmux(Promise.resolve(true), asked),
+    attachArgs: () => {
+      attached += 1;
+      return ["-V"];
+    },
+  } as Partial<Tmux> as Tmux;
+  const mgr = new SessionManager(shRegistry([]), tmux, join(root, "sessions.json"));
+  try {
+    const { id } = await mgr.create({ kind: "shell", refId: "sh", projectPath: root, cwd: root });
+    await checking;
+    await setImmediate();
+    assert.equal(mgr.get(id)?.status, "running");
+    assert.equal(attached, 1);
+    mgr.input(id, "x");
+    assert.equal(attached, 2);
+  } finally {
+    mgr.closeAll();
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("tmux: the account of a pane that lost its record is held until the pane ends, and every account while it is unknown", async (t) => {
   const tmux = await makeTestTmux(t, "orquester-session-unclaimed-");
   if (!tmux) return t.skip("no tmux");
