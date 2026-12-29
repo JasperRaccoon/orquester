@@ -373,7 +373,7 @@ it("a command's output keeps the leading spaces of its first line", async () => 
   assert.ok(panes.includes(" M src/a.ts\nM  src/b.ts"), JSON.stringify(panes));
 });
 
-it("a background shell's output left at its end reopens at its end; one left above it reopens there", async () => {
+it("a background shell's output left at its end reopens at its end; one left above it, even at its top, reopens there", async () => {
   let height = 1000;
   const pane = dom.window.HTMLPreElement.prototype;
   Object.defineProperty(pane, "clientHeight", { value: 200, configurable: true });
@@ -403,13 +403,14 @@ it("a background shell's output left at its end reopens at its end; one left abo
   try {
     assert.equal(await leaveAt(800), 1500);
     assert.equal(await leaveAt(300), 300);
+    assert.equal(await leaveAt(0), 0);
   } finally {
     delete (pane as { clientHeight?: number }).clientHeight;
     delete (pane as { scrollHeight?: number }).scrollHeight;
   }
 });
 
-it("dragging the scrollbar while a reply streams stops following, and a bar released at the end follows on", async () => {
+it("using the scrollbar while a reply streams stops following, and a bar released at the end follows on", async () => {
   resetBuilders();
   const follows: boolean[] = [];
   const noop = (): void => {};
@@ -417,42 +418,44 @@ it("dragging the scrollbar while a reply streams stops following, and a bar rele
   document.body.appendChild(mount);
   root = createRoot(mount);
   let follow = true;
+  let rows: Parameters<typeof ChatTimeline>[0]["rows"] = [];
   const stream = async (text: string): Promise<void> => {
     const items = [message("assistant", text, { id: "a1", turnId: "t1", createdAt: "2026-11-13T10:00:00.000Z", streaming: true })];
-    const { rows } = deriveTimelineRowsWithState({
+    ({ rows } = deriveTimelineRowsWithState({
       timelineEntries: deriveTimelineEntriesFromItems(items).entries,
       isWorking: true,
       activeTurnStartedAt: "2026-11-13T10:00:00.000Z",
       supportsConversationRollback: false
-    });
-    await act(async () =>
-      root!.render(
-        createElement(ChatTimeline, {
-          sessionId: "s1",
-          rows,
-          follow,
-          onFollowChange: (next) => {
-            follow = next;
-            follows.push(next);
-          },
-          disclosures: { expandedTurnIds: [], expandedGroupIds: [], expandedAgentIds: [], expandedReasoningIds: [], toolOutputOffsets: {} },
-          onDisclosureChange: noop,
-          bottomInset: 0,
-          canRevert: false,
-          onRevert: noop,
-          onOpenTurnDiff: noop,
-          onOpenFile: noop,
-          onLoadFullOutput: noop,
-          onOpenAgent: noop,
-          onSendQueuedNow: noop,
-          onReturnQueuedToComposer: noop,
-          errorBanner: null,
-          onDismissErrorBanner: noop,
-          threadReady: true
-        })
-      )
-    );
+    }));
+    await act(async () => draw());
   };
+  const draw = (): void =>
+    root!.render(
+      createElement(ChatTimeline, {
+        sessionId: "s1",
+        rows,
+        follow,
+        onFollowChange: (next) => {
+          follow = next;
+          follows.push(next);
+          draw();
+        },
+        disclosures: { expandedTurnIds: [], expandedGroupIds: [], expandedAgentIds: [], expandedReasoningIds: [], toolOutputOffsets: {} },
+        onDisclosureChange: noop,
+        bottomInset: 0,
+        canRevert: false,
+        onRevert: noop,
+        onOpenTurnDiff: noop,
+        onOpenFile: noop,
+        onLoadFullOutput: noop,
+        onOpenAgent: noop,
+        onSendQueuedNow: noop,
+        onReturnQueuedToComposer: noop,
+        errorBanner: null,
+        onDismissErrorBanner: noop,
+        threadReady: true
+      })
+    );
   await stream("So");
   const list = mount.querySelector<HTMLElement>("[data-agent-chat-timeline]")!;
   let height = 1000;
@@ -461,12 +464,14 @@ it("dragging the scrollbar while a reply streams stops following, and a bar rele
   list.scrollTop = 600;
   let scrolledToEnd = 0;
   list.scrollTo = (() => void (scrolledToEnd += 1)) as typeof list.scrollTo;
-  const scrollAt = (top: number): Promise<void> =>
-    act(async () => {
-      list.scrollTop = top;
-      list.dispatchEvent(new Event("scroll"));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+  const frames = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += 1) await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  };
+  const scrollAt = async (top: number): Promise<void> => {
+    list.scrollTop = top;
+    list.dispatchEvent(new Event("scroll"));
+    await frames(1);
+  };
   // On the bar the scroller itself is the target, never a child of it.
   const pointer = (type: string): Promise<void> =>
     act(async () => void list.dispatchEvent(new MouseEvent(type, { bubbles: true, buttons: type === "pointerup" ? 0 : 1 })));
@@ -476,6 +481,7 @@ it("dragging the scrollbar while a reply streams stops following, and a bar rele
   await stream("So far");
   assert.equal(scrolledToEnd, 0, "a held bar is not pulled back to the end");
   await pointer("pointerup");
+  await frames(1);
   assert.ok(scrolledToEnd > 0, "released without a drag, the end is followed again");
 
   await pointer("pointerdown");
@@ -485,8 +491,22 @@ it("dragging the scrollbar while a reply streams stops following, and a bar rele
   scrolledToEnd = 0;
   await stream("So far so good");
   await pointer("pointerup");
+  await frames(1);
   assert.equal(scrolledToEnd, 0);
 
   await scrollAt(height - 400);
   assert.deepEqual(follows, [false, true], "a scroll that reaches the end after the release is not ignored");
+
+  // A click on the track so short that its scroll is told only after the release.
+  await stream("So far so good.");
+  scrolledToEnd = 0;
+  await pointer("pointerdown");
+  await act(async () => {
+    list.scrollTop = 200;
+    list.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    list.dispatchEvent(new Event("scroll"));
+  });
+  await frames(3);
+  assert.deepEqual(follows, [false, true, false]);
+  assert.equal(scrolledToEnd, 0, "the click is not lost");
 });

@@ -120,7 +120,7 @@ function ToolOutput({
   // inside the output, not just which rows were open.
   React.useLayoutEffect(() => {
     const node = ref.current;
-    if (node && remembered > 0) {
+    if (node && remembered !== undefined) {
       node.scrollTop = remembered;
       atEndRef.current = false;
     }
@@ -144,7 +144,7 @@ function ToolOutput({
         atEndRef.current =
           node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_OUTPUT_BAND;
         // A followed pane left at its end has no place to restore: it reopens at the end, following.
-        ctx.setToolOutputOffset(id, shell && atEndRef.current ? 0 : node.scrollTop);
+        ctx.setToolOutputOffset(id, shell && atEndRef.current ? undefined : node.scrollTop);
       }}
       {...(shell ? { "data-shell-output": "true" } : {})}
       className={cn(

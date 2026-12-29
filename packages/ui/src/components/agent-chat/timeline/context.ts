@@ -67,9 +67,9 @@ export interface TimelineRowContextValue {
   setTurnExpanded: (id: string, expanded: boolean) => void;
   isAgentRowExpanded: (id: string) => boolean;
   setAgentRowExpanded: (id: string, expanded: boolean) => void;
-  /** Scroll offset inside one expanded tool output, remembered per row. */
-  toolOutputOffset: (id: string) => number;
-  setToolOutputOffset: (id: string, offset: number) => void;
+  /** Scroll offset inside one expanded tool output, remembered per row; undefined: none is. */
+  toolOutputOffset: (id: string) => number | undefined;
+  setToolOutputOffset: (id: string, offset: number | undefined) => void;
 
   /** A confirmed "Rewind to here". Conversation only; files stay. */
   onRevert: (input: { messageId: string; targetTurnCount: number }) => void;
@@ -144,7 +144,7 @@ const FALLBACK: TimelineRowContextValue = {
   setTurnExpanded: NOOP,
   isAgentRowExpanded: () => false,
   setAgentRowExpanded: NOOP,
-  toolOutputOffset: () => 0,
+  toolOutputOffset: () => undefined,
   setToolOutputOffset: NOOP,
   onRevert: NOOP,
   onFork: null,

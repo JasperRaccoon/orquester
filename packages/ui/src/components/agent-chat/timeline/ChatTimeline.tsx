@@ -19,7 +19,6 @@ import {
 import { drillInEmptyNotice, timelineChildren, type EmptyNotice } from "./empty-notice";
 import { ConversationSkeleton } from "./ConversationSkeleton";
 import { JumpControls } from "./JumpControls";
-import { isCompactCommandMessage } from "../../../lib/agent-chat/rows.logic";
 import { TimelineRow } from "./TimelineRow";
 import { QuoteSelectionToolbar } from "./QuoteSelectionToolbar";
 import { LoadOlderRow } from "./rows/LoadOlderRow";
@@ -355,12 +354,11 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
       setTurnExpanded: (id, expanded) => patchList("expandedTurnIds", id, expanded),
       isAgentRowExpanded: (id) => disclosureSets.agents.has(id),
       setAgentRowExpanded: (id, expanded) => patchList("expandedAgentIds", id, expanded),
-      toolOutputOffset: (id) => disclosures.toolOutputOffsets[id] ?? 0,
+      toolOutputOffset: (id) => disclosures.toolOutputOffsets[id],
       setToolOutputOffset: (id, offset) => {
-        if ((disclosures.toolOutputOffsets[id] ?? 0) === offset) return;
-        onDisclosureChange({
-          toolOutputOffsets: { ...disclosures.toolOutputOffsets, [id]: offset }
-        });
+        const { [id]: remembered, ...others } = disclosures.toolOutputOffsets;
+        if (remembered === offset) return;
+        onDisclosureChange({ toolOutputOffsets: offset === undefined ? others : { ...others, [id]: offset } });
       },
       onRevert: effectiveReadOnly ? NOOP_REVERT : onRevert,
       onFork: effectiveReadOnly || !onFork ? null : onFork,
@@ -429,14 +427,32 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   }, [releaseScrollSuppression]);
   React.useEffect(() => {
     if (!barHeld) return;
+    // A press can scroll only after its release (a short click on the track, one that glides): the
+    // bar counts as held until a frame passes with no scroll left to measure.
+    let settling: number | null = null;
+    const settle = (from: number | undefined): void => {
+      settling = requestAnimationFrame(() => {
+        const top = scrollerRef.current?.scrollTop;
+        if (top !== from || scrollFrame.current !== null) return settle(top);
+        setBarHeld(false);
+      });
+    };
+    const cancel = (): void => {
+      if (settling !== null) cancelAnimationFrame(settling);
+      settling = null;
+    };
     const release = (event: PointerEvent): void => {
       // A move with no button down: the release happened where no event told us.
-      if (event.type !== "pointermove" || event.buttons === 0) setBarHeld(false);
+      if (settling !== null || (event.type === "pointermove" && event.buttons !== 0)) return;
+      settle(scrollerRef.current?.scrollTop);
     };
     const types = ["pointerup", "pointercancel", "pointermove"] as const;
     for (const type of types) window.addEventListener(type, release, true);
+    window.addEventListener("pointerdown", cancel, true);
     return () => {
+      cancel();
       for (const type of types) window.removeEventListener(type, release, true);
+      window.removeEventListener("pointerdown", cancel, true);
     };
   }, [barHeld]);
 
@@ -1043,9 +1059,9 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
   );
 }
 
-/** A message the user wrote, as they look for it: not a `/compact`, which shows as a marker. */
+/** A message the user wrote, as they look for it. */
 function isPromptRow(row: AgentChatTimelineRow): boolean {
-  return row.kind === "message" && row.message.role === "user" && !isCompactCommandMessage(row.message);
+  return row.kind === "message" && row.message.role === "user";
 }
 
 /** While a row unfolds, or folds: see `holdPin`. */
