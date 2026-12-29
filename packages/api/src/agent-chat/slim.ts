@@ -49,6 +49,7 @@
 
 import { asRecord } from "@orquester/config/json";
 import { IMAGE_GENERATION_ITEM_TYPE, readImageToolReference } from "./chat-images.ts";
+import { headChars } from "./goal.ts";
 import { mcpAppReferenceOfActivityPayload } from "./mcp-app.ts";
 import { projectSessionToolData } from "./session-tools.ts";
 
@@ -128,7 +129,7 @@ function summarizeToolTextOutput(value: string): string | null {
         const summary =
           line.length <= SLIM_SUMMARY_ELIDE_CHARS
             ? line
-            : `${line.slice(0, SLIM_SUMMARY_ELIDE_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
+            : `${headChars(line, SLIM_SUMMARY_ELIDE_CHARS - 1).trimEnd()}…`;
         // V8 can retain the full tool output behind a short sliced string.
         // Join a tiny character array so the returned preview owns its bytes.
         return Array.from(summary).join("");
