@@ -18,7 +18,7 @@
 
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { boxesDir } from "@orquester/config";
 import { isRecord } from "@orquester/config/json";
@@ -44,6 +44,8 @@ export interface McpBridgeHttpTarget {
   transport: "http" | "sse";
   url: string;
   headers: Record<string, string>;
+  /** Host path. Its token is sent as every request's `Authorization`, read anew each time ({@link readBearerTokenFile}). */
+  bearerTokenFile?: string;
 }
 
 export type McpBridgeTarget = McpBridgeStdioTarget | McpBridgeHttpTarget;
@@ -107,7 +109,12 @@ export function parseMcpBridgeEntry(value: unknown): McpBridgeEntry | null {
     };
   } else if (target.transport === "http" || target.transport === "sse") {
     if (typeof target.url !== "string" || !/^https?:\/\//i.test(target.url)) return null;
-    parsed = { transport: target.transport, url: target.url, headers: stringRecord(target.headers) };
+    parsed = {
+      transport: target.transport,
+      url: target.url,
+      headers: stringRecord(target.headers),
+      ...(typeof target.bearerTokenFile === "string" && isAbsolute(target.bearerTokenFile) ? { bearerTokenFile: target.bearerTokenFile } : {})
+    };
   } else {
     return null;
   }
@@ -120,6 +127,21 @@ export function parseMcpBridgeEntry(value: unknown): McpBridgeEntry | null {
     target: parsed,
     createdAt: typeof value.createdAt === "string" ? value.createdAt : ""
   };
+}
+
+/** Grok refuses a larger token file. */
+const BEARER_TOKEN_FILE_MAX_BYTES = 16 * 1024;
+
+/** The token `path` holds, or why it holds no usable one. */
+export async function readBearerTokenFile(path: string): Promise<{ token: string } | { problem: string }> {
+  try {
+    const content = await readFile(path);
+    const token = content.toString("utf8").trim();
+    if (content.length <= BEARER_TOKEN_FILE_MAX_BYTES && /^[\x20-\x7e]+$/.test(token)) return { token };
+    return { problem: "the file holds no usable token" };
+  } catch (error) {
+    return { problem: (error as NodeJS.ErrnoException).code ?? "the file cannot be read" };
+  }
 }
 
 /** Write one entry (0600, atomic, in a 0700 directory). */

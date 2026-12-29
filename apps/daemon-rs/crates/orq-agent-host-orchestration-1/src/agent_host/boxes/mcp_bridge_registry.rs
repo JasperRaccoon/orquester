@@ -15,7 +15,7 @@ use indexmap::IndexMap;
 use orq_agent_host_support_1::agent_host::store::files::replace_file;
 use orq_config_3::config_pkg::boxes_dir;
 use rt::fs::{self, MkdirOptions, RmOptions};
-use rt::{Error, Result, path};
+use rt::{Error, Result, path, str16};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -41,10 +41,14 @@ rt::string_enum! {
 
 /// An HTTP MCP server reached from this machine (a loopback one, or one whose headers are secrets).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct McpBridgeHttpTarget {
     pub transport: McpBridgeHttpTransport,
     pub url: String,
     pub headers: IndexMap<String, String>,
+    /// Host path. Its token is sent as every request's `Authorization`, read anew each time ([`read_bearer_token_file`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bearer_token_file: Option<String>,
 }
 
 /// The real server behind a bridge.
@@ -126,6 +130,7 @@ pub fn parse_mcp_bridge_entry(value: &Value) -> Option<McpBridgeEntry> {
             transport: McpBridgeHttpTransport::from_name(transport)?,
             url: field("url").filter(|url| rt::re!(r"^https?:\/\/", "i").test(url))?.to_owned(),
             headers: string_record(target.get("headers")),
+            bearer_token_file: field("bearerTokenFile").filter(|file| path::is_absolute(file)).map(str::to_owned),
         })
     };
     Some(McpBridgeEntry {
@@ -137,6 +142,20 @@ pub fn parse_mcp_bridge_entry(value: &Value) -> Option<McpBridgeEntry> {
         target: parsed,
         created_at: string("createdAt").unwrap_or_default().to_owned(),
     })
+}
+
+/// Grok refuses a larger token file.
+const BEARER_TOKEN_FILE_MAX_BYTES: usize = 16 * 1024;
+
+/// The token `path` holds, or why it holds no usable one.
+pub async fn read_bearer_token_file(path: &str) -> std::result::Result<String, String> {
+    let content = fs::read_file(path).await.map_err(|error| error.code().unwrap_or("the file cannot be read").to_owned())?;
+    let decoded = String::from_utf8_lossy(&content);
+    let token = str16::trim(&decoded);
+    if content.len() <= BEARER_TOKEN_FILE_MAX_BYTES && rt::re!(r"^[\x20-\x7e]+$").test(token) {
+        return Ok(token.to_owned());
+    }
+    Err("the file holds no usable token".to_owned())
 }
 
 /// Write one entry (0600, atomic, in a 0700 directory).

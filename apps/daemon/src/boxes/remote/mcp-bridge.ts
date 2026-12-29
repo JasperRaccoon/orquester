@@ -13,8 +13,8 @@
  *   when it exits;
  * - an **HTTP** server (on host loopback, or one whose headers are secrets) is
  *   reached from here: each newline-delimited JSON-RPC message from the box is
- *   sent through an MCP client transport carrying the headers, and every
- *   message it receives goes back down the channel. Orquester's own session
+ *   sent through an MCP client transport carrying the headers (and the token its
+ *   `bearerTokenFile` holds at that request), and every message it receives goes back down the channel. Orquester's own session
  *   tools ride this too, so their bearer never enters the box.
  *
  * Nothing here logs a message body, an env value or a header: a server's own
@@ -30,7 +30,13 @@ import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/s
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 
-import { readMcpBridgeEntry, type McpBridgeEntry, type McpBridgeHttpTarget, type McpBridgeStdioTarget } from "../../agent-host/boxes/mcp-bridge-registry.ts";
+import {
+  readBearerTokenFile,
+  readMcpBridgeEntry,
+  type McpBridgeEntry,
+  type McpBridgeHttpTarget,
+  type McpBridgeStdioTarget
+} from "../../agent-host/boxes/mcp-bridge-registry.ts";
 import type { BoxChannelHandler, BoxHub } from "../contracts.ts";
 
 /** SIGTERM, then SIGKILL this long after, for a bridged stdio server whose channel closed. */
@@ -184,14 +190,38 @@ function negotiatedVersion(message: JSONRPCMessage): string | null {
   return typeof result?.protocolVersion === "string" ? result.protocolVersion : null;
 }
 
+/** `fetch` with the token `file` holds at each request as its `Authorization`, none while it holds no usable one. */
+function bearerFileFetch(entry: McpBridgeEntry, file: string, deps: McpBridgeDeps): typeof fetch {
+  return async (input, init) => {
+    const headers = new Headers(init?.headers);
+    const read = await readBearerTokenFile(file);
+    if ("token" in read) {
+      headers.set("Authorization", `Bearer ${read.token}`);
+    } else {
+      headers.delete("Authorization");
+      deps.logger?.warn?.("boxes: a bridged HTTP MCP server gets no token from its bearer_token_file", {
+        boxId: entry.boxId,
+        server: entry.name,
+        path: file,
+        problem: read.problem
+      });
+    }
+    return fetch(input, { ...init, headers });
+  };
+}
+
 /** Relay newline-delimited JSON-RPC between the channel and an HTTP MCP server reached from here. */
 async function bridgeHttp(entry: McpBridgeEntry, target: McpBridgeHttpTarget, stream: Duplex, deps: McpBridgeDeps): Promise<void> {
   const requestInit: RequestInit = { headers: { ...target.headers } };
+  const options = {
+    requestInit,
+    ...(target.bearerTokenFile !== undefined ? { fetch: bearerFileFetch(entry, target.bearerTokenFile, deps) } : {})
+  };
   const url = new URL(target.url);
   const transport: Transport & { setProtocolVersion?: (version: string) => void } =
     target.transport === "sse"
-      ? new SSEClientTransport(url, { requestInit })
-      : new StreamableHTTPClientTransport(url, { requestInit });
+      ? new SSEClientTransport(url, options)
+      : new StreamableHTTPClientTransport(url, options);
   let closed = false;
   const close = (): void => {
     if (closed) return;

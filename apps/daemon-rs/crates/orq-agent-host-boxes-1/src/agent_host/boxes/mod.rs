@@ -579,7 +579,8 @@ impl BoxLaunch {
     /// exception.
     pub async fn bridge_http(&self, name: &str, url: &str, headers: IndexMap<String, String>) -> Result<McpBridgeArgv> {
         let server_id = new_mcp_bridge_server_id();
-        let target = McpBridgeTarget::Http(McpBridgeHttpTarget { transport: McpBridgeHttpTransport::Http, url: url.to_owned(), headers });
+        let target = McpBridgeHttpTarget { transport: McpBridgeHttpTransport::Http, url: url.to_owned(), headers, bearer_token_file: None };
+        let target = McpBridgeTarget::Http(target);
         self.register(name, &server_id, target, BoxMcpBridgeOwner::Launch).await?;
         Ok(mcp_bridge_argv(self.sys(), &server_id))
     }

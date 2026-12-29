@@ -9,7 +9,8 @@
 //! - a **stdio** server is spawned on this machine with its own env (its secrets resolved here, in its process env only), its
 //!   stdin/stdout piped to the channel; it is killed when the channel closes, and the channel ends when it exits;
 //! - an **HTTP** server (on host loopback, or one whose headers are secrets) is reached from here: each newline-delimited JSON-RPC
-//!   message from the box is sent through an MCP client transport carrying the headers, and every message it receives goes back down
+//!   message from the box is sent through an MCP client transport carrying the headers (and the token its `bearerTokenFile` holds at
+//!   that request), and every message it receives goes back down
 //!   the channel. Orquester's own session tools ride this too, so their bearer never enters the box.
 //!
 //! Nothing here logs a message body, an env value or a header: a server's own stderr is counted, not forwarded.
@@ -19,11 +20,12 @@ use mcp_sdk::client::streamable_http::{StreamableHTTPClientTransport, Streamable
 use mcp_sdk::shared::stdio::{ReadBuffer, serialize_message};
 use mcp_sdk::shared::transport::Transport;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{
-    McpBridgeEntry, McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeStdioTarget, McpBridgeTarget, read_mcp_bridge_entry,
+    McpBridgeEntry, McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeStdioTarget, McpBridgeTarget, read_bearer_token_file,
+    read_mcp_bridge_entry,
 };
 use orq_api_5::api_pkg::{BoxChannelKind, BoxChannelSpec};
 use orq_boxes_1::boxes::contracts::{BoxChannelHandler, BoxHub};
-use rt::fetch::RequestInit;
+use rt::fetch::{FetchFn, Headers, RequestInit, fetch, fetch_fn};
 use rt::http::HttpHeaders;
 use rt::json::{Map, Value};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions};
@@ -227,15 +229,37 @@ fn bridge_stdio(entry: &McpBridgeEntry, target: &McpBridgeStdioTarget, stream: &
     });
 }
 
+/// `fetch` with the token `file` holds at each request as its `Authorization`, none while it holds no usable one.
+fn bearer_file_fetch(entry: &McpBridgeEntry, file: &str, deps: &McpBridgeDeps) -> FetchFn {
+    let detail = json!({ "boxId": entry.box_id, "server": entry.name, "path": file });
+    let (file, warn) = (file.to_owned(), deps.logger.warn.clone());
+    fetch_fn(move |url, init: RequestInit| {
+        let (file, warn, mut detail) = (file.clone(), warn.clone(), detail.clone());
+        async move {
+            let mut headers = Headers::new(init.headers.clone())?;
+            match read_bearer_token_file(&file).await {
+                Ok(token) => headers.set("Authorization", &format!("Bearer {token}"))?,
+                Err(problem) => {
+                    headers.delete("Authorization")?;
+                    detail["problem"] = problem.into();
+                    log(&warn, "boxes: a bridged HTTP MCP server gets no token from its bearer_token_file", detail);
+                }
+            }
+            fetch(url, RequestInit { headers: headers.into(), ..init }).await
+        }
+    })
+}
+
 /// Relay newline-delimited JSON-RPC between the channel and an HTTP MCP server reached from here.
 async fn bridge_http(entry: &McpBridgeEntry, target: &McpBridgeHttpTarget, stream: &Duplex, deps: &McpBridgeDeps) -> Result<()> {
     let headers: HttpHeaders = target.headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let request_init = RequestInit { headers: headers.into(), ..Default::default() };
+    let fetch = target.bearer_token_file.as_deref().map(|file| bearer_file_fetch(entry, file, deps));
     let url = Url::parse(&target.url)?;
     let transport: Rc<dyn Transport> = match target.transport {
-        McpBridgeHttpTransport::Sse => SSEClientTransport::new(url, SSEClientTransportOptions { request_init, ..Default::default() }),
+        McpBridgeHttpTransport::Sse => SSEClientTransport::new(url, SSEClientTransportOptions { request_init, fetch, ..Default::default() }),
         McpBridgeHttpTransport::Http => {
-            StreamableHTTPClientTransport::new(url, StreamableHTTPClientTransportOptions { request_init, ..Default::default() })
+            StreamableHTTPClientTransport::new(url, StreamableHTTPClientTransportOptions { request_init, fetch, ..Default::default() })
         }
     };
     let closed = Rc::new(Cell::new(false));

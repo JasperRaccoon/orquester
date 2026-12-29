@@ -262,6 +262,44 @@ test("a bridged HTTP server is reached from the host with its headers; the box n
   }
 });
 
+test("a bridged HTTP server gets the token its bearer_token_file holds at each request", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  const http = createServer((request: IncomingMessage, response) => {
+    let body = "";
+    request.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+    request.on("end", () => {
+      const { id } = JSON.parse(body) as { id: number };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ jsonrpc: "2.0", id, result: { authorization: request.headers.authorization ?? null } }));
+    });
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  t.after(() => http.close());
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+  const file = join(appdir, "token");
+  await writeFile(file, "first\n");
+  const target = { transport: "http" as const, url, headers: { Authorization: "Bearer first" }, bearerTokenFile: file };
+  await writeMcpBridgeEntry(appdir, entry({ target }));
+  const capture = hubCapture();
+  const problems: unknown[] = [];
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly, logger: { warn: (_message, detail) => problems.push(detail?.problem) } });
+  const link = channel();
+  t.after(() => link.stream.destroy());
+  capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, link.stream);
+  const replies = lines(link.fromHost);
+  const sent = async (id: number) => {
+    link.toHost.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" })}\n`);
+    return ((await replies.next()).result as { authorization: string | null }).authorization;
+  };
+  assert.equal(await sent(1), "Bearer first");
+  await writeFile(file, "rotated\n");
+  assert.equal(await sent(2), "Bearer rotated");
+  await writeFile(file, "not\na token");
+  assert.equal(await sent(3), null);
+  assert.deepEqual(problems, ["the file holds no usable token"]);
+});
+
 test("a channel closed while its SSE server has not answered yet ends the connection to that server", async (t) => {
   const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));

@@ -16,8 +16,8 @@
  *   entry of the bridge, which REPLACES the config's server (session-tools.ts);
  *   a "Run in box" one is replaced the same way by its host definition, so its
  *   env and header values (blanked in the box's copy) reach Grok in memory.
- *   A host definition's `bearer_token_file` is read here, once, at the launch: a
- *   token rotated later reaches the server with the chat's next start.
+ *   A bridged server's `bearer_token_file` is read by the bridge at every request, as
+ *   Grok does; a "Run in box" one gets the token it holds at the launch.
  * - An Agent Profile chat: the prepared home's `config.toml` denies every plugin Grok discovers
  *   but the profile's own — discovered by `grok inspect --json` IN the box
  *   ({@link boxGrokPluginNames}), since the box's Grok loads the box's plugins. The file is
@@ -35,6 +35,7 @@ import { isRecord } from "@orquester/config/json";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
+import { readBearerTokenFile } from "../../boxes/mcp-bridge-registry.ts";
 import { runInBox } from "../../boxes/box-tools.ts";
 import { claudeMcpSpec, expandEnvReferences, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { AGENT_HOST_DEADLINES } from "../../support/deadline.ts";
@@ -178,44 +179,43 @@ function tomlServer(text: string, name: string): unknown {
   }
 }
 
-/** Grok refuses a larger token file. */
-const BEARER_TOKEN_FILE_MAX_BYTES = 16 * 1024;
+/** The file a server names with `bearer_token_file`, and its token; none (logged) when it holds no usable one. */
+interface HostBearerToken {
+  /** Absent when the config names no absolute path. */
+  file?: string;
+  token?: string;
+}
 
 /**
- * The token in the file a host `config.toml` names with `bearer_token_file` (absolute or `~/`, with
- * `${VAR}`); undefined when the server names none, null (logged) when it holds no usable token.
+ * The file a host `config.toml` names with `bearer_token_file` (absolute or `~/`, with `${VAR}`)
+ * and its token; undefined when the server names none.
  */
 async function hostBearerToken(
   text: string,
   name: string,
   env: Record<string, string>,
   logger: AdapterContext["logger"]
-): Promise<string | null | undefined> {
+): Promise<HostBearerToken | undefined> {
   const entry = tomlServer(text, name);
   if (!isRecord(entry) || typeof entry.bearer_token_file !== "string") return undefined;
   const named = expandEnvReferences(entry.bearer_token_file.trim(), env);
   const path = named.startsWith("~/") && env.HOME !== undefined ? join(env.HOME, named.slice(2)) : named;
   let problem = "the path is not absolute and does not start with ~/";
   if (isAbsolute(path)) {
-    try {
-      const content = await readFile(path);
-      const token = content.toString("utf8").trim();
-      if (content.length <= BEARER_TOKEN_FILE_MAX_BYTES && /^[\x20-\x7e]+$/.test(token)) return token;
-      problem = "the file holds no usable token";
-    } catch (error) {
-      problem = (error as NodeJS.ErrnoException).code ?? "the file cannot be read";
-    }
+    const read = await readBearerTokenFile(path);
+    if ("token" in read) return { file: path, token: read.token };
+    problem = read.problem;
   }
   logger.warn(`grok: MCP server "${name}" gets no token from its bearer_token_file`, { path, problem });
-  return null;
+  return isAbsolute(path) ? { file: path } : {};
 }
 
-/** `spec` with the token of its `bearer_token_file`, which replaces any other `Authorization`. */
-function withBearerToken(spec: McpServerSpec, token: string | null | undefined): McpServerSpec {
-  if (token === undefined || spec.transport === "stdio") return spec;
+/** `spec` with its `bearer_token_file` and that file's token, which replaces any other `Authorization`. */
+function withBearerToken(spec: McpServerSpec, bearer: HostBearerToken | undefined): McpServerSpec {
+  if (bearer === undefined || spec.transport === "stdio") return spec;
   const headers = Object.fromEntries(Object.entries(spec.headers ?? {}).filter(([header]) => header.toLowerCase() !== "authorization"));
-  if (token !== null) headers.Authorization = `Bearer ${token}`;
-  return { ...spec, headers };
+  if (bearer.token !== undefined) headers.Authorization = `Bearer ${bearer.token}`;
+  return { ...spec, headers, ...(bearer.file !== undefined ? { bearerTokenFile: bearer.file } : {}) };
 }
 
 /** One server's definition out of the file `grok inspect` named as its source, its variable references expanded from `env`. */
@@ -287,11 +287,11 @@ export async function grokBoxMcpServers(input: {
     const inBox = definitionIn(file.text, source.path, entry.name, input.cwd, input.env);
     if (inBox === null) continue;
     // Only the host's own config names a file of the host's.
-    const token = file.onHost && source.path.endsWith(".toml") ? await hostBearerToken(file.text, entry.name, input.hostEnv, input.logger) : undefined;
-    inBoxSpecs.set(entry.name, withBearerToken(inBox, token));
+    const bearer = file.onHost && source.path.endsWith(".toml") ? await hostBearerToken(file.text, entry.name, input.hostEnv, input.logger) : undefined;
+    inBoxSpecs.set(entry.name, withBearerToken(inBox, bearer));
     // A box file never names a variable the box env leaves out (the host's credentials).
     const spec = file.onHost ? definitionIn(file.text, source.path, entry.name, input.cwd, input.hostEnv) : inBox;
-    if (spec !== null) specs.push(withBearerToken(spec, token));
+    if (spec !== null) specs.push(withBearerToken(spec, bearer));
   }
   const plan = await launch.bridgeMcpServers(specs);
   return [

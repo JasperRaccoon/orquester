@@ -32,6 +32,8 @@ export interface McpServerSpec {
   cwd?: string;
   url?: string;
   headers?: Record<string, string>;
+  /** Host path of the file whose token every request carries (Grok's `bearer_token_file`). */
+  bearerTokenFile?: string;
 }
 
 export interface McpBridgedServer {
@@ -106,8 +108,9 @@ export function planMcpBridges(
       }
     } else if (server.url !== undefined && /^https?:\/\//i.test(server.url)) {
       const headers = server.headers ?? {};
-      if (isLoopbackUrl(server.url) || Object.keys(headers).length > 0) {
-        target = { transport: server.transport, url: server.url, headers };
+      const { bearerTokenFile } = server;
+      if (isLoopbackUrl(server.url) || Object.keys(headers).length > 0 || bearerTokenFile !== undefined) {
+        target = { transport: server.transport, url: server.url, headers, ...(bearerTokenFile !== undefined ? { bearerTokenFile } : {}) };
       }
     }
     if (target === null) {

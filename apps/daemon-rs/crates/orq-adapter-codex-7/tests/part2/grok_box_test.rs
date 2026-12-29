@@ -172,9 +172,12 @@ bearer_token_file = "~/token"
 [mcp_servers.lost]
 url = "http://localhost:7/mcp"
 bearer_token_file = "${HOME}/missing"
+[mcp_servers.later]
+url = "https://later.example.com/mcp"
+bearer_token_file = "${HOME}/later"
 "#,
     );
-    let listed = ["tools", "lost"].map(|name| json!({ "name": name, "source": { "type": "config", "path": config } }));
+    let listed = ["tools", "lost", "later"].map(|name| json!({ "name": name, "source": { "type": "config", "path": config } }));
     let (launch, fake, connection) = inspected_launch(&home, &format!("echo '{}'", json!({ "mcpServers": listed }))).await;
     let input = GrokBoxMcpServersInput {
         launch: launch.clone(),
@@ -187,13 +190,24 @@ bearer_token_file = "${HOME}/missing"
     let mut headers = json!({});
     for server in json::to_value(&grok_box_mcp_servers(input).await.unwrap()).as_array().unwrap() {
         let entry = read_mcp_bridge_entry(&home, connection.box_id(), server["args"][1].as_str().unwrap()).await.unwrap();
-        headers[server["name"].as_str().unwrap()] = json::to_value(&entry.target)["headers"].take();
+        let target = json::to_value(&entry.target);
+        headers[server["name"].as_str().unwrap()] = json!([target["headers"], target["bearerTokenFile"]]);
     }
-    assert_eq!(headers, json!({ "tools": { "X": "1", "Authorization": "Bearer from-file" }, "lost": {} }));
+    // The bridge reads the file again at each request, so one that holds no token yet is bridged too.
+    let expected = json!({
+        "tools": [{ "X": "1", "Authorization": "Bearer from-file" }, home.join("token")],
+        "lost": [{}, home.join("missing")],
+        "later": [{}, home.join("later")]
+    });
+    assert_eq!(headers, expected);
     let logs = fake.logs.borrow().clone();
     let warnings: Vec<_> = logs.iter().filter(|log| log.level == "warn").map(|log| (log.message.as_str(), log.detail.clone())).collect();
-    let detail = json!({ "path": home.join("missing"), "problem": "ENOENT" });
-    assert_eq!(warnings, [("grok: MCP server \"lost\" gets no token from its bearer_token_file", Some(detail))]);
+    let missing = |file: &str| Some(json!({ "path": home.join(file), "problem": "ENOENT" }));
+    let expected = [
+        ("grok: MCP server \"lost\" gets no token from its bearer_token_file", missing("missing")),
+        ("grok: MCP server \"later\" gets no token from its bearer_token_file", missing("later")),
+    ];
+    assert_eq!(warnings, expected);
     launch.close().await;
 }
 

@@ -170,22 +170,34 @@ bearer_token_file = "~/token"
 [mcp_servers.lost]
 url = "http://localhost:7/mcp"
 bearer_token_file = "\${HOME}/missing"
+[mcp_servers.later]
+url = "https://later.example.com/mcp"
+bearer_token_file = "\${HOME}/later"
 `,
     "utf8"
   );
-  const listed = ["tools", "lost"].map((name) => ({ name, source: { type: "config", path: config } }));
+  const listed = ["tools", "lost", "later"].map((name) => ({ name, source: { type: "config", path: config } }));
   const { launch, context, logs, connection } = await inspectedLaunch(t, home, `echo '${JSON.stringify({ mcpServers: listed })}'`);
   const servers = await grokBoxMcpServers({ launch, env: {}, hostEnv: { HOME: home }, envUnset: [], cwd: home, logger: context.logger });
   const headers = await Promise.all(
     servers.map(async (server) => {
       const target = "args" in server ? (await readMcpBridgeEntry(home, connection.boxId, server.args[1]!))?.target : undefined;
-      return [server.name, target !== undefined && "headers" in target ? target.headers : undefined];
+      return [server.name, target !== undefined && "headers" in target ? [target.headers, target.bearerTokenFile] : undefined];
     })
   );
-  assert.deepEqual(headers, [["tools", { X: "1", Authorization: "Bearer from-file" }], ["lost", {}]]);
+  // The bridge reads the file again at each request, so one that holds no token yet is bridged too.
+  assert.deepEqual(headers, [
+    ["tools", [{ X: "1", Authorization: "Bearer from-file" }, join(home, "token")]],
+    ["lost", [{}, join(home, "missing")]],
+    ["later", [{}, join(home, "later")]]
+  ]);
   assert.deepEqual(
     logs.filter((log) => log.level === "warn"),
-    [{ level: "warn", message: 'grok: MCP server "lost" gets no token from its bearer_token_file', detail: { path: join(home, "missing"), problem: "ENOENT" } }]
+    [["lost", "missing"], ["later", "later"]].map(([name, file]) => ({
+      level: "warn",
+      message: `grok: MCP server "${name}" gets no token from its bearer_token_file`,
+      detail: { path: join(home, file!), problem: "ENOENT" }
+    }))
   );
 });
 

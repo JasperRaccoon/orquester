@@ -267,6 +267,7 @@ async fn a_bridged_http_server_is_reached_from_the_host_with_its_headers() {
         transport: McpBridgeHttpTransport::Http,
         url: format!("http://127.0.0.1:{}/mcp", server.port()),
         headers: IndexMap::from([("Authorization".to_owned(), "Bearer session-credential".to_owned())]),
+        bearer_token_file: None,
     });
     write_mcp_bridge_entry(appdir.path(), &entry("box-1", "orquester", target)).await.unwrap();
     let open = bridges(deps(&appdir));
@@ -285,6 +286,45 @@ async fn a_bridged_http_server_is_reached_from_the_host_with_its_headers() {
     server.close().await.unwrap();
 }
 
+/// "a bridged HTTP server gets the token its bearer_token_file holds at each request"
+#[rt::test]
+async fn a_bridged_http_server_gets_the_token_its_bearer_token_file_holds() {
+    let appdir = temp_dir("mcp-bridge-");
+    let server = http::create_server(move |req, res| {
+        let (body, req_, res) = (Rc::new(RefCell::new(String::new())), req.clone(), res.clone());
+        let text = body.clone();
+        req.on_text(move |chunk| text.borrow_mut().push_str(chunk));
+        req.once_end(move || {
+            let message = rt::json::parse(&body.borrow()).unwrap();
+            res.write_head(200, [("content-type", "application/json")]).unwrap();
+            let result = json!({ "authorization": req_.header("authorization") });
+            res.end_with(json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }).to_string());
+        });
+    });
+    server.listen((0, "127.0.0.1")).await.unwrap();
+    let target = McpBridgeTarget::Http(McpBridgeHttpTarget {
+        transport: McpBridgeHttpTransport::Http,
+        url: format!("http://127.0.0.1:{}/mcp", server.port()),
+        headers: IndexMap::from([("Authorization".to_owned(), "Bearer first".to_owned())]),
+        bearer_token_file: Some(appdir.write("token", "first\n")),
+    });
+    write_mcp_bridge_entry(appdir.path(), &entry("box-1", "fake", target)).await.unwrap();
+    let problems: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let seen = problems.clone();
+    let warn: McpBridgeLog = Rc::new(move |_, detail| seen.borrow_mut().push(detail["problem"].clone()));
+    let open = bridges(McpBridgeDeps { logger: McpBridgeLogger { info: None, warn: Some(warn) }, ..deps(&appdir) });
+    let link = channel();
+    open("box-1", &link);
+    for (id, content, sent) in [(1, "first\n", json!("Bearer first")), (2, "rotated\n", json!("Bearer rotated")), (3, "not\na token", Value::Null)] {
+        appdir.write("token", content);
+        link.send(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/list" }));
+        assert_eq!(link.lines.next().await["result"]["authorization"], sent);
+    }
+    assert_eq!(*problems.borrow(), [json!("the file holds no usable token")]);
+    link.stream.destroy();
+    server.close().await.unwrap();
+}
+
 /// "a channel closed while its SSE server has not answered yet ends the connection to that server"
 #[rt::test]
 async fn a_channel_closed_before_its_sse_server_answers_ends_the_connection() {
@@ -298,7 +338,7 @@ async fn a_channel_closed_before_its_sse_server_answers_ends_the_connection() {
     });
     server.listen((0, "127.0.0.1")).await.unwrap();
     let url = format!("http://127.0.0.1:{}/sse", server.port());
-    let target = McpBridgeTarget::Http(McpBridgeHttpTarget { transport: McpBridgeHttpTransport::Sse, url, headers: IndexMap::new() });
+    let target = McpBridgeTarget::Http(McpBridgeHttpTarget { transport: McpBridgeHttpTransport::Sse, url, headers: IndexMap::new(), bearer_token_file: None });
     write_mcp_bridge_entry(appdir.path(), &entry("box-1", "fake", target)).await.unwrap();
     let link = channel();
     bridges(deps(&appdir))("box-1", &link);

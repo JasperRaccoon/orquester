@@ -10,8 +10,8 @@
 //!   inspect --json` IN the box, their definitions read from those files on the host (the source of truth; the box's are copies) or, for a
 //!   project's own file, in the box. Each one that must run here becomes a same-named ACP stdio entry of the bridge, which REPLACES the
 //!   config's server (`session_tools.rs`); a "Run in box" one is replaced the same way by its host definition, so its env and header values
-//!   (blanked in the box's copy) reach Grok in memory. A host definition's `bearer_token_file` is read here, once, at the launch: a token
-//!   rotated later reaches the server with the chat's next start.
+//!   (blanked in the box's copy) reach Grok in memory. A bridged server's `bearer_token_file` is read by the bridge at every request, as
+//!   Grok does; a "Run in box" one gets the token it holds at the launch.
 //! - An Agent Profile chat: the prepared home's `config.toml` denies every plugin Grok discovers but the profile's own, discovered by `grok
 //!   inspect --json` IN the box ([`box_grok_plugin_names`]), since the box's Grok loads the box's plugins. The file is rendered on this machine
 //!   (the home's source of truth) once the launch is up, then synced into the box again (`BoxLaunch::sync_profile`).
@@ -26,6 +26,7 @@ use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::GrokBoxMcpSer
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{BoxCommandResult, RunInBoxInput, run_in_box};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read_bearer_token_file;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
     McpServerSpec, McpServerTransport, claude_mcp_spec, expand_env_references, expand_mcp_spec, toml_mcp_spec,
 };
@@ -196,12 +197,16 @@ fn toml_server(text: &str, name: &str) -> Option<Value> {
     plain(doc.get("mcp_servers")?.as_table()?.get(name)?)
 }
 
-/// Grok refuses a larger token file.
-const BEARER_TOKEN_FILE_MAX_BYTES: usize = 16 * 1024;
+/// The file a server names with `bearer_token_file`, and its token; none (logged) when it holds no usable one.
+struct HostBearerToken {
+    /// `None` when the config names no absolute path.
+    file: Option<String>,
+    token: Option<String>,
+}
 
-/// The token in the file a host `config.toml` names with `bearer_token_file` (absolute or `~/`, with `${VAR}`): `None` when the server names
-/// none, `Some(None)` (logged) when it holds no usable token.
-async fn host_bearer_token(text: &str, name: &str, env: &Env, logger: &dyn AdapterLogger) -> Option<Option<String>> {
+/// The file a host `config.toml` names with `bearer_token_file` (absolute or `~/`, with `${VAR}`) and its token; `None` when the server
+/// names none.
+async fn host_bearer_token(text: &str, name: &str, env: &Env, logger: &dyn AdapterLogger) -> Option<HostBearerToken> {
     let entry = toml_server(text, name)?;
     let named = expand_env_references(str16::trim(json::get_str(&entry, &["bearer_token_file"])?), env);
     let path = match (named.strip_prefix("~/"), env.get("HOME")) {
@@ -209,33 +214,27 @@ async fn host_bearer_token(text: &str, name: &str, env: &Env, logger: &dyn Adapt
         _ => named,
     };
     let problem = if is_absolute(&path) {
-        match fs::read_file(&path).await {
-            Ok(content) => {
-                let decoded = String::from_utf8_lossy(&content);
-                let token = str16::trim(&decoded);
-                if content.len() <= BEARER_TOKEN_FILE_MAX_BYTES && rt::re!(r"^[\x20-\x7e]+$").test(token) {
-                    return Some(Some(token.to_owned()));
-                }
-                "the file holds no usable token".to_owned()
-            }
-            Err(error) => error.code().unwrap_or("the file cannot be read").to_owned(),
+        match read_bearer_token_file(&path).await {
+            Ok(token) => return Some(HostBearerToken { file: Some(path), token: Some(token) }),
+            Err(problem) => problem,
         }
     } else {
         "the path is not absolute and does not start with ~/".to_owned()
     };
     let message = format!("grok: MCP server \"{name}\" gets no token from its bearer_token_file");
-    logger.warn(&message, Some(json!({ "path": path, "problem": problem }).into()));
-    Some(None)
+    logger.warn(&message, Some(json!({ "path": &path, "problem": problem }).into()));
+    Some(HostBearerToken { file: Some(path).filter(|path| is_absolute(path)), token: None })
 }
 
-/// `spec` with the token of its `bearer_token_file`, which replaces any other `Authorization`.
-fn with_bearer_token(mut spec: McpServerSpec, token: Option<&Option<String>>) -> McpServerSpec {
-    if let Some(token) = token
+/// `spec` with its `bearer_token_file` and that file's token, which replaces any other `Authorization`.
+fn with_bearer_token(mut spec: McpServerSpec, bearer: Option<&HostBearerToken>) -> McpServerSpec {
+    if let Some(bearer) = bearer
         && spec.transport != McpServerTransport::Stdio
     {
         let headers = spec.headers.get_or_insert_default();
         headers.retain(|header, _| !header.eq_ignore_ascii_case("authorization"));
-        headers.extend(token.iter().map(|token| ("Authorization".to_owned(), format!("Bearer {token}"))));
+        headers.extend(bearer.token.iter().map(|token| ("Authorization".to_owned(), format!("Bearer {token}"))));
+        spec.bearer_token_file = bearer.file.clone();
     }
     spec
 }
@@ -309,15 +308,15 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
         let Some(Some(file)) = files.get(path) else { continue };
         let Some(in_box) = definition_in(&file.text, path, name, &input.cwd, &input.env) else { continue };
         // Only the host's own config names a file of the host's.
-        let token = if file.on_host && path.ends_with(".toml") {
+        let bearer = if file.on_host && path.ends_with(".toml") {
             host_bearer_token(&file.text, name, &input.host_env, &*input.logger).await
         } else {
             None
         };
-        in_box_specs.insert(name.to_owned(), with_bearer_token(in_box.clone(), token.as_ref()));
+        in_box_specs.insert(name.to_owned(), with_bearer_token(in_box.clone(), bearer.as_ref()));
         // A box file never names a variable the box env leaves out (the host's credentials).
         let spec = if file.on_host { definition_in(&file.text, path, name, &input.cwd, &input.host_env) } else { Some(in_box) };
-        specs.extend(spec.map(|spec| with_bearer_token(spec, token.as_ref())));
+        specs.extend(spec.map(|spec| with_bearer_token(spec, bearer.as_ref())));
     }
     let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
     let bridged = plan.bridged.iter().map(|server| {

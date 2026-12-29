@@ -33,11 +33,13 @@ pub struct McpServerSpec {
     pub cwd: Option<String>,
     pub url: Option<String>,
     pub headers: Option<IndexMap<String, String>>,
+    /// Host path of the file whose token every request carries (Grok's `bearer_token_file`).
+    pub bearer_token_file: Option<String>,
 }
 impl McpServerSpec {
     /// `{ name, transport }`: every optional field absent.
     pub fn new(name: impl Into<String>, transport: McpServerTransport) -> Self {
-        Self { name: name.into(), transport, command: None, args: None, env: None, cwd: None, url: None, headers: None }
+        Self { name: name.into(), transport, command: None, args: None, env: None, cwd: None, url: None, headers: None, bearer_token_file: None }
     }
 }
 
@@ -117,7 +119,9 @@ fn bridge_target(server: &McpServerSpec) -> Option<McpBridgeTarget> {
     };
     let url = server.url.clone().filter(|url| rt::re!(r"^https?:\/\/", "i").test(url))?;
     let headers = server.headers.clone().unwrap_or_default();
-    (is_loopback_url(&url) || !headers.is_empty()).then_some(McpBridgeTarget::Http(McpBridgeHttpTarget { transport, url, headers }))
+    let bearer_token_file = server.bearer_token_file.clone();
+    (is_loopback_url(&url) || !headers.is_empty() || bearer_token_file.is_some())
+        .then_some(McpBridgeTarget::Http(McpBridgeHttpTarget { transport, url, headers, bearer_token_file }))
 }
 
 /// Plan every server. A server the box's config cannot express (a stdio server without a command) is left as it is.
