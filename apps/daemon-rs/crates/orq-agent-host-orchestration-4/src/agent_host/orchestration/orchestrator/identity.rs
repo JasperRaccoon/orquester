@@ -3,6 +3,7 @@ use super::create::requested_profile;
 use super::state::*;
 use super::*;
 use orq_agent_host_1::agent_host::services::DeleteThreadRefsInput;
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::head_of_text;
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::{command_rejected, invalid_command};
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::launch_config_from_request;
 use orq_agent_host_orchestration_1::agent_host::orchestration::validate::require_command_id;
@@ -257,15 +258,15 @@ impl Core {
                 }
                 let detail = request.detail.as_deref().map(str16::trim).filter(|detail| !detail.is_empty());
                 let occurred_at = core.clock.now_iso();
-                let mut payload = json!({ "message": str16::slice(summary, 0, 2_000) });
+                let mut payload = json!({ "message": head_of_text(summary, 2_000) });
                 if let Some(detail) = detail {
-                    payload["detail"] = json!(str16::slice(detail, 0, 4_000));
+                    payload["detail"] = json!(head_of_text(detail, 4_000));
                 }
                 let activity = make_activity(MakeActivityInput {
                     id: core.ids.event_id(),
                     tone: ThreadActivityTone::Info,
                     activity_kind: "runtime.warning".to_owned(),
-                    summary: str16::slice(summary, 0, 200).into_owned(),
+                    summary: head_of_text(summary, 200).into_owned(),
                     payload,
                     turn_id: None,
                     created_at: occurred_at.clone(),

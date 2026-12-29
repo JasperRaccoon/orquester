@@ -7,6 +7,7 @@ use super::reconcile::is_live_orphan;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::LoadHeadOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::{SendTurnInput, SendTurnResult};
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::head_of_text;
 use orq_agent_host_orchestration_1::agent_host::orchestration::pending_wake::{
     MAX_WAKE_DELIVERY_ATTEMPTS, PENDING_WAKE_EXPIRY_MS, WAKE_NOTE_SUMMARY, WakeNoteOutcome, stopped_background_work, wake_expired, wake_note_detail,
     wake_prompt, waking_task_end, with_wake_task,
@@ -396,7 +397,6 @@ impl Core {
         let core = self.clone();
         rt::spawn(async move {
             // The intentional stop begins here: a goal resume that has not reached the provider yet must not start a child now.
-            core.handover_started.set(true);
             let now = core.clock.now_iso();
             core.teardown_started_at.borrow_mut().get_or_insert(now);
             let mut marked = Vec::new();
@@ -505,7 +505,6 @@ impl Core {
         rt::spawn(async move {
             // The stop was aborted. No resume is restarted from here: this path runs when a teardown failed part-way, and a goal a resume skipped keeps its
             // mark on disk for the next boot.
-            core.handover_started.set(false);
             core.teardown_started_at.replace(None);
             for thread_id in thread_ids {
                 let Some(runtime) = core.runtime(&thread_id) else { continue };
@@ -603,7 +602,7 @@ pub(crate) fn launch_command_of(activities: &[Rc<ThreadActivityItem>], task_id: 
         let input_command = data.and_then(|data| data.get("input")).and_then(|input| input.get("command"));
         let mut commands = [command, input_command].into_iter().flatten().filter_map(Value::as_str);
         if let Some(command) = commands.find(|command| !str16::trim(command).is_empty()) {
-            return Some(if str16::len(command) > 500 { format!("{}…", str16::slice(command, 0, 500)) } else { command.to_owned() });
+            return Some(if str16::len(command) > 500 { format!("{}…", head_of_text(command, 500)) } else { command.to_owned() });
         }
     }
     None

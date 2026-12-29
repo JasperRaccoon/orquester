@@ -189,6 +189,7 @@ import { slimActivityEvent } from "../ingestion/coalesce.ts";
 import type { AgentThreadStore } from "../store/index.ts";
 import { bindingResumeCursor } from "../store/binding.ts";
 import { projectSnapshotActivities } from "../ingestion/index.ts";
+import { headOfText } from "../ingestion/text-boundary.ts";
 import {
   AGENT_HOST_DEADLINES,
   DeadlineExceededError,
@@ -2059,7 +2060,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         });
       }
       if (!decision.restart || blocker !== null) {
-        snapshots.ensureWorkspaceSnapshot(head.adapter, head.cwd);
+        ensureWorkspaceOverlay(runtime, head);
         return bound.session;
       }
       logger.info("agent-host: restarting provider session", {
@@ -2146,6 +2147,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       );
     }
     return profile;
+  };
+
+  /**
+   * The thread's per-cwd skills overlay, forked so it never delays a turn. boxes: what this
+   * machine has around a box project's path is not the chat's, so a box thread asks for none.
+   */
+  const ensureWorkspaceOverlay = (runtime: ThreadRuntime, head: ThreadHead): void => {
+    if (runtime.launch?.box === undefined) snapshots.ensureWorkspaceSnapshot(head.adapter, head.cwd);
   };
 
   /** boxes: the thread runs in a box, and its launch config no longer says how to reach it. */
@@ -2432,8 +2441,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           : {}),
       ...(session.lastError !== undefined ? { lastError: session.lastError } : {})
     });
-    // Forked off the session start so it never delays a turn.
-    snapshots.ensureWorkspaceSnapshot(head.adapter, head.cwd);
+    ensureWorkspaceOverlay(runtime, head);
     return session;
   };
 
@@ -3001,6 +3009,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     try {
       await ensureSession(runtime, { pendingTurnStart: true });
     } catch (error) {
+      if (hostStopping()) return; // As for the send below.
       await turnStartFailed(runtime, turn.messageId, error);
       return;
     }
@@ -3051,6 +3060,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
       watchdogFor(runtime);
     } catch (error) {
+      // The stop itself tore the send down: the teardown's own rows and the
+      // next host's reconcile settle the turn.
+      if (hostStopping()) return;
       // `ensureSession` persisted `starting` for the pending turn start. The
       // provider produced no frames, so nothing else will ever settle it: left
       // alone the tab spins on "starting" forever, `/compact` is refused by its
@@ -3621,16 +3633,34 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             .map((checkpoint) => checkpoint.checkpointTurnCount)
         )
       ];
-      await checkpoints.pruneAbove({
-        threadId: runtime.id,
-        cwd: head.cwd,
-        targetTurnCount,
-        droppedTurnCounts
-      });
+      let pruneFailure: string | null = null;
+      try {
+        await checkpoints.pruneAbove({
+          threadId: runtime.id,
+          cwd: head.cwd,
+          targetTurnCount,
+          droppedTurnCounts
+        });
+      } catch (error) {
+        // The provider no longer has the dropped turns, so neither may the
+        // timeline; the service deletes the refs before its next capture.
+        pruneFailure = describeFailure(error);
+      }
       await append(runtime, [
         buildEvent(runtime.id, "thread.reverted", { turnCount: targetTurnCount })
       ]);
       runtime.revertedTo = targetTurnCount;
+      if (pruneFailure !== null) {
+        await appendActivity(runtime, {
+          kind: "runtime.warning",
+          tone: "info",
+          turnId: null,
+          summary: "The rewound turns' checkpoints could not be deleted yet; it is tried again before the next checkpoint",
+          detail: pruneFailure
+        }).catch((error: unknown) => {
+          logger.warn(`agent-host: could not note the checkpoints ${runtime.id}'s rewind left`, error);
+        });
+      }
       await store.pruneAttachments({ threadId: runtime.id }).catch(() => undefined);
     } catch (error) {
       // Any failure is appended as an activity with tone `error`, not raised as
@@ -4824,7 +4854,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           if (!canFork) {
             // Titles default to the first prompt, which can be a whole paragraph.
             const fullTitle = headOf(runtimes.get(owner)!)?.title ?? owner;
-            const ownerTitle = fullTitle.length > 60 ? `${fullTitle.slice(0, 59)}…` : fullTitle;
+            const ownerTitle = fullTitle.length > 60 ? `${headOfText(fullTitle, 59)}…` : fullTitle;
             throw new AgentChatCommandError(
               "COMMAND_REJECTED",
               `That conversation is already open in "${ownerTitle}". Close that tab first, or open a new conversation.`,
@@ -4866,7 +4896,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (typeof raw !== "object" || raw === null) return undefined;
     const { previousProfileId, notice } = raw as Record<string, unknown>;
     if (typeof previousProfileId !== "string" || typeof notice !== "string" || notice.trim() === "") return undefined;
-    return { previousProfileId: previousProfileId.slice(0, 128), notice: notice.slice(0, 500) };
+    return { previousProfileId: headOfText(previousProfileId, 128), notice: headOfText(notice, 500) };
   };
 
   /**
@@ -4974,10 +5004,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
     // Persisted BEFORE the thread exists on the wire: the very first turn
     // may start a session, and it must already see the launcher env.
+    // A create whose config cannot be saved is refused: the chat would lose its box, profile
+    // and environment at the next host start.
     runtime.launch = launch;
-    await launchConfigs.save(threadId, launch).catch((error: unknown) => {
-      logger.warn(`agent-host: failed to persist the launch config for ${threadId}`, error);
-    });
+    try {
+      await launchConfigs.save(threadId, launch);
+    } catch (error) {
+      runtime.launch = null;
+      throw error;
+    }
     await runtime.commands.run(() => commit(runtime, events));
     runtime.historyPending = resumeCursor !== undefined;
     await saveHeadNow(runtime);
@@ -5764,10 +5799,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           id: ids.eventId(),
           tone: "info",
           activityKind: "runtime.warning",
-          summary: summary.slice(0, 200),
+          summary: headOfText(summary, 200),
           payload: {
-            message: summary.slice(0, 2_000),
-            ...(detail !== undefined ? { detail: detail.slice(0, 4_000) } : {})
+            message: headOfText(summary, 2_000),
+            ...(detail !== undefined ? { detail: headOfText(detail, 4_000) } : {})
           },
           turnId: null,
           createdAt: occurredAt
@@ -6067,14 +6102,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       });
       if (range.truncated) {
         // Positions the log no longer honours: an index behind a rewritten
-        // log, or a line that does not decode. Nothing is served rather than
-        // a block with a hole in it; the catch-up re-derives the positions.
-        logger.warn("agent-host: a history block does not read back whole; serving none", {
+        // log, or a line that does not decode. Refused rather than served with
+        // a hole in it, or as an empty page, which reads as the end of the
+        // history; the catch-up re-derives the positions.
+        logger.warn("agent-host: a history block does not read back whole", {
           threadId,
           fromByte: plan.fromByte,
           toByte: plan.toByte
         });
-        return empty;
+        throw indexUnavailable();
       }
       const rules: GapRules = {
         latestRevertSeq: index.latestRevertSeq(threadId),
@@ -6264,13 +6300,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       beforeCursor =
         anchor === null ? null : encodeHistoryCursor(blockCursor(threadId, anchor, startSeq));
     }
+    const turns = index.turnsInSeqRange(threadId, { fromSeq: older ? startSeq : 0, toSeq: end.seq });
     return {
       fromByte,
       toByte: end.byteOffset,
       startSeq: older ? startSeq : 0,
       endSeq: end.seq,
-      turns: index.turnsInSeqRange(threadId, { fromSeq: older ? startSeq : 0, toSeq: end.seq }),
-      firstTurnSeq: index.turnByOrdinal(threadId, 1)?.firstSeq ?? null,
+      turns,
+      firstTurnSeq: firstTurnSeqOf(index, threadId, turns, older ? startSeq : 0, end.seq),
       beforeCursor
     };
   };
@@ -7614,8 +7651,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * When this host's teardown began (`beginTeardown`, or the intentional
-   * stop's marking pass), or null while it serves.
+   * When this host's teardown began, before any adapter is torn down
+   * (`beginTeardown`, or the intentional stop's marking pass); null while it
+   * serves, and again when that stop is aborted (`clearContinuationMarkers`).
    */
   let teardownStartedAt: string | null = null;
 
@@ -7654,7 +7692,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const markThreadsForContinuation = async (): Promise<string[]> => {
     // The intentional stop begins here: a goal resume that has not reached
     // the provider yet must not start a child now.
-    handoverStarted = true;
     teardownStartedAt ??= clock.nowIso();
     const marked: string[] = [];
     // `/stop` is the deploy handover's critical path. Most production threads
@@ -7771,7 +7808,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // The stop was aborted. No resume is restarted from here — this path runs
     // when a teardown failed part-way, and a goal a resume skipped keeps its
     // mark on disk for the next boot.
-    handoverStarted = false;
     teardownStartedAt = null;
     for (const threadId of threadIds) {
       const runtime = runtimes.get(threadId);
@@ -8107,20 +8143,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   let goalResumes: Promise<void> = Promise.resolve();
 
   /**
-   * The intentional stop has begun: `/stop` runs `markThreadsForContinuation`
-   * first, before any adapter is torn down, so this is the earliest this host
-   * can know it is going away. Reset only when that stop is aborted
-   * (`clearContinuationMarkers`).
-   */
-  let handoverStarted = false;
-
-  /**
-   * This host is going away — the handover pass has begun, or the orchestrator
-   * itself is stopping. A goal resume cut short by it keeps its mark: the next
+   * This host is going away — its teardown has begun ({@link teardownStartedAt}),
+   * or the orchestrator itself is stopping. A goal resume cut short by it keeps its mark: the next
    * host owes the resume, and a provider child started now would outlive
    * `stopAll`.
    */
-  const hostStopping = (): boolean => stopped || handoverStarted;
+  const hostStopping = (): boolean => stopped || teardownStartedAt !== null;
 
   const startGoalResumes = (): void => {
     if (!gateOpen || hostStopping() || goalResumePending.size === 0) {
@@ -9834,7 +9862,7 @@ interface HistoryBlock {
   endSeq: number;
   /** The turns whose ranges meet the block, in ordinal order. */
   turns: IndexedTurn[];
-  /** The first turn's opening seq: what lies before it is the thread's preamble, not a revert's cut. */
+  /** What of the block lies before it is the thread's preamble, not a revert's cut (`firstTurnSeqOf`). */
   firstTurnSeq: number | null;
   beforeCursor: string | null;
 }
@@ -9952,6 +9980,26 @@ function pastLatestRevert(index: ThreadIndex, threadId: string): BlockEnd | null
   return cursor === null || cursor.lastSeq < revertSeq
     ? null
     : { seq: cursor.lastSeq + 1, byteOffset: cursor.lastByte };
+}
+
+/**
+ * Where the thread's turns begin in the LOG, as far as a block of
+ * `[startSeq, endSeq)` holding `turns` can tell: the start of a turn that
+ * began by `startSeq`, else of the block's own earliest, else the block's end.
+ * Ordinal 1 is not it: a resumed thread's first live turn is numbered before
+ * the turns its history replayed, and lies after them. Null for a thread with
+ * no turn.
+ */
+function firstTurnSeqOf(
+  index: ThreadIndex,
+  threadId: string,
+  turns: readonly IndexedTurn[],
+  startSeq: number,
+  endSeq: number
+): number | null {
+  if (index.turnByOrdinal(threadId, 1) === null) return null;
+  const begun = index.turnOfSeq(threadId, startSeq);
+  return begun?.firstSeq ?? Math.min(endSeq, ...turns.map((turn) => turn.firstSeq));
 }
 
 /**
@@ -10127,7 +10175,9 @@ interface GapRules {
  * A line lies in exactly one block, so each gap row is on one page; the
  * window may still hold it (retention keeps an agent's rows in windows of
  * their own), and the reader renders one row per id, as it does for any row a
- * first page repeats. `turns` are the block's own, in ordinal order.
+ * first page repeats. `turns` are the block's own, in any order: ordinals are
+ * not log order in a resumed thread, whose first live turn precedes the
+ * replayed ones.
  */
 function historyBlockEvents(
   events: readonly DomainEvent[],
@@ -10162,6 +10212,7 @@ function historyBlockEvents(
   const gapActivities = new Map<string, number>();
   const gapMessages = new Set<string>();
   const gapTurns = new Map<string, IndexedTurn>();
+  const inLogOrder = [...turns].sort((left, right) => left.firstSeq - right.firstSeq);
   let turn = 0;
   for (const event of events) {
     if (droppedByRevert(event, rules)) {
@@ -10172,10 +10223,10 @@ function historyBlockEvents(
       inRange.push(event);
       continue;
     }
-    while (turn < turns.length && event.seq > turns[turn]!.lastSeq) {
+    while (turn < inLogOrder.length && event.seq > inLogOrder[turn]!.lastSeq) {
       turn += 1;
     }
-    if (turn < turns.length && event.seq >= turns[turn]!.firstSeq) {
+    if (turn < inLogOrder.length && event.seq >= inLogOrder[turn]!.firstSeq) {
       folded.push(event);
       inRange.push(event);
       continue;
@@ -10524,7 +10575,7 @@ function launchCommandOf(activities: readonly ThreadActivityItem[], taskId: stri
     const command = [data?.command, input?.command].find(
       (value): value is string => typeof value === "string" && value.trim().length > 0
     );
-    if (command !== undefined) return command.length > 500 ? `${command.slice(0, 500)}…` : command;
+    if (command !== undefined) return command.length > 500 ? `${headOfText(command, 500)}…` : command;
   }
   return undefined;
 }

@@ -144,6 +144,29 @@ describe("a failed sendTurn settles the session instead of leaving it starting",
     );
     await host.stop();
   });
+
+  it("a send the host's own stop tears down is no failure of the turn", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    let stopSession = (_reason: Error): void => undefined;
+    const asked = new Promise<void>((resolve) => {
+      host.adapter.sendTurn = () => {
+        resolve();
+        return new Promise((_, reject) => {
+          stopSession = reject;
+        });
+      };
+    });
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
+    await asked;
+    host.orchestrator.beginTeardown();
+    stopSession(new Error("the session was stopped"));
+    await host.settle();
+
+    assert.deepEqual(activities(host), []);
+    assert.equal(host.store.heads.get(threadId)?.session.status, "starting", "the next host settles it");
+    await host.stop();
+  });
 });
 
 describe("deleting a thread tells its open streams", () => {

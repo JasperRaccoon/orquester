@@ -258,6 +258,9 @@ impl Core {
             self.drop_crash_resume(runtime).await;
         }
         if let Err(error) = self.ensure_session(runtime, EnsureSessionOptions { pending_turn_start: true, rewind: None }).await {
+            if self.host_stopping() {
+                return Ok(()); // As for the send below.
+            }
             return self.turn_start_failed(runtime, &turn.message_id, &error).await;
         }
 
@@ -268,6 +271,10 @@ impl Core {
         let input = handoff.and_then(|handoff| with_fork_handoff(&turn.input, &handoff));
         let message_id = turn.message_id.clone();
         if let Err(error) = self.hand_turn(runtime, &adapter, turn, attachments, input).await {
+            // The stop itself tore the send down: the teardown's own rows and the next host's reconcile settle the turn.
+            if self.host_stopping() {
+                return Ok(());
+            }
             // `ensure_session` persisted `starting` for the pending turn start. The provider produced no frames, so nothing else will ever settle it:
             // left alone the tab spins on "starting" forever, `/compact` is refused by its `status == starting` guard and the error-state recovery
             // carve-out (`/session/stop`, `/revert`) does not apply either.
@@ -804,10 +811,23 @@ impl Core {
             target_turn_count,
             dropped_turn_counts: Some(dropped_turn_counts.into_iter().collect()),
         });
-        pruning.await?;
+        // The provider no longer has the dropped turns, so neither may the timeline; the service deletes the refs before its next capture.
+        let prune_failure = pruning.await.err().map(|error| describe_failure(&error));
         let reverted = ThreadRevertedPayload { turn_count: target_turn_count, origin: rt::Origin::new() };
         self.append(runtime, vec![self.build_event.build(&runtime.id, reverted, EventBuilderOptions::default())]).await?;
         runtime.reverted_to.set(Some(target_turn_count));
+        if let Some(detail) = prune_failure {
+            let warning = ActivityInput {
+                kind: "runtime.warning".to_owned(),
+                tone: Some(ThreadActivityTone::Info),
+                summary: "The rewound turns' checkpoints could not be deleted yet; it is tried again before the next checkpoint".to_owned(),
+                detail: Some(detail),
+                ..Default::default()
+            };
+            if let Err(error) = self.append_activity(runtime, warning).await {
+                self.logger.warn(&format!("agent-host: could not note the checkpoints {}'s rewind left", runtime.id), Some((&error).into()));
+            }
+        }
         let _ = self.store.prune_attachments(PruneAttachmentsInput { thread_id: Some(runtime.id.clone()), ..Default::default() }).await;
         Ok(())
     }

@@ -39,6 +39,7 @@ import {
   activities,
   callsOf,
   completeTurn,
+  createMemoryLaunchConfigStore,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
@@ -656,8 +657,8 @@ describe("orchestrator — a quiet shell is live until its work ends, never swep
     await handledAll();
     assert.equal(liveness(host, threadId), "monitoring", "a wake's end sweeps nothing");
 
-    // The user's own turn, with the shell silent through it (the 2026-10-23
-    // incident's test suite, its output in a file).
+    // The user's own turn, with the shell silent through it (a test suite, its
+    // output in a file).
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "status?" });
     await host.settle();
     const first = host.adapter.turnIds[0]!;
@@ -1617,6 +1618,27 @@ describe("orchestrator — revert", () => {
     await host.stop();
   });
 
+  it("a rewind whose refs cannot be deleted still cuts the timeline, and says so", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await seedTurn(host, "p-1", { checkpointTurnCount: 1 });
+    await seedTurn(host, "p-2", { checkpointTurnCount: 2 });
+    host.checkpoints.pruneAbove = async () => {
+      throw new Error("the box cannot be reached");
+    };
+
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
+    await host.settle();
+
+    assert.equal(callsOf(host, "rollbackThread").length, 1);
+    assert.deepEqual(revertedTargets(host), [1]);
+    assert.deepEqual(
+      activities(host).map((row) => [row.activityKind, (row.payload as { detail?: string }).detail]),
+      [["runtime.warning", "the box cannot be reached"]]
+    );
+    await host.stop();
+  });
+
   it("a target equal to the started turns rolls nothing back and still records the revert", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();
@@ -2510,6 +2532,24 @@ describe("orchestrator — the launch config", () => {
     await host.stop();
   });
 
+  it("refuses a create whose launch config cannot be saved, and the same create goes through later", async () => {
+    const launchConfigs = createMemoryLaunchConfigStore();
+    const { save } = launchConfigs;
+    launchConfigs.save = async () => {
+      throw new Error("disk full");
+    };
+    const host = createTestHost({ launchConfigs });
+    const request = { threadId: "thread-1", launchEnv: { A: "1" } };
+    await assert.rejects(host.createThread(request), /disk full/);
+    assert.deepEqual(typesOf(host), []);
+    assert.equal(host.orchestrator.launchConfig("thread-1"), null);
+    launchConfigs.save = save;
+    await host.createThread(request);
+    assert.deepEqual(typesOf(host), ["thread.created"]);
+    assert.deepEqual(host.orchestrator.launchConfig("thread-1"), { launchEnv: { A: "1" } });
+    await host.stop();
+  });
+
   it("resolves a project's launcher env for OpenCode's shared server", async () => {
     const opencode = createScriptedAdapter({ id: "opencode" });
     const host = createTestHost({ adapters: { opencode } });
@@ -3055,6 +3095,22 @@ describe("orchestrator — the thread index", () => {
     assert.deepEqual(await host.orchestrator.readHistory(threadId, {}), page, "the same request answers again");
   });
 
+  it("a history block that does not read back whole is INDEX_UNAVAILABLE, never the end of the history", async (t) => {
+    const { host } = await indexedHost(t);
+    const threadId = await host.createThread();
+    await seedTurn(host, "h-1");
+    await bulkActivities(host, "h-1", 600, threadId);
+    const { readEventRange } = host.store;
+    host.store.readEventRange = async () => ({ events: [], truncated: true });
+    await assert.rejects(
+      host.orchestrator.readHistory(threadId, {}),
+      (error: unknown) => isAgentChatCommandError(error) && error.code === "INDEX_UNAVAILABLE" && error.status === 503
+    );
+    host.store.readEventRange = readEventRange;
+    assert.ok((await host.orchestrator.readHistory(threadId, {})).items.length > 0, "the same request answers again");
+    await host.stop();
+  });
+
   it("walks one monster turn back in blocks of 400 — contiguous, lossless, no row twice", async (t) => {
     const { host } = await indexedHost(t);
     const threadId = await host.createThread();
@@ -3209,6 +3265,51 @@ describe("orchestrator — the thread index", () => {
     assert.deepEqual(messages, ["user:v-1", "user:v-2", "user:n-3", "user:n-4"]);
     assert.ok(!page.items.some((item) => item.id.startsWith("v-3") || item.id.startsWith("v-4")));
     assert.equal(page.page.beforeCursor, null);
+    await host.stop();
+  });
+
+  it("a page of a resumed, rewound thread holds every kept turn's prompt and nothing of a removed one", async (t) => {
+    const { index, host } = await indexedHost(t);
+    const threadId = await host.createThread();
+    const ingest = (id: string, type: AppendableDomainEvent["type"], payload: unknown) =>
+      host.orchestrator.ingestionSink(threadId, [sinkEvent(host, threadId, id, type, payload as never)]);
+    const prompt = (id: string, turnId: string | null) =>
+      ingest(`${id}:message`, "thread.message-sent", { messageId: id, role: "user", text: `prompt ${id}`, streaming: false, turnId });
+    // Requested before the history is replayed, so the live turn is the first by ordinal and the last in the log.
+    await prompt("user:live", null);
+    await ingest("live:start", "thread.turn-start-requested", { turnId: null, messageId: "user:live", interactionMode: "default" });
+    for (const turnId of ["old-1", "old-2", "old-3"]) {
+      await prompt(`user:${turnId}`, turnId);
+      await bulkActivities(host, turnId, 2, threadId);
+      await ingest(`${turnId}:start`, "thread.turn-start-requested", {
+        turnId,
+        messageId: `user:${turnId}`,
+        interactionMode: "default",
+        settled: { state: "completed", completedAt: host.clock.nowIso() }
+      });
+    }
+    await ingest("live:running", "thread.session-set", { session: { status: "running", activeTurnId: "live" } });
+    await bulkActivities(host, "live", 2, threadId);
+    await ingest("live:ready", "thread.session-set", { session: { status: "ready", activeTurnId: null } });
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 3 });
+    await host.settle();
+    await index.drain();
+    const live = index.turnById(threadId, "live");
+    const lastRow = index.itemPosition(threadId, "live-bulk-1");
+    assert.ok(live && lastRow);
+    assert.equal(live.ordinal, 1);
+    const page = await host.orchestrator.readHistory(threadId, {
+      before: encodeHistoryCursor({
+        threadId,
+        beforeAnchorAt: live.requestedAt,
+        beforeTurnId: "live",
+        beforeSeq: lastRow.seq
+      })
+    });
+    assert.deepEqual(
+      page.items.map((item) => item.id),
+      ["user:live", "user:old-1", "old-1-bulk-0", "old-1-bulk-1", "user:old-2", "old-2-bulk-0", "old-2-bulk-1", "live-bulk-0"]
+    );
     await host.stop();
   });
 

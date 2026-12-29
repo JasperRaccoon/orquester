@@ -550,7 +550,7 @@ async fn a_silent_shell_still_runs() {
     stream.handled_all().await;
     assert_eq!(liveness(&host, &id), "monitoring", "a wake's end sweeps nothing");
 
-    // The user's own turn, with the shell silent through it (the 2026-10-23 incident's test suite, its output in a file).
+    // The user's own turn, with the shell silent through it (a test suite, its output in a file).
     turn(&host, &id, "status?").await;
     let first = turn_id(&host.adapter, 0);
     stream.emit("turn.started", json!({ "turnId": first })).await;
@@ -1443,6 +1443,25 @@ async fn prunes_the_dropped_turns_own_checkpoints() {
     stop(&host).await;
 }
 
+/// "a rewind whose refs cannot be deleted still cuts the timeline, and says so"
+#[rt::test]
+async fn a_rewind_whose_refs_cannot_be_deleted_still_cuts_the_timeline() {
+    let host = test_host();
+    let id = thread(&host).await;
+    seed_turn(&host, "p-1", checkpointed(1)).await;
+    seed_turn(&host, "p-2", checkpointed(2)).await;
+    host.checkpoints.prune_above.set(Rc::new(|_| Promise::resolved(Err(Error::new("the box cannot be reached")))));
+
+    revert(&host, &id, 1).await;
+
+    assert_eq!(rollbacks(&host).len(), 1);
+    assert_eq!(reverted_targets(&host), [1]);
+    let rows = activities(&host, &id);
+    assert_eq!(pluck(&rows, "/activityKind"), ["runtime.warning"]);
+    assert_eq!(pluck(&rows, "/payload/detail"), ["the box cannot be reached"]);
+    stop(&host).await;
+}
+
 /// "a target equal to the started turns rolls nothing back and still records the revert"
 #[rt::test]
 async fn a_target_equal_to_the_started_turns_rolls_nothing_back() {
@@ -2216,6 +2235,23 @@ async fn persists_the_launcher_env_at_create() {
     stop(&host).await;
 }
 
+/// "refuses a create whose launch config cannot be saved, and the same create goes through later"
+#[rt::test]
+async fn refuses_a_create_whose_launch_config_cannot_be_saved() {
+    let host = test_host();
+    let request = || TestThreadInput { thread_id: Some("thread-1".to_owned()), launch_env: env([("A", "1")]), ..Default::default() };
+    *host.launch_configs.save_failure.borrow_mut() = Some("disk full".to_owned());
+    let error = host.create_thread(request()).await.unwrap_err();
+    assert!(error.message().contains("disk full"), "{error}");
+    assert!(log(&host, "thread-1").is_empty());
+    assert_eq!(launch_config(&host, "thread-1"), Value::Null);
+    *host.launch_configs.save_failure.borrow_mut() = None;
+    host.create_thread(request()).await.unwrap();
+    assert_eq!(pluck(&log(&host, "thread-1"), "/type"), ["thread.created"]);
+    assert_eq!(launch_config(&host, "thread-1"), json!({ "launchEnv": { "A": "1" } }));
+    stop(&host).await;
+}
+
 /// "resolves a project's launcher env for OpenCode's shared server"
 #[rt::test]
 async fn resolves_a_projects_launcher_env() {
@@ -2708,6 +2744,22 @@ async fn a_failed_index_read_is_index_unavailable() {
     indexed.finish().await;
 }
 
+/// "a history block that does not read back whole is INDEX_UNAVAILABLE, never the end of the history"
+#[rt::test]
+async fn a_history_block_that_does_not_read_back_whole_is_index_unavailable() {
+    let indexed = indexed_host();
+    let host = &indexed.host;
+    let id = thread(host).await;
+    seed_turn(host, "h-1", SETTLED).await;
+    bulk_activities(host, Some("h-1"), 600, &id, 0).await;
+    host.store.truncate_at(&id, 0);
+    let refusal = refused(host.orchestrator.read_history(&id, Default::default()).await, "INDEX_UNAVAILABLE");
+    assert_eq!(refusal.status(), 503);
+    host.store.truncate_at(&id, usize::MAX);
+    assert!(!list(&history(host, &id, Default::default()).await["items"]).is_empty(), "the same request answers again");
+    indexed.finish().await;
+}
+
 /// "walks one monster turn back in blocks of 400 — contiguous, lossless, no row twice"
 #[rt::test]
 async fn walks_one_monster_turn_back_in_blocks_of_400() {
@@ -2838,6 +2890,42 @@ async fn leaves_a_reverts_cut_out_of_the_block() {
     assert_eq!(message_ids(&page["items"]), ["user:v-1", "user:v-2", "user:n-3", "user:n-4"]);
     assert!(!ids(&page["items"]).iter().any(|id| id.starts_with("v-3") || id.starts_with("v-4")));
     assert_eq!(page["page"]["beforeCursor"], Value::Null);
+    indexed.finish().await;
+}
+
+/// "a page of a resumed, rewound thread holds every kept turn's prompt and nothing of a removed one"
+#[rt::test]
+async fn a_page_of_a_resumed_rewound_thread_holds_every_kept_prompt() {
+    let indexed = indexed_host();
+    let host = &indexed.host;
+    let id = thread(host).await;
+    let step = async |step: String, r#type: &str, payload: Value| ingest(host, &id, &step, r#type, payload).await;
+    let prompt = |id: &str, turn_id: Option<&str>| json!({ "messageId": id, "role": "user", "text": format!("prompt {id}"), "streaming": false, "turnId": turn_id });
+    // Requested before the history is replayed, so the live turn is the first by ordinal and the last in the log.
+    step("live:message".to_owned(), "thread.message-sent", prompt("user:live", None)).await;
+    let start = json!({ "turnId": null, "messageId": "user:live", "interactionMode": "default" });
+    step("live:start".to_owned(), "thread.turn-start-requested", start).await;
+    for turn_id in ["old-1", "old-2", "old-3"] {
+        let message_id = format!("user:{turn_id}");
+        step(format!("{turn_id}:message"), "thread.message-sent", prompt(&message_id, Some(turn_id))).await;
+        bulk_activities(host, Some(turn_id), 2, &id, 0).await;
+        let settled = json!({ "state": "completed", "completedAt": host.clock.now_iso() });
+        let replayed = json!({ "turnId": turn_id, "messageId": message_id, "interactionMode": "default", "settled": settled });
+        step(format!("{turn_id}:start"), "thread.turn-start-requested", replayed).await;
+    }
+    step("live:running".to_owned(), "thread.session-set", json!({ "session": { "status": "running", "activeTurnId": "live" } })).await;
+    bulk_activities(host, Some("live"), 2, &id, 0).await;
+    step("live:ready".to_owned(), "thread.session-set", json!({ "session": { "status": "ready", "activeTurnId": null } })).await;
+    revert(host, &id, 3).await;
+    indexed.index.drain().await;
+    let live = indexed.index.turn_by_id(&id, "live").unwrap();
+    let last_row = indexed.index.item_position(&id, "live-bulk-1").unwrap();
+    assert_eq!(live.ordinal, 1);
+    let page = history(host, &id, before(&cursor(&id, &live.requested_at, "live", last_row.seq))).await;
+    assert_eq!(
+        ids(&page["items"]),
+        ["user:live", "user:old-1", "old-1-bulk-0", "old-1-bulk-1", "user:old-2", "old-2-bulk-0", "old-2-bulk-1", "live-bulk-0"]
+    );
     indexed.finish().await;
 }
 

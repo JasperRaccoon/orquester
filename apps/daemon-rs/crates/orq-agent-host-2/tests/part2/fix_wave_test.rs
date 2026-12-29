@@ -120,6 +120,32 @@ async fn a_failed_send_turn_settles_the_session() {
     host.stop().await.unwrap();
 }
 
+/// a failed sendTurn settles the session instead of leaving it starting — a send the host's own stop tears down is no failure of the turn
+#[rt::test]
+async fn a_send_the_hosts_own_stop_tears_down_is_no_failure() {
+    let host = host();
+    let thread_id = new_thread(&host).await;
+    let (sending, asked) = (Rc::new(Deferred::new()), Rc::new(Deferred::new()));
+    let (stopped, reached) = (sending.clone(), asked.clone());
+    host.adapter.overrides.send_turn.set(Rc::new(move |_| {
+        reached.resolve(());
+        let stopped = stopped.promise();
+        rt::spawn(async move {
+            stopped.await;
+            Err(Error::new("the session was stopped"))
+        })
+    }));
+    turn(&host, &thread_id, "go").await;
+    asked.promise().await;
+    host.orchestrator.begin_teardown();
+    sending.resolve(());
+    host.settle().await.unwrap();
+
+    assert_eq!(activities(&host.store, &thread_id), Vec::<Value>::new());
+    assert_eq!(host.store.head(&thread_id).session.status, ThreadSessionStatus::Starting, "the next host settles it");
+    host.stop().await.unwrap();
+}
+
 /// deleting a thread tells its open streams — delivers the terminal deletion event to subscribers
 #[rt::test]
 async fn deleting_a_thread_delivers_the_terminal_event() {

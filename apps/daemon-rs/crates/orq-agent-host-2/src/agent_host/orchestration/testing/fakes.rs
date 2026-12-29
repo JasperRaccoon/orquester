@@ -535,6 +535,8 @@ pub struct FakeCheckpointService {
     pub capture_baseline: Override<dyn Fn(CaptureBaselineInput) -> Promise<Result<Option<CaptureResult>>>>,
     /// Run before `capture_turn_end` answers.
     pub turn_end_gate: Override<dyn Fn() -> Promise<()>>,
+    /// Replaces `prune_above` alone.
+    pub prune_above: Override<dyn Fn(PruneAboveInput) -> Promise<Result<()>>>,
     /// Replaces `delete_thread_refs` alone.
     pub delete_thread_refs: Override<dyn Fn(DeleteThreadRefsInput) -> Promise<Result<()>>>,
 }
@@ -606,6 +608,9 @@ impl CheckpointService for FakeCheckpointService {
         Promise::resolved(Ok(self.diff.borrow().clone()))
     }
     fn prune_above(&self, input: PruneAboveInput) -> Promise<Result<()>> {
+        if let Some(prune_above) = self.prune_above.get() {
+            return prune_above(input);
+        }
         if let Some(replacement) = self.replacement() {
             return replacement.prune_above(input);
         }
@@ -721,6 +726,8 @@ pub fn create_test_id_gen() -> Rc<TestIdGen> {
 #[derive(Default)]
 pub struct MemoryLaunchConfigStore {
     pub entries: RefCell<IndexMap<String, ThreadLaunchConfig>>,
+    /// Why every `save` fails, while set.
+    pub save_failure: RefCell<Option<String>>,
 }
 #[async_trait(?Send)]
 impl LaunchConfigStore for MemoryLaunchConfigStore {
@@ -728,6 +735,9 @@ impl LaunchConfigStore for MemoryLaunchConfigStore {
         Ok(self.entries.borrow().get(thread_id).cloned())
     }
     async fn save(&self, thread_id: &str, config: &ThreadLaunchConfig) -> Result<()> {
+        if let Some(failure) = &*self.save_failure.borrow() {
+            return Err(Error::new(failure.clone()));
+        }
         self.entries.borrow_mut().insert(thread_id.to_owned(), config.clone());
         Ok(())
     }

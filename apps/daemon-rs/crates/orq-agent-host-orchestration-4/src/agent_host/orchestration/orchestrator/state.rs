@@ -332,7 +332,8 @@ pub(crate) struct Core {
 
     /// By thread id: when an undelivered wake stops counting.
     pub pending_wake_timers: RefCell<IndexMap<String, Timer>>,
-    /// When `begin_teardown` ran (ISO).
+    /// When this host's teardown began, before any adapter is torn down (`begin_teardown`, or the intentional stop's marking pass; ISO); `None` while it
+    /// serves, and again when that stop is aborted (`clear_continuation_markers`).
     pub teardown_started_at: RefCell<Option<String>>,
     /// The continuations waiting to try their start again, by thread id.
     pub continuation_retry_timers: RefCell<IndexMap<String, Timer>>,
@@ -341,8 +342,6 @@ pub(crate) struct Core {
     pub goal_resume_pending: RefCell<IndexSet<String>>,
     /// The goal resumes under way, chained.
     pub goal_resumes: RefCell<Promise<()>>,
-    /// True once `mark_threads_for_continuation` ran and its markers still stand: this host is going away.
-    pub handover_started: Cell<bool>,
     /// When the hold lease runs out (epoch ms); `None` while nobody asks for a hold.
     pub goal_hold_until: Cell<Option<i64>>,
     pub goal_hold_timer: RefCell<Option<Timer>>,
@@ -404,7 +403,6 @@ impl Core {
                 continuation_retry_timers: RefCell::default(),
                 goal_resume_pending: RefCell::default(),
                 goal_resumes: RefCell::new(Promise::resolved(())),
-                handover_started: Cell::new(false),
                 goal_hold_until: Cell::new(None),
                 goal_hold_timer: RefCell::default(),
                 goals_held: RefCell::default(),

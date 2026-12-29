@@ -6,6 +6,7 @@ use super::session::box_lost;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::CopyPagesOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::{ForkConversationInput, ForkCut};
+use orq_agent_host_orchestration_1::agent_host::ingestion::text_boundary::head_of_text;
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::{AgentChatCommandError, command_rejected, invalid_command, thread_not_found};
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::{
     ContinuationTranscriptInput, FORK_TRANSCRIPT_MAX_BYTES, ForkTranscriptInput, build_continuation_transcript, build_fork_transcript, continuation_detail,
@@ -92,7 +93,7 @@ impl Core {
                     let full_title =
                         self.runtime(&owner).and_then(|runtime| self.head_of(&runtime)).map_or_else(|| owner.clone(), |head| head.title.clone());
                     let owner_title =
-                        if str16::len(&full_title) > 60 { format!("{}…", str16::slice(&full_title, 0, 59)) } else { full_title };
+                        if str16::len(&full_title) > 60 { format!("{}…", head_of_text(&full_title, 59)) } else { full_title };
                     let refusal = AgentChatCommandError::new(
                         AgentChatErrorCode::CommandRejected,
                         format!("That conversation is already open in \"{owner_title}\". Close that tab first, or open a new conversation."),
@@ -170,9 +171,11 @@ impl Core {
             events.push(self.build_event.build(&thread_id, ThreadSessionSetPayload { session, turn: None, origin: rt::Origin::new() }, at()));
         }
         // Persisted BEFORE the thread exists on the wire: the very first turn may start a session, and it must already see the launcher env.
+        // A create whose config cannot be saved is refused: the chat would lose its box, profile and environment at the next host start.
         *runtime.launch.borrow_mut() = Some(launch.clone());
         if let Err(error) = self.launch_configs.save(&thread_id, &launch).await {
-            self.logger.warn(&format!("agent-host: failed to persist the launch config for {thread_id}"), Some((&error).into()));
+            *runtime.launch.borrow_mut() = None;
+            return Err(error);
         }
         let committed = {
             let (core, runtime) = (self.clone(), runtime.clone());
@@ -689,8 +692,8 @@ impl Core {
 pub(crate) fn parse_profile_fallback(raw: Option<&HostThreadProfileFallback>) -> Option<HostThreadProfileFallback> {
     let raw = raw.filter(|raw| !str16::trim(&raw.notice).is_empty())?;
     Some(HostThreadProfileFallback {
-        previous_profile_id: str16::slice(&raw.previous_profile_id, 0, 128).into_owned(),
-        notice: str16::slice(&raw.notice, 0, 500).into_owned(),
+        previous_profile_id: head_of_text(&raw.previous_profile_id, 128).into_owned(),
+        notice: head_of_text(&raw.notice, 500).into_owned(),
     })
 }
 

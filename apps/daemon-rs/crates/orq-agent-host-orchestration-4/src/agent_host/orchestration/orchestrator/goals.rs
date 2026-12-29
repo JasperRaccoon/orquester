@@ -21,9 +21,9 @@ rt::string_enum! {
 }
 
 impl Core {
-    /// This host is stopping, or `/stop` marked its threads: a resume still owed keeps its mark for the next host.
+    /// This host is stopping, or its teardown has begun ([`Core::teardown_started_at`]): a resume still owed keeps its mark for the next host.
     pub(crate) fn host_stopping(self: &Rc<Self>) -> bool {
-        self.stopped.get() || self.handover_started.get()
+        self.stopped.get() || self.teardown_started_at.borrow().is_some()
     }
 
     /// Resume every thread in [`Core::goal_resume_pending`], chained on [`Core::goal_resumes`]. Only once the gate is open.
