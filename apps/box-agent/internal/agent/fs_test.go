@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +37,37 @@ func TestRenameNoReplace(t *testing.T) {
 		t.Fatalf("the moved file holds %q", got)
 	}
 	if _, err := os.Lstat(path("tmp")); !os.IsNotExist(err) {
+		t.Fatalf("the source is still there: %v", err)
+	}
+}
+
+func TestClaimAndRename(t *testing.T) {
+	dir := t.TempDir()
+	from, taken, free := filepath.Join(dir, "tmp"), filepath.Join(dir, "taken"), filepath.Join(dir, "free")
+	for path, content := range map[string]string{from: "mine", taken: "theirs"} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := claimAndRename(from, taken); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("rename over a file: %v, want ErrExist", err)
+	}
+	if got, _ := os.ReadFile(taken); string(got) != "theirs" {
+		t.Fatalf("the file at the target became %q", got)
+	}
+	if err := claimAndRename(filepath.Join(dir, "missing"), free); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("rename of a missing file: %v, want ErrNotExist", err)
+	}
+	if _, err := os.Lstat(free); !os.IsNotExist(err) {
+		t.Fatalf("a failed rename left its claim behind: %v", err)
+	}
+	if err := claimAndRename(from, free); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(free); string(got) != "mine" {
+		t.Fatalf("the moved file holds %q", got)
+	}
+	if _, err := os.Lstat(from); !os.IsNotExist(err) {
 		t.Fatalf("the source is still there: %v", err)
 	}
 }

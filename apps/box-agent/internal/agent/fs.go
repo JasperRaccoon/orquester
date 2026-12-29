@@ -159,6 +159,12 @@ func renameNoReplace(from, to string) error {
 	if errors.Is(err, fs.ErrExist) {
 		return err
 	}
+	return claimAndRename(from, to)
+}
+
+// claimAndRename is renameNoReplace without hard links. A failed rename takes
+// the claimed name back.
+func claimAndRename(from, to string) error {
 	claim, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
