@@ -1976,6 +1976,7 @@ dependencies = [
  "orq-config-3",
  "orq-contracts-1",
  "orq-mcp-1",
+ "orq-mcp-3",
  "orq-mcp-4",
  "orq-root-1",
  "orq-root-6",

@@ -1,16 +1,11 @@
 //! What scheduled-prompts.test.ts (ported beside its host, in orq-adapter-codex-7) leaves out: a repeated id, and the routes' refusals.
 use super::*;
 use crate::agent_chat::scheduled_prompt_routes::{ScheduledPromptRouteDeps, register_scheduled_prompt_routes};
-use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{HtmlRenderReference, agent_chat_routes};
-use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonEventListener, DaemonOutcome, DaemonResponse, HtmlPreview, HtmlPreviewRequest, HtmlRenderPublishRequest, UploadAttachmentMeta,
-    UploadAttachmentResponse,
-};
-use rt::Error;
+use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
+use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
+use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use rt::date::Date;
-use rt::stream::Readable;
 use serde_json::json as object;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -50,41 +45,19 @@ impl Clock for Still {
     }
 }
 
-/// An idle chat whose host refuses every turn.
-#[derive(Default)]
-struct RefusingHost {
-    posts: Cell<usize>,
-}
-#[async_trait(?Send)]
-impl DaemonApi for RefusingHost {
-    async fn request(&self, method: DaemonMethod, _: &str, _: DaemonRequestOptions) -> Result<DaemonResponse> {
-        if method == DaemonMethod::Get {
-            let session = object!({ "status": "ready", "activeTurnId": null });
-            let body = object!({ "head": { "session": session }, "pending": { "approvals": [], "userInputs": [] }, "recentTurns": [] });
-            return Ok(DaemonResponse { status: 200, body });
-        }
-        self.posts.set(self.posts.get() + 1);
-        assert!(self.posts.get() < 5, "posted over and over");
+/// The API of an idle chat whose host refuses every turn, and how many it was asked for.
+fn refusing_host() -> (Rc<FakeDaemonApi>, Rc<Cell<usize>>) {
+    let session = object!({ "status": "ready", "activeTurnId": null });
+    let head = object!({ "head": { "session": session }, "pending": { "approvals": [], "userInputs": [] }, "recentTurns": [] });
+    let posts = Rc::new(Cell::new(0));
+    let asked = posts.clone();
+    let refuse = move |_: &_| {
+        asked.set(asked.get() + 1);
+        assert!(asked.get() < 5, "posted over and over");
         Ok(DaemonResponse { status: 409, body: object!({ "error": { "code": "COMMAND_REJECTED", "message": "No." } }) })
-    }
-    async fn upload_attachment(&self, _: &str, _: UploadAttachmentMeta, _: Readable) -> Result<UploadAttachmentResponse> {
-        Err(Error::new("unused"))
-    }
-    fn subscribe(&self, _: DaemonEventListener) -> Subscription {
-        Subscription::new(|| {})
-    }
-    async fn publish_html_render(&self, _: HtmlRenderPublishRequest) -> Result<DaemonOutcome<HtmlRenderReference>> {
-        Err(Error::new("unused"))
-    }
-    async fn preview_html_render(&self, _: HtmlPreviewRequest) -> Result<DaemonOutcome<HtmlPreview>> {
-        Err(Error::new("unused"))
-    }
-    fn fs_root(&self) -> String {
-        "/w".to_owned()
-    }
-    fn workspaces_dir(&self) -> String {
-        "/w".to_owned()
-    }
+    };
+    let api = FakeDaemonApi::new().on(DaemonMethod::Get, "*", DaemonResponse { status: 200, body: head }).on_fn(DaemonMethod::Post, "*", refuse);
+    (api, posts)
 }
 
 fn scheduler_of(chat: &Rc<Chat>) -> Rc<ChatScheduledPrompts> {
@@ -98,12 +71,12 @@ async fn a_refusal_ends_every_record_of_a_repeated_id() {
     let record = object!({ "id": "p", "createdAt": date::iso(NOW), "sendAt": date::iso(NOW), "input": "hi", "state": "scheduled", "attempts": 0 });
     let prompt: ScheduledPrompt = json::from_value(record).unwrap();
     chat.set_scheduled_prompts("s1", &[prompt.clone(), prompt.clone()]);
-    let (scheduler, host) = (scheduler_of(&chat), Rc::new(RefusingHost::default()));
+    let (scheduler, (api, posts)) = (scheduler_of(&chat), refusing_host());
     scheduler.start();
-    scheduler.attach_api(host.clone());
+    scheduler.attach_api(api);
     scheduler.wake("s1");
     scheduler.idle().await;
-    assert_eq!(host.posts.get(), 1);
+    assert_eq!(posts.get(), 1);
     let failed = ScheduledPrompt { state: ScheduledPromptState::Failed, error: Some("No.".into()), attempts: 1, ..prompt };
     assert_eq!(*chat.prompts.borrow(), [failed.clone(), failed]);
     scheduler.stop();

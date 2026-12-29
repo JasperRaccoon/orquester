@@ -26,6 +26,7 @@ orq-root-6.workspace = true
 orq-workflows-1.workspace = true
 
 [dev-dependencies]
+orq-mcp-3.workspace = true
 
 [lints]
 workspace = true
