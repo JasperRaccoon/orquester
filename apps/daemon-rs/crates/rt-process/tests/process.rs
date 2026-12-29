@@ -463,3 +463,14 @@ no
         );
     });
 }
+
+#[test]
+fn a_listener_that_panics_does_not_keep_close_waiting() {
+    run_test(false, async {
+        let child = spawn("sh", &["-c", "echo out; sleep 0.05"], SpawnOptions::default()).unwrap();
+        child.stdout().on_data(|_| panic!("on data"));
+        child.on_exit(|_, _| panic!("on exit"));
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(60), child.close_event()).await;
+        assert_eq!(closed.expect("closed").unwrap().code, Some(0));
+    });
+}

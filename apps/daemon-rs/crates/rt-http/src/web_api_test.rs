@@ -338,3 +338,19 @@ fn fetch_can_be_replaced() {
         assert_eq!(fetch("x", ()).await.unwrap_err().message(), "Failed to parse URL from x");
     });
 }
+
+#[test]
+fn a_reader_is_told_when_the_source_panics() {
+    run_test(true, async {
+        let at_once = UnderlyingSource::new().pull(|_| panic!("at once"));
+        let later = UnderlyingSource::new().pull_async(|_| async {
+            tick().await;
+            panic!("later")
+        });
+        for source in [at_once, later] {
+            let stream = ReadableStream::new(source);
+            let read = tokio::time::timeout(std::time::Duration::from_secs(60), stream.get_reader().unwrap().read()).await;
+            assert_eq!(read.expect("the read is over").unwrap_err().message(), "The source of the stream panicked");
+        }
+    });
+}

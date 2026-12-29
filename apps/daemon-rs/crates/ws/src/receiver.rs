@@ -8,6 +8,7 @@ use rt::stream::{Callback, Writable, WritableOptions};
 use rt::Error;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 pub(crate) struct ReceiverOptions {
@@ -201,10 +202,22 @@ impl Parser {
         let (this, w) = (self.clone(), w.clone());
         tokio::task::spawn_local(async move {
             after_microtasks(12).await;
-            this.emit(event);
-            this.state.set(State::Info);
-            this.run(&w, done);
+            this.go_on(|| {
+                this.emit(event);
+                this.state.set(State::Info);
+                this.run(&w, done);
+            });
         });
+    }
+    /// Goes on with `f`, in a task of its own. When a listener panics there nothing is received any more, so the connection ends
+    /// and whoever waits for its close is told.
+    fn go_on(&self, f: impl FnOnce()) {
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(f)) {
+            if let Some(ws) = self.websocket() {
+                ws.terminate();
+            }
+            resume_unwind(panic);
+        }
     }
     fn emit(&self, event: Event) {
         let Some(ws) = self.websocket() else { return };
@@ -339,15 +352,17 @@ impl Parser {
         let Some(extension) = self.options.extension.clone() else { return done.ok() };
         let (this, w) = (self.clone(), w.clone());
         extension.decompress(data, self.fin.get(), move |inflated| {
-            let next = match inflated {
-                Err(failure) => Next::Fail(failure),
-                Ok(data) => this.inflated(data),
-            };
-            match next {
-                Next::Fail(_) => this.fail(next, done),
-                Next::Defer(event) => this.defer(&w, event, done),
-                _ => this.run(&w, done),
-            }
+            this.go_on(|| {
+                let next = match inflated {
+                    Err(failure) => Next::Fail(failure),
+                    Ok(data) => this.inflated(data),
+                };
+                match next {
+                    Next::Fail(_) => this.fail(next, done),
+                    Next::Defer(event) => this.defer(&w, event, done),
+                    _ => this.run(&w, done),
+                }
+            });
         });
     }
     fn inflated(&self, data: Bytes) -> Next {

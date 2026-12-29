@@ -597,3 +597,20 @@ fn a_generator_stops_with_its_stream() {
     });
     assert!(dropped.get());
 }
+
+#[test]
+fn a_panic_in_a_listener_or_a_source_does_not_keep_the_end_of_the_stream_waiting() {
+    run_test(true, async {
+        let read = crate::fs::create_read_stream(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"), Default::default());
+        read.on_data(|_| panic!("a listener"));
+        let source = Readable::from_stream(generator::generator(|_| async {
+            tick().await;
+            panic!("a source")
+        }));
+        source.on_data(|_| {});
+        for stream in [read.stream(), source.stream()] {
+            let over = tokio::time::timeout(std::time::Duration::from_secs(60), finished(&stream)).await;
+            assert_eq!(over.expect("the end is told").unwrap_err().code(), Some("ERR_STREAM_PREMATURE_CLOSE"));
+        }
+    });
+}

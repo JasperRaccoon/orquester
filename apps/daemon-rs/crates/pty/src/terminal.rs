@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
@@ -225,7 +226,8 @@ impl Inner {
 
     fn emit_text(&self, text: String) {
         if !text.is_empty() {
-            self.data.emit(&text);
+            // A listener that panics, which is reported there, must not end the terminal: its exit is still waited for.
+            let _ = catch_unwind(AssertUnwindSafe(|| self.data.emit(&text)));
         }
     }
 

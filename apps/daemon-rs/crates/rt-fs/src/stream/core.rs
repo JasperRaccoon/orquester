@@ -10,6 +10,7 @@ use rt_core::promise::after_microtasks;
 use rt_core::{Error, next_tick};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 pub(crate) const DEFAULT_HWM: usize = 64 * 1024;
@@ -437,13 +438,17 @@ impl Core {
         }
         drop(gone);
     }
+    /// A listener that panics breaks the stream: it is destroyed, or whoever waits for its end would wait for ever.
     pub fn emit(self: &Rc<Self>, ev: Ev, payload: &Payload) -> bool {
         let now = self.listeners[ev as usize].borrow().clone();
         for l in &now {
             if l.once {
                 self.off(ev, l.id);
             }
-            (l.f)(payload);
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| (l.f)(payload))) {
+                self.destroy(None);
+                resume_unwind(panic);
+            }
         }
         if let (true, Ev::Error, Payload::Error(e)) = (now.is_empty(), ev, payload) {
             uncaught(e);

@@ -1,9 +1,10 @@
 //! `Readable.from` and `Readable.fromWeb`.
 use super::{Bytes, Callback, IntoChunk, Readable, ReadableOptions};
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use rt_core::abort::AbortSignal;
 use rt_core::{Result, next_tick, spawn};
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::pin::Pin;
 use std::rc::Rc;
 use tokio::sync::Notify;
@@ -58,7 +59,15 @@ impl Source {
     pub fn read(self: &Rc<Self>, stream: &Readable) {
         let Some(chunks) = self.take() else { return };
         let (this, stream) = (self.clone(), stream.clone());
-        spawn(async move { this.run(chunks, &stream).await }).detach();
+        spawn(async move {
+            if let Err(panic) = AssertUnwindSafe(this.run(chunks, &stream)).catch_unwind().await {
+                // The source is gone with its panic, and gives no end.
+                this.over();
+                stream.destroy();
+                resume_unwind(panic);
+            }
+        })
+        .detach();
     }
     fn take(&self) -> Option<Chunks> {
         let mut state = self.state.borrow_mut();

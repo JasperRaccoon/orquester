@@ -13,6 +13,7 @@ use rt_core::{Error, Result, next_tick};
 use rt_fs::stream::{Readable, Writable};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::{Rc, Weak};
 
 /// The events, apart from the streams: a stream's `close` listener may hold these without a cycle.
@@ -252,12 +253,12 @@ impl ChildProcess {
             s.destroy();
         }
         self.events.ended.set(Some(status));
-        match &error {
+        let told = catch_unwind(AssertUnwindSafe(|| match &error {
             Some(e) => self.events.error(e),
             None => {
                 self.events.exit.emit(&status);
             }
-        }
+        }));
         let c = self.clone();
         next_tick(move || {
             for s in c.stdio.iter().flatten().filter(|s| s.readable()) {
@@ -265,6 +266,10 @@ impl ChildProcess {
             }
         });
         self.events.maybe_close();
+        // `close` comes whatever a listener of the exit did: others wait for it.
+        if let Err(panic) = told {
+            resume_unwind(panic);
+        }
     }
     fn record(&self, status: ExitStatus) {
         self.signal_code.set(status.signal);

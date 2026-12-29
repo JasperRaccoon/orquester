@@ -6,9 +6,11 @@ use futures::{FutureExt, Stream};
 use rt_core::promise::tick;
 use rt_core::{Deferred, Error, Promise, Result, spawn};
 use rt_fs::stream::Readable;
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
@@ -144,11 +146,12 @@ impl Core {
         }
         self.pulling.set(true);
         let pull = self.pull.borrow().clone();
-        let result = pull.map(|f| f(&Controller(self.clone())));
+        let result = catch_unwind(AssertUnwindSafe(|| pull.map(|f| f(&Controller(self.clone())))));
+        let result = result.unwrap_or_else(|panic| self.source_panicked(panic));
         let this = self.clone();
         spawn(async move {
             let result = match result {
-                Some(r) => r.await,
+                Some(r) => AssertUnwindSafe(r).catch_unwind().await.unwrap_or_else(|panic| this.source_panicked(panic)),
                 None => Ok(()),
             };
             tick().await;
@@ -163,6 +166,11 @@ impl Core {
             }
         })
         .detach();
+    }
+    /// Whoever reads is told, instead of waiting for a chunk that never comes.
+    fn source_panicked(&self, panic: Box<dyn Any + Send>) -> ! {
+        self.error(&Error::new("The source of the stream panicked"));
+        resume_unwind(panic)
     }
     fn shift(self: &Rc<Self>) -> Option<Bytes> {
         let chunk = self.queue.borrow_mut().pop_front()?;

@@ -153,3 +153,21 @@ fn the_master_does_not_leak_into_other_children() {
         finish(&term, |_| {}).await;
     });
 }
+
+#[test]
+fn a_listener_that_panics_does_not_end_the_terminal() {
+    run_test(false, async {
+        let term = sh("echo first; read line; echo $line");
+        let (writes, first) = (term.clone(), Cell::new(true));
+        term.on_data(move |_| {
+            if first.replace(false) {
+                writes.write("second\n");
+                panic!("a listener");
+            }
+        });
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(60), finish(&term, |_| {})).await;
+        let (output, exit) = ended.expect("the exit is told");
+        assert!(output.contains("second"), "{output}");
+        assert_eq!(exit.exit_code, 0);
+    });
+}
