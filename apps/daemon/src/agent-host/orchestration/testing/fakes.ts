@@ -47,7 +47,7 @@ import type {
   ThreadTail,
   TurnDiffSummary
 } from "../../services.ts";
-import type { AdapterLogger } from "../../adapter.ts";
+import type { AdapterLogger, Clock, IdGen } from "../../adapter.ts";
 import { mergeSessionBinding } from "../../store/binding.ts";
 import { joinToolOutput, toolOutputWindow } from "../../store/tool-output.ts";
 import type { LaunchConfigStore, ThreadLaunchConfig } from "../launch-config.ts";
@@ -265,10 +265,6 @@ export function createFakeThreadStore(): FakeThreadStore {
       return lastSeqOf(threadId);
     },
 
-    async logLength(threadId: string): Promise<number> {
-      return logBytesOf(threadId);
-    },
-
     /**
      * The real store's rules: validated through `parseFoldSnapshotFile` after
      * a JSON round trip, and refused when it claims more of the log than
@@ -450,8 +446,6 @@ export function createFakeIngestion(input: {
         await input.sink(event.threadId, events);
       }
     },
-    async flushTurn(): Promise<void> {},
-    async finalizeReasoning(): Promise<void> {},
     async flushThread(): Promise<void> {},
     async forget(): Promise<void> {},
     async drain(): Promise<void> {}
@@ -593,9 +587,7 @@ export function createRecordingLogger(): RecordingLogger {
 // Deterministic clock and ids
 // ---------------------------------------------------------------------------
 
-export interface TestClock {
-  now(): Date;
-  nowIso(): string;
+export interface TestClock extends Clock {
   advance(ms: number): void;
   set(ms: number): void;
 }
@@ -614,11 +606,7 @@ export function createTestClock(startMs = 0): TestClock {
   };
 }
 
-export function createTestIdGen(): {
-  eventId(): string;
-  messageId(prefix: string): string;
-  uuid(): string;
-} {
+export function createTestIdGen(): IdGen {
   let counter = 0;
   const next = (): number => {
     counter += 1;
