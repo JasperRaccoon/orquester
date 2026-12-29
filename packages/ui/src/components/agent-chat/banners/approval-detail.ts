@@ -85,12 +85,15 @@ export interface ResolvedApprovalDetail {
   isDiff: boolean;
 }
 
-/** Some line is a hunk header or a change; a `---`/`+++` file header alone is neither. */
+/**
+ * Some line is a hunk header or a change. A `---`/`+++` file header alone is neither, nor is a bare
+ * `---`: in a command or a file body that is a YAML or Markdown separator.
+ */
 function looksLikeDiff(text: string): boolean {
-  return (
-    text.split("\n").some((line) => line.startsWith("@@")) ||
-    diffLineTones(text).some((tone) => tone === "added" || tone === "removed")
-  );
+  const tones = diffLineTones(text);
+  return text
+    .split("\n")
+    .some((line, index) => line.startsWith("@@") || (line !== "---" && (tones[index] === "added" || tones[index] === "removed")));
 }
 
 export function resolveApprovalDetail(
