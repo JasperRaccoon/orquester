@@ -68,6 +68,8 @@ export interface DeviceForwardTarget {
 
 export interface DeviceForwardsDeps {
   link: DeviceForwardLink | null;
+  /** Whether the lease still holds its device. */
+  live(leaseId: string): boolean;
   /** The lease's wanted forwards changed: persist them with it. */
   changed(leaseId: string, forwards: readonly DevicePortForward[]): void;
   logger: Pick<Console, "info" | "warn">;
@@ -80,11 +82,6 @@ const MIN_DEVICE_PORT = 1024;
 const MAX_PORT = 65_535;
 /** How long Metro's `/status` may take to answer. */
 const METRO_PROBE_MS = 3_000;
-
-interface Active {
-  forward: DevicePortForward;
-  listener: DeviceListener | null;
-}
 
 export function sameMachine(a: DeviceMachine, b: DeviceMachine): boolean {
   return a.kind === b.kind && (a.kind === "host" || a.boxId === (b as { boxId: string }).boxId);
@@ -111,8 +108,8 @@ function validPort(value: unknown, min: number): value is number {
 export class DeviceForwards {
   /** Wanted forwards by lease (the lease record's). */
   private readonly wanted = new Map<string, DevicePortForward[]>();
-  /** What listens now, by lease and device port. */
-  private readonly active = new Map<string, Map<number, Active>>();
+  /** What listens now, by lease and device port (null: a forward that needs no listener). */
+  private readonly active = new Map<string, Map<number, DeviceListener | null>>();
   /** One change at a time per lease. */
   private readonly queues = new Map<string, Promise<unknown>>();
 
@@ -134,11 +131,19 @@ export class DeviceForwards {
       if (!validPort(forward.devicePort, MIN_DEVICE_PORT)) throw new DeviceError("INVALID_ARGUMENT", `The device port must be a whole number from ${MIN_DEVICE_PORT} to ${MAX_PORT}.`);
       if (!validPort(forward.targetPort, 1)) throw new DeviceError("INVALID_ARGUMENT", `The project port must be a whole number from 1 to ${MAX_PORT}.`);
       const current = this.wanted.get(target.lease.id) ?? [];
+      const replaced = current.find((entry) => entry.devicePort === forward.devicePort);
       const others = current.filter((entry) => entry.devicePort !== forward.devicePort);
       if (others.length >= MAX_FORWARDS_PER_LEASE) throw new DeviceError("INVALID_ARGUMENT", `A device holds at most ${MAX_FORWARDS_PER_LEASE} port forwards. Remove one first.`);
       await this.closeOne(target, forward.devicePort, { unreverse: false });
-      const active = await this.apply(target, forward);
-      this.activeOf(target.lease.id).set(forward.devicePort, active);
+      let listener: DeviceListener | null;
+      try {
+        listener = await this.apply(target, forward);
+      } catch (error) {
+        // The one it was to replace stays the lease's: it is made again.
+        if (replaced) await this.applyAgain(target, replaced);
+        throw error;
+      }
+      this.activeOf(target.lease.id).set(forward.devicePort, listener);
       this.setWanted(target.lease.id, [...others, forward].sort((a, b) => a.devicePort - b.devicePort));
       return this.list(target.lease.id);
     });
@@ -162,14 +167,10 @@ export class DeviceForwards {
       const active = this.activeOf(target.lease.id);
       for (const forward of this.wanted.get(target.lease.id) ?? []) {
         const current = active.get(forward.devicePort);
-        if (current && (current.listener === null || (await current.listener.alive()))) continue;
-        await current?.listener?.close().catch(() => undefined);
+        if (current === null || (current && (await current.alive()))) continue;
+        await current?.close().catch(() => undefined);
         active.delete(forward.devicePort);
-        try {
-          active.set(forward.devicePort, await this.apply(target, forward));
-        } catch (error) {
-          this.deps.logger.warn(`[devices] the forward of port ${forward.devicePort} to ${target.hostLabel} could not be made again: ${errorText(error)}`);
-        }
+        await this.applyAgain(target, forward);
       }
     }).then(
       () => undefined,
@@ -188,6 +189,8 @@ export class DeviceForwards {
     if (sameMachine(target.machine, project)) return null;
     if (this.list(target.lease.id).some((entry) => entry.devicePort === DEVICE_METRO_PORT)) return null;
     if (!(await metroRunning(() => link.connect(project, DEVICE_METRO_PORT)))) return null;
+    // The device may have been closed meanwhile.
+    if (!this.deps.live(target.lease.id)) return null;
     try {
       const forwards = await this.add(target, { devicePort: DEVICE_METRO_PORT, auto: true });
       this.deps.logger.info(`[devices] Metro forwarded to ${target.hostLabel} (port ${DEVICE_METRO_PORT})`);
@@ -203,12 +206,13 @@ export class DeviceForwards {
    * `adb reverse` rules go too; null: the device is gone (lost), nothing to undo on it.
    */
   close(leaseId: string, target: DeviceForwardTarget | null): Promise<void> {
-    if (!this.wanted.has(leaseId) && !this.active.has(leaseId)) return Promise.resolve();
+    // A change still queued may be making the lease's first forward.
+    if (!this.wanted.has(leaseId) && !this.active.has(leaseId) && !this.queues.has(leaseId)) return Promise.resolve();
     return this.serial(leaseId, async () => {
       for (const devicePort of [...(this.active.get(leaseId)?.keys() ?? [])]) {
         if (target) await this.closeOne(target, devicePort, { unreverse: true });
         else {
-          await this.active.get(leaseId)?.get(devicePort)?.listener?.close().catch(() => undefined);
+          await this.active.get(leaseId)?.get(devicePort)?.close().catch(() => undefined);
           this.active.get(leaseId)?.delete(devicePort);
         }
       }
@@ -222,15 +226,25 @@ export class DeviceForwards {
 
   /** Shutdown: stop listening (the wanted lists stay with their leases; a restart makes them again). */
   async dispose(): Promise<void> {
-    for (const forwards of this.active.values()) {
-      for (const active of forwards.values()) await active.listener?.close().catch(() => undefined);
+    for (const listeners of this.active.values()) {
+      for (const listener of listeners.values()) await listener?.close().catch(() => undefined);
     }
     this.active.clear();
   }
 
   // -------------------------------------------------------------------------
 
-  private async apply(target: DeviceForwardTarget, forward: DevicePortForward): Promise<Active> {
+  /** Make a wanted forward again; one that cannot be made stays wanted for the next {@link ensure}. */
+  private async applyAgain(target: DeviceForwardTarget, forward: DevicePortForward): Promise<void> {
+    try {
+      this.activeOf(target.lease.id).set(forward.devicePort, await this.apply(target, forward));
+    } catch (error) {
+      this.deps.logger.warn(`[devices] the forward of port ${forward.devicePort} to ${target.hostLabel} could not be made again: ${errorText(error)}`);
+    }
+  }
+
+  /** Listen (when the device's machine is not the project's) and point the device at it; resolves the listener. */
+  private async apply(target: DeviceForwardTarget, forward: DevicePortForward): Promise<DeviceListener | null> {
     const link = this.deps.link;
     if (!link) throw new DeviceError("UNAVAILABLE", "Port forwards need the Ephemeral AI VMs plugin, which is unavailable right now.");
     if (!target.machine) throw new DeviceError("INVALID_ARGUMENT", `${target.hostLabel} takes no port forwards.`);
@@ -256,19 +270,19 @@ export class DeviceForwards {
         throw new DeviceError("UNAVAILABLE", `adb reverse for port ${forward.devicePort} failed on ${target.hostLabel}: ${(result.stderr || result.stdout).trim().split(/\r?\n/).at(-1) || `exit ${result.exitCode}`}.`);
       }
     }
-    return { forward, listener };
+    return listener;
   }
 
   private async closeOne(target: DeviceForwardTarget, devicePort: number, options: { unreverse: boolean }): Promise<void> {
-    const active = this.active.get(target.lease.id)?.get(devicePort);
+    const listener = this.active.get(target.lease.id)?.get(devicePort);
     this.active.get(target.lease.id)?.delete(devicePort);
-    await active?.listener?.close().catch(() => undefined);
+    await listener?.close().catch(() => undefined);
     if (options.unreverse && target.lease.platform === "android" && target.lease.deviceId !== null) {
       await target.adb(["-s", target.lease.deviceId, "reverse", "--remove", `tcp:${devicePort}`]).catch(() => undefined);
     }
   }
 
-  private activeOf(leaseId: string): Map<number, Active> {
+  private activeOf(leaseId: string): Map<number, DeviceListener | null> {
     let active = this.active.get(leaseId);
     if (!active) {
       active = new Map();

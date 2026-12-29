@@ -320,7 +320,7 @@ impl DeviceService {
             placeable: Some(Rc::new(move |host| host_allowed(host, access.as_deref()))),
         });
         Rc::new_cyclic(|this: &Weak<Self>| {
-            let saving = this.clone();
+            let (saving, holding) = (this.clone(), leases.clone());
             Self {
                 events: Emitter::new(),
                 hosts,
@@ -330,6 +330,7 @@ impl DeviceService {
                 thumbnails: DeviceThumbnails::new(DeviceThumbnailsDeps { now: now.clone(), fetch: deps.thumbnail_fetch.clone() }),
                 forwards: DeviceForwards::new(DeviceForwardsDeps {
                     link: deps.forward_link.clone(),
+                    live: Rc::new(move |lease_id| holding.borrow().iter().any(|lease| lease.id == lease_id && is_live_lease(lease))),
                     logger: logger.clone(),
                     changed: Rc::new(move |lease_id, forwards| {
                         if let Some(service) = saving.upgrade() {
@@ -378,7 +379,6 @@ impl DeviceService {
             settings: self.deps.settings_store.clone(),
             leases: self.leases.clone(),
             hosts: self.hosts.clone(),
-            logger: self.logger.clone(),
         });
         for factory in &self.deps.factories {
             if let Err(error) = factory.start(ctx.clone()).await {
@@ -470,7 +470,6 @@ struct FactoryContext {
     settings: Rc<DeviceSettingsStore>,
     leases: Rc<RefCell<Vec<StoredDeviceLease>>>,
     hosts: Rc<DeviceHostRegistry>,
-    logger: Rc<dyn Logger>,
 }
 impl DeviceHostFactoryContext for FactoryContext {
     fn settings(&self) -> DevicesSettings {
@@ -484,9 +483,6 @@ impl DeviceHostFactoryContext for FactoryContext {
     }
     fn remove_host(&self, host_id: &str) {
         self.hosts.remove(host_id);
-    }
-    fn logger(&self) -> Rc<dyn Logger> {
-        self.logger.clone()
     }
 }
 

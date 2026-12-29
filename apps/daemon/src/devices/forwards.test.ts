@@ -113,6 +113,65 @@ test("a device on its project's machine needs no forward; one whose host goes lo
   }
 });
 
+test("a device closed while its first forward is being made leaves nothing listening", async () => {
+  for (const during of ["connect", "listen"] as const) {
+    const { link, listens } = fakeLink({ kind: "host" }, true);
+    let reached!: () => void;
+    const there = new Promise<void>((resolve) => (reached = resolve));
+    let go!: () => void;
+    const gone = new Promise<void>((resolve) => (go = resolve));
+    let answered!: (stream: Duplex) => void;
+    const probed = new Promise<Duplex>((resolve) => (answered = resolve));
+    const slow: DeviceForwardLink = {
+      ...link,
+      async connect(machine, port) {
+        if (during === "connect") await (reached(), gone);
+        const stream = await link.connect(machine, port);
+        answered(stream);
+        return stream;
+      },
+      async listen(...args) {
+        if (during === "listen") await (reached(), gone);
+        return link.listen(...args);
+      }
+    };
+    const { host } = jasperHost();
+    const t = await startTestDeviceService({ factories: [new FakeHostFactory("byo", ["android"], [host])], settings: ANDROID, deps: { forwardLink: slow } });
+    try {
+      const { lease } = await t.service.toolOpen("t1", { platform: "android" }, signal());
+      await there;
+      const closing = t.service.releaseLease(lease.id, "agent");
+      if (during === "connect") await closing;
+      go();
+      await closing;
+      // The probe ends with its answer; what follows it is done by the next turn.
+      const probe = await probed;
+      if (!probe.closed) await once(probe, "close");
+      await immediate();
+      assert.deepEqual(listens.map((entry) => entry.closed), during === "connect" ? [] : [true]);
+    } finally {
+      await t.cleanup();
+    }
+  }
+});
+
+test("a forward whose replacement fails is made again", async () => {
+  const { link, listens } = fakeLink({ kind: "host" }, false);
+  const { host } = jasperHost();
+  const t = await startTestDeviceService({ factories: [new FakeHostFactory("byo", ["android"], [host])], settings: ANDROID, deps: { forwardLink: link } });
+  try {
+    const { lease } = await t.service.toolOpen("t1", { platform: "android" }, signal());
+    const forwards = await t.service.addLeaseForward(lease.id, { devicePort: 3000, targetPort: 3001 });
+    host.runImpl = async (_command, args) => ({ exitCode: args.includes("tcp:21001") ? 1 : 0, stdout: "", stderr: "" });
+    await assert.rejects(t.service.addLeaseForward(lease.id, { devicePort: 3000, targetPort: 4000 }), /adb reverse for port 3000 failed/);
+    assert.deepEqual(t.service.leaseForwards(lease.id), forwards);
+    assert.deepEqual(listens.map((entry) => entry.closed), [true, true, false]);
+    assert.equal(host.runs.at(-1)!.args.join(" "), `-s ${lease.deviceId} reverse tcp:3000 tcp:21002`);
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test("a client of a loopback listener that is gone before the upstream opened closes the upstream", async () => {
   const link = createDeviceForwardLink({ boxes: () => null, threadProject: () => null });
   for (const reset of [true, false]) {

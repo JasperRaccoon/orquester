@@ -245,7 +245,12 @@ export class DeviceService implements DeviceToolsPort {
     this.logger = deps.logger ?? console;
     this.actionLog = new DeviceActionLog({ now: () => new Date(this.nowMs()) });
     this.thumbnails = new DeviceThumbnails({ now: () => this.nowMs(), ...(deps.thumbnailFetch ? { fetch: deps.thumbnailFetch } : {}) });
-    this.forwards = new DeviceForwards({ link: deps.forwardLink ?? null, logger: this.logger, changed: (leaseId, forwards) => this.saveForwards(leaseId, forwards) });
+    this.forwards = new DeviceForwards({
+      link: deps.forwardLink ?? null,
+      live: (leaseId) => this.leases.some((lease) => lease.id === leaseId && isLiveLease(lease)),
+      logger: this.logger,
+      changed: (leaseId, forwards) => this.saveForwards(leaseId, forwards)
+    });
     this.pool = new DevicePool({
       store: deps.poolStore ?? new DevicePoolStore({ file: null, logger: this.logger }),
       hosts: this.hosts,
@@ -283,8 +288,7 @@ export class DeviceService implements DeviceToolsPort {
       settings: () => this.settings(),
       activeLeases: (hostId) => this.leases.filter((lease) => lease.hostId === hostId && isLiveLease(lease)),
       addHost: (host) => this.hosts.add(host),
-      removeHost: (hostId) => this.hosts.remove(hostId),
-      logger: this.logger
+      removeHost: (hostId) => this.hosts.remove(hostId)
     };
     for (const factory of this.deps.factories) {
       await factory.start(ctx).catch((error) => this.logger.error(`[devices] the ${factory.kind} host factory failed to start`, errorText(error)));

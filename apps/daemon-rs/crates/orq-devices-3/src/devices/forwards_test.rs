@@ -2,7 +2,8 @@
 use super::super::test_support::{close, factory, of, open_android};
 use super::super::testing::{FakeDeviceHost, FakeHostFactory, TestDeviceService, TestDeviceServiceOptions, start_test_device_service};
 use super::*;
-use orq_api_5::api_pkg::{DeviceHostKind, DevicePlatform};
+use super::super::service::ReleaseLeaseOptions;
+use orq_api_5::api_pkg::{DeviceHostKind, DeviceLeaseCloseReason, DevicePlatform};
 use orq_devices_1::devices::host::{DeviceHost, DeviceHostTool};
 use rt::Promise;
 use rt::json::Value;
@@ -31,15 +32,41 @@ impl DeviceListener for FakeListener {
     }
 }
 
+/// The call a [`FakeLink`] holds until the test lets it go on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    Connect,
+    Listen,
+}
+struct Hold {
+    during: Held,
+    reached: Deferred<()>,
+    go: Deferred<()>,
+}
+
 /// A link whose project is on `project`, where Metro answers when `metro`; it records listens and closes.
 struct FakeLink {
     project: DeviceMachine,
     metro: bool,
+    hold: Option<Hold>,
+    /// The first stream [`DeviceForwardLink::connect`] gave.
+    probe: Deferred<Duplex>,
     next: Cell<u16>,
     listens: RefCell<Vec<Rc<FakeListener>>>,
 }
 fn fake_link(project: DeviceMachine, metro: bool) -> Rc<FakeLink> {
-    Rc::new(FakeLink { project, metro, next: Cell::new(21_000), listens: RefCell::default() })
+    holding_link(project, metro, None)
+}
+fn holding_link(project: DeviceMachine, metro: bool, hold: Option<Hold>) -> Rc<FakeLink> {
+    Rc::new(FakeLink { project, metro, hold, probe: Deferred::new(), next: Cell::new(21_000), listens: RefCell::default() })
+}
+impl FakeLink {
+    async fn held(&self, call: Held) {
+        if let Some(hold) = self.hold.as_ref().filter(|hold| hold.during == call) {
+            hold.reached.resolve(());
+            hold.go.promise().await;
+        }
+    }
 }
 #[async_trait(?Send)]
 impl DeviceForwardLink for FakeLink {
@@ -47,7 +74,9 @@ impl DeviceForwardLink for FakeLink {
         self.project.clone()
     }
     async fn connect(&self, _machine: &DeviceMachine, port: u16) -> rt::Result<Duplex> {
+        self.held(Held::Connect).await;
         let (mine, theirs) = Duplex::pair();
+        self.probe.resolve(mine.clone());
         let answer = if self.metro && port == 8081 {
             "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\npackager-status:running"
         } else {
@@ -58,6 +87,7 @@ impl DeviceForwardLink for FakeLink {
         Ok(mine)
     }
     async fn listen(&self, machine: &DeviceMachine, port: u16, _upstream: DeviceUpstream, options: DeviceListenOptions) -> rt::Result<Rc<dyn DeviceListener>> {
+        self.held(Held::Listen).await;
         let listening = if options.exact { port } else { self.next.replace(self.next.get() + 1) };
         let entry = Rc::new(FakeListener { machine: machine.clone(), port, exact: options.exact, listening, closed: Cell::new(false) });
         self.listens.borrow_mut().push(entry.clone());
@@ -161,6 +191,66 @@ async fn the_projects_own_machine_needs_no_forward_and_a_lost_host_closes_them()
     assert_eq!(u.service.remove_lease_forward(&lease.id, 3000).await.unwrap(), []);
     assert!(other.listens.borrow()[0].closed.get());
     u.cleanup().await.unwrap();
+}
+
+/// a device closed while its first forward is being made leaves nothing listening
+#[rt::test]
+async fn a_device_closed_while_its_first_forward_is_being_made_leaves_nothing_listening() {
+    for during in [Held::Connect, Held::Listen] {
+        let (reached, go) = (Deferred::new(), Deferred::new());
+        let hold = Hold { during, reached: reached.clone(), go: go.clone() };
+        let link = holding_link(DeviceMachine::Host, true, Some(hold));
+        let (host, _) = jasper_host();
+        let t = start(&link, &jasper_factory(&host)).await;
+        let lease = open_android(&t, "t1").await.unwrap().lease;
+        reached.promise().await;
+        let release = {
+            let (service, id) = (t.service.clone(), lease.id.clone());
+            rt::spawn(async move { service.release_lease(&id, DeviceLeaseCloseReason::Agent, ReleaseLeaseOptions::default()).await.map(drop) })
+        };
+        if during == Held::Connect {
+            release.clone().await;
+        } else {
+            rt::promise::after_microtasks(20).await;
+        }
+        go.resolve(());
+        release.await;
+        // The probe ends with its answer; what follows it is done by the next turn.
+        let probe = link.probe.promise().await;
+        if !probe.destroyed() {
+            let closed = Deferred::new();
+            let ended = closed.clone();
+            probe.once_close(move || {
+                ended.resolve(());
+            });
+            closed.promise().await;
+        }
+        rt::promise::after_microtasks(50).await;
+        let closed: Vec<bool> = link.listens.borrow().iter().map(|entry| entry.closed.get()).collect();
+        assert_eq!(closed, if during == Held::Connect { vec![] } else { vec![true] }, "{during:?}");
+        t.cleanup().await.unwrap();
+    }
+}
+
+/// a forward whose replacement fails is made again
+#[rt::test]
+async fn a_forward_whose_replacement_fails_is_made_again() {
+    let link = fake_link(DeviceMachine::Host, false);
+    let (host, _) = jasper_host();
+    let t = start(&link, &jasper_factory(&host)).await;
+    let lease = open_android(&t, "t1").await.unwrap().lease;
+    let forwards = t.service.add_lease_forward(&lease.id, ask(3000, Some(3001))).await.unwrap();
+    host.run_impl.replace(Rc::new(|_, args| {
+        let exit_code = if args.iter().any(|arg| arg == "tcp:21001") { 1 } else { 0 };
+        Box::pin(async move { Ok(DeviceCommandResult { exit_code, ..Default::default() }) })
+    }));
+    let error = t.service.add_lease_forward(&lease.id, ask(3000, Some(4000))).await.unwrap_err();
+    assert!(error.message().contains("adb reverse for port 3000 failed"), "{error}");
+    assert_eq!(t.service.lease_forwards(&lease.id).unwrap(), forwards);
+    assert_eq!(link.listens.borrow().iter().map(|entry| entry.closed.get()).collect::<Vec<_>>(), [true, true, false]);
+    let last = host.runs.borrow().last().unwrap().args.join(" ");
+    assert_eq!(last, format!("-s {} reverse tcp:3000 tcp:21002", lease.device_id.unwrap()));
+    t.cleanup().await.unwrap();
 }
 
 /// Not in the TS suite: this host's own loopback listener pipes both ways past a half close, takes another port only when it may, and
