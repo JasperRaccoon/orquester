@@ -15,13 +15,12 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::WORKFLOW_RECORD_SCHEMA;
 use orq_workflows_1::workflows::contracts::{
-    Clock, ClockTimer, CreateTempProject, ListRunsOptions, MintId, NodeExecutionContext, NodeExecutor, NodeResult, PersistedRun, ProjectContext,
+    CreateTempProject, ListRunsOptions, MintId, NodeExecutionContext, NodeExecutor, NodeResult, PersistedRun, ProjectContext,
     ProjectOps, RunStore, SandboxExit, SandboxHandle, SandboxRunner, SandboxSpawnRequest, SandboxWaitOptions, SecretResolver, WorkflowLogger,
     WorkflowStore,
 };
 use orq_workflows_2::workflows::run_context::to_run_summary;
 use orq_workflows_2::workflows::summary::RunSummaries;
-use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, mkdir};
 use rt::json::{self, Map, Value};
@@ -68,112 +67,7 @@ impl<A, R> Patched<A, R> {
 
 // Time
 
-/// How many steps every ready task takes per turn. A `setImmediate` turn first drains ALL of Node's microtasks, however long the promise
-/// chain; here each link between two tasks takes a step of its own.
-const STEPS_PER_TURN: usize = 25;
-
-/// `flush()`: lets every pending promise chain run (30 macrotask turns; no wall-clock wait).
-pub async fn flush() {
-    flush_rounds(30).await
-}
-
-/// `flush(rounds)`.
-pub async fn flush_rounds(rounds: usize) {
-    for _ in 0..rounds {
-        rt::promise::after_microtasks(STEPS_PER_TURN).await;
-        rt::promise::tick().await;
-    }
-}
-
-struct ManualTimer {
-    at: i64,
-    seq: u64,
-    f: Box<dyn FnOnce()>,
-}
-
-/// An ISO instant in ms. Panics when it is none.
-#[track_caller]
-fn instant(text: &str) -> i64 {
-    rt::date::parse_ms(text).unwrap_or_else(|| panic!("ManualClock: {text} is no date"))
-}
-
-/// A clock that only moves when told to; timers fire in order, promise chains settling between them.
-pub struct ManualClock {
-    current: Cell<i64>,
-    seq: Cell<u64>,
-    /// Shared with each timer's `cancel`.
-    timers: Rc<RefCell<Vec<ManualTimer>>>,
-}
-impl ManualClock {
-    /// A clock at 2026-09-28T10:00:00.000Z.
-    pub fn new() -> Rc<Self> {
-        Self::starting_at("2026-09-28T10:00:00.000Z")
-    }
-    /// A clock at `start`, an ISO instant.
-    #[track_caller]
-    pub fn starting_at(start: &str) -> Rc<Self> {
-        Rc::new(Self { current: Cell::new(instant(start)), seq: Cell::new(0), timers: Rc::default() })
-    }
-    /// Move time forward by `ms`, firing every timer due on the way (and those they arm within the window).
-    pub async fn advance(&self, ms: i64) {
-        let target = self.current.get() + ms;
-        flush().await;
-        while self.fire_due(target) {
-            flush().await;
-        }
-        self.current.set(target);
-        flush().await;
-    }
-    /// [`ManualClock::advance`] without letting any promise chain settle.
-    pub fn advance_sync(&self, ms: i64) {
-        let target = self.current.get() + ms;
-        while self.fire_due(target) {}
-        self.current.set(target);
-    }
-    /// Moves to the first timer due by `target` and fires it; false when there is none.
-    fn fire_due(&self, target: i64) -> bool {
-        let due = {
-            let mut timers = self.timers.borrow_mut();
-            let due = timers.iter().enumerate().filter(|(_, timer)| timer.at <= target).min_by_key(|(_, timer)| (timer.at, timer.seq));
-            due.map(|(index, _)| index).map(|index| timers.remove(index))
-        };
-        let Some(due) = due else { return false };
-        self.current.set(self.current.get().max(due.at));
-        (due.f)();
-        true
-    }
-    /// Delays (ms from now) of every armed timer, soonest first.
-    pub fn pending(&self) -> Vec<i64> {
-        let mut delays: Vec<_> = self.timers.borrow().iter().map(|timer| timer.at - self.current.get()).collect();
-        delays.sort();
-        delays
-    }
-    /// Jump the wall clock without firing anything (a daemon that was down).
-    pub fn jump(&self, ms: i64) {
-        self.current.set(self.current.get() + ms);
-    }
-    /// [`ManualClock::jump`], to an ISO instant.
-    #[track_caller]
-    pub fn jump_to(&self, to: &str) {
-        self.current.set(instant(to));
-    }
-}
-impl Clock for ManualClock {
-    fn now(&self) -> Date {
-        Date::from_ms(self.current.get())
-    }
-    fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        let seq = self.seq.get();
-        self.seq.set(seq + 1);
-        self.timers.borrow_mut().push(ManualTimer { at: self.current.get() + ms.max(0), seq, f });
-        let timers = self.timers.clone();
-        ClockTimer::new(move || {
-            let index = timers.borrow().iter().position(|timer| timer.seq == seq);
-            // Dropped outside the borrow.
-            let _cancelled = index.map(|index| timers.borrow_mut().remove(index));
-        })
-    }
-}
+pub use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock as ManualClock, flush, flush_async_rounds as flush_rounds};
 
 /// A line a [`SilentLogger`] kept.
 #[derive(Clone, Debug, PartialEq)]

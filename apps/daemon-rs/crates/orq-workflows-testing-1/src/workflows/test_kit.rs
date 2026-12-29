@@ -207,7 +207,7 @@ impl Env {
     pub fn new(workflows: Vec<Rc<Workflow>>, prefix: &str) -> Self {
         use super::testing::fakes::*;
         Self(HarnessOptions {
-            clock: Some(ManualClock::new()),
+            clock: Some(ManualClock::starting_at("2026-09-28T10:00:00.000Z")),
             run_store: Some(InMemoryRunStore::new()),
             store: Some(InMemoryWorkflowStore::new(workflows)),
             secrets: Some(InMemorySecretStore::new()),

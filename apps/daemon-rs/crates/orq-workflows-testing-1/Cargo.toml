@@ -16,6 +16,7 @@ orq-mcp-3.workspace = true
 orq-workflows-1.workspace = true
 orq-workflows-2.workspace = true
 orq-workflows-3.workspace = true
+orq-workflows-agent-1.workspace = true
 orq-workflows-nodes-1.workspace = true
 
 [dev-dependencies]
