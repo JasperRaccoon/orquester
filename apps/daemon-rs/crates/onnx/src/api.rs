@@ -1,6 +1,7 @@
 //! ONNX Runtime's C API (`onnxruntime_c_api.h`, API version 30), out of the shared library the
 //! `onnxruntime-node` package ships.
 use rt_core::{Error, Result, npm};
+use rt_fs::os;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr;
@@ -128,16 +129,11 @@ pub fn library_path() -> Result<PathBuf> {
     }
     let not_found = |what: String| Error::new(what).with_code("MODULE_NOT_FOUND");
     let package = npm::package_dir("onnxruntime-node").ok_or_else(|| not_found("Cannot find package 'onnxruntime-node'".into()))?;
-    let (platform, files): (_, &[&str]) = match std::env::consts::OS {
-        "macos" => ("darwin", &["libonnxruntime.1.dylib", "libonnxruntime.1.30.0.dylib"]),
-        other => (other, &["libonnxruntime.so.1"]),
+    let files: &[&str] = match os::platform() {
+        "darwin" => &["libonnxruntime.1.dylib", "libonnxruntime.1.30.0.dylib"],
+        _ => &["libonnxruntime.so.1"],
     };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    let dir = package.join("bin/napi-v6").join(platform).join(arch);
+    let dir = package.join("bin/napi-v6").join(os::platform()).join(os::arch());
     let found = files.iter().map(|f| dir.join(f)).find(|p| p.is_file());
     found.ok_or_else(|| not_found(format!("Cannot find module '{}'", dir.join(files[0]).display())))
 }

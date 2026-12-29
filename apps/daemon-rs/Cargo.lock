@@ -1248,6 +1248,7 @@ dependencies = [
  "libloading",
  "regress",
  "rt-core",
+ "rt-fs",
  "rt-js",
  "serde_json",
  "sha2",
