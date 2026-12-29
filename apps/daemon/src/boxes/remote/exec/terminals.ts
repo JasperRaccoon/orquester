@@ -854,6 +854,10 @@ export class BoxAwareSessionManager implements ISessionManager {
     return this.host.liveAccountIds();
   }
 
+  unclaimedPanes(): string[] {
+    return this.host.unclaimedPanes();
+  }
+
   persistIndexNow(): void {
     this.host.persistIndexNow();
   }

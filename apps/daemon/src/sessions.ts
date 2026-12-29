@@ -134,6 +134,11 @@ export interface ISessionManager {
   /** Account ids currently in use by a running session (for the idle-account refresher). */
   liveAccountIds(): Set<string>;
   /**
+   * Panes that survived a boot whose index could not be read: alive, in no list, their account
+   * unknown. Known once `reattach()` has settled; none on a backend whose terminals end with it.
+   */
+  unclaimedPanes(): string[];
+  /**
    * Ask for an immediate write of the reattach index. Exists because a second
    * owner of the same file (the agent-chat tabs)
    * contributes records through {@link SessionManagerOptions.indexContributor}
@@ -614,6 +619,10 @@ export class SessionManager implements ISessionManager {
       if (s.summary.status === "running" && s.summary.accountId) ids.add(s.summary.accountId);
     }
     return ids;
+  }
+
+  unclaimedPanes(): string[] {
+    return unclaimedPanesOf(this.indexPreserved);
   }
 
   /**
@@ -1256,6 +1265,10 @@ export class LocalSessionManager implements ISessionManager {
       if (s.summary.status === "running" && s.summary.accountId) ids.add(s.summary.accountId);
     }
     return ids;
+  }
+
+  unclaimedPanes(): string[] {
+    return [];
   }
 
   /** No durable store here; the hot in-memory ring is the only scrollback. */

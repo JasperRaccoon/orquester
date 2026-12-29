@@ -484,6 +484,11 @@ pub trait ISessionManager {
     async fn reattach(&self) -> Result<()>;
     /// Account ids currently in use by a running session (for the idle-account refresher).
     fn live_account_ids(&self) -> IndexSet<String>;
+    /// Panes that survived a boot whose index could not be read: alive, in no list, their account unknown. Known once `reattach()` has
+    /// settled; none on a backend whose terminals end with it.
+    fn unclaimed_panes(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Ask for an immediate write of the reattach index. Exists because a second owner of the same file (the agent-chat tabs) contributes
     /// records through [`SessionManagerOptions::index_contributor`] and must be able to make a change durable without becoming a second
     /// writer.
@@ -1148,6 +1153,9 @@ impl ISessionManager for SessionManager {
     }
     fn live_account_ids(&self) -> IndexSet<String> {
         self.sessions.live_account_ids()
+    }
+    fn unclaimed_panes(&self) -> Vec<String> {
+        unclaimed_panes_of(&self.index_preserved.borrow())
     }
     fn persist_index_now(&self) {
         if let Some(me) = self.me.upgrade() {

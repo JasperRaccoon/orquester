@@ -277,6 +277,9 @@ class FakePty implements ISessionManager {
   liveAccountIds(): Set<string> {
     return new Set();
   }
+  unclaimedPanes(): string[] {
+    return [];
+  }
   persistIndexNow(): void {
     this.persisted++;
   }

@@ -203,6 +203,9 @@ impl ISessionManager for ChatAwareSessionManager {
         ids.extend(self.chat.live_account_ids());
         ids
     }
+    fn unclaimed_panes(&self) -> Vec<String> {
+        self.pty.unclaimed_panes()
+    }
     fn persist_index_now(&self) {
         self.pty.persist_index_now();
     }

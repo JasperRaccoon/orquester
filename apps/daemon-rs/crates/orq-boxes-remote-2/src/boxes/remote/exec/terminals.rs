@@ -1138,6 +1138,9 @@ impl ISessionManager for BoxAwareSessionManager {
         // Box terminals are plain shells: they hold no account (and box sessions never refresh).
         self.host.live_account_ids()
     }
+    fn unclaimed_panes(&self) -> Vec<String> {
+        self.host.unclaimed_panes()
+    }
     fn persist_index_now(&self) {
         self.host.persist_index_now();
     }

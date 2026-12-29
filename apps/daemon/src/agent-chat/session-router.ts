@@ -213,6 +213,10 @@ export class ChatAwareSessionManager implements ISessionManager {
     return ids;
   }
 
+  unclaimedPanes(): string[] {
+    return this.pty.unclaimedPanes();
+  }
+
   // boxes: refresh scheduling. A session whose project lives in a box
   // runs its CLI there with an access token only, so it never refreshes the account: it must not
   // stop the daemon from refreshing. `liveAccountIds()` keeps meaning "in use" (account removal,

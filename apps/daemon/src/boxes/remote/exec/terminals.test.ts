@@ -55,6 +55,7 @@ function hostDouble(): ISessionManager & { created: CreateSessionRequest[]; pers
     shutdown: () => undefined,
     reattach: async () => undefined,
     liveAccountIds: () => new Set<string>(),
+    unclaimedPanes: () => [],
     persistIndexNow() {
       host.persisted += 1;
     }

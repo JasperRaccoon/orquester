@@ -1253,25 +1253,33 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     managedCredentialPath: (agent, id) => join(agentAccounts.homePath(agent, id), CREDENTIAL_FILENAME[agent])
   }).catch((error) => console.error("Model proxy retirement failed", error));
   await agentAccounts.init();
+  // Panes alive without a tab record: their uploads and account homes are still in use.
+  const unclaimedPanes = sessions.unclaimedPanes();
   // After reattach, so a tab still running under a deleted account keeps its
-  // home until it is closed. Best-effort: a sweep error must not block startup.
-  await agentAccounts
-    .pruneOrphanHomes(sessions.liveAccountIds())
-    .then((removed) => {
-      for (const dir of removed) console.warn(`Removed orphan account home ${dir}`);
-    })
-    .catch((error) => console.error("Orphan account home sweep failed", error));
+  // home until it is closed; skipped while a live pane's account is unknown.
+  // Best-effort: a sweep error must not block startup.
+  if (sessionsReattached && unclaimedPanes.length === 0) {
+    await agentAccounts
+      .pruneOrphanHomes(sessions.liveAccountIds())
+      .then((removed) => {
+        for (const dir of removed) console.warn(`Removed orphan account home ${dir}`);
+      })
+      .catch((error) => console.error("Orphan account home sweep failed", error));
+  }
   // boxes: box sessions never refresh, so they never stop the daemon refresher.
   agentAccounts.startRefresher(() => sessions.hostLocalAccountIds());
   // First usage reading only now: managed accounts are loaded and reattached
   // sessions are known (its token-freshness pass consults liveAccountIds()).
   usage.start();
   // Sweep terminal-upload dirs for sessions that didn't survive (orphans from a
-  // crash): keep only dirs whose id matches a now-live session. Best-effort.
-  await sweepOrphanUploads(
-    resolved.daemonDir,
-    new Set(sessions.list().map((s) => s.id))
-  ).catch(() => undefined);
+  // crash): keep only dirs whose id matches a now-live session or pane. Without
+  // the tab records nothing says which are orphans. Best-effort.
+  if (sessionsReattached) {
+    await sweepOrphanUploads(
+      resolved.daemonDir,
+      new Set([...sessions.list().map((s) => s.id), ...unclaimedPanes])
+    ).catch(() => undefined);
+  }
   sessions.lifecycle.on("created", (s: SessionSummary) =>
     broadcaster.publish("sessions", "session.created", s)
   );

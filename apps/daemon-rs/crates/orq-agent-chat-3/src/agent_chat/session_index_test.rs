@@ -378,12 +378,14 @@ async fn tmux_panes_that_survived_a_corrupt_index_are_never_reaped_until_they_en
     let first = boot(&["bash-1"]);
     assert_unreadable(first.reattach().await);
     assert_eq!(unclaimed().await, Some(json!(["bash-1"])));
+    assert_eq!(first.unclaimed_panes(), ["bash-1"], "the boot sweeps learn that the pane is alive");
     first.close_all();
     // The next boot reads the fresh index: the pane is not reaped, and stays listed while it lives.
     let second = boot(&["bash-1", "orphan-2"]);
     second.reattach().await.unwrap();
     assert_eq!(*killed.borrow(), ["orphan-2"], "only a genuine orphan is reaped");
     assert_eq!(unclaimed().await, Some(json!(["bash-1"])));
+    assert_eq!(second.unclaimed_panes(), ["bash-1"]);
     second.close_all();
     // Once it has ended, it leaves the list.
     let third = boot(&[]);

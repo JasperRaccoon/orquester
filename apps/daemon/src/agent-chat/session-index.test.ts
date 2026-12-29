@@ -294,6 +294,7 @@ test("tmux: panes that survived a corrupt index are kept known, never reaped by 
   await quietly(() => assert.rejects(first.reattach(), SessionsIndexUnreadableError));
   await drainSessionIndexWrites(indexPath);
   assert.deepEqual((JSON.parse(await readFile(indexPath, "utf8")) as { unclaimedPanes?: string[] }).unclaimedPanes, ["bash-1"]);
+  assert.deepEqual(first.unclaimedPanes(), ["bash-1"], "the boot sweeps learn that the pane is alive");
   first.closeAll();
   // The next boot reads the fresh index: the pane is not reaped, and stays listed while it lives.
   const second = boot(["bash-1", "orphan-2"]);
@@ -301,6 +302,7 @@ test("tmux: panes that survived a corrupt index are kept known, never reaped by 
   assert.deepEqual(killed, ["orphan-2"], "only a genuine orphan is reaped");
   await drainSessionIndexWrites(indexPath);
   assert.deepEqual((JSON.parse(await readFile(indexPath, "utf8")) as { unclaimedPanes?: string[] }).unclaimedPanes, ["bash-1"]);
+  assert.deepEqual(second.unclaimedPanes(), ["bash-1"]);
   second.closeAll();
   // Once it has ended, it leaves the list.
   const third = boot([]);
