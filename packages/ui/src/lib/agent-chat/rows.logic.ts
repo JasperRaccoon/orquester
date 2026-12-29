@@ -229,9 +229,10 @@ function isProviderInternalUserMessage(message: ThreadMessageItem): boolean {
 }
 
 /**
- * A group qualifies only when a message in it is reasoning;
- * a work row is excluded when it carries `agentSpawn` or
- * `questionAnswer`, is a compaction, or has `tone === "error"`.
+ * What may join a group, a reasoning-bearing one or a plain tool group: a
+ * reasoning message, or a work row that is not one of its own — a spawn, a
+ * delegating call, an answered question, a compaction, an error, a goal, a
+ * published page or a pending image.
  *
  * *T3: `MessagesTimeline.logic.ts:317-327`.*
  */
