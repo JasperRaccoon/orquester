@@ -983,14 +983,7 @@ const listWorkflows = defineTool({
     const projectPath = await listProject(ctx, args.project);
     const body = expectWorkflowOk<ListWorkflowsResponse>(await api.request("GET", workflowRoutes.list, projectPath !== null ? { query: { projectPath } } : undefined));
     const rows = (body.workflows ?? []).map((w) => workflowSummaryView(w, api.workspacesDir));
-    const result: Record<string, unknown> = { workflows: rows };
-    let kept = rows.length;
-    while (kept > 0 && resultBytes(result) > WORKFLOW_RESULT_BUDGET) {
-      kept -= 1;
-      result.workflows = rows.slice(0, kept);
-      result.truncated = true;
-      result.omitted = rows.length - kept;
-    }
+    const result = fitRows({}, "workflows", rows);
     if (result.truncated) result.note = "Workflows past the result size cap were left out: pass project to list fewer.";
     return result;
   }
