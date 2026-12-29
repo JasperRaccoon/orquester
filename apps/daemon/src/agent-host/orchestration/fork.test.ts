@@ -43,7 +43,7 @@ import {
   withForkHandoff,
   type ForkHandoffStore
 } from "./fork.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 import type { ScriptedAdapter } from "./testing/scripted-adapter.ts";
 
 let seq = 0;
@@ -645,11 +645,7 @@ describe("forkThread", () => {
     await host.settle();
 
     const settle = async (status: "error" | "ready") => {
-      await host.orchestrator.ingestionSink("child", [
-        domainEvent("child", host, "thread.session-set", {
-          session: { status, activeTurnId: null, ...(status === "error" ? { lastError: "provider error" } : {}) }
-        })
-      ]);
+      await sessionSet(host, { status, activeTurnId: null, ...(status === "error" ? { lastError: "provider error" } : {}) }, "child");
       await host.settle();
     };
     await host.orchestrator.command("child", "turn", { commandId: cmd(), input: "continue" });
@@ -729,9 +725,7 @@ describe("forkThread", () => {
     const carrier = claude.turnIds.at(-1)!;
     assert.equal((await onDisk()).deliveredTurnId, carrier);
     assert.deepEqual((await onDisk()).fromNewerBuild, { kept: true }, "an unknown field survives the delivery mark");
-    await host.orchestrator.ingestionSink("child", [
-      domainEvent("child", host, "thread.session-set", { session: { status: "error", activeTurnId: null, lastError: "boom" } })
-    ]);
+    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, "child");
     await host.settle();
 
     // The retry carries it again, and completes.

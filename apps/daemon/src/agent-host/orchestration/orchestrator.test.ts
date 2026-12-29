@@ -36,10 +36,14 @@ import { isAgentChatCommandError } from "./errors.ts";
 import { applyEventsChunked } from "./fold-ops.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
 import {
+  callsOf,
+  completeTurn,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
+  gateStart,
   openApproval,
+  sessionSet,
   until,
   type TestHost
 } from "./testing/index.ts";
@@ -660,7 +664,7 @@ describe("orchestrator — a card waiting on the user is never a stall", () => {
     assert.equal(host.orchestrator.summary(threadId)?.hasPendingUserInput, false);
     await advance(10 * 60_000);
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "interruptTurn").map((call) => call.detail),
+      callsOf(host, "interruptTurn"),
       ["turn-wake"]
     );
     assert.equal(cancelRows(host).length, 1);
@@ -805,11 +809,7 @@ describe("orchestrator — interrupt", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "settled-before-stop", "thread.session-set", {
-        session: { status: "ready", activeTurnId: null }
-      })
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     assert.equal(host.orchestrator.summary(threadId)?.latestTurn?.state, "completed");
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
     await host.settle();
@@ -895,9 +895,7 @@ describe("orchestrator — compaction", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
     // Settle the turn so /compact is allowed.
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
 
     // Hold the compaction open so the next /turn genuinely lands during it.
     let releaseCompact: () => void = () => undefined;
@@ -938,9 +936,7 @@ describe("orchestrator — compaction", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
 
     let releaseCompact: () => void = () => undefined;
     const compactGate = new Promise<void>((resolve) => {
@@ -971,9 +967,7 @@ describe("orchestrator — compaction", () => {
       const threadId = await host.createThread();
       await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
       await host.settle();
-      await host.orchestrator.ingestionSink(threadId, [
-        sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-      ]);
+      await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
       // The compaction ends only when the provider is stopped, as an error.
       let asked: () => void = () => undefined;
       const compacting = new Promise<void>((resolve) => (asked = resolve));
@@ -1015,9 +1009,7 @@ describe("orchestrator — compaction", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     let asked: () => void = () => undefined;
     const compacting = new Promise<void>((resolve) => (asked = resolve));
     let open: () => void = () => undefined;
@@ -1040,7 +1032,7 @@ describe("orchestrator — compaction", () => {
     await host.settle();
 
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "interruptTurn").map((call) => call.detail),
+      callsOf(host, "interruptTurn"),
       [null, "turn-2"]
     );
     await host.stop();
@@ -1053,21 +1045,12 @@ describe("orchestrator — compaction", () => {
     await host.settle();
     await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
     await host.settle();
-    let starting: () => void = () => undefined;
-    const started = new Promise<void>((resolve) => (starting = resolve));
-    let release: () => void = () => undefined;
-    const startGate = new Promise<void>((resolve) => (release = resolve));
-    const startSession = host.adapter.startSession.bind(host.adapter);
-    host.adapter.startSession = async (input) => {
-      starting();
-      await startGate;
-      return startSession(input);
-    };
+    const gate = gateStart(host);
 
     await host.orchestrator.command(threadId, "compact", { commandId: cmd() });
-    await started;
+    await until(gate.reached);
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
-    release();
+    gate.release();
     await host.settle();
 
     assert.equal(host.adapter.calls.some((call) => call.kind === "compact"), false);
@@ -1081,9 +1064,7 @@ describe("orchestrator — compaction", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "hello" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: " /Compact " });
     await host.settle();
 
@@ -1117,10 +1098,7 @@ describe("orchestrator — session restart policy", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
 
     await host.orchestrator.command(threadId, "mode", {
       commandId: cmd(),
@@ -1149,10 +1127,7 @@ describe("orchestrator — session restart policy", () => {
     );
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 1, "the running turn lives on");
 
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "next" });
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 2, "the next idle send applies it");
@@ -1183,10 +1158,7 @@ describe("orchestrator — session restart policy", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     // The provider finished: ingestion settles the session (`thread.session-set`, as identity.test does).
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     assert.equal(host.orchestrator.threadContext(threadId)?.session?.activeTurnId ?? null, null, "idle");
     stale = true;
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "continue" });
@@ -1212,10 +1184,7 @@ describe("orchestrator — session restart policy", () => {
     await host.settle();
     assert.equal(starts(), 1, "a running turn is left alone");
 
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "next" });
     await host.settle();
     assert.equal(starts(), 2);
@@ -1239,10 +1208,7 @@ describe("orchestrator — session restart policy", () => {
       payload: { taskId: "t1", taskType: "subagent" }
     } as unknown as RuntimeEvent);
     await new Promise((resolve) => setImmediate(resolve));
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     assert.equal(host.orchestrator.threadContext(threadId)?.session?.activeTurnId ?? null, null, "the turn is over");
     assert.deepEqual(host.orchestrator.backgroundWorkThreadIds(), [threadId], "its subagent still runs");
 
@@ -1258,10 +1224,7 @@ describe("orchestrator — session restart policy", () => {
       payload: { taskId: "t1", taskType: "subagent", status: "completed" }
     } as unknown as RuntimeEvent);
     await new Promise((resolve) => setImmediate(resolve));
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-2-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "now" });
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 2, "restarted once nothing runs");
@@ -1284,10 +1247,7 @@ describe("orchestrator — session restart policy", () => {
     await host.settle();
     assert.equal(host.adapter.calls.filter((call) => call.kind === "startSession").length, 1, "a steer never restarts the session");
 
-    await host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, `turn-end-${threadId}`, "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "resume them" });
     await host.settle();
     const kinds = host.adapter.calls.map((call) => call.kind);
@@ -1454,12 +1414,6 @@ async function seedTurn(
   }
 }
 
-function rollbackDetails(host: TestHost): unknown[] {
-  return host.adapter.calls
-    .filter((call) => call.kind === "rollbackThread")
-    .map((call) => call.detail);
-}
-
 /** The `turnCount` of every `thread.reverted` in the log, in order. */
 function revertedTargets(host: TestHost, threadId = "thread-1"): number[] {
   return (host.store.logs.get(threadId) ?? []).flatMap((event) =>
@@ -1595,7 +1549,7 @@ describe("orchestrator — revert", () => {
         error.code === "COMMAND_REJECTED"
     );
     await host.settle();
-    assert.deepEqual(rollbackDetails(host), []);
+    assert.deepEqual(callsOf(host, "rollbackThread"), []);
     assert.deepEqual(host.checkpoints.pruned, []);
     assert.deepEqual(revertedTargets(host), []);
     await host.stop();
@@ -1614,7 +1568,7 @@ describe("orchestrator — revert", () => {
         isAgentChatCommandError(error) && error.code === "COMMAND_REJECTED"
     );
     await host.settle();
-    assert.deepEqual(rollbackDetails(host), []);
+    assert.deepEqual(callsOf(host, "rollbackThread"), []);
     await host.stop();
   });
 
@@ -1648,7 +1602,7 @@ describe("orchestrator — revert", () => {
     await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
     await host.settle();
 
-    assert.deepEqual(rollbackDetails(host), [
+    assert.deepEqual(callsOf(host, "rollbackThread"), [
       {
         numTurns: 2,
         target: {
@@ -1684,7 +1638,7 @@ describe("orchestrator — revert", () => {
     await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 3 });
     await host.settle();
 
-    assert.deepEqual(rollbackDetails(host), [
+    assert.deepEqual(callsOf(host, "rollbackThread"), [
       {
         numTurns: 1,
         target: {
@@ -1711,7 +1665,7 @@ describe("orchestrator — revert", () => {
     await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 2 });
     await host.settle();
 
-    assert.deepEqual(rollbackDetails(host), [], "nothing to cut, so the provider is not asked");
+    assert.deepEqual(callsOf(host, "rollbackThread"), [], "nothing to cut, so the provider is not asked");
     assert.deepEqual(host.checkpoints.pruned, [
       { threadId, targetTurnCount: 2, droppedTurnCounts: [] }
     ]);
@@ -1788,11 +1742,7 @@ describe("orchestrator — revert", () => {
 
 describe("orchestrator — error state and session stop", () => {
   const errorSession = (host: TestHost, threadId: string) =>
-    host.orchestrator.ingestionSink(threadId, [
-      sinkEvent(host, threadId, "err", "thread.session-set", {
-        session: { status: "error", activeTurnId: null, lastError: "boom" }
-      })
-    ]);
+    sessionSet(host, { status: "error", activeTurnId: null, lastError: "boom" }, threadId);
 
   it("refuses interrupt in an error session while accepting session stop", async () => {
     const host = createTestHost();
@@ -1889,10 +1839,7 @@ describe("orchestrator — error state and session stop", () => {
     const restarted = await host.createThread({ threadId: "thread-restarted" });
     await host.orchestrator.command(restarted, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
-    await host.orchestrator.ingestionSink(restarted, [
-      sinkEvent(host, restarted, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
-    await host.settle();
+    await completeTurn(host, restarted);
     // A permission-mode change at an idle point restarts the session: the
     // thread goes on, and so must what its agent left running.
     await host.orchestrator.command(restarted, "mode", { commandId: cmd(), runtimeMode: "full-access" });
@@ -1995,7 +1942,7 @@ describe("orchestrator — error state and session stop", () => {
     await host.settle();
 
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToUserInput").map((call) => call.detail),
+      callsOf(host, "respondToUserInput"),
       [{ requestId: "q-9", answers: {}, cancel: true }]
     );
     const order = host.adapter.calls.map((call) => call.kind);
@@ -2217,7 +2164,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     await host.orchestrator.command(threadId, "task/stop", { commandId: cmd(), taskId: WF });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "stopTask").map((call) => call.detail),
+      callsOf(host, "stopTask"),
       [{ taskId: WF }]
     );
     const requested = activityEvents(host, threadId).find((row) => row.activityKind === "task-stop.requested");
@@ -2319,9 +2266,7 @@ describe("orchestrator — answering a question", () => {
     });
     await first.settle();
     await openQuestion(first, "codex-async:t:3", { dismissible: true });
-    await first.orchestrator.ingestionSink(threadId, [
-      sinkEvent(first, threadId, "settle", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
-    ]);
+    await sessionSet(first, { status: "ready", activeTurnId: null }, threadId);
     await first.stop();
 
     const next = createTestHost({ store: first.store });
@@ -4008,7 +3953,7 @@ describe("orchestrator — an approval is answered once, whoever answers first",
     await host.settle();
 
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [
         { requestId: "req-1", decision: "accept" },
         { requestId: "req-2", decision: "decline", redirect: true }
@@ -4039,7 +3984,7 @@ describe("orchestrator — an approval is answered once, whoever answers first",
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "stop that", declineApprovals: ["req-1"] });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [
         { requestId: "req-2", decision: "accept" },
         { requestId: "req-1", decision: "decline", redirect: true }
@@ -4132,7 +4077,7 @@ describe("orchestrator — a question is answered once, whoever answers first", 
     );
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToUserInput").map((call) => call.detail),
+      callsOf(host, "respondToUserInput"),
       [{ requestId: "q-1", answers: { "Which branch?": "main" } }]
     );
 
@@ -4207,7 +4152,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     await host.settle();
 
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [{ requestId: "req-sub", decision: "decline", redirect: true, feedback: "use the fixtures dir" }]
     );
     assert.equal(host.adapter.calls.filter((call) => call.kind === "sendTurn").length, sendsBefore, "no steer");
@@ -4238,7 +4183,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [
         { requestId: "req-main", decision: "decline", redirect: true },
         { requestId: "req-sub", decision: "decline", redirect: true, feedback: "stop and summarise" }
@@ -4257,7 +4202,7 @@ describe("orchestrator — a message over a subagent's approval goes to that sub
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "do it later", declineApprovals: ["req-sub"] });
     await host.settle();
     assert.deepEqual(
-      host.adapter.calls.filter((call) => call.kind === "respondToApproval").map((call) => call.detail),
+      callsOf(host, "respondToApproval"),
       [{ requestId: "req-sub", decision: "decline", redirect: true }]
     );
     assert.equal(host.adapter.lastTurn?.input, "do it later");

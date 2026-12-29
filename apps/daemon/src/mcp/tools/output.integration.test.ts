@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { agentChatRoutes } from "@orquester/api/agent-chat";
 import { isAgentChatCommandError } from "../../agent-host/orchestration/errors.ts";
-import { createTestHost, type TestHost } from "../../agent-host/orchestration/testing/index.ts";
+import { completeTurn, createTestHost, type TestHost } from "../../agent-host/orchestration/testing/index.ts";
 import type { AppendableDomainEvent } from "../../agent-host/services.ts";
 import type { DaemonApi, DaemonMethod, DaemonResponse } from "../daemon-api.ts";
 import { chatSummary } from "../fixtures.ts";
@@ -99,8 +99,7 @@ async function shellThread(): Promise<TestHost> {
     shellRow(host, "shell-start", "tool.started", { itemType: "command_execution", title: "Background shell", status: "inProgress", agentId: "task-1", data: DATA }),
     ...CHUNKS.map((delta, i) => shellRow(host, `chunk-${i}`, "tool.output", { streamKind: "command_output", delta }))
   ]);
-  await host.orchestrator.ingestionSink(THREAD, [sinkEvent(host, "turn-1:ready", "thread.session-set", { session: { status: "ready", activeTurnId: null } })]);
-  await host.settle();
+  await completeTurn(host, THREAD);
   return host;
 }
 

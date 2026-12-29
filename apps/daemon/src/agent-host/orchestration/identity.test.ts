@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { completeTurn, createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
+import { completeTurn, createScriptedAdapter, createTestHost, openApproval, sessionSet, type TestHost } from "./testing/index.ts";
 import {
   identitySwitchRefusal,
   type IdentitySwitchState
@@ -215,30 +215,7 @@ describe("switching a thread's account", () => {
 
   it("refuses while a request is parked", async () => {
     const { host, threadId } = await idleThreadWithACursor();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ingest-approval",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:a1",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "a1", requestKind: "command" },
-            turnId: null,
-            createdAt: host.clock.nowIso(),
-            updatedAt: host.clock.nowIso()
-          }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await openApproval(host, "a1", threadId);
     await host.settle();
 
     await assert.rejects(

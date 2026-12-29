@@ -19,7 +19,6 @@ import {
   threadHeadQueryParams,
   type AgentChatStreamErrorLine,
   type AgentChatStreamFrame,
-  type RuntimeEvent,
   type ThreadHeadResponse,
   type ThreadPromptsResponse,
   type ThreadPromptTextResponse,
@@ -38,10 +37,11 @@ import {
 } from "../host-protocol.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
 import { testLogger } from "../index/testing.ts";
-import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import {
   createScriptedAdapter,
   createTestHost,
+  HOST_GOALS,
+  pushGoal,
   type TestHost,
   type TestHostOptions
 } from "../orchestration/testing/index.ts";
@@ -1384,9 +1384,7 @@ describe("agent host server, the deploy's goal hold", () => {
   it("POST /goals/hold renews the lease and answers every thread held after it", async () => {
     const codex = createScriptedAdapter({
       id: "codex",
-      capabilities: {
-        goals: { command: "host", actions: ["pause", "resume", "clear"], continuesAcrossTurns: true }
-      },
+      capabilities: { goals: HOST_GOALS },
       goalCommand: async () => ({ summary: "" })
     });
     const h = await harness({ adapters: { codex } });
@@ -1399,26 +1397,7 @@ describe("agent host server, the deploy's goal hold", () => {
     const threadId = await h.host.createThread({ refId: "codex" });
     await h.call("POST", agentHostRoutes.turn(threadId), { commandId: "c-work", input: "work" });
     await h.host.settle();
-    const goalEvent = {
-      eventId: "goal-set",
-      threadId,
-      createdAt: "1970-01-01T00:00:00.000Z",
-      type: "thread.goal.updated",
-      payload: { goal: { objective: "ship it", status: "active" }, change: "set" }
-    } as RuntimeEvent;
-    await h.host.orchestrator.ingestionSink(
-      threadId,
-      runtimeEventToActivities(goalEvent).map((activity) => ({
-        eventId: "ingest-goal-set",
-        threadId,
-        type: "thread.activity-appended" as const,
-        payload: { activity },
-        occurredAt: "1970-01-01T00:00:00.000Z",
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }))
-    );
+    await pushGoal(h.host, { goal: { objective: "ship it", status: "active" }, change: "set" }, threadId);
 
     const held = await h.call("POST", agentHostRoutes.holdGoals);
     assert.equal(held.status, 200);
