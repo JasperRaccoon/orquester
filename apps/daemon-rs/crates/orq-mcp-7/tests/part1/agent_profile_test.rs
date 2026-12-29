@@ -742,7 +742,7 @@ async fn chat_an_updates_check_names_the_item() {
         .serve("POST", CHECK, 200, json!({ "reason": "bearer" }))
         .serve("PUT", MCP_PATH, 200, mutation());
     chat(&api, &port, json!([{ "action": "update", "id": "mcp:jira", "mcp": { "args": ["v2.js"] } }])).await.unwrap();
-    assert_eq!(request(&api, "POST", CHECK)["body"], json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["v2.js"] }));
+    assert_eq!(request(&api, "POST", CHECK)["body"], json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["v2.js"], "replaced": { "args": true } }));
     assert_warning(&port, Some("danger"), r"this Orquester's own credential");
     let env: Vec<String> =
         rows(&port).iter().filter(|row| text_of(row, "label").starts_with("env ")).map(|row| text_of(row, "value")).collect();
@@ -752,6 +752,21 @@ async fn chat_an_updates_check_names_the_item() {
         "env": [{ "key": "TOKEN", "keep": true }, { "key": "EMAIL", "keep": true }, { "key": "REGION", "keep": true }], "advanced": { "timeout": 60000 },
     });
     assert_eq!(request(&api, "PUT", MCP_PATH)["body"], json!({ "revision": "item-r1", "draft": { "kind": "mcp", "mcp": mcp } }));
+}
+
+/// chat: an update's daemon-pointing check names what it replaces, so a credential it removes is not checked
+#[rt::test]
+async fn chat_an_updates_check_names_what_it_replaces() {
+    let api = fake();
+    api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")]))
+        .serve("GET", MCP_PATH, 200, mcp_detail())
+        .serve("POST", CHECK, 200, json!({ "reason": null }))
+        .serve("PUT", MCP_PATH, 200, mutation());
+    let mcp = json!({ "env": { "TOKEN": null, "REGION": "eu" }, "advanced": { "timeout": null } });
+    chat(&api, &FakeApprovalPort::new(), json!([{ "action": "update", "id": "mcp:jira", "mcp": mcp }])).await.unwrap();
+    let replaced = json!({ "env": ["TOKEN", "REGION"], "advanced": ["timeout"] });
+    let expected = json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["eu"], "replaced": replaced });
+    assert_eq!(request(&api, "POST", CHECK)["body"], expected);
 }
 
 /// chat: the environment variables mcp.advanced names are sent to the daemon-pointing check, on create and update
@@ -787,7 +802,7 @@ async fn chat_a_switched_server_is_not_checked_with_its_old_url() {
         .serve("PUT", MCP_PATH, 200, mutation());
     let switched = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": "stdio", "command": "npx" } }]);
     chat(&api, &FakeApprovalPort::new(), switched).await.unwrap();
-    let expected = json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["npx"], "transportSwitched": true });
+    let expected = json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["npx"], "transportSwitched": true, "replaced": { "command": true } });
     assert_eq!(request(&api, "POST", CHECK)["body"], expected);
     let same_side = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": "sse" } }]);
     chat(&api, &FakeApprovalPort::new(), same_side).await.unwrap();

@@ -282,6 +282,8 @@ test("AgentProfileService.mcpCandidate: header and env values and every Codex en
   adapter.items = [fakeItem("mcp", "orq")];
   const service = new AgentProfileService({ adapters: { codex: adapter }, agentInfo: () => ({ installed: true }), converter: (item) => ({ item, notes: [] }), logger: { warn: () => undefined, error: () => undefined } });
   assert.deepEqual(await service.mcpCandidate("codex", "mcp:orq"), { name: "orq", url: "https://x.example/mcp", values: ["Bearer h"], envRefs: ["TOKEN_A", "TOKEN_B", "TOKEN_C"] });
+  const replaced = { headers: ["Authorization"], advanced: ["bearer_token_env_var", "env_vars"] };
+  assert.deepEqual(await service.mcpCandidate("codex", "mcp:orq", replaced), { name: "orq", url: "https://x.example/mcp", values: [], envRefs: ["TOKEN_B"] });
   assert.equal(await service.mcpCandidate("codex", "skill:x"), null);
 });
 

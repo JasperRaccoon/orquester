@@ -12,7 +12,7 @@ use orq_agent_profile_adapters_3::agent_profile::adapters::codex::codex_config_c
 use orq_agent_profile_adapters_3::agent_profile::adapters::codex::{codex_marketplace_root, codex_plugin_location};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{PluginFetchSource, PortableMcpServer, ProfileLogger};
 use orq_agent_profile_infra_1::agent_profile::testing::{FakeProfileAdapter, fake_item};
-use orq_api_5::api_pkg::{AgentProfileAgentId::*, ProfileImportSource, ProfileItem};
+use orq_api_5::api_pkg::{AgentProfileAgentId::*, DaemonMcpReplaced, ProfileImportSource, ProfileItem};
 use rt::fs::sync;
 use rt::testing::{TempDir, temp_dir};
 use rt::uri::encode_uri_component as enc;
@@ -246,8 +246,16 @@ async fn mcp_candidate_holds_values_and_env_refs() {
         values: vec!["Bearer h".into()],
         env_refs: ["TOKEN_A", "TOKEN_B", "TOKEN_C"].map(str::to_owned).to_vec(),
     };
-    assert_eq!(service.mcp_candidate(Codex, "mcp:orq").await.unwrap(), Some(expected));
-    assert_eq!(service.mcp_candidate(Codex, "skill:x").await.unwrap(), None);
+    let whole = DaemonMcpReplaced::default();
+    assert_eq!(service.mcp_candidate(Codex, "mcp:orq", &whole).await.unwrap(), Some(expected.clone()));
+    let replaced = DaemonMcpReplaced {
+        headers: vec!["Authorization".into()],
+        advanced: vec!["bearer_token_env_var".into(), "env_vars".into()],
+        ..Default::default()
+    };
+    let kept = McpCandidate { values: Vec::new(), env_refs: vec!["TOKEN_B".into()], ..expected };
+    assert_eq!(service.mcp_candidate(Codex, "mcp:orq", &replaced).await.unwrap(), Some(kept));
+    assert_eq!(service.mcp_candidate(Codex, "skill:x", &whole).await.unwrap(), None);
 }
 
 /// codexPluginLocation: the checkout is the manifest's root (either layout); a relative source resolves against it

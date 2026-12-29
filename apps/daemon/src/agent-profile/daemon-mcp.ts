@@ -61,6 +61,7 @@ import {
   mcpEnvRefs,
   type AgentProfileAgentId,
   type DaemonMcpCheckResponse,
+  type DaemonMcpReplaced,
   type DaemonMcpServersResponse,
   type DaemonPointingReason,
   type DaemonPointingServer
@@ -539,8 +540,8 @@ export async function listProjectDirs(workspacesRoot: string): Promise<string[]>
 // Routes
 // ---------------------------------------------------------------------------
 
-/** The current definition of an MCP item, as a candidate (real values, daemon-side only). */
-export type CurrentMcpCandidate = (agent: AgentProfileAgentId, id: string) => Promise<McpCandidate | null>;
+/** The current definition of an MCP item without its `replaced` parts, as a candidate (real values, daemon-side only). */
+export type CurrentMcpCandidate = (agent: AgentProfileAgentId, id: string, replaced: DaemonMcpReplaced) => Promise<McpCandidate | null>;
 
 const CHECK_VALUES_MAX = 2_000;
 const CHECK_VALUE_MAX_CHARS = 64 * 1024;
@@ -548,6 +549,19 @@ const CHECK_VALUE_MAX_CHARS = 64 * 1024;
 /** Whether `value` is a list of strings within the check's limits. */
 function isCheckList(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= CHECK_VALUES_MAX && value.every((entry) => typeof entry === "string" && entry.length <= CHECK_VALUE_MAX_CHARS);
+}
+
+/** A check's `replaced`, or null when it is malformed. */
+function parseReplaced(value: unknown): DaemonMcpReplaced | null {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) return null;
+  const replaced: DaemonMcpReplaced = { args: value.args === true, command: value.command === true };
+  for (const part of ["env", "headers", "advanced"] as const) {
+    const keys = value[part] ?? [];
+    if (!isCheckList(keys)) return null;
+    replaced[part] = keys;
+  }
+  return replaced;
 }
 
 export function registerDaemonMcpServersRoutes(
@@ -586,10 +600,12 @@ export function registerDaemonMcpServersRoutes(
     if (!isCheckList(values)) return bad("values must be a list of strings.");
     const envRefs = body.envRefs ?? [];
     if (!isCheckList(envRefs)) return bad("envRefs must be a list of strings.");
+    const replaced = parseReplaced(body.replaced);
+    if (replaced === null) return bad("replaced must name what the update replaces.");
     const candidate: McpCandidate = { name: body.name, ...(body.url ? { url: body.url } : {}), values, envRefs };
     if (body.id && deps.current) {
       try {
-        const current = await deps.current(body.agent, body.id);
+        const current = await deps.current(body.agent, body.id, replaced);
         if (current) {
           candidate.envRefs.push(...current.envRefs);
           if (body.transportSwitched !== true) {

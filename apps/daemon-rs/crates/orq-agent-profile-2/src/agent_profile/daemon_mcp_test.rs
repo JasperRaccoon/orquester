@@ -310,9 +310,12 @@ async fn routes_list_and_check() {
     let server = json!({ "type": "http", "url": "https://y.example/mcp", "headers": headers });
     write_json(&fx.homes.claude_json, json!({ "mcpServers": { "o": server } }));
     let detector = fx.detector(false, Vec::new(), None);
-    let current: CurrentMcpCandidate = Rc::new(|_agent, id| {
+    let current: CurrentMcpCandidate = Rc::new(|_agent, id, replaced| {
         let current = match id.as_str() {
-            "mcp:o" => Some(McpCandidate { name: "o".into(), url: Some(LOOPBACK.into()), values: vec![BEARER.into()], ..Default::default() }),
+            "mcp:o" => {
+                let values = if replaced.headers.iter().any(|key| key == "Authorization") { Vec::new() } else { vec![BEARER.into()] };
+                Some(McpCandidate { name: "o".into(), url: Some(LOOPBACK.into()), values, ..Default::default() })
+            }
             "mcp:ref" => Some(McpCandidate { name: "ref".into(), env_refs: vec!["ORQ_TOKEN".into()], ..Default::default() }),
             _ => None,
         };
@@ -345,12 +348,21 @@ async fn routes_list_and_check() {
         // Moved between stdio and remote: the current URL and values go, the environment references stay.
         (json!({ "agent": "claude", "id": "mcp:o", "name": "o", "transportSwitched": true }), json!(null)),
         (json!({ "agent": "claude", "id": "mcp:ref", "name": "ref", "transportSwitched": true }), json!("bearer")),
+        // The update removes the header that holds the credential.
+        (
+            json!({ "agent": "claude", "id": "mcp:o", "name": "o", "url": "https://x.example/mcp", "replaced": { "headers": ["Authorization"] } }),
+            json!(null),
+        ),
         (json!({ "agent": "claude", "name": "z", "url": LOOPBACK }), json!("url")),
         (json!({ "agent": "codex", "name": "z", "envRefs": ["OTHER", "ORQ_TOKEN"] }), json!("bearer")),
     ] {
         assert_eq!(check(&local, payload).await.json().unwrap(), json!({ "reason": reason }));
     }
-    for bad in [json!({ "agent": "claude", "name": "o", "values": [1] }), json!({ "agent": "claude", "name": "o", "envRefs": "ORQ_TOKEN" })] {
+    for bad in [
+        json!({ "agent": "claude", "name": "o", "values": [1] }),
+        json!({ "agent": "claude", "name": "o", "envRefs": "ORQ_TOKEN" }),
+        json!({ "agent": "claude", "name": "o", "replaced": { "env": "ORQ_TOKEN" } }),
+    ] {
         assert_eq!(check(&local, bad).await.status_code, 400);
     }
     local.close().await.unwrap();

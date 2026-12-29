@@ -28,7 +28,7 @@ use orq_api_5::api_pkg::{
     AGENT_PROFILE_CREATABLE_KINDS, AgentProfileAgentId, AgentProfileOverviewResponse, AgentProfileRecord, AgentProfileSnapshot, ApprovalPreviewChange,
     ApprovalPreviewChangeKind, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewFileFlag, ApprovalPreviewSection,
     CopyProfileItemRequest, CreateProfileItemRequest,
-    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckRequest, DaemonMcpCheckResponse, DaemonPointingReason, MarketplacePluginsResponse,
+    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckRequest, DaemonMcpCheckResponse, DaemonMcpReplaced, DaemonPointingReason, MarketplacePluginsResponse,
     MarketplaceSource, McpTransport, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy, ProfileCopyPreviewResponse, ProfileCopyableKind, ProfileDocumentKind,
     ProfileImportDetailResponse, ProfileImportGitRequest, ProfileImportScanResponse, ProfileImportSource, ProfileInstructionsResponse, ProfileItem, ProfileItemDetail,
     ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileKeepBothNameResponse, ProfileMutationResponse, ProfilePluginPreviewResponse,
@@ -977,6 +977,19 @@ fn written_env_refs(mcp: &McpChange) -> Option<Vec<String>> {
     mcp.advanced.as_ref().map(mcp_env_refs).filter(|names| !names.is_empty())
 }
 
+/// What an update replaces of an MCP server: its current values there are not checked again.
+fn replaced_parts(mcp: &McpChange) -> Option<DaemonMcpReplaced> {
+    let keys = |map: &Option<IndexMap<String, SecretInput>>| map.iter().flat_map(IndexMap::keys).cloned().collect();
+    let replaced = DaemonMcpReplaced {
+        env: keys(&mcp.env),
+        headers: keys(&mcp.headers),
+        advanced: mcp.advanced.iter().flat_map(Map::keys).cloned().collect(),
+        args: mcp.args.is_some(),
+        command: json::non_empty(mcp.command.as_deref()).is_some(),
+    };
+    (replaced != DaemonMcpReplaced::default()).then_some(replaced)
+}
+
 /// The names some changes of a batch write or free, per target agent and kind.
 #[derive(Default)]
 struct BatchNames(HashMap<Agent, ProfileTakenNames>);
@@ -1229,6 +1242,7 @@ impl BatchReader<'_> {
                 values: Some(plain_values(mcp)),
                 env_refs: written_env_refs(mcp),
                 transport_switched: switched.then_some(true),
+                replaced: replaced_parts(mcp),
             };
             fact.pointing = client.daemon_pointing(&check).await?.reason;
         }

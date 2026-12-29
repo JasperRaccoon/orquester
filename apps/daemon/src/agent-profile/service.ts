@@ -56,6 +56,7 @@ import {
   type AgentProfileChangedPayload,
   type AgentProfileOverviewResponse,
   type AgentProfileSnapshot,
+  type DaemonMcpReplaced,
   type MarketplacePluginEntry,
   type ProfileConflictPolicy,
   type ProfileImportScanResponse,
@@ -487,16 +488,23 @@ export class AgentProfileService {
    * An MCP item's current definition as a daemon-pointing candidate (`daemon-mcp.ts`): REAL
    * header/env values, for the daemon's own check only — never serialised or logged.
    */
-  async mcpCandidate(agent: AgentProfileAgentId, id: string): Promise<McpCandidate | null> {
+  async mcpCandidate(agent: AgentProfileAgentId, id: string, replaced: DaemonMcpReplaced = {}): Promise<McpCandidate | null> {
     if (!id.startsWith("mcp:")) return null;
     const item = await this.installedAdapter(agent).exportItem(id);
     if (item.kind !== "mcp") return null;
     const server = item.server;
+    const kept = <T>(map: Record<string, T> | undefined, keys: readonly string[] | undefined) =>
+      Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => !keys?.includes(key)));
     return {
       name: server.name,
       ...(server.url !== undefined ? { url: server.url } : {}),
-      values: [...Object.values(server.headers ?? {}), ...Object.values(server.env ?? {}), ...(server.args ?? []), ...(server.command ? [server.command] : [])],
-      envRefs: mcpEnvRefs(server.advanced ?? {})
+      values: [
+        ...Object.values(kept(server.headers, replaced.headers)),
+        ...Object.values(kept(server.env, replaced.env)),
+        ...(replaced.args ? [] : (server.args ?? [])),
+        ...(server.command && !replaced.command ? [server.command] : [])
+      ],
+      envRefs: mcpEnvRefs(kept(server.advanced, replaced.advanced))
     };
   }
 

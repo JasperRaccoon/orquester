@@ -44,9 +44,9 @@ use orq_agent_profile_infra_2::agent_profile::infra::{
 };
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENT_LABELS, AGENT_PROFILE_AGENTS, AGENT_PROFILE_CHANNEL, AGENT_PROFILE_CREATABLE_KINDS, AGENT_PROFILE_KINDS, AgentProfileAgentId,
-    AgentProfileAgentSummary, AgentProfileChangedPayload, AgentProfileErrorCode, AgentProfileOverviewResponse, AgentProfileSnapshot, MCP_TRANSPORTS,
-    MarketplacePluginEntry, McpTransport, PROFILE_COPYABLE_KINDS, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy, ProfileCopyPreviewResponse,
-    ProfileCopyableKind, ProfileDocumentKind, ProfileImportDetailResponse, ProfileImportScanResponse, ProfileInstructionsInfo,
+    AgentProfileAgentSummary, AgentProfileChangedPayload, AgentProfileErrorCode, AgentProfileOverviewResponse, AgentProfileSnapshot,
+    DaemonMcpReplaced, MCP_TRANSPORTS, MarketplacePluginEntry, McpTransport, PROFILE_COPYABLE_KINDS, PROFILE_ITEM_KIND_LABELS, ProfileConflictPolicy,
+    ProfileCopyPreviewResponse, ProfileCopyableKind, ProfileDocumentKind, ProfileImportDetailResponse, ProfileImportScanResponse, ProfileInstructionsInfo,
     ProfileInstructionsResponse, ProfileItem, ProfileItemDetail, ProfileItemDraft, ProfileItemFilesResponse, ProfileItemKind, ProfileMutationResponse,
     ProfilePluginPreviewResponse, ProfilePluginPreviewSource, ProfilePluginProvides, ProfilePreviewFile, ProfilePreviewTree, ProfileTakenNames,
     mcp_env_refs,
@@ -543,17 +543,20 @@ impl AgentProfileService {
     }
 
     /// An MCP item's current definition as a daemon-pointing candidate: REAL header/env values, for the daemon's own check only, never
-    /// serialised or logged. `None` when `id` is not an MCP server's.
-    pub async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str) -> rt::Result<Option<McpCandidate>> {
+    /// serialised or logged. `None` when `id` is not an MCP server's. The `replaced` parts are left out.
+    pub async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str, replaced: &DaemonMcpReplaced) -> rt::Result<Option<McpCandidate>> {
         if !id.starts_with("mcp:") {
             return Ok(None);
         }
         let PortableItem::Mcp { server } = self.installed_adapter(agent)?.export_item(id).await? else { return Ok(None) };
-        let env_refs = server.advanced.as_ref().map(mcp_env_refs).unwrap_or_default();
-        let mut values: Vec<String> = server.headers.unwrap_or_default().into_values().collect();
-        values.extend(server.env.unwrap_or_default().into_values());
-        values.extend(server.args.unwrap_or_default());
-        values.extend(server.command.filter(|command| !command.is_empty()));
+        let mut advanced = server.advanced.unwrap_or_default();
+        advanced.retain(|key, _| !replaced.advanced.contains(key));
+        let env_refs = mcp_env_refs(&advanced);
+        let headers = server.headers.unwrap_or_default().into_iter().filter(|(key, _)| !replaced.headers.contains(key));
+        let env = server.env.unwrap_or_default().into_iter().filter(|(key, _)| !replaced.env.contains(key));
+        let mut values: Vec<String> = headers.chain(env).map(|(_, value)| value).collect();
+        values.extend(server.args.filter(|_| !replaced.args).unwrap_or_default());
+        values.extend(server.command.filter(|command| !command.is_empty() && !replaced.command));
         Ok(Some(McpCandidate { name: server.name, url: server.url, values, env_refs }))
     }
 

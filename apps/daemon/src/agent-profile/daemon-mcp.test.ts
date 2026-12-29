@@ -171,8 +171,8 @@ test("routes: GET lists flagged servers on both transports; the socket-only chec
   const local = Fastify({ logger: false });
   const remote = Fastify({ logger: false });
   t.after(async () => { await local.close(); await remote.close(); });
-  registerDaemonMcpServersRoutes(local, { detector, mode: "local", current: async (_agent, id) =>
-    id === "mcp:o" ? { name: "o", url: "http://localhost:47831/mcp", values: [BEARER], envRefs: [] } : id === "mcp:ref" ? { name: "ref", values: [], envRefs: ["ORQ_TOKEN"] } : null });
+  registerDaemonMcpServersRoutes(local, { detector, mode: "local", current: async (_agent, id, replaced) =>
+    id === "mcp:o" ? { name: "o", url: "http://localhost:47831/mcp", values: replaced.headers?.includes("Authorization") ? [] : [BEARER], envRefs: [] } : id === "mcp:ref" ? { name: "ref", values: [], envRefs: ["ORQ_TOKEN"] } : null });
   registerDaemonMcpServersRoutes(remote, { detector, mode: "remote" });
   for (const app of [local, remote]) {
     const res = await app.inject({ method: "GET", url: "/api/agent-profile/daemon-mcp-servers" });
@@ -188,9 +188,11 @@ test("routes: GET lists flagged servers on both transports; the socket-only chec
   // Moved between stdio and remote: the current URL and values go, the environment references stay.
   assert.deepEqual((await check(local, { agent: "claude", id: "mcp:o", name: "o", transportSwitched: true })).json(), { reason: null });
   assert.deepEqual((await check(local, { agent: "claude", id: "mcp:ref", name: "ref", transportSwitched: true })).json(), { reason: "bearer" });
+  // The update removes the header that holds the credential.
+  assert.deepEqual((await check(local, { agent: "claude", id: "mcp:o", name: "o", url: "https://x.example/mcp", replaced: { headers: ["Authorization"] } })).json(), { reason: null });
   assert.deepEqual((await check(local, { agent: "claude", name: "z", url: "http://localhost:47831/mcp" })).json(), { reason: "url" });
   assert.deepEqual((await check(local, { agent: "codex", name: "z", envRefs: ["OTHER", "ORQ_TOKEN"] })).json(), { reason: "bearer" });
-  for (const bad of [{ values: [1] }, { envRefs: "ORQ_TOKEN" }]) assert.equal((await check(local, { agent: "claude", name: "o", ...bad })).statusCode, 400);
+  for (const bad of [{ values: [1] }, { envRefs: "ORQ_TOKEN" }, { replaced: { env: "ORQ_TOKEN" } }]) assert.equal((await check(local, { agent: "claude", name: "o", ...bad })).statusCode, 400);
 });
 
 test("a server on this daemon's ORQUESTER_PUBLIC_URL is the daemon's own", async (t) => {

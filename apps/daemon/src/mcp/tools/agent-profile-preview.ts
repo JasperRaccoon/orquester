@@ -54,6 +54,7 @@ import {
   DAEMON_MCP_SERVERS_CHECK_ROUTE,
   type DaemonMcpCheckRequest,
   type DaemonMcpCheckResponse,
+  type DaemonMcpReplaced,
   type ProfileCopyPreviewResponse,
   type ProfileImportDetailResponse,
   type ProfileItemFilesResponse,
@@ -593,6 +594,18 @@ function writtenValues(mcp: McpChange): Pick<DaemonMcpCheckRequest, "values" | "
   return { values: [...values, ...(mcp.args ?? []), ...(mcp.command ? [mcp.command] : [])], ...(envRefs.length > 0 ? { envRefs } : {}) };
 }
 
+/** What an update replaces of an MCP server: its current values there are not checked again. */
+function replacedParts(mcp: McpChange): Pick<DaemonMcpCheckRequest, "replaced"> {
+  const replaced: DaemonMcpReplaced = {
+    ...(mcp.env ? { env: Object.keys(mcp.env) } : {}),
+    ...(mcp.headers ? { headers: Object.keys(mcp.headers) } : {}),
+    ...(mcp.advanced ? { advanced: Object.keys(mcp.advanced) } : {}),
+    ...(mcp.args ? { args: true } : {}),
+    ...(mcp.command ? { command: true } : {})
+  };
+  return Object.keys(replaced).length > 0 ? { replaced } : {};
+}
+
 /**
  * Everything the batch's card shows, read now, and the pins over it. Throws `PROFILE_CONFLICT`
  * when the agent named a revision that is no longer current (before any card), and the codes a
@@ -739,7 +752,8 @@ export async function readBatchFacts(api: DaemonApi, agent: Agent, changes: read
             name: change.mcp.name ?? fact.item.name,
             ...(url ? { url } : {}),
             ...writtenValues(change.mcp),
-            ...(switched ? { transportSwitched: true } : {})
+            ...(switched ? { transportSwitched: true } : {}),
+            ...replacedParts(change.mcp)
           })).reason;
         }
         break;

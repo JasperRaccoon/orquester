@@ -804,8 +804,18 @@ export interface ProfilePluginPreviewResponse {
  * `envRefs`: names of environment variables the server's credential is read from ({@link mcpEnvRefs}).
  * `id`: the item's current values (read daemon-side) are checked too. `transportSwitched`: the item
  * moves between stdio and remote, so of its current values only its environment references remain.
+ * `replaced`: what an update writes over or removes, so the item's current values there are left out.
  */
 export const DAEMON_MCP_SERVERS_CHECK_ROUTE = "/api/agent-profile/daemon-mcp-servers/check";
+
+/** The parts of an MCP item an update replaces: the keys of its maps it names, and its arguments and command. */
+export interface DaemonMcpReplaced {
+  env?: string[];
+  headers?: string[];
+  advanced?: string[];
+  args?: boolean;
+  command?: boolean;
+}
 
 export interface DaemonMcpCheckRequest {
   agent: AgentProfileAgentId;
@@ -815,6 +825,7 @@ export interface DaemonMcpCheckRequest {
   values?: string[];
   envRefs?: string[];
   transportSwitched?: boolean;
+  replaced?: DaemonMcpReplaced;
 }
 
 export interface DaemonMcpCheckResponse {

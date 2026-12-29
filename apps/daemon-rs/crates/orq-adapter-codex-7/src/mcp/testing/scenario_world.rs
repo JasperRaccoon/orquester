@@ -1227,9 +1227,9 @@ impl Shared {
                 mode,
                 current: Some({
                     let agent_profile = self.agent_profile.clone();
-                    Rc::new(move |agent, id| {
+                    Rc::new(move |agent, id, replaced| {
                         let agent_profile = agent_profile.clone();
-                        Box::pin(async move { agent_profile.mcp_candidate(agent, &id).await })
+                        Box::pin(async move { agent_profile.mcp_candidate(agent, &id, &replaced).await })
                     })
                 }),
             },

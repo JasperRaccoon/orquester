@@ -502,12 +502,19 @@ test("chat: an update's daemon-pointing check names the item so the daemon check
     .on("POST", CHECK, reply({ reason: "bearer" })).on("PUT", mcpPath, reply(mutation));
   const port = new FakeApprovalPort();
   await chat(api, port, { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { args: ["v2.js"] } }] });
-  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["v2.js"] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["v2.js"], replaced: { args: true } });
   assert.ok(sectionsOf(port.cards[0]!, "warning").some((w) => w.level === "danger" && /this Orquester's own credential/.test(w.text)));
   const rows = sectionsOf(port.cards[0]!, "fields")[0].rows as { label: string; value: string }[];
   assert.deepEqual(rows.filter((row) => row.label.startsWith("env ")).map((row) => row.value), Array(3).fill("unchanged (its value is not shown)"), "on-disk values stay hidden");
   assert.deepEqual(request(api, "PUT", mcpPath).body, { revision: "item-r1", draft: { kind: "mcp", mcp: { name: "jira", transport: "stdio", command: "node", args: ["v2.js"],
     env: [{ key: "TOKEN", keep: true }, { key: "EMAIL", keep: true }, { key: "REGION", keep: true }], advanced: { timeout: 60000 } } } });
+});
+
+test("chat: an update's daemon-pointing check names what it replaces, so a credential it removes is not checked", async () => {
+  const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(mcpDetail))
+    .on("POST", CHECK, reply({ reason: null })).on("PUT", mcpPath, reply(mutation));
+  await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { env: { TOKEN: null, REGION: "eu" }, advanced: { timeout: null } } }] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["eu"], replaced: { env: ["TOKEN", "REGION"], advanced: ["timeout"] } });
 });
 
 test("chat: the environment variables mcp.advanced names are sent to the daemon-pointing check, on create and update", async () => {
@@ -540,7 +547,7 @@ test("chat: a server switched to the other transport is not checked with the URL
   const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(remote))
     .on("POST", CHECK, reply({ reason: null })).on("PUT", mcpPath, reply(mutation));
   await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { transport: "stdio", command: "npx" } }] });
-  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["npx"], transportSwitched: true });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["npx"], transportSwitched: true, replaced: { command: true } });
   await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { transport: "sse" } }] });
   assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", url: "http://127.0.0.1:47831/mcp", values: [] });
 });

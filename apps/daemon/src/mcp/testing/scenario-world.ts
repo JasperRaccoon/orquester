@@ -716,7 +716,7 @@ export async function scenarioWorld(seed: WorkspaceSeed): Promise<ScenarioWorld>
     });
     registerAgentProfileRoutes(app, { service: agentProfile, importsDir: agentProfileImportsDir(appdir) });
     registerSessionProfileRoutes(app, { service: sessionProfiles, importsDir: agentProfileImportsDir(appdir), workflowReferences: () => service.references });
-    registerDaemonMcpServersRoutes(app, { detector, mode, current: (agent, id) => agentProfile.mcpCandidate(agent, id) });
+    registerDaemonMcpServersRoutes(app, { detector, mode, current: (...item) => agentProfile.mcpCandidate(...item) });
   };
 
   registerShared(local, "local");

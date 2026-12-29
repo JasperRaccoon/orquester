@@ -42,7 +42,7 @@ use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, AgentProfileAgentId, AgentProfileErrorBody, AgentProfileErrorCode, AgentProfileErrorDetail,
-    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckResponse, DaemonMcpServersResponse, DaemonPointingReason, DaemonPointingScope, DaemonPointingServer,
+    DAEMON_MCP_SERVERS_CHECK_ROUTE, DaemonMcpCheckResponse, DaemonMcpReplaced, DaemonMcpServersResponse, DaemonPointingReason, DaemonPointingScope, DaemonPointingServer,
     MCP_ENV_REF_FIELDS, SESSION_TOOLS_SERVER_NAME,
 };
 use rt::console::Logger;
@@ -594,8 +594,8 @@ pub async fn list_project_dirs(workspaces_root: &str) -> Vec<String> {
     out
 }
 
-/// The current definition of an MCP item (agent, item id), as a candidate (real values, daemon-side only).
-pub type CurrentMcpCandidate = Rc<dyn Fn(AgentProfileAgentId, String) -> LocalBoxFuture<'static, rt::Result<Option<McpCandidate>>>>;
+/// The current definition of an MCP item (agent, item id) without its replaced parts, as a candidate (real values, daemon-side only).
+pub type CurrentMcpCandidate = Rc<dyn Fn(AgentProfileAgentId, String, DaemonMcpReplaced) -> LocalBoxFuture<'static, rt::Result<Option<McpCandidate>>>>;
 
 rt::string_enum! {
     /// TS `mode: "local" | "remote"`: the transport the routes are registered on.
@@ -643,6 +643,20 @@ fn check_list(value: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
+/// A check's `replaced`, or `None` when it is malformed.
+fn parse_replaced(value: Option<&Value>) -> Option<DaemonMcpReplaced> {
+    let Some(value) = value.filter(|value| !value.is_null()) else { return Some(DaemonMcpReplaced::default()) };
+    let parts = value.as_object()?;
+    let is_true = |part: &str| parts.get(part) == Some(&Value::Bool(true));
+    Some(DaemonMcpReplaced {
+        env: check_list(parts.get("env"))?,
+        headers: check_list(parts.get("headers"))?,
+        advanced: check_list(parts.get("advanced"))?,
+        args: is_true("args"),
+        command: is_true("command"),
+    })
+}
+
 fn refuse(reply: &Reply, status: i64, code: AgentProfileErrorCode, message: &str) -> rt::Result<Payload> {
     reply.code(status).send_json(&AgentProfileErrorBody { error: AgentProfileErrorDetail { code, message: message.to_owned() } })
 }
@@ -682,10 +696,11 @@ async fn check_candidate(deps: &DaemonMcpServersRoutesDeps, request: &Request, r
     }
     let Some(values) = check_list(body.get("values")) else { return bad("values must be a list of strings.") };
     let Some(env_refs) = check_list(body.get("envRefs")) else { return bad("envRefs must be a list of strings.") };
+    let Some(replaced) = parse_replaced(body.get("replaced")) else { return bad("replaced must name what the update replaces.") };
     let url = text("url").filter(|url| !url.is_empty()).map(str::to_owned);
     let mut candidate = McpCandidate { name: name.to_owned(), url, values, env_refs };
     if let (Some(id), Some(current)) = (text("id").filter(|id| !id.is_empty()), &deps.current) {
-        match current(agent, id.to_owned()).await {
+        match current(agent, id.to_owned(), replaced).await {
             Ok(Some(current)) => {
                 candidate.env_refs.extend(current.env_refs);
                 if body.get("transportSwitched") != Some(&Value::Bool(true)) {

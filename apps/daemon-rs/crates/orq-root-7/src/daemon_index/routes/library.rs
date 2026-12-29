@@ -317,9 +317,9 @@ fn register_profiles(ctx: &Rc<ServerContext>) {
         DaemonMcpServersRoutesDeps {
             detector: Rc::new(detector),
             mode: if ctx.options.mode == ServerMode::Remote { DaemonMcpRoutesMode::Remote } else { DaemonMcpRoutesMode::Local },
-            current: Some(Rc::new(move |agent, id| {
+            current: Some(Rc::new(move |agent, id, replaced| {
                 let services = profiles.clone();
-                Box::pin(async move { present(&services.agent_profile, "mcpCandidate")?.mcp_candidate(agent, &id).await })
+                Box::pin(async move { present(&services.agent_profile, "mcpCandidate")?.mcp_candidate(agent, &id, &replaced).await })
             })),
         },
     );

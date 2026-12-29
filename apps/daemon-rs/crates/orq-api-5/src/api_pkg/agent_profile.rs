@@ -1201,9 +1201,26 @@ pub struct ProfilePluginPreviewResponse {
 
 /// `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold a credential: the daemon
 /// compares them with its verifier and answers the reason only. `envRefs`: names of environment variables the server's
-/// credential is read from ([`mcp_env_refs`]). `id`: the item's current values (read daemon-side) are checked too. `transportSwitched`: the item moves between stdio and remote, so of its current values only its environment
-/// references remain.
+/// credential is read from ([`mcp_env_refs`]). `id`: the item's current values (read daemon-side) are checked too.
+/// `transportSwitched`: the item moves between stdio and remote, so of its current values only its environment references remain.
+/// `replaced`: what an update writes over or removes, so the item's current values there are left out.
 pub const DAEMON_MCP_SERVERS_CHECK_ROUTE: &str = "/api/agent-profile/daemon-mcp-servers/check";
+
+/// The parts of an MCP item an update replaces: the keys of its maps it names, and its arguments and command.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DaemonMcpReplaced {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub advanced: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub args: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub command: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1220,6 +1237,8 @@ pub struct DaemonMcpCheckRequest {
     pub env_refs: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport_switched: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<DaemonMcpReplaced>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
