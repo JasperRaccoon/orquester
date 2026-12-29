@@ -22,6 +22,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxExit, BoxProcessEvents, BoxProcessExt, BoxReadTarOptions, BoxRequestOptions, BoxSyncScope, BoxTranscriptRequest, BoxWriteFileOptions,
     BoxWriteTarOptions,
 };
+use orq_boxes_client_1::box_connection_over_base;
 use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionOptions, LocalRequest, local_box_connection};
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
@@ -35,73 +36,6 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
-
-/// TS's `Object.assign(Object.create(base), { … })`: a [`BoxConnection`] that is `self.base` but for the four methods given.
-macro_rules! box_connection_over_base {
-    ($name:ty { $($methods:tt)* }) => {
-        #[async_trait(?Send)]
-        impl BoxConnection for $name {
-            fn box_id(&self) -> &str {
-                self.base.box_id()
-            }
-            fn sys(&self) -> Rc<BoxSysInfo> {
-                self.base.sys()
-            }
-            fn paths(&self) -> BoxPathMap {
-                self.base.paths()
-            }
-            fn connected(&self) -> bool {
-                self.base.connected()
-            }
-            fn agent_version(&self) -> String {
-                self.base.agent_version()
-            }
-            fn capabilities(&self) -> Vec<BoxAgentCapability> {
-                self.base.capabilities()
-            }
-            fn ssh_host_key(&self) -> Option<String> {
-                self.base.ssh_host_key()
-            }
-            fn nics(&self) -> Option<Vec<BoxNic>> {
-                self.base.nics()
-            }
-            fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
-                BoxConnection::detached_procs(&*self.base)
-            }
-            async fn request_raw(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-                self.base.request_raw(method, params, options).await
-            }
-            fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
-                self.base.exec(options)
-            }
-            fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
-                self.base.attach(proc_id, from_offset)
-            }
-            async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex> {
-                self.base.open_tcp(port, host).await
-            }
-            async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
-                self.base.forward_to_host(box_port, options).await
-            }
-            async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
-                self.base.open_channel(spec).await
-            }
-            async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
-                self.base.read_tar(path, options).await
-            }
-            async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
-                self.base.write_tar(path, tar, options).await
-            }
-            fn on_event(&self, name: &str, listener: Rc<dyn Fn(&Value)>) -> Subscription {
-                self.base.on_event(name, listener)
-            }
-            fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
-                self.base.on_status(listener)
-            }
-            $($methods)*
-        }
-    };
-}
 
 // Detach and reattach
 
@@ -426,17 +360,7 @@ impl ReattachableBoxConnection {
         }
     }
 }
-box_connection_over_base!(ReattachableBoxConnection {
-    async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        self.base.request_value(method, params, options).await
-    }
-    async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
-        self.base.read_file(path, options).await
-    }
-    async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
-        self.base.write_file(path, data, options).await
-    }
-});
+box_connection_over_base!(ReattachableBoxConnection);
 
 /// A connection to this machine whose detached processes outlive a dropped link.
 pub fn reattachable_box_connection(options: LocalBoxConnectionOptions) -> Rc<ReattachableBoxConnection> {

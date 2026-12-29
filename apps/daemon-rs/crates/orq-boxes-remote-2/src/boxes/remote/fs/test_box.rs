@@ -13,6 +13,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxExecOptions, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcess, BoxReadFileOptions, BoxReadTarOptions, BoxRegistry,
     BoxRequestOptions, BoxWriteFileOptions, BoxWriteTarOptions, ProjectLocation,
 };
+use orq_boxes_client_1::box_connection_over_base;
 use orq_boxes_client_1::boxes::testing::{LocalBoxCall, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
 use orq_config_3::config_pkg::{StoredBox, StoredBoxProject};
 use rt::Result;
@@ -165,76 +166,8 @@ pub fn box_disk_connection(options: BoxDiskOptions) -> Rc<BoxDiskConnection> {
     Rc::new(BoxDiskConnection { base, disk, execs, calls })
 }
 
-/// The base's, whose replaceable methods hold the disk's.
-#[async_trait(?Send)]
-impl BoxConnection for BoxDiskConnection {
-    fn box_id(&self) -> &str {
-        self.base.box_id()
-    }
-    fn sys(&self) -> Rc<BoxSysInfo> {
-        BoxConnection::sys(&*self.base)
-    }
-    fn paths(&self) -> BoxPathMap {
-        self.base.paths()
-    }
-    fn connected(&self) -> bool {
-        self.base.connected()
-    }
-    fn agent_version(&self) -> String {
-        self.base.agent_version()
-    }
-    fn capabilities(&self) -> Vec<BoxAgentCapability> {
-        self.base.capabilities()
-    }
-    fn ssh_host_key(&self) -> Option<String> {
-        self.base.ssh_host_key()
-    }
-    fn nics(&self) -> Option<Vec<BoxNic>> {
-        self.base.nics()
-    }
-    fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
-        BoxConnection::detached_procs(&*self.base)
-    }
-    async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        self.base.request_value(method, params, options).await
-    }
-    async fn request_raw(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        BoxConnection::request_raw(&*self.base, method, params, options).await
-    }
-    fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
-        BoxConnection::exec(&*self.base, options)
-    }
-    fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
-        BoxConnection::attach(&*self.base, proc_id, from_offset)
-    }
-    async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex> {
-        BoxConnection::open_tcp(&*self.base, port, host).await
-    }
-    async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
-        BoxConnection::forward_to_host(&*self.base, box_port, options).await
-    }
-    async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
-        BoxConnection::open_channel(&*self.base, spec).await
-    }
-    async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
-        BoxConnection::read_file(&*self.base, path, options).await
-    }
-    async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
-        BoxConnection::write_file(&*self.base, path, data, options).await
-    }
-    async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
-        BoxConnection::read_tar(&*self.base, path, options).await
-    }
-    async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
-        BoxConnection::write_tar(&*self.base, path, tar, options).await
-    }
-    fn on_event(&self, name: &str, listener: Rc<dyn Fn(&Value)>) -> Subscription {
-        self.base.on_event(name, listener)
-    }
-    fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
-        self.base.on_status(listener)
-    }
-}
+// The base's, whose replaceable methods hold the disk's.
+box_connection_over_base!(BoxDiskConnection);
 
 /// Options of [`fake_box_registry`].
 #[derive(Clone, Default)]

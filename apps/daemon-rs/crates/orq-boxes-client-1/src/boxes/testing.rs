@@ -848,6 +848,88 @@ impl BoxConnection for LocalBoxConnection {
     }
 }
 
+/// TS's `Object.assign(Object.create(base), { … })`: a [`BoxConnection`] that is `self.base` but for the three methods given, or all of it.
+/// The types its signatures name are the caller's imports.
+#[macro_export]
+macro_rules! box_connection_over_base {
+    ($name:ty) => {
+        $crate::box_connection_over_base!($name {
+            async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
+                BoxConnection::request_value(&*self.base, method, params, options).await
+            }
+            async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
+                BoxConnection::read_file(&*self.base, path, options).await
+            }
+            async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
+                BoxConnection::write_file(&*self.base, path, data, options).await
+            }
+        });
+    };
+    ($name:ty { $($methods:tt)* }) => {
+        #[async_trait(?Send)]
+        impl BoxConnection for $name {
+            fn box_id(&self) -> &str {
+                BoxConnection::box_id(&*self.base)
+            }
+            fn sys(&self) -> Rc<BoxSysInfo> {
+                BoxConnection::sys(&*self.base)
+            }
+            fn paths(&self) -> BoxPathMap {
+                BoxConnection::paths(&*self.base)
+            }
+            fn connected(&self) -> bool {
+                BoxConnection::connected(&*self.base)
+            }
+            fn agent_version(&self) -> String {
+                BoxConnection::agent_version(&*self.base)
+            }
+            fn capabilities(&self) -> Vec<BoxAgentCapability> {
+                BoxConnection::capabilities(&*self.base)
+            }
+            fn ssh_host_key(&self) -> Option<String> {
+                BoxConnection::ssh_host_key(&*self.base)
+            }
+            fn nics(&self) -> Option<Vec<BoxNic>> {
+                BoxConnection::nics(&*self.base)
+            }
+            fn detached_procs(&self) -> Vec<BoxDetachedProcInfo> {
+                BoxConnection::detached_procs(&*self.base)
+            }
+            async fn request_raw(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
+                BoxConnection::request_raw(&*self.base, method, params, options).await
+            }
+            fn exec(&self, options: BoxExecOptions) -> Result<Rc<dyn BoxProcess>> {
+                BoxConnection::exec(&*self.base, options)
+            }
+            fn attach(&self, proc_id: &str, from_offset: i64) -> Result<Rc<dyn BoxProcess>> {
+                BoxConnection::attach(&*self.base, proc_id, from_offset)
+            }
+            async fn open_tcp(&self, port: u16, host: Option<&str>) -> Result<Duplex> {
+                BoxConnection::open_tcp(&*self.base, port, host).await
+            }
+            async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
+                BoxConnection::forward_to_host(&*self.base, box_port, options).await
+            }
+            async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
+                BoxConnection::open_channel(&*self.base, spec).await
+            }
+            async fn read_tar(&self, path: &str, options: BoxReadTarOptions) -> Result<Readable> {
+                BoxConnection::read_tar(&*self.base, path, options).await
+            }
+            async fn write_tar(&self, path: &str, tar: Readable, options: BoxWriteTarOptions) -> Result<()> {
+                BoxConnection::write_tar(&*self.base, path, tar, options).await
+            }
+            fn on_event(&self, name: &str, listener: Rc<dyn Fn(&Value)>) -> Subscription {
+                BoxConnection::on_event(&*self.base, name, listener)
+            }
+            fn on_status(&self, listener: Rc<dyn Fn(bool)>) -> Subscription {
+                BoxConnection::on_status(&*self.base, listener)
+            }
+            $($methods)*
+        }
+    };
+}
+
 #[cfg(test)]
 #[path = "testing_test.rs"]
 mod testing_test;
