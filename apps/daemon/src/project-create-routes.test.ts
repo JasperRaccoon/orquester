@@ -9,12 +9,13 @@ import { createServer } from "./index.js";
 
 // Route-level coverage for the two guards that keep a scaffold flow from
 // landing on top of someone's work: the non-empty-dir 409 on project create,
-// and the bounds on the typed `initialCommand`. Built with the same
+// and the bounds on the typed `initialCommand`; and for the visibility of a new
+// repository. Built with the same
 // inject-only harness as devtools-routes.test.ts — nothing listens.
 
 type CreateServerArgs = Parameters<typeof createServer>;
 
-async function harness(): Promise<{
+async function harness(accounts?: object): Promise<{
   root: string;
   workspacesDir: string;
   inject: ReturnType<typeof createServer>["inject"];
@@ -33,7 +34,8 @@ async function harness(): Promise<{
 
   // An inert session factory lets valid input pass the HTTP validation seam.
   const services = {
-    sessions: { create: async () => ({ id: "created", projectPath: "" }) }
+    sessions: { create: async () => ({ id: "created", projectPath: "" }) },
+    accounts
   } as unknown as CreateServerArgs[4];
 
   const app = createServer(
@@ -110,6 +112,29 @@ test("a project name that is an existing FILE is refused, not a 500", async (t) 
   });
   assert.equal(res.statusCode, 409);
   assert.equal(res.json().code, "DIRECTORY_NOT_EMPTY");
+});
+
+test("a new repository is public only when the request says so", async (t) => {
+  const asked: string[] = [];
+  const h = await harness({
+    createRepo: async (_accountId: string, repo: { visibility: string }) => {
+      asked.push(repo.visibility);
+      throw new Error("no more repositories");
+    }
+  });
+  t.after(() => h.close());
+  await mkdir(join(h.root, "daemon"), { recursive: true });
+  await writeFile(join(h.root, "daemon", "workspaces.json"), JSON.stringify({ workspaces: [{ name: "acme", createdAt: "", gitAccountId: "acc-1" }] }), "utf8");
+
+  for (const visibility of ["public", "private", "internal", undefined]) {
+    const res = await h.inject({
+      method: "POST",
+      url: "/api/workspaces/acme/projects",
+      payload: { source: "create", owner: "octo", name: "site", visibility }
+    });
+    assert.equal(res.json().message, "no more repositories");
+  }
+  assert.deepEqual(asked, ["public", "private", "private", "private"]);
 });
 
 test("initialCommand is rejected when it is over-long or carries control bytes", async (t) => {

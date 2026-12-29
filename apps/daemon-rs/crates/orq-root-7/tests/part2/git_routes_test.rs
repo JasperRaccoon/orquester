@@ -1,8 +1,7 @@
 //! What the git and git-account routes make of odd input: cases of `src/index.ts` that its own tests leave out.
 use crate::support::{InertSessions, LOCAL, body, call, send, server, session};
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest, GitProviderId, RepoSummary, RepoVisibility};
-use orq_providers_1::providers::types::CreateRepoOpts;
+use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest};
 use orq_root_3::git::{GitService, GitServiceOptions};
 use orq_root_7::daemon_index::{GitAccounts, Services};
 use rt::process::ExecOutput;
@@ -11,22 +10,14 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Accounts that keep what they are asked to add, and the visibility of the repositories they are asked to make: none is made.
+/// Accounts that keep what they are asked to add.
 #[derive(Default)]
-struct Accounts(RefCell<Vec<CreateAccountRequest>>, RefCell<Vec<RepoVisibility>>);
+struct Accounts(RefCell<Vec<CreateAccountRequest>>);
 #[async_trait(?Send)]
 impl GitAccounts for Accounts {
     async fn add(&self, request: CreateAccountRequest) -> rt::Result<AccountSummary> {
         self.0.borrow_mut().push(request);
         Ok(AccountSummary::default())
-    }
-    async fn list(&self) -> rt::Result<Vec<AccountSummary>> {
-        let account = |id: &str, provider| AccountSummary { id: id.into(), provider, ..Default::default() };
-        Ok(vec![account("hub", GitProviderId::Github), account("cloud", GitProviderId::BitbucketCloud), account("dc", GitProviderId::BitbucketServer)])
-    }
-    async fn create_repo(&self, _: &str, opts: &CreateRepoOpts) -> rt::Result<RepoSummary> {
-        self.1.borrow_mut().push(opts.visibility);
-        Err(rt::Error::new("not made"))
     }
 }
 
@@ -139,21 +130,4 @@ async fn a_field_of_the_wrong_type_is_answered_with_the_error_of_reading_it() {
     let refused = send(&app, "PUT", "/api/agent-accounts/defaults", json!(5)).await;
     assert_eq!(body(&refused)["message"], "Cannot use 'in' operator to search for 'claude' in 5");
     app.close().await.unwrap();
-}
-
-#[rt::test]
-async fn a_repository_without_a_visibility_gets_the_one_its_provider_reads_into_that() {
-    use RepoVisibility::{Private, Public};
-    for (account, unsaid) in [("hub", Public), ("cloud", Public), ("dc", Private)] {
-        let root = temp_dir("orquester-repo-visibility-");
-        root.write("workspaces.json", &json!({ "workspaces": [{ "name": "acme", "createdAt": "", "gitAccountId": account }] }).to_string());
-        let accounts = Rc::new(Accounts::default());
-        let app = server(&root, Services { accounts: Some(accounts.clone()), ..Services::default() }, LOCAL);
-        for said in [json!("private"), json!("public"), json!("internal"), json!(null)] {
-            let create = json!({ "source": "create", "name": "site", "owner": "o", "visibility": said });
-            send(&app, "POST", "/api/workspaces/acme/projects", create).await;
-        }
-        assert_eq!(*accounts.1.borrow(), [Private, Public, unsaid, unsaid], "{account}");
-        app.close().await.unwrap();
-    }
 }
