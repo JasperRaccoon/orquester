@@ -35,7 +35,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{
     BoxAgentCli, EnsureBoxAgentCliInput, ProbeBoxVersionInput, box_login_path, ensure_box_agent_cli, probe_box_version,
 };
-use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchErrorCode, describe_box_failure};
+use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchErrorCode, describe_box_failure, is_link_drop};
 use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::map_host_value;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{
     MCP_BRIDGE_ENTRY_VERSION, McpBridgeEntry, McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeTarget, clear_mcp_bridge_entries,
@@ -59,7 +59,6 @@ use orq_boxes_1::boxes::contracts::{
     AgentTokenGrant, BoxAgentId, BoxConnection, BoxConnectionExt, BoxFileData, BoxProcessExt, BoxSyncAgent, BoxSyncScope, BoxTranscriptRequest,
     BoxWriteFileOptions,
 };
-use orq_boxes_client_1::boxes::client::mux::BOX_DISCONNECTED;
 use orq_boxes_github_1::boxes::broker::credentials::{CredentialFiles, credential_path, grant_from_credentials, node_credential_files};
 use orq_config_3::config_pkg::{agent_accounts_dir, box_mcp_settings_path, run_in_box_server_names, session_profile_dir};
 use rt::abort::AbortSignal;
@@ -100,11 +99,6 @@ fn adapter_of(agent: BoxLaunchAgent) -> AgentAdapterId {
     }
 }
 
-/// A failure that only says the box's link went away: the daemon's (`BOX_NOT_READY`, `BOX_DISCONNECTED`) or this host's own.
-fn is_link_drop(error: Option<&Error>) -> bool {
-    matches!(error.and_then(Error::code), Some(BOX_DISCONNECTED | "BOX_NOT_READY"))
-}
-
 /// `void promise.catch((error) => logger.warn(message, error))`.
 fn warn_on_failure(logger: &Rc<dyn AdapterLogger>, promise: Promise<Result<()>>, message: String) {
     let logger = logger.clone();
@@ -129,6 +123,8 @@ pub struct BoxLaunchInput {
     /// HOST path of the directory the CLI reads its config and writes its transcripts in (the account home; a Codex profile's prepared
     /// home). Default: `home.path`.
     pub config_root: Option<String>,
+    /// HOST paths of further config directories the CLI loads beside `config_root`: synced, never holding transcripts.
+    pub extra_config_roots: Vec<String>,
     /// The provider session this start resumes: its transcript is pushed into the box first.
     pub resume_session_ref: Option<String>,
     /// False for a short-lived helper (a fork's process, a probe): no config sync. [`Self::new`] sets true.
@@ -148,6 +144,7 @@ impl BoxLaunchInput {
             cwd: cwd.into(),
             profile: None,
             config_root: None,
+            extra_config_roots: vec![],
             resume_session_ref: None,
             sync: true,
             signal: None,
@@ -306,7 +303,7 @@ impl BoxLaunch {
         let (connection, bin) = (self.connection.clone(), self.bin.clone());
         let (env, env_unset) = (Env::from([("PATH".to_owned(), self.box_path.clone())]), env_unset.to_vec());
         self.host.cached_version(&self.connection, &self.bin, async move {
-            probe_box_version(&connection, ProbeBoxVersionInput { bin, env, env_unset, args: None }).await
+            probe_box_version(&connection, ProbeBoxVersionInput { bin, env, env_unset }).await
         })
     }
     /// The error for a CLI below its minimum version, which is asked again on the next start: it may be updated in place.
@@ -1003,8 +1000,9 @@ impl AgentHostBoxesImpl {
     /// Bring the CLI's config, and the transcript a resume needs, into the box.
     async fn sync_launch(&self, box_id: &str, input: &BoxLaunchInput) -> Result<()> {
         let config_root = input.config_root.as_ref().unwrap_or(&input.home.path);
-        let roots = [Some(config_root), input.profile.as_ref().map(|profile| &profile.prepared_dir)];
-        let config_roots: IndexSet<String> = roots.into_iter().flatten().filter(|root| !root.is_empty()).cloned().collect();
+        let prepared = input.profile.as_ref().map(|profile| &profile.prepared_dir);
+        let roots = [config_root].into_iter().chain(&input.extra_config_roots).chain(prepared);
+        let config_roots: IndexSet<String> = roots.filter(|root| !root.is_empty()).cloned().collect();
         if let Some(on_progress) = &input.on_progress {
             on_progress("Syncing the agent configuration into the box…");
         }
@@ -1105,9 +1103,9 @@ impl AgentHostBoxesImpl {
         let system_packages = input.box_.system_packages == Some(true);
         let (this, connection) = (self.clone(), connection.clone());
         let entry = rt::spawn(async move {
-            let path = box_login_path(&connection, false).await;
+            let path = box_login_path(&connection, false).await?;
             let install_command = this.install_commands.as_ref().and_then(|commands| commands.get(&adapter)).cloned();
-            let options = EnsureBoxAgentCliInput { path, on_progress, system_packages, install_command, ..Default::default() };
+            let options = EnsureBoxAgentCliInput { path, on_progress, system_packages, install_command };
             let BoxAgentCli { bin, path, installed } = ensure_box_agent_cli(&connection, adapter, options).await?;
             if installed {
                 this.versions.borrow_mut().clear();
@@ -1230,7 +1228,7 @@ impl AgentHostBoxes for Rc<AgentHostBoxesImpl> {
         let (this, wanted) = (self.clone(), box_.clone());
         let entry = rt::spawn(async move {
             let connection = this.pool.get(&wanted, WaitBoxConnectedOptions::default()).await?;
-            let path = box_login_path(&connection, false).await;
+            let path = box_login_path(&connection, false).await?;
             Ok(create_box_git_runner(BoxGitRunnerInput { connection, path }))
         });
         self.git_runners.borrow_mut().insert(box_.box_id.clone(), entry.clone());

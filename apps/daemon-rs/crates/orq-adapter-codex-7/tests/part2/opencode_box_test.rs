@@ -10,9 +10,9 @@ use orq_adapter_opencode_3::agent_host::adapters::opencode::box_launch::{
 };
 use orq_adapter_opencode_3::agent_host::adapters::opencode::server::{OpenCodeServerPool, OpenCodeServerPoolOptions};
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, create_agent_host_boxes};
-use orq_agent_host_index_1::agent_host::boxes::testing::{recording_sync, recording_tokens};
+use orq_agent_host_index_1::agent_host::boxes::testing::{RecordingSync, recording_sync, recording_tokens};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read_mcp_bridge_entry;
-use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
+use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile, HostThreadServerPool};
 use orq_boxes_1::boxes::contracts::BoxConnection;
 use orq_boxes_client_1::boxes::testing::LocalBoxConnection;
 use rt::abort::AbortController;
@@ -27,11 +27,12 @@ struct Setup {
     peer: Peer,
     appdir: TempDir,
     connection: Rc<LocalBoxConnection>,
+    sync: Rc<RecordingSync>,
     fake: FakeContext,
     box_: HostThreadBox,
     host_env: Env,
     home: TempDir,
-    _xdg: TempDir,
+    xdg: TempDir,
 }
 
 fn setup(auth: Value) -> Setup {
@@ -50,11 +51,12 @@ fn setup(auth: Value) -> Setup {
     write_json(&xdg.join("data/opencode/auth.json"), &auth);
     let appdir = temp_dir("opencode-box-appdir-");
     let connection = box_connection(&home);
+    let sync = recording_sync();
     let boxes = create_agent_host_boxes(AgentHostBoxesOptions::new(
         appdir.path(),
         connector(connection.clone()),
         recording_tokens(grant("unused", None)),
-        recording_sync(),
+        sync.clone(),
         Rc::new(Quiet),
     ));
     let fake = create_fake_context(|context| {
@@ -72,7 +74,7 @@ fn setup(auth: Value) -> Setup {
     ];
     let host_env = host_env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
     let box_ = launch_box(&*connection);
-    Setup { peer, appdir, connection, fake, box_, host_env, home, _xdg: xdg }
+    Setup { peer, appdir, connection, sync, fake, box_, host_env, home, xdg }
 }
 impl Setup {
     fn input(&self, cwd: &str) -> PrepareOpenCodeBoxServerInput<'_> {
@@ -82,6 +84,43 @@ impl Setup {
             host_env: self.host_env.clone(),
         }
     }
+}
+
+fn box_pool() -> (Rc<OpenCodeServerPool>, AbortController) {
+    let abort = AbortController::new();
+    let pool = OpenCodeServerPool::new(OpenCodeServerPoolOptions::new(
+        Rc::new(Quiet),
+        Rc::new(|| Box::pin(async { Err(Error::new("a box server never resolves the host's binary")) })),
+        Rc::new(|_| Err(Error::new("a box server never builds the host's env"))),
+        abort.signal(),
+    ));
+    (pool, abort)
+}
+
+/// Starts a box server the way a chat does and answers the host commands its config content bridges, by name.
+async fn bridged_commands(s: &Setup, profile: Option<HostThreadProfile>, server_pool: Option<HostThreadServerPool>) -> Value {
+    let (pool, abort) = box_pool();
+    let mut input = s.input(&s.home);
+    input.start.profile = profile;
+    let server = prepare_open_code_box_server(input).await.unwrap();
+    let handle = pool.acquire(&s.home, server_pool.as_ref(), Some(server)).await.unwrap();
+    let mut options = OpenCodeRequestOptions::new(10_000);
+    options.label = Some("peer env".to_owned());
+    let reported: Value = handle.client(&s.home, None).get("/__peer/env", options).await.unwrap();
+    let content = json::parse(reported["OPENCODE_CONFIG_CONTENT"].as_str().unwrap_or("{}")).unwrap();
+    let mut commands = json!({});
+    for (name, server) in content["mcp"].as_object().into_iter().flatten() {
+        let entry = read_mcp_bridge_entry(&s.appdir, s.connection.box_id(), server["command"][2].as_str().unwrap()).await.unwrap();
+        commands[name] = json::to_value(&entry.target)["command"].take();
+    }
+    handle.release();
+    pool.stop_all().await.unwrap();
+    abort.abort();
+    commands
+}
+
+fn local_server(command: &str) -> Value {
+    json!({ "type": "local", "command": [command] })
 }
 
 /// OpenCode in a box refuses a host whose OpenCode is signed in with OAuth
@@ -99,18 +138,12 @@ async fn open_code_in_a_box_refuses_a_host_signed_in_with_oauth() {
 async fn opencode_serve_runs_in_the_box() {
     let s = setup(json!({ "openrouter": { "type": "api", "key": "sk-or-host-key" } }));
     let project = temp_dir("opencode-box-project-");
-    let abort = AbortController::new();
-    let pool = OpenCodeServerPool::new(OpenCodeServerPoolOptions::new(
-        Rc::new(Quiet),
-        Rc::new(|| Box::pin(async { Err(Error::new("a box server never resolves the host's binary")) })),
-        Rc::new(|_| Err(Error::new("a box server never builds the host's env"))),
-        abort.signal(),
-    ));
+    let (pool, abort) = box_pool();
     let mut server = prepare_open_code_box_server(s.input(&project)).await.unwrap();
     let registrations_released = Deferred::new();
     let (config_content, released) = (server.config_content.clone(), registrations_released.clone());
-    server.config_content = Rc::new(move || {
-        let (config, released) = (config_content(), released.clone());
+    server.config_content = Rc::new(move |spec| {
+        let (config, released) = (config_content(spec), released.clone());
         Box::pin(async move {
             let config = config.await?;
             let release = config.release.clone();
@@ -156,5 +189,43 @@ async fn opencode_serve_runs_in_the_box() {
     assert_eq!(read_mcp_bridge_entry(&s.appdir, s.connection.box_id(), server_id).await, None);
     abort.abort();
     pool.stop_all().await.unwrap();
+    s.peer.cleanup();
+}
+
+/// a profile chat's OpenCode in a box is bridged the profile's MCP servers, never the Global config's
+#[rt::test]
+async fn a_profile_chat_in_a_box_is_bridged_the_profiles_mcp_servers() {
+    let s = setup(json!({}));
+    let prepared_dir = s.appdir.join("prepared");
+    let config_dir = join(&[&prepared_dir, "opencode"]);
+    mkdirs(&config_dir);
+    write_json(&join(&[&config_dir, "opencode.json"]), &json!({ "mcp": { "tracker": local_server("tracker-mcp") } }));
+    let env = [("XDG_CONFIG_HOME", join(&[&prepared_dir, "xdg"])), ("OPENCODE_CONFIG_DIR", config_dir)];
+    let env = env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+    let profile = HostThreadProfile { profile_id: "p1".to_owned(), revision: "1".to_owned(), prepared_dir };
+    let server_pool = HostThreadServerPool { key: "profile:p1".to_owned(), env: Some(env), unset_env: None };
+    assert_eq!(bridged_commands(&s, Some(profile), Some(server_pool)).await, json!({ "tracker": "tracker-mcp" }));
+    s.peer.cleanup();
+}
+
+/// OpenCode in a box is bridged the servers of every config file it merges, OPENCODE_CONFIG_DIR's on top of the global dir's
+#[rt::test]
+async fn open_code_in_a_box_is_bridged_the_servers_of_every_config_file() {
+    let mut s = setup(json!({}));
+    let global_dir = s.xdg.join("config/opencode");
+    let extra_dir = s.appdir.join("extra");
+    mkdirs(&extra_dir);
+    write_json(&join(&[&global_dir, "config.json"]), &json!({ "mcp": { "old": local_server("old-mcp"), "github": local_server("overridden") } }));
+    let docs = json::stringify(&json!({ "mcp": { "docs": local_server("docs-mcp") } }));
+    s.xdg.write("config/opencode/opencode.jsonc", format!("// mine\n{docs}"));
+    write_json(
+        &join(&[&extra_dir, "opencode.json"]),
+        &json!({ "mcp": { "docs": local_server("extra-docs-mcp"), "extra": local_server("extra-mcp") } }),
+    );
+    s.host_env.insert("OPENCODE_CONFIG_DIR".to_owned(), extra_dir.clone());
+    let commands = bridged_commands(&s, None, None).await;
+    assert_eq!(commands, json!({ "old": "old-mcp", "github": "gh-mcp", "docs": "extra-docs-mcp", "extra": "extra-mcp" }));
+    let synced = s.sync.calls.borrow()[0].detail.clone();
+    assert_eq!(synced, json!({ "agent": "opencode", "configRoots": [global_dir, extra_dir], "threadId": "t1" }));
     s.peer.cleanup();
 }

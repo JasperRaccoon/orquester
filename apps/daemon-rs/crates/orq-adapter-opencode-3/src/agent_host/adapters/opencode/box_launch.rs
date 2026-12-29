@@ -7,8 +7,8 @@
 //! - Logins: OpenCode in a box works with API-key providers only. The host's `auth.json` never goes to the box; each API key in it rides the
 //!   server's `OPENCODE_CONFIG_CONTENT` (process env) as `provider.<id>.options.apiKey`. A provider signed in with OAuth refuses the launch
 //!   with a clear message: its refresh token must never leave the host.
-//! - MCP: the servers of the global config (`opencode.json[c]` under the config dir) that must run here are bridged through the same
-//!   `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files.
+//! - MCP: the servers of the config files this server loads (the global dir and `OPENCODE_CONFIG_DIR`, a profile server's own ones) that must
+//!   run here are bridged through the same `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files.
 use indexmap::IndexMap;
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterContext;
 use orq_agent_host_boxes_1::agent_host::boxes::box_env::BoxEnvResult;
@@ -19,7 +19,7 @@ use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpServerSpec,
 use orq_agent_host_store_1::agent_host::orchestration::version_gate::check_minimum_version;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AgentAdapterId};
-use rt::path::{dirname, join, resolve};
+use rt::path::{dirname, is_absolute, join, resolve};
 use rt::{Env, LocalBoxFuture, Result, fs, json, str16};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
@@ -39,6 +39,13 @@ impl OpenCodeBoxConfig {
     }
 }
 
+/// The env changes of a keyed server (`OpenCodeServerPoolSpec`), host-shaped; none for the global one.
+#[derive(Clone, Debug, Default)]
+pub struct OpenCodeBoxServerSpec {
+    pub env: IndexMap<String, String>,
+    pub unset_env: Vec<String>,
+}
+
 /// The pieces a box server of the pool starts with. A clone is another handle on the same launch.
 #[derive(Clone)]
 pub struct OpenCodeBoxServer {
@@ -47,13 +54,14 @@ pub struct OpenCodeBoxServer {
     pub env: Env,
     pub env_unset: Vec<String>,
     /// [`Self::config_content`].
-    pub config_content: Rc<dyn Fn() -> LocalBoxFuture<'static, Result<OpenCodeBoxConfig>>>,
+    pub config_content: Rc<dyn Fn(OpenCodeBoxServerSpec) -> LocalBoxFuture<'static, Result<OpenCodeBoxConfig>>>,
 }
 impl OpenCodeBoxServer {
     /// Called only when the pool really STARTS a server with these pieces: registers the bridged MCP servers (owned by that server, not by any
-    /// one thread, since its threads come and go) and answers what to merge into the config content, plus the release.
-    pub fn config_content(&self) -> LocalBoxFuture<'static, Result<OpenCodeBoxConfig>> {
-        (self.config_content)()
+    /// one thread, since its threads come and go) and answers what to merge into the config content, plus the release. `spec`: what the
+    /// server's pool key changes in its env, and so in the config it loads.
+    pub fn config_content(&self, spec: OpenCodeBoxServerSpec) -> LocalBoxFuture<'static, Result<OpenCodeBoxConfig>> {
+        (self.config_content)(spec)
     }
 }
 
@@ -84,18 +92,21 @@ pub struct PrepareOpenCodeBoxServerInput<'a> {
     pub host_env: Env,
 }
 
-/// OpenCode's own dirs, as `xdg-basedir` resolves them.
+/// OpenCode's own dirs, as `xdg-basedir` resolves them (an empty value counts as unset).
 struct OpenCodeDirs {
     config: String,
+    /// `OPENCODE_CONFIG_DIR`, loaded on top of `config`; a relative one is the box project's own and runs there.
+    extra_config: Option<String>,
     data: String,
 }
 
 fn open_code_dirs(env: &Env, home: &str) -> OpenCodeDirs {
-    let given = |name: &str| env.get(name).cloned();
+    let given = |name: &str| env.get(name).filter(|value| !value.is_empty()).cloned();
     let config_home = given("XDG_CONFIG_HOME").unwrap_or_else(|| join(&[home, ".config"]));
     let data_home = given("XDG_DATA_HOME").unwrap_or_else(|| join(&[home, ".local", "share"]));
     OpenCodeDirs {
-        config: given("OPENCODE_CONFIG_DIR").unwrap_or_else(|| join(&[&config_home, "opencode"])),
+        config: join(&[&config_home, "opencode"]),
+        extra_config: given("OPENCODE_CONFIG_DIR").filter(|dir| is_absolute(dir)),
         data: join(&[&data_home, "opencode"]),
     }
 }
@@ -136,6 +147,22 @@ async fn read_config(path: &str, env: &Env, home: &str) -> Option<Map<String, Va
     }
     out.push_str(&text[end..]);
     parse_jsonc(&out)
+}
+
+/// The MCP servers of the config a server started with `env` loads: the files of the global dir, then those of `OPENCODE_CONFIG_DIR`,
+/// deep-merged in OpenCode's order (the project's own `opencode.json` lives in the box and runs there).
+async fn configured_mcp_servers(env: &Env, home: &str) -> Vec<McpServerSpec> {
+    let dirs = open_code_dirs(env, home);
+    let mut files: Vec<String> = ["config.json", "opencode.json", "opencode.jsonc"].iter().map(|name| join(&[&dirs.config, name])).collect();
+    if let Some(extra) = &dirs.extra_config {
+        files.extend(["opencode.json", "opencode.jsonc"].iter().map(|name| join(&[extra, name])));
+    }
+    let mut config = Map::new();
+    for file in files {
+        merge(&mut config, &read_config(&file, env, home).await.unwrap_or_default());
+    }
+    let servers = config.get("mcp").and_then(Value::as_object);
+    servers.into_iter().flatten().filter_map(|(name, entry)| open_code_mcp_spec(name, entry)).collect()
 }
 
 /// The host's `auth.json`. No `Debug`: it holds API keys.
@@ -192,8 +219,10 @@ pub async fn prepare_open_code_box_server(input: PrepareOpenCodeBoxServerInput<'
     let (logger, thread_id) = (context.logger.clone(), start.thread_id.clone());
     let launch = require_boxes(context.boxes.as_ref())?
         .launch(BoxLaunchInput {
+            // A profile's server loads its prepared dir in place of the launcher's extra one.
+            extra_config_roots: dirs.extra_config.filter(|_| start.profile.is_none()).into_iter().collect(),
             profile: start.profile,
-            config_root: Some(dirs.config.clone()),
+            config_root: Some(dirs.config),
             resume_session_ref: open_code_session_ref(start.resume_cursor.as_ref()),
             signal: Some(context.signal.clone()),
             on_progress: Some(Rc::new(move |message| {
@@ -202,7 +231,7 @@ pub async fn prepare_open_code_box_server(input: PrepareOpenCodeBoxServerInput<'
             ..BoxLaunchInput::new(start.thread_id, BoxLaunchAgent::Opencode, start.box_, start.home, start.cwd)
         })
         .await?;
-    let prepared = box_server(launch.clone(), &host_env, &home, &dirs.config, logins.api_keys).await;
+    let prepared = box_server(launch.clone(), host_env, home, logins.api_keys).await;
     if prepared.is_err() {
         launch.close().await;
     }
@@ -210,14 +239,8 @@ pub async fn prepare_open_code_box_server(input: PrepareOpenCodeBoxServerInput<'
 }
 
 /// The version gate, and what the server starts with, once the box is ready.
-async fn box_server(
-    launch: Rc<BoxLaunch>,
-    host_env: &Env,
-    home: &str,
-    config_dir: &str,
-    api_keys: IndexMap<String, String>,
-) -> Result<OpenCodeBoxServer> {
-    let BoxEnvResult { env, unset } = launch.env(host_env);
+async fn box_server(launch: Rc<BoxLaunch>, host_env: Env, home: String, api_keys: IndexMap<String, String>) -> Result<OpenCodeBoxServer> {
+    let BoxEnvResult { env, unset } = launch.env(&host_env);
     let version_line = launch.version(&unset).await.unwrap_or_default();
     let version = rt::re!(r"(\d+\.\d+\.\d+[^\s]*)").exec(&version_line).and_then(|found| found.get(1));
     let gate = check_minimum_version(AgentAdapterId::Opencode, version);
@@ -225,24 +248,23 @@ async fn box_server(
         let message = gate.message.as_deref().unwrap_or("this OpenCode is too old for chat.");
         return Err(launch.version_refused(format!("In the box: {message}")).into());
     }
-    // The global config's MCP servers (the project's own `opencode.json` lives in the box and runs there).
-    let mut config = read_config(&join(&[config_dir, "opencode.json"]), host_env, home).await;
-    if config.is_none() {
-        config = read_config(&join(&[config_dir, "opencode.jsonc"]), host_env, home).await;
-    }
-    let servers = config.as_ref().and_then(|config| config.get("mcp")).and_then(Value::as_object);
-    let specs: Rc<[McpServerSpec]> = servers.into_iter().flatten().filter_map(|(name, entry)| open_code_mcp_spec(name, entry)).collect();
     let provider: Map<String, Value> = api_keys.into_iter().map(|(id, key)| (id, json!({ "options": { "apiKey": key } }))).collect();
 
     let bridging = launch.clone();
-    let config_content = Rc::new(move || -> LocalBoxFuture<'static, Result<OpenCodeBoxConfig>> {
-        Box::pin(box_config(bridging.clone(), specs.clone(), provider.clone()))
+    let config_content = Rc::new(move |spec: OpenCodeBoxServerSpec| -> LocalBoxFuture<'static, Result<OpenCodeBoxConfig>> {
+        let mut server_env = host_env.clone();
+        for name in &spec.unset_env {
+            server_env.shift_remove(name);
+        }
+        server_env.extend(spec.env);
+        Box::pin(box_config(bridging.clone(), server_env, home.clone(), provider.clone()))
     });
     Ok(OpenCodeBoxServer { launch, env, env_unset: unset, config_content })
 }
 
 /// [`OpenCodeBoxServer::config_content`].
-async fn box_config(launch: Rc<BoxLaunch>, specs: Rc<[McpServerSpec]>, provider: Map<String, Value>) -> Result<OpenCodeBoxConfig> {
+async fn box_config(launch: Rc<BoxLaunch>, server_env: Env, home: String, provider: Map<String, Value>) -> Result<OpenCodeBoxConfig> {
+    let specs = configured_mcp_servers(&server_env, &home).await;
     let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Caller).await?;
     let mut mcp = Map::new();
     for server in &plan.bridged {

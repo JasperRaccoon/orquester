@@ -11,21 +11,29 @@
  *   `OPENCODE_CONFIG_CONTENT` (process env) as `provider.<id>.options.apiKey`.
  *   A provider signed in with OAuth refuses the launch with a clear message —
  *   its refresh token must never leave the host.
- * - MCP: the servers of the global config (`opencode.json[c]` under the
- *   config dir) that must run here are bridged through the same
- *   `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files.
+ * - MCP: the servers of the config files this server loads (the global dir and
+ *   `OPENCODE_CONFIG_DIR`, a profile server's own ones) that must run here are
+ *   bridged through the same `OPENCODE_CONFIG_CONTENT`, which OpenCode merges
+ *   over its config files.
  */
 
 import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
-import { openCodeMcpSpec } from "../../boxes/mcp-plan.ts";
+import { openCodeMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import { checkMinimumVersion } from "../../orchestration/version-gate.ts";
+import { isRecord } from "./protocol.ts";
+
+/** The env changes of a keyed server (`OpenCodeServerPoolSpec`), host-shaped; none for the global one. */
+export interface OpenCodeBoxServerSpec {
+  env: Readonly<Record<string, string>>;
+  unsetEnv: readonly string[];
+}
 
 /** The pieces a box server of the pool starts with. */
 export interface OpenCodeBoxServer {
@@ -37,20 +45,24 @@ export interface OpenCodeBoxServer {
    * Called only when the pool really STARTS a server with these pieces: registers the bridged
    * MCP servers — owned by that server, not by any one thread, since its threads come and go —
    * and answers what to merge into `OPENCODE_CONFIG_CONTENT` (API keys and the bridged servers)
-   * plus the release the pool calls when the server is gone.
+   * plus the release the pool calls when the server is gone. `spec`: what the server's pool key
+   * changes in its env, and so in the config it loads.
    */
-  configContent(): Promise<{ content: Record<string, unknown>; release: () => Promise<void> }>;
+  configContent(spec: OpenCodeBoxServerSpec): Promise<{ content: Record<string, unknown>; release: () => Promise<void> }>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** OpenCode's own dirs under `env`, as `xdg-basedir` resolves them. */
-function openCodeDirs(env: Record<string, string>, home: string): { config: string; data: string } {
-  const configHome = env.XDG_CONFIG_HOME ?? join(home, ".config");
-  const dataHome = env.XDG_DATA_HOME ?? join(home, ".local", "share");
-  return { config: env.OPENCODE_CONFIG_DIR ?? join(configHome, "opencode"), data: join(dataHome, "opencode") };
+/**
+ * OpenCode's own dirs under `env`, as `xdg-basedir` resolves them (an empty value counts as unset).
+ * `extraConfig` (`OPENCODE_CONFIG_DIR`) is loaded on top of `config`; a relative one is the box
+ * project's own and runs there.
+ */
+function openCodeDirs(env: Readonly<Record<string, string>>, home: string): { config: string; extraConfig: string | null; data: string } {
+  const extra = env.OPENCODE_CONFIG_DIR;
+  return {
+    config: join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"),
+    extraConfig: extra !== undefined && isAbsolute(extra) ? extra : null,
+    data: join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode")
+  };
 }
 
 async function readJsonc(path: string, expand = async (text: string) => text): Promise<Record<string, unknown> | null> {
@@ -80,6 +92,23 @@ function readConfig(path: string, env: Record<string, string>, home: string): Pr
       end = match.index + match[0].length;
     }
     return out + text.slice(end);
+  });
+}
+
+/**
+ * The MCP servers of the config a server started with `env` loads: the files of the global dir, then
+ * those of `OPENCODE_CONFIG_DIR`, deep-merged in OpenCode's order (the project's own
+ * `opencode.json` lives in the box and runs there).
+ */
+async function configuredMcpServers(env: Record<string, string>, home: string): Promise<McpServerSpec[]> {
+  const dirs = openCodeDirs(env, home);
+  const files = ["config.json", "opencode.json", "opencode.jsonc"].map((name) => join(dirs.config, name));
+  if (dirs.extraConfig !== null) files.push(join(dirs.extraConfig, "opencode.json"), join(dirs.extraConfig, "opencode.jsonc"));
+  let config: Record<string, unknown> = {};
+  for (const file of files) config = mergeRecords(config, (await readConfig(file, env, home)) ?? {});
+  return Object.entries(isRecord(config.mcp) ? config.mcp : {}).flatMap(([name, entry]) => {
+    const spec = openCodeMcpSpec(name, entry);
+    return spec === null ? [] : [spec];
   });
 }
 
@@ -131,6 +160,8 @@ export async function prepareOpenCodeBoxServer(input: {
     cwd: start.cwd,
     ...(start.profile !== undefined ? { profile: start.profile } : {}),
     configRoot: dirs.config,
+    // A profile's server loads its prepared dir in place of the launcher's extra one.
+    ...(dirs.extraConfig !== null && start.profile === undefined ? { extraConfigRoots: [dirs.extraConfig] } : {}),
     resumeSessionRef: openCodeSessionRef(start.resumeCursor),
     signal: context.signal,
     onProgress: (message) => context.logger.info(`opencode: ${message}`, { threadId: start.threadId })
@@ -143,22 +174,16 @@ export async function prepareOpenCodeBoxServer(input: {
     if (!gate.ok) {
       throw launch.versionRefused(`In the box: ${gate.message ?? "this OpenCode is too old for chat."}`);
     }
-    // The global config's MCP servers (the project's own `opencode.json` lives in the box and runs there).
-    const config =
-      (await readConfig(join(dirs.config, "opencode.json"), hostEnv, home)) ??
-      (await readConfig(join(dirs.config, "opencode.jsonc"), hostEnv, home)) ??
-      {};
-    const servers = isRecord(config.mcp) ? config.mcp : {};
-    const specs = Object.entries(servers).flatMap(([name, entry]) => {
-      const spec = openCodeMcpSpec(name, entry);
-      return spec === null ? [] : [spec];
-    });
     const provider = Object.fromEntries(Object.entries(logins.apiKeys).map(([id, key]) => [id, { options: { apiKey: key } }]));
     return {
       launch,
       env,
       envUnset: unset,
-      configContent: async () => {
+      configContent: async (spec) => {
+        const serverEnv = { ...hostEnv };
+        for (const name of spec.unsetEnv) delete serverEnv[name];
+        Object.assign(serverEnv, spec.env);
+        const specs = await configuredMcpServers(serverEnv, home);
         const plan = await launch.bridgeMcpServers(specs, { owner: "caller" });
         const mcp: Record<string, unknown> = {};
         for (const server of plan.bridged) {
@@ -195,11 +220,14 @@ export function mergeOpenCodeConfigContent(base: string, extra: Record<string, u
   } catch {
     parsed = {};
   }
-  const merge = (left: unknown, right: unknown): unknown => {
-    if (!isRecord(left) || !isRecord(right)) return right;
-    const out: Record<string, unknown> = { ...left };
-    for (const [key, value] of Object.entries(right)) out[key] = key in out ? merge(out[key], value) : value;
-    return out;
-  };
-  return JSON.stringify(merge(isRecord(parsed) ? parsed : {}, extra));
+  return JSON.stringify(mergeRecords(isRecord(parsed) ? parsed : {}, extra));
+}
+
+function mergeRecords(base: Record<string, unknown>, extra: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(extra)) {
+    const left = out[key];
+    out[key] = isRecord(left) && isRecord(value) ? mergeRecords(left, value) : value;
+  }
+  return out;
 }
