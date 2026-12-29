@@ -1,8 +1,8 @@
 /**
  * Secret files — where drift shows, as pure rules: the project-row
  * badge, the repo-header count, the project bar's message and dismissals,
- * and the compare modal's summaries. Names, states and counts only; nothing
- * here ever sees a secret value.
+ * the compare modal's summaries, and the words of a failure. Names, states and
+ * counts only; nothing here ever sees a secret value.
  */
 
 import {
