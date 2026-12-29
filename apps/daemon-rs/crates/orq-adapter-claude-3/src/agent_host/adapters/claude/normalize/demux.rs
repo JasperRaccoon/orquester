@@ -59,14 +59,19 @@ fn said(message: &SDKMessage, key: &str) -> Option<String> {
     json::non_empty(message.str(key)).map(str::to_owned)
 }
 
-/// `value`, whose property `key` is read next: the error JS raises when there is nothing to read it from.
+/// The error JS raises when there is nothing to read the property `key` from.
+fn nothing_to_read(key: &str) -> Error {
+    Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"))
+}
+
+/// `value`, an object whose property `key` is read next; anything else is as good as missing.
 pub(super) fn holder<'v>(value: Option<&'v Value>, key: &str) -> Result<&'v Value> {
-    let missing = match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(value) => return Ok(value),
-    };
-    Err(Error::type_error(format!("Cannot read properties of {missing} (reading '{key}')")))
+    value.filter(|value| value.is_object()).ok_or_else(|| nothing_to_read(key))
+}
+
+/// `value`, a string whose property `key` is read next.
+pub(super) fn text_holder<'v>(value: Option<&'v Value>, key: &str) -> Result<&'v str> {
+    value.and_then(Value::as_str).ok_or_else(|| nothing_to_read(key))
 }
 
 /// `compact_metadata.preserved_messages.anchor_uuid`, falling back to `preserved_segment.anchor_uuid`: the same uuid in every capture, but the
@@ -143,7 +148,7 @@ impl ClaudeNormalizer {
                 let output = message.get("output").and_then(Value::as_array);
                 let payload = AuthStatusPayload {
                     is_authenticating: message.get("isAuthenticating").and_then(Value::as_bool),
-                    output: output.map(|lines| lines.iter().map(json::string).collect()),
+                    output: output.map(|lines| lines.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
                     error: message.str("error").map(str::to_owned),
                 };
                 events.push(RuntimeEvent::new(self.active_base(Some(raw)), RuntimeEventBody::AuthStatus(payload)));
@@ -354,11 +359,10 @@ impl ClaudeNormalizer {
                     raw: Some(raw),
                     ..Default::default()
                 });
-                let reason = message.get("decision_reason").or_else(|| message.get("message"));
                 let payload = ToolDeniedPayload {
                     tool_name: required(message, "tool_name"),
                     tool_use_id,
-                    reason: reason.and_then(Value::as_str).map(str::to_owned),
+                    reason: message.str("decision_reason").or_else(|| message.str("message")).map(str::to_owned),
                     agent_id,
                 };
                 vec![RuntimeEvent::new(base, RuntimeEventBody::ToolDenied(payload))]

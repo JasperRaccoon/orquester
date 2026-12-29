@@ -1704,7 +1704,7 @@ describe("claude normaliser — background_tasks_changed is a LEVEL, not an edge
       "Failed to process a Claude frame: message.tasks is not iterable"
     ]);
     assert.deepEqual(failuresOf({ ...system, subtype: "background_tasks_changed", tasks: [null] }), [
-      "Failed to process a Claude frame: Cannot read properties of null (reading 'task_id')"
+      "Failed to process a Claude frame: Cannot read properties of undefined (reading 'task_id')"
     ]);
     assert.deepEqual(failuresOf({ ...system, subtype: "task_updated", task_id: "bash-1" }), [
       "Failed to process a Claude frame: Cannot read properties of undefined (reading 'is_backgrounded')"
@@ -1713,6 +1713,40 @@ describe("claude normaliser — background_tasks_changed is a LEVEL, not an edge
       "Failed to process a Claude frame: Cannot read properties of undefined (reading 'type')"
     ]);
     assert.ok(normalizer.liveTasks().has("bash-1"));
+  });
+
+  it("a field of another type than the CLI declares is left out of its row, and the row keeps the frame as it came", () => {
+    const { normalizer, feed } = feedable();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    const system = { type: "system", uuid: "u", session_id: "s" };
+    const started = { ...system, subtype: "task_started", task_id: "t1", task_type: ["x"], description: { a: 1 }, workflow_name: 3 };
+    const [start] = allOf(feed(started), "task.started");
+    assert.deepEqual(start?.payload, { taskId: "t1" });
+    assert.deepEqual(start?.raw?.payload, started);
+    const [end] = allOf(
+      feed({ ...system, subtype: "task_notification", task_id: "t1", status: "requesting", summary: [[]] }),
+      "task.completed"
+    );
+    assert.deepEqual(end?.payload, { taskId: "t1", status: "stopped" });
+    const [denied] = allOf(
+      feed({ ...system, subtype: "permission_denied", tool_name: "Bash", tool_use_id: "toolu_1", decision_reason: 5, message: "Denied" }),
+      "tool.denied"
+    );
+    assert.deepEqual(denied?.payload, { toolName: "Bash", toolUseId: "toolu_1", reason: "Denied" });
+  });
+
+  it("a stream block that is no block, or whose text is no text, is an error row", () => {
+    const { normalizer, feed } = feedable();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    const reasons = [
+      { type: "content_block_start", index: 0, content_block: "x" },
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: 3 } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: 3 } }
+    ].map((event) => allOf(feed(stream(event)), "runtime.error").map((row) => row.payload.message));
+    const undefinedOf = (key: string): string[] => [
+      `Failed to process a Claude frame: Cannot read properties of undefined (reading '${key}')`
+    ];
+    assert.deepEqual(reasons, [undefinedOf("type"), undefinedOf("trim"), undefinedOf("length")]);
   });
 
   it("a malformed frame of a held message is an error row, and the turn that replays it opens", () => {

@@ -563,7 +563,7 @@ fn a_frame_whose_shape_drifted_is_an_error_row() {
         (system(json!({ "subtype": "background_tasks_changed" })), "message.tasks is not iterable".to_owned()),
         (
             system(json!({ "subtype": "background_tasks_changed", "tasks": [null] })),
-            "Cannot read properties of null (reading 'task_id')".to_owned(),
+            undefined("task_id"),
         ),
         (system(json!({ "subtype": "task_updated", "task_id": SHELL_TASK_ID })), undefined("is_backgrounded")),
         (json!({ "type": "stream_event", "uuid": "u", "session_id": "s", "parent_tool_use_id": null }), undefined("type")),
@@ -573,6 +573,40 @@ fn a_frame_whose_shape_drifted_is_an_error_row() {
         assert_eq!(payload_of(first_of(&events, "runtime.error")), expected);
     }
     assert!(normalizer.live_tasks().contains(SHELL_TASK_ID));
+}
+
+/// "a field of another type than the CLI declares is left out of its row, and the row keeps the frame as it came"
+#[test]
+fn a_field_of_another_type_is_left_out_of_its_row() {
+    let normalizer = normalizer();
+    begin(&normalizer, "turn-1");
+    let system = |rest: Value| with(json!({ "type": "system", "uuid": "u", "session_id": "s" }), &rest);
+    let started = system(json!({ "subtype": "task_started", "task_id": "t1", "task_type": ["x"], "description": { "a": 1 }, "workflow_name": 3 }));
+    let events = feed(&normalizer, started.clone());
+    let start = first_of(&events, "task.started");
+    assert_eq!(payload_of(start), json!({ "taskId": "t1" }));
+    assert_eq!(start.raw.as_ref().unwrap().payload, started);
+    let ended = system(json!({ "subtype": "task_notification", "task_id": "t1", "status": "requesting", "summary": [[]] }));
+    assert_eq!(payload_of(first_of(&feed(&normalizer, ended), "task.completed")), json!({ "taskId": "t1", "status": "stopped" }));
+    let denied = system(json!({ "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_1", "decision_reason": 5, "message": "Denied" }));
+    let expected = json!({ "toolName": "Bash", "toolUseId": "toolu_1", "reason": "Denied" });
+    assert_eq!(payload_of(first_of(&feed(&normalizer, denied), "tool.denied")), expected);
+}
+
+/// "a stream block that is no block, or whose text is no text, is an error row"
+#[test]
+fn a_stream_block_that_is_no_block_is_an_error_row() {
+    let normalizer = normalizer();
+    begin(&normalizer, "turn-1");
+    for (event, key) in [
+        (json!({ "type": "content_block_start", "index": 0, "content_block": "x" }), "type"),
+        (json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "toolu_1", "name": 3 } }), "trim"),
+        (json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": 3 } }), "length"),
+    ] {
+        let events = stream(&normalizer, event);
+        let expected = format!("Failed to process a Claude frame: Cannot read properties of undefined (reading '{key}')");
+        assert_eq!(payload_of(first_of(&events, "runtime.error"))["message"], expected);
+    }
 }
 
 /// "a malformed frame of a held message is an error row, and the turn that replays it opens"

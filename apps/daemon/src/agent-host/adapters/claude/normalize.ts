@@ -47,6 +47,7 @@ import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sd
 
 import type { Clock, IdGen } from "../../adapter.ts";
 import { describeFailure } from "../../orchestration/events.ts";
+import { asReceived, shaped, shapedFrame, type FrameShape } from "../../support/frame-shape.ts";
 import {
   classifyToolItemType,
   cliDenialReason,
@@ -260,6 +261,69 @@ type RateLimitState = Pick<ClaudeTurnState, "rejectedRateLimitTypes" | "rejected
 
 function emptyRateLimitState(): RateLimitState {
   return { rejectedRateLimitTypes: new Set(), rejectedRateLimitResets: new Map(), announcedUsageLimitKeys: new Set() };
+}
+
+/** The fields of a `system` frame about one task that this adapter copies or keys by. */
+const TASK_FRAME = {
+  task_id: "text",
+  tool_use_id: "string",
+  description: "string",
+  task_type: "string",
+  workflow_name: "string",
+  subagent_type: "string",
+  summary: "string",
+  last_tool_name: "string",
+  output_file: "string"
+} as const satisfies FrameShape;
+
+/** One entry of `background_tasks_changed`; one that is no record fails the frame, as a listing without it would end its task. */
+const LISTED_TASK: FrameShape = { task_id: "text", description: "string", task_type: "string" };
+
+/** What each frame kind must hold, by `type` and, for `system`, by `subtype`. */
+const FRAME_SHAPES: Readonly<Record<string, FrameShape>> = {
+  stream_event: {
+    event: {
+      index: "number",
+      content_block: { id: "text", name: "string", input: {} },
+      delta: { text: "string", thinking: "string", partial_json: "string" }
+    }
+  },
+  tool_progress: {
+    tool_use_id: "text",
+    tool_name: "string",
+    elapsed_time_seconds: "number",
+    parent_tool_use_id: "string",
+    task_id: "string"
+  },
+  auth_status: { isAuthenticating: "boolean", output: ["string"], error: "string" },
+  "system/hook_started": { hook_id: "text", hook_name: "text", hook_event: "text" },
+  "system/hook_progress": { hook_id: "text", stdout: "string", stderr: "string" },
+  "system/hook_response": { hook_id: "text", stdout: "string", stderr: "string" },
+  "system/notification": { text: "text" },
+  "system/model_refusal_fallback": { original_model: "text", fallback_model: "text", content: "text" },
+  "system/model_refusal_no_fallback": { content: "text" },
+  "system/informational": { content: "text" },
+  "system/permission_denied": {
+    tool_name: "text",
+    tool_use_id: "string",
+    agent_id: "string",
+    decision_reason: "string",
+    message: "string"
+  },
+  "system/task_started": TASK_FRAME,
+  "system/task_progress": TASK_FRAME,
+  "system/task_updated": {
+    ...TASK_FRAME,
+    patch: { status: "string", description: "string", error: "string", end_time: "number", is_backgrounded: "boolean" }
+  },
+  "system/task_notification": TASK_FRAME
+};
+
+/** The frame as this adapter may read it (`support/frame-shape.ts`). */
+function readableFrame(received: SDKMessage): SDKMessage {
+  const frame = received as { type?: unknown; subtype?: unknown } | null;
+  const kind = frame?.type === "system" ? `system/${String(frame.subtype)}` : String(frame?.type);
+  return shapedFrame(received, FRAME_SHAPES[kind] ?? {}) as unknown as SDKMessage;
 }
 
 export interface NormalizerOptions {
@@ -621,7 +685,7 @@ export class ClaudeNormalizer {
       ...(extra?.requestId !== undefined ? { requestId: extra.requestId } : {}),
       ...(extra?.agentId !== undefined ? { agentId: extra.agentId } : {}),
       ...(Object.keys(providerRefs).length > 0 ? { providerRefs } : {}),
-      ...(extra?.raw !== undefined ? { raw: extra.raw } : {})
+      ...(extra?.raw !== undefined ? { raw: { ...extra.raw, payload: asReceived(extra.raw.payload) } } : {})
     };
   }
 
@@ -717,7 +781,7 @@ export class ClaudeNormalizer {
       type: "runtime.warning",
       payload: {
         message,
-        ...(detail !== undefined ? { detail } : {}),
+        ...(detail !== undefined ? { detail: asReceived(detail) } : {}),
         ...failureFields(failure)
       }
     };
@@ -735,7 +799,7 @@ export class ClaudeNormalizer {
       payload: {
         message,
         class: errorClass,
-        ...(detail !== undefined ? { detail } : {}),
+        ...(detail !== undefined ? { detail: asReceived(detail) } : {}),
         ...failureFields(failure)
       }
     };
@@ -1088,7 +1152,9 @@ export class ClaudeNormalizer {
       type: "turn.completed",
       payload: {
         state: status,
-        ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
+        ...(result?.stop_reason !== undefined
+          ? { stopReason: typeof result.stop_reason === "string" ? result.stop_reason : null }
+          : {}),
         ...(typeof result?.total_cost_usd === "number"
           ? { totalCostUsd: result.total_cost_usd }
           : {}),
@@ -1259,8 +1325,9 @@ export class ClaudeNormalizer {
   // The demux
   // -------------------------------------------------------------------------
 
-  handleMessage(message: SDKMessage): RuntimeEvent[] {
-    this.options.onRawFrame?.(message);
+  handleMessage(received: SDKMessage): RuntimeEvent[] {
+    this.options.onRawFrame?.(received);
+    const message = readableFrame(received);
 
     const events: RuntimeEvent[] = [];
     // A compaction boundary is held for exactly one frame, because the
@@ -2541,7 +2608,7 @@ export class ClaudeNormalizer {
             type: "hook.completed",
             payload: {
               hookId: message.hook_id,
-              outcome: message.outcome,
+              outcome: message.outcome === "success" || message.outcome === "cancelled" ? message.outcome : "error",
               ...(message.stdout ? { stdout: message.stdout } : {}),
               ...(message.stderr ? { stderr: message.stderr } : {}),
               ...(typeof message.exit_code === "number" ? { exitCode: message.exit_code } : {})
@@ -2997,7 +3064,7 @@ export class ClaudeNormalizer {
       type: "task.progress",
       payload: {
         taskId: message.task_id,
-        description: message.description,
+        description: message.description ?? "",
         ...(workflow
           ? { summary: message.description }
           : message.summary !== undefined
@@ -3499,7 +3566,8 @@ export class ClaudeNormalizer {
       type: "task.completed",
       payload: {
         taskId: message.task_id,
-        status: message.status,
+        // A status this build does not know still ended the task.
+        status: message.status === "completed" || message.status === "failed" ? message.status : "stopped",
         ...(message.summary !== undefined ? { summary: message.summary } : {}),
         ...(usage !== undefined ? { usage } : {}),
         ...(exitCode !== undefined ? { exitCode } : {}),
@@ -3524,7 +3592,8 @@ export class ClaudeNormalizer {
     message: Extract<SDKMessage, { type: "system"; subtype: "background_tasks_changed" }>
   ): RuntimeEvent[] {
     const present = new Set<string>();
-    for (const task of message.tasks) {
+    for (const listed of message.tasks) {
+      const task = shaped(listed, LISTED_TASK) as typeof listed;
       present.add(task.task_id);
       const existing = this.taskAgents.get(task.task_id);
       this.taskAgents.set(task.task_id, {

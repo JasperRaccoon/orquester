@@ -1,6 +1,6 @@
 //! `normalize.ts` 1545–1976 and 4833–4836: the parent's `stream_event` frames and the assistant text blocks.
 use super::ClaudeNormalizer;
-use super::demux::holder;
+use super::demux::{holder, text_holder};
 use super::events::{EventExtra, sdk_raw, tool_item_payload};
 use super::state::{AssistantTextBlockState, PromptCacheRequest, SharedTextBlock, StreamedBlock, ToolInFlight};
 use super::step_list::extract_plan_steps_from_todo_input;
@@ -147,8 +147,7 @@ impl ClaudeNormalizer {
                     return Ok(events);
                 };
                 let thinking = kind == "thinking_delta";
-                let text = if thinking { delta.get("thinking") } else { Some(holder(delta.get("text"), "length")?) };
-                let text = text.and_then(Value::as_str).unwrap_or("");
+                let text = if thinking { json::get_str(delta, &["thinking"]).unwrap_or("") } else { text_holder(delta.get("text"), "length")? };
                 if text.is_empty() {
                     return Ok(events);
                 }
@@ -239,7 +238,7 @@ impl ClaudeNormalizer {
             return Ok(Vec::new());
         }
 
-        let tool_name = holder(block.get("name"), "trim")?.as_str().unwrap_or("");
+        let tool_name = text_holder(block.get("name"), "trim")?;
         let input = json::get_object(block, &["input"]).cloned().unwrap_or_default();
         let item_type = classify_tool_item_type(tool_name, Some(&input));
         // With no turn open, a call processed here is the tail of a message whose turn ended while it still streamed (a message that begins with
