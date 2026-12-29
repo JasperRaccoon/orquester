@@ -1395,8 +1395,7 @@ function noteChildIdle(agent: OpenCodeChildAgent): void {
  * The server's word on a child whose run the adapter ended ({@link
  * reportChildRun}). Running — confirmed, unlike a Grok report (the Grok
  * adapter keeps its own end on a revival) — the child is RELAUNCHED under the
- * relaunch contract (AGENTS.md, "Agent rows must survive resumes and
- * retention", rule 1): a new `task.started` naming a NEW launch id,
+ * relaunch contract: a new `task.started` naming a NEW launch id,
  * `opencode-revive:<callID>:<n>` (`launchId`), before any row of the reopened
  * run. The roster reopens its row, clearing the adapter's end and its summary;
  * the liveness registry counts it again. The child is back in the adapter's

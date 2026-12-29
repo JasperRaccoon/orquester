@@ -722,8 +722,7 @@ What the normaliser makes of it (`linkChildFromTaskPart`):
 
 - The child's `session.created` emits no row; the parent's `running` part starts the run, so
   its `task.started` carries the `callID` — the id the roster fold compares to tell a
-  relaunch from a late delivery (AGENTS.md, "Agent rows must survive resumes and
-  retention").
+  relaunch from a late delivery.
 - A child whose own frames come first — the part's `running` frame lost in a reconnect gap —
   starts under `opencode-child:<session id>`, on that start alone: once a part names its
   `callID`, every row names the call, since the timeline hides a launching call only behind
