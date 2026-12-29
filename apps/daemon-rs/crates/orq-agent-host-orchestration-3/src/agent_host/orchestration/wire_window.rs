@@ -25,7 +25,7 @@
 //!   - every row of a call or a background task still open (`open_work_of`);
 //!   - the newest parent row of each activity kind and the newest parent message of each role: whatever "latest of" reading a surface makes (the plan
 //!     checklist, the context meter) answers what it answered. Not where a row is only read beside another the trim may drop: request rows go by the
-//!     rule above, a plan's deltas only with their plan, and the newest plan proposal only while no later prompt implemented it (a kept plan whose
+//!     rule above, a plan's deltas like any row, and the newest plan proposal only while no later prompt implemented it (a kept plan whose
 //!     implementing prompt went would read as not implemented, and the composer would offer it again);
 //!   - a call is dropped whole or kept whole: one kept row keeps all of its.
 //!
@@ -169,9 +169,7 @@ pub fn trim_to_wire_window(
             newest.insert(row_id(item));
         }
     }
-    // The newest plan proposal is kept only while nothing implemented it: the client retires a plan by the first later prompt that implements it, which a
-    // trimmed turn takes with it, and a kept plan without it would offer "Implement" again. Implemented, it goes with its turn like any row; the composer
-    // then offers nothing, as it does for an implemented plan.
+    // An implemented plan goes with its turn (module doc).
     if let Some(plan) = newest_plan {
         let implemented = items.iter().any(|other| {
             !owned_by_agent(other)

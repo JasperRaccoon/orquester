@@ -1,11 +1,3 @@
-/**
- * What the first round of fixes left over in the orchestrator.
- *
- * Every case here pins a behaviour a first fix *claimed* and did not have,
- * so each one must fail against the pre-fix code — not merely
- * exercise the neighbourhood of the fix.
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -43,10 +35,6 @@ function messages(host: TestHost, threadId: string): Array<{ role: string; text:
     .map((event) => ({ role: event.payload.role, text: event.payload.text }));
 }
 
-// ---------------------------------------------------------------------------
-// the OpenCode pool key
-// ---------------------------------------------------------------------------
-
 describe("the production start passes the PROJECT, not just the cwd", () => {
   it("hands the project root to the adapter, so the pool keys on it", async () => {
     const host = createTestHost();
@@ -62,10 +50,6 @@ describe("the production start passes the PROJECT, not just the cwd", () => {
     await host.stop();
   });
 });
-
-// ---------------------------------------------------------------------------
-// replay is a read, so it slims
-// ---------------------------------------------------------------------------
 
 const HUGE = "x".repeat(32_768);
 
@@ -127,8 +111,7 @@ describe("a reconnect replay is slimmed like every other read", () => {
     assert.ok(JSON.stringify(appended).length > 32_768);
 
     // The replay branch — what a reconnecting stream and `GET …/thread?
-    // after=` both take. It shipped the row verbatim, `truncated` unset, so the
-    // client could never offer "load full output" for it.
+    // after=` both take.
     const read = await host.orchestrator.readThread(threadId, before);
     assert.equal(read.kind, "events", "the range is small enough to replay");
     const wire = JSON.stringify(read.events).length;
@@ -145,10 +128,6 @@ describe("a reconnect replay is slimmed like every other read", () => {
     await host.stop();
   });
 });
-
-// ---------------------------------------------------------------------------
-// the refusal must precede the commit
-// ---------------------------------------------------------------------------
 
 describe("a blocked provider command is refused before it is committed", () => {
   it("refuses Grok's /always-approve with 400 and appends nothing", async () => {
@@ -197,10 +176,6 @@ describe("a blocked provider command is refused before it is committed", () => {
     await host.stop();
   });
 });
-
-// ---------------------------------------------------------------------------
-// history lands eagerly, and in the right order
-// ---------------------------------------------------------------------------
 
 const RESUMED: ThreadSnapshot = {
   threadId: "thread-1",
@@ -302,9 +277,7 @@ describe("a resumed tab fills itself, above the new prompt", () => {
     const threadId = await host.createThread({
       resume: { home: "account", conversationId: "conv-1" }
     });
-    // No `/turn`: this is a tab that was opened and not typed into. Before the
-    // fix, `projectHistoryIfEmpty` ran from the lazy `ensureSession`, so this
-    // read nothing at all and the tab stayed blank until the user typed.
+    // No `/turn`: the tab was opened and not typed into.
     await host.settle();
 
     assert.deepEqual(

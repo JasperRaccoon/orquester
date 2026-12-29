@@ -1,9 +1,4 @@
 //! Port of apps/daemon/src/agent-host/orchestration/v1-residual.test.ts
-//!
-//! What the first round of fixes left over in the orchestrator.
-//!
-//! Every case here pins a behaviour a first fix *claimed* and did not have, so each one must fail against the pre-fix code, not
-//! merely exercise the neighbourhood of the fix.
 use crate::common::*;
 use orq_agent_host_orchestration_1::agent_host::orchestration::errors::is_agent_chat_command_error;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadSubscription;
@@ -26,8 +21,6 @@ fn rendered(host: &TestHost, thread_id: &str) -> Vec<String> {
     messages(&log(host, thread_id)).iter().map(|row| format!("{}: {}", row.role.as_str(), row.text)).collect()
 }
 
-// the OpenCode pool key
-
 /// the production start passes the PROJECT, not just the cwd > hands the project root to the adapter, so the pool keys on it
 #[rt::test]
 async fn hands_the_project_root_to_the_adapter_so_the_pool_keys_on_it() {
@@ -42,8 +35,6 @@ async fn hands_the_project_root_to_the_adapter_so_the_pool_keys_on_it() {
     assert_eq!(input["cwd"], "/work/project/packages/ui");
     host.stop().await.unwrap();
 }
-
-// replay is a read, so it slims
 
 const HUGE: usize = 32_768;
 
@@ -85,8 +76,7 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     assert_eq!(appended.len(), 1, "the oversized row is on disk in full");
     assert!(rt::json::stringify(&to_value(&appended)).len() > HUGE);
 
-    // The replay branch: what a reconnecting stream and `GET …/thread?after=` both take. It shipped the row verbatim, `truncated` unset, so the
-    // client could never offer "load full output" for it.
+    // The replay branch: what a reconnecting stream and `GET …/thread?after=` both take.
     let read = host.orchestrator.read_thread(&thread_id, Some(before), Default::default()).await.unwrap();
     let ThreadReadResponse::Events { events: replayed, .. } = read else { panic!("the range is small enough to replay") };
     let wire = rt::json::stringify(&to_value(&replayed)).len();
@@ -95,8 +85,6 @@ async fn does_not_ship_the_full_persisted_tool_payload_on_the_replay_branch() {
     assert_eq!(to_value(&activity.payload.activity.payload)["truncated"], true, "and it says so, so the UI can offer the full read");
     host.stop().await.unwrap();
 }
-
-// the refusal must precede the commit
 
 /// a blocked provider command is refused before it is committed > refuses Grok's /always-approve with 400 and appends nothing
 #[rt::test]
@@ -129,8 +117,6 @@ async fn leaves_the_same_text_alone_on_another_provider() {
     assert_eq!(rendered(&host, &thread_id).len(), 1, "only Grok blocks it (§4.6.5(c))");
     host.stop().await.unwrap();
 }
-
-// history lands eagerly, and in the right order
 
 fn old_turn(id: &str, question: &str, answer: &str) -> Value {
     json!({ "id": id, "items": [{ "role": "user", "text": question }, { "role": "assistant", "text": answer }] })
@@ -211,8 +197,7 @@ fn resuming(conversation_id: &str) -> TestThreadInput {
 async fn projects_history_on_create_without_waiting_for_a_turn() {
     let host = resuming_host(resumed(), |snapshot| history_events(snapshot, "2000-01-01T00:00:00.000Z"));
     let thread_id = host.create_thread(resuming("conv-1")).await.unwrap();
-    // No `/turn`: this is a tab that was opened and not typed into. Before the fix, `project_history_if_empty` ran from the lazy `ensure_session`, so
-    // this read nothing at all and the tab stayed blank until the user typed.
+    // No `/turn`: the tab was opened and not typed into.
     host.settle().await.unwrap();
 
     let texts: Vec<_> = messages(&log(&host, &thread_id)).into_iter().map(|row| row.text).collect();

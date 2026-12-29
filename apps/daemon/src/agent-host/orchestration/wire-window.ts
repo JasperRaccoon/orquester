@@ -42,7 +42,7 @@
  *     message of each role: whatever "latest of" reading a surface makes —
  *     the plan checklist, the context meter — answers what it answered. Not
  *     where a row is only read beside another the trim may drop: request
- *     rows go by the rule above, a plan's deltas only with their plan, and
+ *     rows go by the rule above, a plan's deltas like any row, and
  *     the newest plan proposal only while no later prompt implemented it (a
  *     kept plan whose implementing prompt went would read as not
  *     implemented, and the composer would offer it again);
@@ -202,10 +202,7 @@ export function trimToWireWindow(
       newest.add(item);
     }
   }
-  // The newest plan proposal is kept only while nothing implemented it: the client retires a
-  // plan by the first later prompt that implements it, which a trimmed turn takes with it, and
-  // a kept plan without it would offer "Implement" again. Implemented, it goes with its turn
-  // like any row; the composer then offers nothing, as it does for an implemented plan.
+  // An implemented plan goes with its turn (module doc).
   for (const item of newest) {
     if (item.kind !== "activity" || item.activityKind !== PLAN_COMPLETED_KIND) continue;
     const implemented = items.some(
