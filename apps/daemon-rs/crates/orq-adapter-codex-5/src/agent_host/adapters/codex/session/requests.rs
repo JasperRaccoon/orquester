@@ -403,13 +403,8 @@ impl CodexSession {
     /// are the normaliser's, and a child's message items stay ticks), so the rule that one may outlive its turn holds by construction.
     pub(super) fn withdraw_requests(&self, reason: &str, matches: impl Fn(&ParkedAbout) -> bool) {
         // Approvals, then questions, as `settle_pending_requests` settles them.
-        let approvals = withdraw_matching(&self.pending_approvals, reason, &matches);
-        let questions = withdraw_matching(&self.pending_user_inputs, reason, &matches);
-        if approvals || questions {
-            // The watchdog was paused while the cards were open; resume it from now, not from when they opened.
-            self.note_activity();
-            self.arm_liveness_watchdog();
-        }
+        withdraw_matching(&self.pending_approvals, reason, &matches);
+        withdraw_matching(&self.pending_user_inputs, reason, &matches);
     }
 
     /// Fail every parked request outright, used when the transport is gone. Each card writes its own one row: `withdrawn`, on the stamps it was opened with.
@@ -470,19 +465,16 @@ impl CodexSession {
     }
 }
 
-/// Take out and withdraw every card `matches` names; whether there was one.
-fn withdraw_matching<T>(cards: &RefCell<IndexMap<String, ParkedRequest<T>>>, reason: &str, matches: &impl Fn(&ParkedAbout) -> bool) -> bool {
+/// Take out and withdraw every card `matches` names.
+fn withdraw_matching<T>(cards: &RefCell<IndexMap<String, ParkedRequest<T>>>, reason: &str, matches: &impl Fn(&ParkedAbout) -> bool) {
     let ids: Vec<String> = cards.borrow().iter().filter(|(_, card)| matches(&card.about)).map(|(id, _)| id.clone()).collect();
-    let mut withdrew = false;
     for id in ids {
         // Settling one may have settled another.
         let card = cards.borrow_mut().shift_remove(&id);
         if let Some(card) = card {
             (card.settle)(Settlement::Withdrawn(reason.to_owned()));
-            withdrew = true;
         }
     }
-    withdrew
 }
 
 // --- File-change approvals ---

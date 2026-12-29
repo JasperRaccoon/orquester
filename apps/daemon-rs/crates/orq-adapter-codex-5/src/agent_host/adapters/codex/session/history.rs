@@ -1,14 +1,18 @@
 //! Port of apps/daemon/src/agent-host/adapters/codex/session.ts (lines 1071-1213, 2000-2045, 3441-3446): native compaction, the thread's own turns
 //! and the rewind.
-use super::CodexSession;
 use super::state::object;
+use super::{CodexInterruptOptions, CodexSession};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadHistoryMode;
+use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_agent_host_boxes_1::agent_host::adapter::RollbackTarget;
 use orq_agent_host_store_1::agent_host::orchestration::resume::is_usable_conversation_id;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ProviderSession, ProviderThreadTurnSnapshot, ThreadSnapshot};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    ProviderSession, ProviderThreadTurnSnapshot, RuntimeEventBody, RuntimeWarningPayload, ThreadSnapshot,
+};
 use rt::{Error, Promise, Result, json};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// `thread/turns/list` paging: 50 turns a page, 20 pages at most, a thousand turns, which bounds even a rewind's lookup of a turn it never finds.
@@ -37,15 +41,40 @@ impl CodexSession {
     /// Native compaction (`compaction: {type:"native"}`).
     ///
     /// The request returns `{}` immediately; completion is observed through the turn lifecycle, because compaction runs as a **whole extra turn**
-    /// and `thread/compacted` never fires (fixtures README observation 8).
+    /// and `thread/compacted` never fires (fixtures README observation 8). A Stop before that turn's `turn/started` is kept until it arrives.
     pub fn compact(self: &Rc<Self>) -> Promise<Result<()>> {
         let session = self.clone();
         rt::spawn(async move {
             session.require_peer()?;
             let params = json!({ "threadId": session.require_provider_thread_id()? });
-            session.request("thread/compact/start", params, AGENT_HOST_DEADLINES.submit_ms).await?;
-            Ok(())
+            let pending: Rc<Cell<bool>> = Rc::default();
+            session.pending_compaction.replace(Some(pending.clone()));
+            let asked = session.request("thread/compact/start", params, AGENT_HOST_DEADLINES.submit_ms).await;
+            if asked.is_err() {
+                session.pending_compaction.borrow_mut().take_if(|kept| Rc::ptr_eq(kept, &pending));
+            }
+            asked.map(|_| ())
         })
+    }
+
+    /// The compaction a Stop was kept for has begun: interrupt its turn.
+    pub(super) fn stop_started_compaction(self: &Rc<Self>, turn_id: &str) {
+        let (session, turn_id) = (self.clone(), turn_id.to_owned());
+        let stopping = self.interrupt_turn(Some(&turn_id), CodexInterruptOptions::default());
+        rt::spawn(async move {
+            let Err(error) = stopping.await else { return };
+            if session.exit_handled.get() {
+                return;
+            }
+            let payload = RuntimeWarningPayload {
+                message: "Codex did not stop the context compaction.".to_owned(),
+                detail: Some(error.message().into()),
+                reason: None,
+                resets_at: None,
+            };
+            session.emit(RuntimeEventDraft { turn_id: Some(turn_id), ..RuntimeEventDraft::new(RuntimeEventBody::RuntimeWarning(payload)) });
+        })
+        .detach();
     }
 
     /// Read the thread out of band (`ThreadSnapshot`), oldest turn first.

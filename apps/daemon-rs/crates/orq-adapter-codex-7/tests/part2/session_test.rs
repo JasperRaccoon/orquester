@@ -1649,7 +1649,7 @@ async fn a_child_that_never_answers_initialize_is_killed_by_the_deadline() {
             Promise::resolved(reason)
         }),
     });
-    let launch = CodexBoxLaunch { launch: Rc::new(ScriptedBox(child.clone())), env_unset: vec![], host_codex_home: None };
+    let launch = CodexBoxLaunch { launch: Rc::new(ScriptedBox(child.clone())), env_unset: vec![], host_env: Env::new(), host_codex_home: None };
     let r = rig_on("/mock/codex", |options| options.box_ = Some(launch));
     mock_timers();
     let outcome = r.session.start();
@@ -1781,6 +1781,41 @@ async fn sends_native_compaction_to_the_provider_thread() {
     r.start().await;
     r.session.compact().await.unwrap();
     assert_eq!(r.sent("thread/compact/start"), [json!({ "threadId": "provider-compact" })]);
+    r.stop().await;
+}
+
+/// a Stop before the compaction's turn has started interrupts it when it does
+#[rt::test]
+async fn a_stop_before_the_compactions_turn_interrupts_it() {
+    let r = rig(MockConfig { thread_id: Some("provider-compact".to_owned()), ..MockConfig::turns([]) });
+    r.start().await;
+    r.session.compact().await.unwrap();
+    r.session.interrupt_turn(None, CodexInterruptOptions::default()).await.unwrap();
+    assert_eq!(r.sent("turn/interrupt").len(), 0, "no turn to name yet");
+
+    let started = |id: &str| json!({ "threadId": "provider-compact", "turn": turn_of(id, "inProgress") });
+    r.notify("turn/started", started("compact-1")).await;
+    r.wait_for_sent("turn/interrupt").await;
+    r.session.read_thread().await.unwrap();
+    assert_eq!(r.sent("turn/interrupt"), [json!({ "threadId": "provider-compact", "turnId": "compact-1" })]);
+
+    // The Stop was that compaction's: the next turn runs.
+    r.notify("turn/started", started("later")).await;
+    assert_eq!(r.sent("turn/interrupt").len(), 1);
+    r.stop().await;
+}
+
+/// a message sent after that Stop is not interrupted in the compaction's place
+#[rt::test]
+async fn a_message_after_that_stop_is_not_interrupted() {
+    let r = rig(MockConfig::turns([MockTurnScript::Silent]));
+    r.start().await;
+    r.session.compact().await.unwrap();
+    r.session.interrupt_turn(None, CodexInterruptOptions::default()).await.unwrap();
+    r.send("go on").await;
+    r.wait_type(T::TurnStarted).await;
+    r.session.read_thread().await.unwrap();
+    assert_eq!(r.sent("turn/interrupt").len(), 0);
     r.stop().await;
 }
 

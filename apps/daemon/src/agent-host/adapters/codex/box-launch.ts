@@ -73,6 +73,8 @@ export async function codexBoxSessionPieces(input: {
 }): Promise<{
   env: Record<string, string>;
   envUnset: string[];
+  /** `hostEnv` without the session-tool bearer. */
+  hostEnv: Record<string, string>;
   cwd: string;
   codexHome: string | undefined;
   profile: CodexProfileLaunch | undefined;
@@ -100,5 +102,5 @@ export async function codexBoxSessionPieces(input: {
     input.grant !== undefined
       ? await launch.bridgeHttp("orquester", input.grant.url, { Authorization: `Bearer ${input.grant.token}` })
       : undefined;
-  return { env, envUnset: unset, cwd: launch.toBox(input.cwd), codexHome, profile, bridge };
+  return { env, envUnset: unset, hostEnv, cwd: launch.toBox(input.cwd), codexHome, profile, bridge };
 }

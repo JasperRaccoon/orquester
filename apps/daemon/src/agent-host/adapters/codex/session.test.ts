@@ -1723,7 +1723,7 @@ describe("codex session — spawn and handshake failures", () => {
       }
     };
     const r = rig({ bin: "/mock/codex", turns: [] }, {
-      box: { launch: { spawn: () => child } as unknown as CodexBoxLaunch["launch"], envUnset: [] }
+      box: { launch: { spawn: () => child } as unknown as CodexBoxLaunch["launch"], envUnset: [], hostEnv: {} }
     });
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
     const outcome = assert.rejects(r.session.start(), /timed out after 30000ms/);
@@ -1858,6 +1858,34 @@ describe("codex session — compaction", () => {
     assert.deepEqual(sentFrames(r.received(), "thread/compact/start"), [
       { threadId: "provider-compact" }
     ]);
+  });
+
+  it("a Stop before the compaction's turn has started interrupts it when it does", async () => {
+    const r = rig({ threadId: "provider-compact", turns: [] });
+    await r.session.start();
+    await r.session.compact();
+    await r.session.interruptTurn();
+    assert.equal(sentFrames(r.received(), "turn/interrupt").length, 0, "no turn to name yet");
+
+    await r.notify("turn/started", { threadId: "provider-compact", turn: codexTurn("compact-1", "inProgress") });
+    await r.waitForSent("turn/interrupt");
+    await wireBarrier(r);
+    assert.deepEqual(sentFrames(r.received(), "turn/interrupt"), [{ threadId: "provider-compact", turnId: "compact-1" }]);
+
+    // The Stop was that compaction's: the next turn runs.
+    await r.notify("turn/started", { threadId: "provider-compact", turn: codexTurn("later", "inProgress") });
+    assert.equal(sentFrames(r.received(), "turn/interrupt").length, 1);
+  });
+
+  it("a message sent after that Stop is not interrupted in the compaction's place", async () => {
+    const r = rig({ turns: [{ kind: "silent" }] });
+    await r.session.start();
+    await r.session.compact();
+    await r.session.interruptTurn();
+    await r.session.sendTurn({ input: "go on", attachments: [], interactionMode: "default" });
+    await r.events.waitForType("turn.started");
+    await wireBarrier(r);
+    assert.equal(sentFrames(r.received(), "turn/interrupt").length, 0);
   });
 });
 

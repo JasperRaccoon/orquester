@@ -70,7 +70,8 @@ async fn codex_in_a_box() {
                 "config": {
                     "mcp_servers": {
                         "github": { "command": "gh-mcp", "args": ["--stdio"], "env": { "GITHUB_TOKEN": "" } },
-                        "local-db": { "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "" } }
+                        "local-db": { "command": "db-mcp", "args": [], "env": { "DB_PASSWORD": "" }, "env_vars": ["GH_TOKEN"] },
+                        "tracker": { "command": "tracker-mcp", "args": [], "env_vars": ["GITHUB_TOKEN"] }
                     }
                 },
                 "origins": {},
@@ -93,7 +94,7 @@ async fn codex_in_a_box() {
     let account_home = appdir.join("accounts/codex/acct-1/home");
     appdir.write(
         "accounts/codex/acct-1/home/config.toml",
-        "[mcp_servers.github]\ncommand = \"gh-mcp\"\nargs = [\"--stdio\"]\nenv = { GITHUB_TOKEN = \"ghp_host_secret\" }\n\n[mcp_servers.local-db]\ncommand = \"db-mcp\"\nenv = { DB_PASSWORD = \"db-host-secret\" }\n",
+        "[mcp_servers.github]\ncommand = \"gh-mcp\"\nargs = [\"--stdio\"]\nenv = { GITHUB_TOKEN = \"ghp_host_secret\" }\n\n[mcp_servers.local-db]\ncommand = \"db-mcp\"\nenv = { DB_PASSWORD = \"db-host-secret\" }\nenv_vars = [\"GH_TOKEN\"]\n\n[mcp_servers.tracker]\ncommand = \"tracker-mcp\"\nenv_vars = [\"GITHUB_TOKEN\"]\n",
     );
     let settings = box_mcp_settings_path(&appdir);
     mkdirs(&dirname(&settings));
@@ -113,7 +114,14 @@ async fn codex_in_a_box() {
         let tmp = appdir.join("tmp");
         context.tmp_dir = Rc::new(move || tmp.clone());
         context.build_env = Rc::new(|_| {
-            let env = [("PATH", "/host/bin"), ("HOME", "/var/lib/orquester"), ("OPENAI_API_KEY", "sk-host"), ("ORQUESTER_SESSION_ID", "t1")];
+            let env = [
+                ("PATH", "/host/bin"),
+                ("HOME", "/var/lib/orquester"),
+                ("OPENAI_API_KEY", "sk-host"),
+                ("ORQUESTER_SESSION_ID", "t1"),
+                ("GITHUB_TOKEN", "ghp_from_env"),
+                ("GH_TOKEN", "gh_from_env"),
+            ];
             Ok(env.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect::<Env>())
         });
     });
@@ -185,8 +193,16 @@ async fn codex_in_a_box() {
         json::to_value(&entry.target),
         json!({ "transport": "stdio", "command": "gh-mcp", "args": ["--stdio"], "env": { "GITHUB_TOKEN": "ghp_host_secret" } })
     );
-    // The "Run in box" server keeps running in the box; its blanked env value is merged back from the host's definition through the thread's config
-    // (stdio), never a box file.
+    // A host definition's variables are the host's, which the box env leaves out.
+    let tracker = config["mcp_servers.tracker"]["args"][1].as_str().unwrap();
+    let tracker = read_mcp_bridge_entry(&appdir, connection.box_id(), tracker).await.unwrap();
+    assert_eq!(
+        json::to_value(&tracker.target),
+        json!({ "transport": "stdio", "command": "tracker-mcp", "args": [], "env": { "GITHUB_TOKEN": "ghp_from_env" } })
+    );
+    assert!(!rt::re!("ghp_from_env|gh_from_env").test(&json::stringify(start)));
+    // The "Run in box" server keeps running in the box, and reads its variables there; its blanked env value is merged back from the host's definition
+    // through the thread's config (stdio), never a box file.
     assert_eq!(config["mcp_servers.local-db"], json!({ "env": { "DB_PASSWORD": "db-host-secret" } }));
     // …and the raw frame log keeps none of it (the session's frames through the real writer).
     let raw_path = appdir.join("raw.ndjson");

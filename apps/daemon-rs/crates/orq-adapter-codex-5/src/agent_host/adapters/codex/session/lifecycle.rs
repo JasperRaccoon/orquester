@@ -227,6 +227,7 @@ impl CodexSession {
         if self.exit_handled.replace(true) {
             return;
         }
+        self.pending_compaction.take();
         let leftovers = self.leftovers.borrow().clone();
         if let Some(leftovers) = leftovers {
             leftovers.sweep().detach();

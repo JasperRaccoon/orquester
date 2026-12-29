@@ -4,7 +4,7 @@ use super::super::modes::runtime_mode_to_thread_config;
 use super::super::profile::{CodexProfileLaunch, codex_profile_skill_disables, codex_profile_skills_config};
 use super::state::{object, parse_resume_cursor};
 use super::{CodexBoxLaunch, CodexSession};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::SkillsListResponse;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::{
@@ -13,7 +13,7 @@ use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::{
 };
 use orq_adapter_opencode_1::agent_host::adapters::codex::probe::skills_from_list;
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{McpBridgeHttpTransport, McpBridgeTarget};
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgedServer, McpServerTransport, toml_mcp_spec};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgedServer, McpServerSpec, McpServerTransport, toml_mcp_spec};
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeErrorClass, RuntimeErrorPayload, RuntimeEventBody};
 use rt::{Error, Result, fs, json, path::join, str16};
@@ -111,18 +111,25 @@ impl CodexSession {
         // The NAMES are the box's effective set; each DEFINITION is the host's `config.toml` table when it has one (the box's copy is the sync's,
         // every secret blanked), else the box's own (a project's `.codex/config.toml`, which lives in the box).
         let host_servers = self.read_host_mcp_servers(box_).await;
+        // Variables are read where the server runs: the host's own definitions on the host, "Run in box" ones in the box. A box file never names a
+        // variable the box env leaves out (the host's credentials).
+        let mut in_box_specs: IndexMap<String, McpServerSpec> = IndexMap::new();
         let specs: Vec<_> = mcp_servers_of(&read)
             .into_iter()
             .flatten()
             .filter(|(name, entry)| ours.as_ref() != Some(name) && entry.get("enabled") != Some(&Value::Bool(false)))
             .filter_map(|(name, entry)| {
-                let definition = host_servers.get(name).filter(|definition| !definition.is_null()).unwrap_or(entry);
-                toml_mcp_spec(name, definition, &self.options.env)
+                let hosted = host_servers.get(name).filter(|definition| !definition.is_null());
+                let in_box = toml_mcp_spec(name, hosted.unwrap_or(entry), &self.options.env)?;
+                in_box_specs.insert(name.clone(), in_box.clone());
+                hosted.and_then(|definition| toml_mcp_spec(name, definition, &box_.host_env)).or(Some(in_box))
             })
             .collect();
         let plan = box_.launch.bridge_mcp_servers(&specs).await?;
         let bridged: Vec<CodexBridgedMcpServer> = plan.bridged.into_iter().map(bridged_server).collect();
-        self.box_mcp_overrides.replace(Some(codex_box_mcp_overrides(&bridged, &plan.in_box)));
+        let in_box: Vec<McpServerSpec> =
+            plan.in_box.into_iter().map(|server| in_box_specs.get(&server.name).cloned().unwrap_or(server)).collect();
+        self.box_mcp_overrides.replace(Some(codex_box_mcp_overrides(&bridged, &in_box)));
         Ok(())
     }
 

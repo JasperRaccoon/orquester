@@ -452,6 +452,7 @@ impl CodexAdapter {
         let mut pieces = CodexBoxSessionPieces {
             env,
             env_unset: Vec::new(),
+            host_env: Env::new(),
             cwd: input.cwd.clone(),
             codex_home: codex_home.clone(),
             profile,
@@ -482,7 +483,12 @@ impl CodexAdapter {
             bin,
             env: pieces.env,
             profile: pieces.profile,
-            box_: box_launch.clone().map(|launch| CodexBoxLaunch { launch, env_unset: pieces.env_unset, host_codex_home: codex_home }),
+            box_: box_launch.clone().map(|launch| CodexBoxLaunch {
+                launch,
+                env_unset: pieces.env_unset,
+                host_env: pieces.host_env,
+                host_codex_home: codex_home,
+            }),
             // No grant: no tools, but the thread's MCP denials still apply.
             denied_mcp_servers: match &grant {
                 Some(_) => Vec::new(),

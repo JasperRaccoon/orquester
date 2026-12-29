@@ -176,6 +176,8 @@ pub struct CodexBoxLaunch {
     pub launch: Rc<dyn CodexBoxHost>,
     /// Removed from `orq-agent`'s own environment.
     pub env_unset: Vec<String>,
+    /// The host's environment for this launch: what a server that runs on the host reads its variables from.
+    pub host_env: Env,
     /// HOST path of the CODEX_HOME the box's is a synced copy of (the account home, or a profile's prepared home): its `config.toml` holds the
     /// MCP server definitions with their secrets, which the box's copy has blanked.
     pub host_codex_home: Option<String>,
@@ -237,6 +239,8 @@ pub struct CodexSession {
     status: Cell<ProviderSessionStatus>,
     last_error: RefCell<Option<String>>,
     active_turn_id: RefCell<Option<String>>,
+    /// The compaction asked for whose turn has not started; `true` once a Stop found no turn of it to interrupt.
+    pending_compaction: RefCell<Option<Rc<Cell<bool>>>>,
     model_selection: RefCell<ModelSelection>,
     host_initiated_close: Cell<bool>,
     exit_handled: Cell<bool>,
@@ -336,6 +340,7 @@ impl CodexSession {
                 status: Cell::new(ProviderSessionStatus::Starting),
                 last_error: RefCell::default(),
                 active_turn_id: RefCell::default(),
+                pending_compaction: RefCell::default(),
                 model_selection: RefCell::new(options.model_selection.clone()),
                 host_initiated_close: Cell::default(),
                 exit_handled: Cell::default(),

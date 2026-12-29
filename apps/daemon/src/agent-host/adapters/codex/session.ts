@@ -166,7 +166,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "@decimalturn/toml-patch";
 import type { BoxLaunch } from "../../boxes/index.ts";
-import { tomlMcpSpec } from "../../boxes/mcp-plan.ts";
+import { tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
 import {
   MCP_APP_READ_CACHE_MS,
   MCP_APP_TOOLS_CACHE_MS,
@@ -316,6 +316,8 @@ export interface CodexBoxLaunch {
   launch: BoxLaunch;
   /** Removed from `orq-agent`'s own environment. */
   envUnset: readonly string[];
+  /** The host's environment for this launch: what a server that runs on the host reads its variables from. */
+  hostEnv: Readonly<Record<string, string>>;
   /**
    * HOST path of the CODEX_HOME the box's is a synced copy of (the account home, or a profile's
    * prepared home): its `config.toml` holds the MCP server definitions with their secrets, which
@@ -460,6 +462,8 @@ export class CodexSession {
   private status: ProviderSessionStatus = "starting";
   private lastError: string | undefined;
   private activeTurnId: string | null = null;
+  /** The compaction asked for whose turn has not started; `stopped` once a Stop found no turn of it to interrupt. */
+  private pendingCompaction: { stopped: boolean } | null = null;
   private modelSelection: ModelSelection;
   private runtimeMode: RuntimeMode;
   private hostInitiatedClose = false;
@@ -820,6 +824,8 @@ export class CodexSession {
       }
     }
 
+    // A Stop kept for a compaction is not this message's: its turn may be the next to start.
+    this.pendingCompaction = null;
     const response = await this.bounded(
       () => peer.request("turn/start", params),
       AGENT_HOST_DEADLINES.submitMs,
@@ -886,6 +892,10 @@ export class CodexSession {
       // stale turn id with a hard `-32600 "no active turn to interrupt"`
       // (fixtures README observation 5).
       return;
+    }
+    if (active === null && this.pendingCompaction !== null) {
+      // Kept for its `turn/started`, before the first await: that can arrive during it.
+      this.pendingCompaction.stopped = true;
     }
 
     if (options.pauseGoal === true) {
@@ -1073,15 +1083,40 @@ export class CodexSession {
    *
    * The request returns `{}` immediately; completion is observed through the
    * turn lifecycle, because compaction runs as a **whole extra turn** and
-   * `thread/compacted` never fires (fixtures README observation 8).
+   * `thread/compacted` never fires (fixtures README observation 8). A Stop
+   * before that turn's `turn/started` is kept until it arrives.
    */
   async compact(): Promise<void> {
     const peer = this.requirePeer();
-    await this.bounded(
-      () => peer.request("thread/compact/start", { threadId: this.requireProviderThreadId() }),
-      AGENT_HOST_DEADLINES.submitMs,
-      "thread/compact/start"
-    );
+    const threadId = this.requireProviderThreadId();
+    const pending = { stopped: false };
+    this.pendingCompaction = pending;
+    try {
+      await this.bounded(
+        () => peer.request("thread/compact/start", { threadId }),
+        AGENT_HOST_DEADLINES.submitMs,
+        "thread/compact/start"
+      );
+    } catch (error) {
+      if (this.pendingCompaction === pending) {
+        this.pendingCompaction = null;
+      }
+      throw error;
+    }
+  }
+
+  /** The compaction a Stop was kept for has begun: interrupt its turn. */
+  private stopStartedCompaction(turnId: string): void {
+    void this.interruptTurn(turnId).catch((error: unknown) => {
+      if (this.exitHandled) {
+        return;
+      }
+      this.emit({
+        type: "runtime.warning",
+        payload: { message: "Codex did not stop the context compaction.", detail: errorText(error) },
+        turnId
+      });
+    });
   }
 
   /**
@@ -1749,11 +1784,18 @@ export class CodexSession {
     // when it has one (the box's copy is the sync's, every secret blanked), else the box's own
     // (a project's `.codex/config.toml`, which lives in the box).
     const hostServers = await this.readHostMcpServers(box);
+    // Variables are read where the server runs: the host's own definitions on the host, "Run in
+    // box" ones in the box. A box file never names a variable the box env leaves out (the host's
+    // credentials).
+    const inBoxSpecs = new Map<string, McpServerSpec>();
     const specs = Object.entries(servers).flatMap(([name, entry]) => {
       if (name === ours) return [];
       if (typeof entry === "object" && entry !== null && (entry as { enabled?: unknown }).enabled === false) return [];
-      const spec = tomlMcpSpec(name, hostServers[name] ?? entry, this.options.env);
-      return spec === null ? [] : [spec];
+      const hosted = hostServers[name] ?? null;
+      const inBox = tomlMcpSpec(name, hosted ?? entry, this.options.env);
+      if (inBox === null) return [];
+      inBoxSpecs.set(name, inBox);
+      return [(hosted === null ? null : tomlMcpSpec(name, hosted, box.hostEnv)) ?? inBox];
     });
     const plan = await box.launch.bridgeMcpServers(specs);
     this.boxMcpOverrides = codexBoxMcpOverrides(
@@ -1764,12 +1806,7 @@ export class CodexSession {
         transport: server.target.transport,
         envKeys: server.target.transport === "stdio" ? Object.keys(server.target.env) : []
       })),
-      plan.inBox.map((server) => ({
-        name: server.name,
-        transport: server.transport,
-        ...(server.env !== undefined ? { env: server.env } : {}),
-        ...(server.headers !== undefined ? { headers: server.headers } : {})
-      }))
+      plan.inBox.map((server) => inBoxSpecs.get(server.name) ?? server)
     );
   }
 
@@ -2192,7 +2229,9 @@ export class CodexSession {
     params: unknown,
     patch?: (draft: RuntimeEventDraft) => RuntimeEventDraft
   ): void {
-    // Any observable progress refreshes the liveness window.
+    // Any observable progress refreshes the liveness window. A frame that ends
+    // the wait on a card resumes the paused watchdog below, from now and not
+    // from when the card opened.
     this.noteActivity();
 
     // The SESSION's own stateful branches below must be gated on the thread
@@ -2253,6 +2292,11 @@ export class CodexSession {
       // sends it ahead of its own idle continuation — so a snapshot that has
       // not come by now is not coming.
       this.goals.cancelResumeSnapshot();
+      const compaction = this.pendingCompaction;
+      this.pendingCompaction = null;
+      if (compaction?.stopped === true) {
+        this.stopStartedCompaction(p.turn.id);
+      }
     } else if (method === "turn/completed" && isOurs) {
       const p = params as CodexProtocol.v2.TurnCompletedNotification;
       if (this.activeTurnId === p.turn.id) {
@@ -2732,7 +2776,6 @@ export class CodexSession {
    * so the rule that one may outlive its turn holds by construction.
    */
   private withdrawRequests(reason: string, match: (request: ParkedRequest) => boolean): void {
-    let withdrew = false;
     // Approvals, then questions, as `settlePendingRequests` settles them.
     const parked: readonly Map<string, ParkedRequest>[] = [this.pendingApprovals, this.pendingUserInputs];
     for (const requests of parked) {
@@ -2742,14 +2785,7 @@ export class CodexSession {
         }
         requests.delete(requestId);
         request.withdraw(reason);
-        withdrew = true;
       }
-    }
-    if (withdrew) {
-      // The watchdog was paused while the cards were open; resume it
-      // from now, not from when they opened.
-      this.noteActivity();
-      this.armLivenessWatchdog();
     }
   }
 
@@ -2783,6 +2819,7 @@ export class CodexSession {
       return;
     }
     this.exitHandled = true;
+    this.pendingCompaction = null;
     void this.leftovers?.sweep();
     this.disarmLivenessWatchdog();
     // The child that held the credential is gone.

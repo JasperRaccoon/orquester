@@ -188,7 +188,8 @@ impl CodexSession {
     }
 
     fn handle_notification(self: &Rc<Self>, method: &str, params: &Value, patch: Option<DraftPatch>) -> Result<()> {
-        // Any observable progress refreshes the liveness window.
+        // Any observable progress refreshes the liveness window. A frame that ends the wait on a card resumes the paused watchdog below, from now and
+        // not from when the card opened.
         self.note_activity();
 
         // The SESSION's own stateful branches below must be gated on the thread too, not just the normaliser's: a collab child's `turn/started` would
@@ -239,7 +240,8 @@ impl CodexSession {
 
         match (method, child) {
             ("turn/started", None) => {
-                self.active_turn_id.replace(Some(required_str(params, &["turn", "id"])?.to_owned()));
+                let turn_id = required_str(params, &["turn", "id"])?;
+                self.active_turn_id.replace(Some(turn_id.to_owned()));
                 // An error belongs to the turn it came in: a later crash is not its doing.
                 self.last_error.take();
                 self.set_status(ProviderSessionStatus::Running);
@@ -247,6 +249,9 @@ impl CodexSession {
                 // The resume's goal snapshot goes out before any turn (the server sends it ahead of its own idle continuation), so a snapshot that has
                 // not come by now is not coming.
                 self.goals.cancel_resume_snapshot();
+                if self.pending_compaction.take().is_some_and(|compaction| compaction.get()) {
+                    self.stop_started_compaction(turn_id);
+                }
             }
             ("turn/completed", None) => {
                 let ended = required_str(params, &["turn", "id"])?;

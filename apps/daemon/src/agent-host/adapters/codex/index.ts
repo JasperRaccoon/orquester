@@ -458,7 +458,7 @@ export const createCodexAdapter: AdapterFactory = async (
       env: pieces.env,
       profile: pieces.profile,
       ...(boxLaunch !== undefined && box !== undefined
-        ? { box: { launch: boxLaunch, envUnset: box.envUnset, ...(codexHome !== null ? { hostCodexHome: codexHome } : {}) } }
+        ? { box: { launch: boxLaunch, envUnset: box.envUnset, hostEnv: box.hostEnv, ...(codexHome !== null ? { hostCodexHome: codexHome } : {}) } }
         : {}),
       ...(grant !== undefined
         ? {

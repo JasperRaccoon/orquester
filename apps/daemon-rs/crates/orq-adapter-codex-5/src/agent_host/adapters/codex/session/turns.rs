@@ -163,6 +163,8 @@ impl CodexSession {
             let _ = with_deadline(peer.request_raw("config/mcpServer/reload", None), options).await;
         }
 
+        // A Stop kept for a compaction is not this message's: its turn may be the next to start.
+        self.pending_compaction.take();
         let response = self.request_on(&peer, "turn/start", params, AGENT_HOST_DEADLINES.submit_ms).await?;
 
         // Steering reuses the ACTIVE turn id: `turn/start` on a live turn injects into it and is neither an error nor a second turn, so the id
@@ -195,6 +197,10 @@ impl CodexSession {
             // Turn-scoped and stale. Enforced HERE because the server answers a stale turn id with a hard `-32600 "no active turn to interrupt"`
             // (fixtures README observation 5).
             return Ok(());
+        }
+        if let (None, Some(compaction)) = (&active, &*self.pending_compaction.borrow()) {
+            // Kept for its `turn/started`, before the first await: that can arrive during it.
+            compaction.set(true);
         }
 
         if options.pause_goal {

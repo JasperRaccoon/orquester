@@ -83,6 +83,8 @@ pub struct CodexBoxSessionPiecesInput {
 pub struct CodexBoxSessionPieces {
     pub env: Env,
     pub env_unset: Vec<String>,
+    /// The input's `host_env` without the session-tool bearer.
+    pub host_env: Env,
     pub cwd: String,
     pub codex_home: Option<String>,
     pub profile: Option<CodexProfileLaunch>,
@@ -121,5 +123,5 @@ pub async fn codex_box_session_pieces(input: CodexBoxSessionPiecesInput) -> Resu
             Some(launch.bridge_http("orquester", &grant.url, headers).await?)
         }
     };
-    Ok(CodexBoxSessionPieces { env: box_env.env, env_unset: box_env.unset, cwd: launch.to_box(&cwd), codex_home, profile, bridge })
+    Ok(CodexBoxSessionPieces { env: box_env.env, env_unset: box_env.unset, host_env, cwd: launch.to_box(&cwd), codex_home, profile, bridge })
 }

@@ -162,7 +162,7 @@ fn world(server: &Rc<Server>, change: impl FnOnce(&mut CodexSessionOptions)) -> 
         app_context: None,
         mcp_app_snapshots: None,
         profile: None,
-        box_: Some(CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_codex_home: None }),
+        box_: Some(CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_env: Env::new(), host_codex_home: None }),
     };
     change(&mut options);
     World { session: CodexSession::new(options), events, raw_frames }
@@ -266,7 +266,7 @@ async fn host_mcp_definition_with_a_huge_integer_is_used() {
     let read = json!({ "config": { "mcp_servers": { "docs": { "command": "docs", "env": { "KEY": "" } } } } });
     let server = Server::new(move |method, _| Some(if method == "config/read" { read.clone() } else { usual(method) }));
     let host_codex_home = Some(home.path().to_owned());
-    let launch = CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_codex_home };
+    let launch = CodexBoxLaunch { launch: server.clone(), env_unset: Vec::new(), host_env: Env::new(), host_codex_home };
     let world = world(&server, |options| options.box_ = Some(launch));
     world.session.start().await.unwrap();
     let env: IndexMap<String, String> = [("KEY".to_owned(), "secret".to_owned())].into_iter().collect();
