@@ -25,6 +25,7 @@ import { DEFAULT_DEVICES_SETTINGS, deviceProfile, type DevicesSettings } from "@
 import type { StoredBox, StoredDeviceLease } from "@orquester/config";
 
 import { isolatedDeviceBox } from "./local-namespace.ts";
+import { log, logger, timed, timings } from "../../android/it-support.ts";
 import { createAgentDeviceClient } from "../../agent-device.ts";
 import type { DeviceToolchain } from "../../toolchain/index.ts";
 import { BoxAndroidHost } from "./android-host.ts";
@@ -39,18 +40,6 @@ const profile = deviceProfile(process.env.ORQ_IT_PROFILE ?? "pixel-9")!;
 const count = Number(process.env.ORQ_IT_DEVICES ?? 2);
 const kind = process.env.ORQ_IT_KIND === "box" ? "box" : "byo";
 
-const started = Date.now();
-const t = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
-const log = (...parts: unknown[]) => console.log(`[${t()}]`, ...parts);
-const logger = { info: (...a: unknown[]) => log("info", ...a), warn: (...a: unknown[]) => log("warn", ...a), error: (...a: unknown[]) => log("error", ...a) };
-const timings: Record<string, number> = {};
-async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
-  const at = Date.now();
-  const result = await fn();
-  timings[label] = Math.round((Date.now() - at) / 100) / 10;
-  log(`${label}: ${timings[label]} s`);
-  return result;
-}
 const summary: Record<string, unknown> = { timings };
 
 await mkdir(root, { recursive: true });
