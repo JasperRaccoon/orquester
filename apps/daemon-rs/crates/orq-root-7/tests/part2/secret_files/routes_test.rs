@@ -10,7 +10,7 @@ use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
 use orq_mcp_6::mcp::principal::mint_principal_token;
 use orq_root_7::daemon_index::{CreateServerOptions, Services};
 use orq_secret_files_2::secret_files::routes::{SecretFilesRoutesDeps, register_secret_files_routes};
-use orq_secret_files_2::secret_files::test_fakes::{FakePutOptions, Harness, HarnessCloneOptions, HarnessOptions, REPO, WS, make_harness, root_in};
+use orq_secret_files_2::secret_files::test_fakes::{FakePutOptions, Harness, HarnessCloneOptions, HarnessOptions, REPO, WS, make_harness, of_vault, root_in};
 use rt::Error;
 use rt::console::Logger;
 use rt::json::{Value, stringify, to_value};
@@ -74,10 +74,6 @@ fn query(url: &str, params: &[(&str, &str)]) -> String {
 /// [`VAULT`]'s query and `more`.
 fn in_vault<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     [&VAULT, more].concat()
-}
-/// `{ workspace, repoKey, …fields }`.
-fn of_vault(fields: Value) -> Value {
-    with(json!({ "workspace": WS, "repoKey": REPO }), fields)
 }
 /// The setup of `.env`, its first version from `project`.
 fn setup_env(project: &str) -> Value {

@@ -112,8 +112,6 @@ fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", rt::base64::encode_url(rt::crypto::random_bytes(12)))
 }
 
-/// The first `max` characters.
-
 fn fields_of(input: &Value) -> Result<&Map<String, Value>> {
     input.as_object().ok_or_else(|| invalid("The request body must be a JSON object."))
 }
