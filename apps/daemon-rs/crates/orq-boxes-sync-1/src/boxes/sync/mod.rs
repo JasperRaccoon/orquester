@@ -29,5 +29,5 @@ pub mod watches;
 
 pub use config_sync::{BoxConfigSyncOptions, BoxConfigSyncService, BoxSyncError, BoxSyncLogger, wire_change_set};
 pub use routes::{BoxConfigChangeRoutesDeps, box_config_changes_publisher, register_box_config_change_routes};
-pub use transcripts::{BoxTranscriptSyncOptions, BoxTranscriptSyncService, HostRunner, TranscriptRequest, claude_project_dir_name};
+pub use transcripts::{BoxTranscriptSyncOptions, BoxTranscriptSyncService, HostRunner, claude_project_dir_name};
 pub use watches::{BoxConfigWatches, BoxConfigWatchesOptions};

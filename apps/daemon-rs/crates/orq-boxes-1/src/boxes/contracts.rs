@@ -751,8 +751,11 @@ pub trait BoxConfigSync {
 #[serde(rename_all = "camelCase")]
 pub struct BoxTranscriptRequest {
     pub agent: BoxSyncAgent,
+    /// The config root the CLI ran with (host path): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`.
     pub config_root: String,
+    /// The session's cwd (host path).
     pub cwd: String,
+    /// The provider session id; `None` = a session whose id is not known yet (pull every changed file).
     pub session_ref: Option<String>,
 }
 

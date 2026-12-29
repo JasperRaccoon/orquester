@@ -78,7 +78,8 @@ use orq_api_5::api_pkg::{
     BoxPathParams, box_methods, host_to_box_path,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxConnection, BoxConnectionExt, BoxHub, BoxReadFileOptions, BoxRequestOptions, BoxSyncAgent, BoxTranscriptSync, BoxWriteFileOptions,
+    BoxConnection, BoxConnectionExt, BoxHub, BoxReadFileOptions, BoxRequestOptions, BoxSyncAgent, BoxTranscriptRequest as TranscriptRequest,
+    BoxTranscriptSync, BoxWriteFileOptions,
 };
 use rt::abort::AbortSignal;
 use rt::console::Logger;
@@ -91,11 +92,6 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::future::Future;
 use std::rc::{Rc, Weak};
-
-/// Whose session files are copied: `config_root` is the config root the CLI ran with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) and
-/// `cwd` the session's, both host paths; `session_ref` is the provider session id, `None` for a session whose id is not known yet (pull every
-/// changed file).
-pub use orq_boxes_1::boxes::contracts::BoxTranscriptRequest as TranscriptRequest;
 
 /// A host process that ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
