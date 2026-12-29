@@ -22,7 +22,7 @@ fn search() -> Route {
     route("POST", "/api/v0/bundles/", [ok(f("bundles.json"))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// vastai: validate reads the current user; a bad key is ok:false

@@ -128,10 +128,10 @@ pub static SAMPLE_BOOTSTRAP: LazyLock<BoxBootstrap> = LazyLock::new(|| BoxBootst
     staged_posix_script: None,
 });
 
-/// The create request tests use, for `box_id` (default: `box-0123abcd`); TS's other overrides come by struct update
-/// (`ProviderCreateRequest { size: …, ..sample_create_request(None) }`).
-pub fn sample_create_request(box_id: Option<&str>) -> ProviderCreateRequest {
-    let box_id = box_id.unwrap_or("box-0123abcd");
+/// The create request tests use; TS's overrides come by struct update
+/// (`ProviderCreateRequest { size: …, ..sample_create_request() }`).
+pub fn sample_create_request() -> ProviderCreateRequest {
+    let box_id = "box-0123abcd";
     ProviderCreateRequest {
         box_id: box_id.to_owned(),
         name: format!("orq-{box_id}"),

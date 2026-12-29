@@ -30,7 +30,7 @@ fn locations() -> Route {
     route("GET", "/api/v2/locations", [ok(f("locations.json"))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// tensordock: Linux + GPU only, and validate checks the token on /instances

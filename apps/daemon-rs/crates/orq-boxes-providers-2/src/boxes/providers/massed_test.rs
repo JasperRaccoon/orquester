@@ -37,7 +37,7 @@ fn key_deleted() -> Route {
     route("DELETE", "/api/v1/ssh-keys/412", [ok(f("ssh-key-deleted.json"))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// massed: validate posts the token check; 401 is ok:false

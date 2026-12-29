@@ -29,7 +29,7 @@ fn meta_route() -> Route {
     route("GET", "/misc/server_meta", [ok(f("server-meta.json"))])
 }
 fn request(size: &str, region: &str) -> ProviderCreateRequest {
-    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: size.into(), region: region.into(), ..sample_create_request() }
 }
 
 /// jarvislabs: validate reads the balance on the default host; 403 Not authenticated is ok:false

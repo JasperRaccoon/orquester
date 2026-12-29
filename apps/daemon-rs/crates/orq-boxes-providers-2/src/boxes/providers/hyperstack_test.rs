@@ -34,7 +34,7 @@ fn create_reads() -> Vec<Route> {
     ]
 }
 fn a6000_request() -> ProviderCreateRequest {
-    ProviderCreateRequest { size: "n3-RTX-A6000x1".into(), region: "CANADA-1".into(), ..sample_create_request(None) }
+    ProviderCreateRequest { size: "n3-RTX-A6000x1".into(), region: "CANADA-1".into(), ..sample_create_request() }
 }
 
 /// hyperstack: validate sends the api_key header; a bad key is ok:false
@@ -167,7 +167,7 @@ async fn a_rejected_create_removes_the_key_pair() {
         route("GET", "/v1/pricebook", [ok(f("pricebook.json"))]),
         route("GET", "/v1/core/images", [ok(f("images.json"))]),
     ]);
-    let request = ProviderCreateRequest { size: "n3-B200x1".into(), region: "US-1".into(), ..sample_create_request(None) };
+    let request = ProviderCreateRequest { size: "n3-B200x1".into(), region: "US-1".into(), ..sample_create_request() };
     assert_fails(hyperstack_adapter().create(&creds(), &request, &call_options(&unknown.fetch)).await, "not offered");
 }
 
