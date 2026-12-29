@@ -41,6 +41,7 @@ import {
   createScriptedAdapter,
   createTestHost,
   HOST_GOALS,
+  openApproval,
   pushGoal,
   type TestHost,
   type TestHostOptions
@@ -572,31 +573,7 @@ describe("agent host server — commands and reads", () => {
   it("names every open request so the daemon can publish agentChat.pending", async () => {
     const h = await harness();
     const threadId = await h.host.createThread();
-    // Ingestion's rows, as the adapter would produce them.
-    await h.host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "req",
-        threadId,
-        type: "thread.activity-appended",
-        payload: {
-          activity: {
-            kind: "activity",
-            id: "approval:req-7",
-            tone: "approval",
-            activityKind: "approval.requested",
-            summary: "Run a command?",
-            payload: { requestId: "req-7", requestKind: "file-change" },
-            turnId: null,
-            createdAt: h.host.clock.nowIso(),
-            updatedAt: h.host.clock.nowIso()
-          }
-        },
-        occurredAt: h.host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await openApproval(h.host, "req-7", threadId);
     await h.host.settle();
 
     const body = (await h.call("GET", agentHostExtraRoutes.summary(threadId)))
