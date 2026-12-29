@@ -1,37 +1,31 @@
 /**
- * Grok adapter — the `orquester`
- * session-tool server.
+ * Grok adapter — the `orquester` session-tool server. How each denial and
+ * list-change fact was probed: `src/session-tools/README.md`, "Probe evidence".
  *
  * - **Transport.** An ACP `McpServer` entry of type `http` on both
  *   `session/new` and `session/load` (`acp/_generated/schema.ts`
- *   `McpServerHttp`; Grok advertises `mcpCapabilities: {http: true}`, fixture
- *   `01-initialize.ndjson`). The credential rides the entry's `headers` — a
- *   protocol frame, never argv or a file; the raw-frame redaction masks every
+ *   `McpServerHttp`). The credential rides the entry's `headers` — a protocol
+ *   frame, never argv or a file; the raw-frame redaction masks every
  *   `headers` value structurally (`acp/redact.ts`). Verified against grok
- *   1.0.46 with an authenticated scratch `GROK_HOME` (initialize →
- *   authenticate → `session/new` → `session/load`, no prompt; report
- *   `task-1-report.md`): it reached the endpoint with exactly this header
- *   (4 of 4 requests), advertised the tools as `orquester__<tool>`, and wrote
- *   the credential to no file of its home. The `GROK_CONFIG_PATH` overlay
- *   cannot carry MCP (`launch.ts`), so the protocol is the only way in.
- * - **Instructions.** `session/new`'s `_meta.rules` — "extra rules appended
- *   to the system prompt" (Grok's own `15-agent-mode.md`, "Session `_meta`
- *   options"). Verified: stored in the session's `system_prompt.txt` and as
- *   its history's `type: "system"` entry, and a `session/load` replays no
- *   frame carrying it. Also sent on `session/load`, where a CLI that keeps the
- *   session's first system prompt may ignore it; the tool descriptions carry
- *   the full guidance either way.
+ *   1.0.46: it reached the endpoint with exactly this header, advertised the
+ *   tools as `orquester__<tool>`, and wrote the credential to no file of its
+ *   home. The `GROK_CONFIG_PATH` overlay cannot carry MCP (`launch.ts`), so
+ *   the protocol is the only way in.
+ * - **Instructions.** `session/new`'s `_meta.rules`: "extra rules appended to
+ *   the system prompt". Grok stores them in the session's `system_prompt.txt`
+ *   and as its history's `type: "system"` entry, and a `session/load` replays
+ *   no frame carrying them. Also sent on `session/load`, where a CLI that
+ *   keeps the session's first system prompt may ignore it; the tool
+ *   descriptions carry the full guidance either way.
  * - **The list** is the thread's manifest, served per request by the endpoint;
- *   Grok 1.0.46 ignores `notifications/tools/list_changed` (probed), so a changed list
+ *   Grok 1.0.46 ignores `notifications/tools/list_changed`, so a changed list
  *   reaches it through a session restart.
- * - **Denials.** The `GROK_CONFIG_PATH` overlay cannot carry MCP config (`launch.ts`; a
- *   probe confirmed it: neither `disabled_mcp_servers` nor `[mcp_servers.<name>] enabled =
- *   false` in the overlay stopped a user server connecting), and an argv `--deny MCPTool(...)` rule
- *   leaves the server connected. What does work (probed on 1.0.46, twice): an ACP `mcpServers` entry
- *   REPLACES the user-config server of the same name — the user's is never contacted. So each
- *   denied server is shadowed by a same-named entry pointing at the host's inert endpoint
- *   (`/mcp/denied`: no tools, every call refused). The same rule is why a user server named
- *   `orquester` never shadows ours.
+ * - **Denials.** Neither the overlay nor an argv `--deny MCPTool(...)` rule
+ *   keeps a user server from connecting. What does: an ACP `mcpServers` entry
+ *   REPLACES the user-config server of the same name. So each denied server is
+ *   shadowed by a same-named entry pointing at the host's inert endpoint
+ *   (`/mcp/denied`: no tools, every call refused). The same rule is why a user
+ *   server named `orquester` never shadows ours.
  * - **Approvals.** A `session/request_permission` for one of the REGISTERED
  *   tools is answered `allow_once` without a card (`session.ts`) — by name,
  *   so a user's own server that shares the `orquester` name (the external

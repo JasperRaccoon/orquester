@@ -8,7 +8,9 @@
 //!   `orquester__<tool>`, and wrote the credential to no file of its home. The `GROK_CONFIG_PATH` overlay cannot carry MCP
 //!   (`launch.rs`), so the protocol is the only way in.
 //! - **Instructions.** `session/new`'s `_meta.rules`: "extra rules appended to the system prompt". Also sent on `session/load`, where
-//!   a CLI that keeps the session's first system prompt may ignore it; the tool descriptions carry the full guidance either way.
+//!   a CLI that keeps the session's first system prompt may ignore it; the tool descriptions carry the full guidance either way. Grok
+//!   stores them in the session's `system_prompt.txt` and as its history's `type: "system"` entry, and a `session/load` replays no frame
+//!   carrying them.
 //! - **The list** is the thread's manifest, served per request by the endpoint; Grok 1.0.46 ignores
 //!   `notifications/tools/list_changed`, so a changed list reaches it through a session restart.
 //! - **Denials.** Neither the overlay nor an argv `--deny MCPTool(...)` rule keeps a user server from connecting. What does
