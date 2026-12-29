@@ -582,13 +582,15 @@ fi
 }
 
 /// Shell functions writing OOM drop-ins as root: `$R` is empty when the script runs as root, else `sudo -n` (never a prompt).
-/// `oom_dropin DIR` writes [`OOM_DROPIN_NAME`] into a unit's drop-in dir, `oom_pid PID` applies [`OOM_SCORE_ADJUST`] to a running
-/// process, and `oom_service UNIT` does both for a system unit's main process (no restart). The files are world-readable whatever
-/// the script's umask, which `sudo` may keep: cleaning up without root looks for them.
+/// `oom_write DIR` writes its stdin to [`OOM_DROPIN_NAME`] in a drop-in dir, `oom_dropin DIR` the drop-in of a unit, `oom_pid PID` applies
+/// [`OOM_SCORE_ADJUST`] to a running process, and `oom_service UNIT` does both for a system unit's main process (no restart). Dir and file
+/// end up world-readable, also where they exist with a narrower mode: the user manager reads its default there, and cleaning up without
+/// root looks for them.
 fn posix_oom_helpers() -> String {
     fill(
         r#"oom_lines() { printf '%s\n' «oomLines»; }
-oom_dropin() { (umask 022 && $R mkdir -p "$1" && oom_lines | $R tee "$1/«OOM_DROPIN_NAME»" >/dev/null); }
+oom_write() { $R mkdir -p "$1" </dev/null && $R tee "$1/«OOM_DROPIN_NAME»" >/dev/null && $R chmod 755 "$1" && $R chmod 644 "$1/«OOM_DROPIN_NAME»"; }
+oom_dropin() { oom_lines | oom_write "$1"; }
 oom_pid() { [ -n "$1" ] && [ "$1" != 0 ] && printf '%s\n' «OOM_SCORE_ADJUST» | $R tee "/proc/$1/oom_score_adj" >/dev/null; }
 oom_service() {
   oom_dropin "«SYSTEMD_SYSTEM_DIR»/$1.d" && $R systemctl daemon-reload || return 1
@@ -699,8 +701,7 @@ if [ "$OS" = linux ]; then
         [ "$MA" -ge 0 ] || MA=100
         DEF=$((MA + 100)); [ "$DEF" -le 1000 ] || DEF=1000
         UD="$HOME/.config/systemd/user/orq-agent.service.d"
-        if (umask 022 && $R mkdir -p «SYSTEMD_USER_CONF_DIR» \
-          && printf '%s\n' «managerConf» '[Manager]' "DefaultOOMScoreAdjust=$DEF" | $R tee «SYSTEMD_USER_CONF_DIR»/«OOM_DROPIN_NAME» >/dev/null) \
+        if printf '%s\n' «managerConf» '[Manager]' "DefaultOOMScoreAdjust=$DEF" | oom_write «SYSTEMD_USER_CONF_DIR» \
           && systemctl --user daemon-reload \
           && oom_pid "$M" \
           && oom_dropin "«SYSTEMD_SYSTEM_DIR»/user@$N.service.d" \

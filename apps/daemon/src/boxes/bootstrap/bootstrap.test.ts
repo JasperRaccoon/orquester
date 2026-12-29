@@ -569,6 +569,7 @@ case "$cmd" in
   tee) t=$(r "$1"); mkdir -p "$(dirname "$t")"; exec tee "$t" ;;
   rm) [ "$1" = -f ] && shift; exec rm -f "$(r "$1")" ;;
   rmdir) exec rmdir "$(r "$1")" ;;
+  chmod) exec chmod "$1" "$(r "$2")" ;;
   test) exec test "$1" "$(r "$2")" ;;
   systemctl | loginctl) exec "$cmd" "$@" ;;
   usermod | gpasswd | ln) exit 0 ;;
@@ -611,6 +612,10 @@ test("unattended pairing with passwordless sudo turns on linger and protects tai
   const daemon = await startFakeDaemon(t);
   const box = await sandbox(t);
   const root = await machineShims(box, true);
+  // Left by an earlier pairing under a narrow umask.
+  await mkdir(join(root, "etc/systemd/user.conf.d"), { recursive: true });
+  await chmod(join(root, "etc/systemd/user.conf.d"), 0o700);
+  await writeFile(join(root, "etc/systemd/user.conf.d/orquester-oom.conf"), "", { mode: 0o600 });
   const scriptPath = join(box.dir, "pair.sh");
   await writeFile(scriptPath, byoPairingScript({ boxId: BOX_ID, daemonUrl: daemon.url, bootstrapToken: TOKEN, kind: "linux", name: "jasper", unattended: true }));
 

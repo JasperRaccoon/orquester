@@ -699,6 +699,7 @@ case "$cmd" in
   tee) t=$(r "$1"); mkdir -p "$(dirname "$t")"; exec tee "$t" ;;
   rm) [ "$1" = -f ] && shift; exec rm -f "$(r "$1")" ;;
   rmdir) exec rmdir "$(r "$1")" ;;
+  chmod) exec chmod "$1" "$(r "$2")" ;;
   test) exec test "$1" "$(r "$2")" ;;
   systemctl | loginctl) exec "$cmd" "$@" ;;
   usermod | gpasswd | ln) exit 0 ;;
@@ -754,6 +755,12 @@ async fn unattended_pairing_with_sudo_protects_the_machine() {
     let daemon = start_fake_daemon().await;
     let sandbox = sandbox(None).await;
     let root = machine_shims(&sandbox, true).await;
+    // Left by an earlier pairing under a narrow umask.
+    let left = format!("{root}/etc/systemd/user.conf.d");
+    make_dir(&left).await;
+    write(&format!("{left}/orquester-oom.conf"), "").await;
+    fs::chmod(&format!("{left}/orquester-oom.conf"), 0o600).await.unwrap();
+    fs::chmod(&left, 0o700).await.unwrap();
     let (code, output) = pair_unattended(&sandbox, &daemon).await;
     assert_eq!(code, Some(0), "{output}");
     assert_eq!(read_result(&sandbox).await["cmd"], "install-service");
