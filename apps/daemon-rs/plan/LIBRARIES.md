@@ -86,7 +86,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 `crates/toml-patch` covers `parse`, `stringify`, `patch` and the tree of a document; its `NOT_PORTED.md` lists the rest. Every checked-in case matches the npm package exactly.
 
 **Exports**
-- **Functions:** `parse`, `parse_with(ParseOptions)`, `parse_bytes`, `stringify`, `stringify_with`, `patch(existing, &value)`, `patch_with(.., format)`, `parse_document`.
+- **Functions:** `parse`, `parse_with(ParseOptions)`, `stringify`, `stringify_with`, `patch(existing, &value)`, `patch_with(.., format)`, `parse_document`.
 - **`TomlDocument`:** `new`, `cst`.
 - **Values:** `TomlValue`, `TomlTable` (JS key order), `BigInt`, `TomlDate`/`DateKind`, `ToTomlTable` (also takes `serde_json` values).
 - **Options:** `ParseOptions`, `IntegersAsBigInt`, `TomlFormat`, `PartialTomlFormat`, `FormatArg`, `NewLine`, `MultilineContainerMode`.
@@ -240,11 +240,11 @@ Both crates are finished and committed: `onnx` in c61e7157, `transcribe` in 98be
 
 **rt-core additions**: `npm::{package_dir, package_dir_from}`, and `Debug` for `AbortSignal`.
 
-**Tests**: onnx `15 passed; 0 failed; 0 ignored`; transcribe `9 passed; 0 failed; 0 ignored`; clippy `--all-targets` clean. Real models matched Node when run with `ORQUESTER_KG_MODEL_DIR` / `ORQUESTER_SPEECH_MODEL_DIR`; without those variables, the real-model checks return early and count as passed. I deleted the downloaded models afterwards.
+**Tests**: `scripts/x test -p onnx -p transcribe`; clippy `--all-targets` is clean. The real-model tests are ignored by default: run them with `-- --ignored` and `ORQUESTER_KG_MODEL_DIR` / `ORQUESTER_SPEECH_MODEL_DIR` set; a missing variable or file fails them.
 
 **Must know**
 - Native libraries come from the installed npm packages; `ORQUESTER_NODE_MODULES` is searched first. Overrides: `ORQUESTER_ONNXRUNTIME_LIB`, `TRANSCRIBE_LIBRARY`. Once loaded, they stay for the process lifetime.
-- transcribe: the JS error class is `error.name()`; status and partial result are on `downcast_ref::<TranscribeError>()`. Getters return `Result` and refuse while a call is in flight.
+- transcribe: the JS error class is `error.name()`; the status is on `downcast_ref::<TranscribeError>()`. Getters return `Result` and refuse while a call is in flight.
 - One run or active stream per model. Dropping a `Stream` does not end it: call `finalize` or `reset`. A dropped call still holds its turn until the native work ends.
 - The native library reads `TRANSCRIBE_BACKENDS` and `TRANSCRIBE_NO_MMAP` from the C environment, not `rt_core::env`.
 - The Rust `tokenizers` crate gave different ids on 3/81 (e5) and 2/81 (MiniLM) texts, so I ported the JS package instead.
@@ -300,7 +300,7 @@ Crate `crates/zod`, commit 631199f7 (it also adds `rt::json::order_keys` in rt-j
 
 ## fastify
 crates/fastify is committed as 5d53a18f, together with additive changes to `rt-http`: `ServerResponse::in_memory`, `head_text`, and raw headers in `from_readable`.
-**Tests:** `scripts/x test -p fastify`: 42 passed, 0 failed. rt-http: 21 passed, 0 failed. Clippy is clean on both. The goldens come from real fastify, light-my-request, @fastify/websocket, @fastify/static, find-my-way, proxy-addr and similar packages (`tests/oracle/*.mjs`): wire bytes, inject results, hook order, log lines, start/close and WebSocket scenes, and 150 random route sets.
+**Tests:** `scripts/x test -p fastify -p rt-http`; clippy is clean on both. The goldens come from real fastify, light-my-request, @fastify/websocket, @fastify/static, find-my-way, proxy-addr and similar packages (`tests/oracle/*.mjs`): wire bytes, inject results, hook order, log lines, start/close and WebSocket scenes, and 150 random route sets.
 **Modules (all re-exported at the root):** instance (`Fastify`, `FastifyOptions`, `ParserOptions`), boot (`RegisterOptions`, `Registration`), route (`Route`, `RouteOptions`), request, reply, payload (`Payload`), content_type (`Body` parsing), query (`Query`, `Params`), hooks (`handler`, `ws_handler`), inject (`Inject`, `InjectResponse`, free `inject`), logger, errors (`FST_ERR_*`), proxy_addr (`TrustProxy`), websocket (`register_websocket`), static_files (`register_static`, `Reply::send_file`), find_my_way, lifecycle, context.
 **Users must know:**
 - Handlers return a value or `reply.send(..)`. Return `Ok(Payload::Pending)` when answering later.
@@ -340,7 +340,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - Client-side ajv check of `structuredContent` (only its presence is checked, so a mismatch the SDK rejects passes)
 - OAuth `authProvider`, tasks, and `McpServer` resource, prompt and completion registration (low-level handlers work)
 - `createMessage`/`elicitInput` helpers, typed client methods for prompts, resources and completion (use `request`), the stdio process and WebSocket transports, and the legacy SSE server
-- `eventStore` (a `Last-Event-ID` is ignored) with `closeSSEStream`, `enforceStrictCapabilities`, `debouncedNotificationMethods`, client `listChanged` handlers, client `registerCapabilities`, `resumeStream` and `resumptionToken` (a cut stream is still taken up by itself), fallback handlers, `authInfo`, and changing or removing a registered tool
+- `eventStore` (a `Last-Event-ID` is ignored) with `closeSSEStream`, `enforceStrictCapabilities`, `debouncedNotificationMethods`, client `listChanged` handlers, client `registerCapabilities`, `resumeStream`, `resumptionToken` and `onresumptiontoken` (a cut stream is still taken up by itself), fallback handlers, `authInfo`, and changing or removing a registered tool
 
 ## claude-sdk
 `claude-sdk` is written and committed as c29e0ae3 and 749bf812, in `crates/claude-sdk`.
@@ -353,7 +353,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - Tests, in `testing`: `FakeCli`, `launched`.
 - I also added `emit_warning_with_code` to `rt-process`.
 
-**Tests:** `test result: ok. 15 passed; 0 failed`, plus 1 doctest. Goldens come from black-box runs of SDK 0.3.278: about 150 option sets, about 150 scripted scenarios, 25 really spawned CLIs, and transcripts (26k random trees fuzzed).
+**Tests:** `scripts/x test -p claude-sdk`. Goldens come from black-box runs of SDK 0.3.278: option sets, scripted scenarios, really spawned CLIs, and transcripts (26k random trees fuzzed).
 
 **What users must know**
 - `Query` is a trait whose methods return eager `Promise`s. Methods a stand-in leaves out reject with "query.x is not a function". Control requests have no deadline.
