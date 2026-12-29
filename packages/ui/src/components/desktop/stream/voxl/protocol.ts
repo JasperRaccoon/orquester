@@ -6,6 +6,8 @@
 // Portions derived from voxl (https://github.com/tembo/voxl), MIT License, Copyright (c) 2026 Tembo
 // (web/src/protocol.ts, web/src/client/cursor.ts).
 
+import { isRecord } from "../../../../lib/json-record";
+
 /** Type byte of binary messages. */
 export const VoxlBin = {
   /** Server: H.264 stripe update (16-byte header, then Annex-B). */
@@ -144,7 +146,6 @@ export function parseVoxlCursor(buf: ArrayBuffer): VoxlCursor | null {
   };
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isDim = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 65535;
 
 function parseStripes(value: unknown, height: number): VoxlStripe[] {
