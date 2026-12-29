@@ -98,6 +98,21 @@ async fn the_hosts_own_grok_login_is_imported_whatever_else_the_request_carries(
     app.close().await.unwrap();
 }
 
+/// an import or a default account of the wrong type is a 400 that says so
+#[rt::test]
+async fn an_import_or_a_default_account_of_the_wrong_type_is_a_400_that_says_so() {
+    let (app, _appdir) = accounts_route(&[], Rc::default(), None);
+    for name in ["from", "content", "label"] {
+        let mut given = json!({ "content": "{}" });
+        given[name] = 5.into();
+        let res = send(&app, "POST", "/api/agent-accounts", &given).await;
+        assert_eq!((res.status_code, res.json().unwrap()), (400, json!({ "error": format!("{name} must be a string.") })));
+    }
+    let res = send(&app, "PUT", "/api/agent-accounts/defaults", &json!(5)).await;
+    assert_eq!((res.status_code, res.json().unwrap()), (400, json!({ "error": "The body must be an object." })));
+    app.close().await.unwrap();
+}
+
 struct Link {
     submitted: RefCell<Vec<String>>,
     verdicts: RefCell<VecDeque<ClaudeLinkSubmitResult>>,

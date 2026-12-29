@@ -1,5 +1,5 @@
 //! Managed agent accounts and their sign-in links (`/api/agent-accounts`).
-use super::{answer, body, no_method, on, text, words};
+use super::{RequestFieldError, answer, body, on, text, text_field};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::{AgentAccountHomes, ClaudeSignIn, Services, present};
 use fastify::{Payload, Reply, Request};
@@ -12,7 +12,7 @@ use orq_root_4::device_link::{DeviceLinkErrorCode, DeviceLinkService};
 use orq_root_5::agent_account_removal::{ACCOUNT_IN_UNCLAIMED_PANE_ERROR, AccountReleaseDeps, account_still_in_use_error, release_account_for_removal};
 use rt::json::Value;
 use rt::path::join;
-use rt::{Error, Result, crypto, env, json, str16};
+use rt::{Result, crypto, env, json, str16};
 use serde::Serialize;
 use serde_json::json;
 use std::rc::Rc;
@@ -56,11 +56,11 @@ fn refuse(reply: &Reply, status: i64, error: &str) -> Result<Payload> {
     reply.code(status).send(json!({ "error": error }))
 }
 
-/// The result, or 400 with an `AgentAccountError`'s message; any other error is thrown.
+/// The result, or 400 with the message of an `AgentAccountError` or a field of the wrong type; any other error is thrown.
 fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
     match result {
         Ok(value) => answer(&value),
-        Err(error) if error.is::<AgentAccountError>() => refuse(reply, 400, error.message()),
+        Err(error) if error.is::<AgentAccountError>() || error.is::<RequestFieldError>() => refuse(reply, 400, error.message()),
         Err(error) => Err(error),
     }
 }
@@ -68,13 +68,12 @@ fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
 async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
     let grok_login = text(&body, "fromSystem") == Some("grok");
-    let from = match ctx.options.mode {
-        ServerMode::Remote => words(&body, "from", "body.from?.trim")?,
-        // The host's own login has a path of its own.
-        ServerMode::Local if grok_login => None,
-        ServerMode::Local => words(&body, "from", "input.from?.trim")?,
+    // The host's own login has a path of its own.
+    let from = if grok_login && ctx.options.mode == ServerMode::Local { Ok(None) } else { text_field(&body, "from") };
+    let from = match from {
+        Ok(from) => from.map(str::to_owned),
+        Err(error) => return settle::<()>(&reply, Err(error)),
     };
-    let from = from.map(str::to_owned);
     // Reading an arbitrary host path bypasses the file API's sandbox, so it is allowed only over the local unix socket; remote clients must
     // upload `content`.
     if ctx.options.mode == ServerMode::Remote && from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) {
@@ -95,18 +94,12 @@ async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
         }
         return settle(&reply, imported);
     }
-    // `content` is read only once there is no host path beside it.
-    let content = match body.get("content") {
-        None => None,
-        Some(Value::String(content)) => Some(content.clone()),
-        Some(_) if from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) => Some(String::new()),
-        content => return Err(no_method("input.content.trim", content)),
+    let imported = async {
+        let content = text_field(&body, "content")?.map(str::to_owned);
+        let label = text_field(&body, "label")?.map(str::to_owned);
+        accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { content, from, label }).await
     };
-    // The label is read only once there is a credential file to name.
-    let given = |text: &Option<String>| text.as_deref().is_some_and(|text| !str16::trim(text).is_empty());
-    let label = if given(&content) || given(&from) { words(&body, "label", "input.label?.trim")?.map(str::to_owned) } else { None };
-    let input = ImportAccountInput { content, from, label };
-    settle(&reply, accounts(&ctx, "importAccount")?.import_account(input).await)
+    settle(&reply, imported.await)
 }
 
 async fn remove(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
@@ -187,7 +180,7 @@ async fn submit_claude_code(ctx: Rc<ServerContext>, request: Request, reply: Rep
 async fn set_defaults(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
     if !body.is_object() && !body.is_array() {
-        return Err(Error::type_error(format!("Cannot use 'in' operator to search for 'claude' in {}", json::string(&body))));
+        return refuse(&reply, 400, "The body must be an object.");
     }
     // A null clears the default; an absent agent keeps it. Anything that is no string names no account.
     let patched = |agent: &str| body.get(agent).map(|id| if id.is_null() { None } else { Some(json::string(id)) });

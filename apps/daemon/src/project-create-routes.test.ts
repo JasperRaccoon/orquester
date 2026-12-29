@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { AccountsService } from "./accounts.ts";
 import { GitService } from "./git.ts";
 import { localServer } from "./server-testing.ts";
 
@@ -195,6 +196,47 @@ test("a stash action whose sha is no text or whose index is no position is a 400
   ] as const) {
     const res = await h.app.inject({ method: "POST", url: "/api/git/stash/drop", payload: { path: h.root, ...given } });
     assert.deepEqual([res.statusCode, res.json().message], [400, message]);
+  }
+});
+
+test("a field of the wrong type is a 400 that names it", async (t) => {
+  const asked: string[][] = [];
+  const h = await localServer(t, {
+    git: new GitService({ runner: async (_file, args) => (asked.push(args), { stdout: "", stderr: "" }) }),
+    sessions: { rename: () => undefined, reorder: () => undefined },
+    accounts: { setToken: async () => undefined }
+  });
+
+  for (const [url, given, message] of [
+    ["/api/sessions/reorder", {}, "ids must be a list of strings."],
+    ["/api/sessions/reorder", { ids: "s1" }, "ids must be a list of strings."],
+    ["/api/accounts/a/token", { token: 5 }, "token must be a string."],
+    ["/api/git/checkout", { path: ["a"] }, "path must be a string."],
+    ["/api/git/checkout", { branch: 5 }, "branch must be a string."],
+    ["/api/git/commit", { summary: "s", description: 5 }, "description must be a string."],
+    ["/api/git/stash", { message: 5 }, "message must be a string."],
+    ["/api/git/stage", { files: 5 }, "files must be a list of strings."],
+    ["/api/git/discard", { files: [null] }, "files must be a list of strings."]
+  ] as const) {
+    const res = await h.app.inject({ method: "POST", url, payload: { path: h.root, ...given } });
+    assert.deepEqual([res.statusCode, res.json()], [400, { code: "INVALID_REQUEST", message }], url);
+  }
+  const renamed = await h.app.inject({ method: "PUT", url: "/api/sessions/s1", payload: { title: 5 } });
+  assert.deepEqual([renamed.statusCode, renamed.json().message], [400, "title must be a string."]);
+  // A parameter given several times is a list.
+  for (const [query, name] of [["status?path=", "path"], ["commit?sha=a&sha=b", "sha"], ["diff?file=a&file=b", "file"]]) {
+    const res = await h.app.inject({ url: `/api/git/${query}&path=${encodeURIComponent(h.root)}` });
+    assert.deepEqual([res.statusCode, res.json().message], [400, `${name} must be a string.`]);
+  }
+  assert.deepEqual(asked, []);
+});
+
+test("an unknown git provider is a 400 that names it", async (t) => {
+  const h = await harness(t, new AccountsService("/nonexistent/accounts.json", "/nonexistent/keys"));
+
+  for (const provider of ["gitlab", "constructor"]) {
+    const res = await h.app.inject({ method: "POST", url: "/api/accounts", payload: { provider, label: "l", token: "t" } });
+    assert.deepEqual([res.statusCode, res.json()], [400, { code: "ACCOUNT_ERROR", message: `Unknown git provider: ${provider}` }]);
   }
 });
 

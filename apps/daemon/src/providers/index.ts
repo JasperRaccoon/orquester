@@ -13,11 +13,11 @@ const REGISTRY: Record<GitProviderId, GitProvider> = {
   "bitbucket-server": bitbucketServerProvider
 };
 
-/** Resolve a provider by id; throws a route-mapped 500 for unknown ids. */
+/** Resolve a provider by id; throws a route-mapped 400 for unknown ids. */
 export function providerFor(id: GitProviderId): GitProvider {
-  const provider = REGISTRY[id];
+  const provider = Object.hasOwn(REGISTRY, id) ? REGISTRY[id] : undefined;
   if (!provider) {
-    throw new AccountError(500, `Unknown git provider: ${id}`);
+    throw new AccountError(400, `Unknown git provider: ${id}`);
   }
   return provider;
 }

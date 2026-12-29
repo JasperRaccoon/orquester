@@ -3471,7 +3471,7 @@ export function createServer(
       try {
         await accounts.setToken(
           request.params.id,
-          request.body?.token ?? "",
+          textField(request.body, "token") ?? "",
           // Text only: accounts.json with anything else is refused whole at the next read.
           typeof request.body?.tokenExpiresAt === "string" ? request.body.tokenExpiresAt : undefined
         );
@@ -4038,6 +4038,7 @@ export function createServer(
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "path required." });
     }
     try {
+      textField({ path }, "path");
       return await run(await assertInsideFsRoot(resolved.fsRoot, path));
     } catch (error) {
       return gitError(reply, error);
@@ -4074,9 +4075,9 @@ export function createServer(
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and file required." });
       }
       return inRepo(reply, path, (cwd) =>
-        git.diff(cwd, file, {
+        git.diff(cwd, textField({ file }, "file") ?? "", {
           staged: staged === "true",
-          commit,
+          commit: textField({ commit }, "commit"),
           ...(relativeTo === "project" ? { relativeTo } : {})
         })
       );
@@ -4105,7 +4106,7 @@ export function createServer(
       if (!path || !sha) {
         return reply.code(400).send({ code: "INVALID_REQUEST", message: "path and sha required." });
       }
-      return inRepo(reply, path, (cwd) => git.commitDetail(cwd, sha));
+      return inRepo(reply, path, (cwd) => git.commitDetail(cwd, textField({ sha }, "sha") ?? ""));
     }
   );
 
@@ -4121,7 +4122,7 @@ export function createServer(
     "/api/git/stage",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      return inRepo(reply, path, (cwd) => git.stage(cwd, files ?? []));
+      return inRepo(reply, path, (cwd) => git.stage(cwd, textListField({ files }, "files") ?? []));
     }
   );
 
@@ -4130,7 +4131,7 @@ export function createServer(
     "/api/git/unstage",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      return inRepo(reply, path, (cwd) => git.unstage(cwd, files ?? []));
+      return inRepo(reply, path, (cwd) => git.unstage(cwd, textListField({ files }, "files") ?? []));
     }
   );
 
@@ -4139,7 +4140,9 @@ export function createServer(
     "/api/git/commit",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, summary, description } = request.body ?? {};
-      return inRepo(reply, path, (cwd) => git.commit(cwd, summary ?? "", description));
+      return inRepo(reply, path, (cwd) =>
+        git.commit(cwd, textField({ summary }, "summary") ?? "", textField({ description }, "description"))
+      );
     }
   );
 
@@ -4148,7 +4151,7 @@ export function createServer(
     "/api/git/discard",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, files } = request.body ?? {};
-      return inRepo(reply, path, (cwd) => git.discard(cwd, files ?? []));
+      return inRepo(reply, path, (cwd) => git.discard(cwd, textListField({ files }, "files") ?? []));
     }
   );
 
@@ -4178,7 +4181,7 @@ export function createServer(
     "/api/git/checkout",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, branch } = request.body ?? {};
-      return inRepo(reply, path, (cwd) => git.checkout(cwd, branch ?? ""));
+      return inRepo(reply, path, (cwd) => git.checkout(cwd, textField({ branch }, "branch") ?? ""));
     }
   );
 
@@ -4196,7 +4199,7 @@ export function createServer(
     "/api/git/stash",
     async (request, reply): Promise<GitOpResult | void> => {
       const { path, message, includeUntracked } = request.body ?? {};
-      return inRepo(reply, path, (cwd) => git.stashCreate(cwd, { message, includeUntracked }));
+      return inRepo(reply, path, (cwd) => git.stashCreate(cwd, { message: textField({ message }, "message"), includeUntracked }));
     }
   );
 
@@ -4430,14 +4433,14 @@ export function createServer(
 
   app.post("/api/agent-accounts", async (request, reply) => {
     const body = (request.body ?? {}) as ImportAgentAccountRequest;
-    // Reading an arbitrary host path bypasses the /api/fs sandbox, so allow it
-    // only over the local unix socket; remote clients must upload `content`.
-    if (options.mode === "remote" && body.from?.trim()) {
-      return reply.code(403).send({
-        error: "Importing from a host path is only allowed locally over the unix socket; upload the file content instead."
-      });
-    }
     try {
+      // Reading an arbitrary host path bypasses the /api/fs sandbox, so allow it
+      // only over the local unix socket; remote clients must upload `content`.
+      if (options.mode === "remote" && textField(body, "from")?.trim()) {
+        return reply.code(403).send({
+          error: "Importing from a host path is only allowed locally over the unix socket; upload the file content instead."
+        });
+      }
       // `fromSystem: "grok"` adopts the host's own terminal `grok login` — a
       // FIXED server-side path (no traversal surface), so it stays allowed on
       // the remote transport where arbitrary `from` paths are refused above.
@@ -4454,9 +4457,13 @@ export function createServer(
           throw error;
         }
       }
-      return await agentAccounts.importAccount(body);
+      return await agentAccounts.importAccount({
+        content: textField(body, "content"),
+        from: textField(body, "from"),
+        label: textField(body, "label")
+      });
     } catch (error) {
-      if (error instanceof AgentAccountError) return reply.code(400).send({ error: error.message });
+      if (error instanceof AgentAccountError || error instanceof RequestFieldError) return reply.code(400).send({ error: error.message });
       throw error;
     }
   });
@@ -4542,6 +4549,7 @@ export function createServer(
 
   app.put("/api/agent-accounts/defaults", async (request, reply) => {
     const body = (request.body ?? {}) as SetAgentAccountDefaultsRequest;
+    if (typeof body !== "object") return reply.code(400).send({ error: "The body must be an object." });
     try {
       return await agentAccounts.setDefaults(body);
     } catch (error) {
@@ -4730,22 +4738,29 @@ export function createServer(
   app.put<{ Params: { id: string }; Body: RenameSessionRequest }>(
     "/api/sessions/:id",
     async (request, reply): Promise<SessionSummary | void> => {
-      const summary = sessions.rename(request.params.id, request.body?.title ?? "", {
-        seed: request.body?.seed === true
-      });
-      if (!summary) {
-        return reply.code(404).send();
+      try {
+        const summary = sessions.rename(request.params.id, textField(request.body, "title") ?? "", {
+          seed: request.body?.seed === true
+        });
+        return summary ?? reply.code(404).send();
+      } catch (error) {
+        return fieldError(reply, error);
       }
-      return summary;
     }
   );
 
   app.post<{ Body: ReorderSessionsRequest }>(
     "/api/sessions/reorder",
     async (request, reply): Promise<void> => {
-      const { projectPath, ids } = request.body ?? { projectPath: "", ids: [] };
-      sessions.reorder(projectPath, ids);
-      return reply.code(204).send();
+      const body = request.body ?? { projectPath: "", ids: [] };
+      try {
+        const ids = textListField(body, "ids");
+        if (!ids) throw new RequestFieldError("ids", "a list of strings");
+        sessions.reorder(body.projectPath, ids);
+        return reply.code(204).send();
+      } catch (error) {
+        return fieldError(reply, error);
+      }
     }
   );
 
@@ -5948,8 +5963,37 @@ async function listProjects(
   );
 }
 
+/** A field of a request's body or query that holds another type than its own. */
+class RequestFieldError extends Error {
+  constructor(name: string, type: "a string" | "a list of strings") {
+    super(`${name} must be ${type}.`);
+  }
+}
+
+/** `from[name]`, undefined when it is missing or null; a RequestFieldError for anything but a string. */
+function textField(from: unknown, name: string): string | undefined {
+  const value = (from as Record<string, unknown> | null | undefined)?.[name] ?? undefined;
+  if (value !== undefined && typeof value !== "string") throw new RequestFieldError(name, "a string");
+  return value;
+}
+
+/** `from[name]`, undefined when it is missing or null; a RequestFieldError for anything but a list of strings. */
+function textListField(from: unknown, name: string): string[] | undefined {
+  const value = (from as Record<string, unknown> | null | undefined)?.[name] ?? undefined;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new RequestFieldError(name, "a list of strings");
+  return value;
+}
+
+/** Answer a RequestFieldError as 400 INVALID_REQUEST; anything else is thrown on. */
+function fieldError(reply: FastifyReply, error: unknown): void {
+  if (!(error instanceof RequestFieldError)) throw error;
+  void reply.code(400).send({ code: "INVALID_REQUEST", message: error.message });
+}
+
 /** Answer an error of a git account: an `AccountError`'s status, anything else 500, both as ACCOUNT_ERROR. */
 function accountError(reply: FastifyReply, error: unknown, fallback: string): void {
+  if (error instanceof RequestFieldError) return fieldError(reply, error);
   const status = error instanceof AccountError ? error.status : 500;
   void reply.code(status).send({ code: "ACCOUNT_ERROR", message: error instanceof Error ? error.message : fallback });
 }
@@ -5992,11 +6036,13 @@ function fsError(reply: FastifyReply, error: unknown, fallback: string): void {
 }
 
 /**
- * Map a thrown error from a /api/git/* handler to a reply: a sandbox escape →
- * 403 FS_FORBIDDEN (as the fs routes do), a GitError → its `status`, anything
- * else → 500, both as { code:"GIT_ERROR", message }.
+ * Map a thrown error from a /api/git/* handler to a reply: a field of the wrong
+ * type → 400 INVALID_REQUEST, a sandbox escape → 403 FS_FORBIDDEN (as the fs
+ * routes do), a GitError → its `status`, anything else → 500, both as
+ * { code:"GIT_ERROR", message }.
  */
 function gitError(reply: FastifyReply, error: unknown): void {
+  if (error instanceof RequestFieldError) return fieldError(reply, error);
   if (error instanceof FsSandboxError) {
     void reply.code(403).send({ code: "FS_FORBIDDEN", message: error.message });
     return;

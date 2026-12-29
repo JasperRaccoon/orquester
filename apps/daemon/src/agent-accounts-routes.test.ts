@@ -91,6 +91,21 @@ test("the host's own grok login is imported whatever else the request carries", 
   }
 });
 
+test("an import or a default account of the wrong type is a 400 that says so", async () => {
+  const { app, cleanup } = await accountsRoute(new Set(), [], { agentAccounts: {} });
+  try {
+    for (const name of ["from", "content", "label"]) {
+      const res = await app.inject({ method: "POST", url: "/api/agent-accounts", payload: { content: "{}", [name]: 5 } });
+      assert.deepEqual([res.statusCode, res.json()], [400, { error: `${name} must be a string.` }]);
+    }
+    const res = await app.inject({ method: "PUT", url: "/api/agent-accounts/defaults", headers: { "content-type": "application/json" }, payload: "5" });
+    assert.deepEqual([res.statusCode, res.json()], [400, { error: "The body must be an object." }]);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});
+
 test("the Claude sign-in code route answers the account, or the link's refusal as a status", async () => {
   const submitted: string[] = [];
   const verdicts = [
