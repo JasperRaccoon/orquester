@@ -35,7 +35,6 @@
 import { constants as fsConstants, createReadStream } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
 
 import {
   AGENT_RECEIPTS_RING_SIZE,
@@ -93,6 +92,7 @@ import type {
   ThreadTail
 } from "../services.ts";
 import { THREAD_ID_PATTERN } from "../orchestration/ownership.ts";
+import { systemClock, systemIdGen } from "../orchestration/runtime-seams.ts";
 import {
   PARTIAL_UPLOAD_MAX_AGE_MS,
   PENDING_ATTACHMENT_MAX_AGE_MS,
@@ -265,11 +265,6 @@ const RECEIPTS_LOCK_STALE_MS = 10_000;
 /** Default cadence for the background sweep. */
 const DEFAULT_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-const defaultClock: Clock = {
-  now: () => new Date(),
-  nowIso: () => new Date().toISOString()
-};
-
 interface ThreadRuntime {
   /** Highest sequence known to be on disk. */
   seq: number;
@@ -385,8 +380,8 @@ export interface AgentThreadStore extends ThreadStore {
 
 export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore {
   const { rootDir } = options;
-  const clock = options.clock ?? defaultClock;
-  const ids = options.idGen ?? { uuid: randomUUID };
+  const clock = options.clock ?? systemClock;
+  const ids = options.idGen ?? systemIdGen;
   const homeDirs = options.homeDirs;
   const deleteThreadRefs = options.deleteThreadRefs;
   const sweepScope = options.sweepScope;

@@ -20,9 +20,9 @@ use async_trait::async_trait;
 use orq_agent_host_orchestration_1::agent_host::checkpoints::git::{
     GitOutputMode, GitRunInput, GitRunResult, GitRunner, GitRunnerFiles, GitRunnerOptions, create_git_runner,
 };
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_agent_host_support_1::agent_host::support::stderr::{RedactOptions, redact_stderr};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, Checkpoint, CheckpointFile, CheckpointStatus};
-use rt::date::Date;
 use rt::{Env, Error, ErrorClass, LocalBoxFuture, Promise, Result, str16};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
@@ -691,17 +691,6 @@ impl CheckpointService for SharedCheckpoints {
     }
 }
 
-/// TS `defaultClock`.
-struct DefaultClock;
-impl Clock for DefaultClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        rt::date::now_iso()
-    }
-}
-
 /// boxes: a box project's git runs in its box, and its refs live in the box's repository. Picked per command by its
 /// `cwd`, so every step of the service is unchanged.
 struct PickingRunner {
@@ -739,7 +728,7 @@ pub fn create_checkpoint_service(options: CheckpointServiceOptions) -> Rc<dyn Ch
     Rc::new(SharedCheckpoints(Rc::new(Checkpoints {
         runner: Rc::new(PickingRunner { local, runner_for }),
         repository_gone,
-        clock: clock.unwrap_or_else(|| Rc::new(DefaultClock)),
+        clock: clock.unwrap_or_else(system_clock),
         log: log.unwrap_or_else(|| Rc::new(|_, _| {})),
         home_dirs,
         diff_cache: RefCell::default(),

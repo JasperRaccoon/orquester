@@ -45,6 +45,7 @@ use orq_agent_host_1::agent_host::services::{
     EventCursor, EventPosition, EventRangeResult, EventsFromResult, ForeignThreadRead, IdGen, LoadHeadOptions, PruneAttachmentsInput,
     SaveFoldSnapshotInput, ThreadStore, ThreadTail, UpsertSessionBindingInput,
 };
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_agent_host_support_1::agent_host::store::files::{
     CompleteLineSpans, FileWindow, atomic_write_file, file_size_or_zero, read_file_or_null, read_file_window, read_last_complete_line,
     split_complete_line_spans, split_complete_lines, truncate_torn_tail,
@@ -62,7 +63,6 @@ use orq_config_3::config_pkg::{
     AGENT_RECEIPTS_RING_SIZE, AgentCommandReceiptStatus, parse_agent_domain_event, parse_agent_provider_session_binding,
     parse_agent_receipts_file, parse_agent_thread_head,
 };
-use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::time::Timer;
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, buffer, json, path, str16, time};
@@ -219,29 +219,6 @@ const RECEIPTS_LOCK_STALE_MS: i64 = 10_000;
 
 /// Default cadence for the background sweep.
 const DEFAULT_SWEEP_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
-
-struct DefaultClock;
-impl Clock for DefaultClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        rt::date::now_iso()
-    }
-}
-
-struct RandomIds;
-impl IdGen for RandomIds {
-    fn event_id(&self) -> String {
-        self.uuid()
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}{}", self.uuid())
-    }
-    fn uuid(&self) -> String {
-        rt::crypto::random_uuid()
-    }
-}
 
 /// One line of the log, or `None` for one that does not decode.
 fn decode_line(line: &str) -> Option<DomainEvent> {
@@ -556,8 +533,8 @@ fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Futur
 /// The store over `options.root_dir`. Reads and creates nothing yet, and starts the two background sweeps: call it on the event loop, and
 /// [`AgentThreadStore::close`] it.
 pub fn create_thread_store(options: ThreadStoreOptions) -> Rc<dyn AgentThreadStore> {
-    let clock = options.clock.clone().unwrap_or_else(|| Rc::new(DefaultClock));
-    let ids = options.id_gen.clone().unwrap_or_else(|| Rc::new(RandomIds));
+    let clock = options.clock.clone().unwrap_or_else(system_clock);
+    let ids = options.id_gen.clone().unwrap_or_else(system_id_gen);
     let files = Rc::new_cyclic(|files: &Weak<Files>| {
         let (files, root_dir, cache_clock) = (files.clone(), options.root_dir.clone(), clock.clone());
         Files {
