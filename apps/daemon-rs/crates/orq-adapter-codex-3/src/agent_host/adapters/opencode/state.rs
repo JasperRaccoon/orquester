@@ -530,7 +530,6 @@ pub struct OpenCodeSessionState {
     pub thread_id: String,
     /// The upstream `ses_…` id. Re-pointed by a cwd fork and by a rollback fork.
     pub open_code_session_id: String,
-    pub directory: String,
     pub runtime_mode: RuntimeMode,
 
     /// The parent plus every descendant session id seen so far.
@@ -621,19 +620,17 @@ pub struct OpenCodeSessionState {
 pub struct CreateSessionStateInput {
     pub thread_id: String,
     pub open_code_session_id: String,
-    pub directory: String,
     pub runtime_mode: RuntimeMode,
     pub context_max_tokens: Option<i64>,
 }
 
 /// A session's state before its first turn: the upstream session is its only related one.
 pub fn create_session_state(input: CreateSessionStateInput) -> OpenCodeSessionState {
-    let CreateSessionStateInput { thread_id, open_code_session_id, directory, runtime_mode, context_max_tokens } = input;
+    let CreateSessionStateInput { thread_id, open_code_session_id, runtime_mode, context_max_tokens } = input;
     OpenCodeSessionState {
         thread_id,
         related_session_ids: IndexSet::from([open_code_session_id.clone()]),
         open_code_session_id,
-        directory,
         runtime_mode,
         context_max_tokens,
         processed_tokens: 0,

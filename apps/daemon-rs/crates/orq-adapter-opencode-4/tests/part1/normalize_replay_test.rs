@@ -62,7 +62,6 @@ fn session_state(thread_id: &str, session_id: &str, context_max_tokens: Option<i
     create_session_state(CreateSessionStateInput {
         thread_id: thread_id.to_owned(),
         open_code_session_id: session_id.to_owned(),
-        directory: "/repo".to_owned(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens,
     })

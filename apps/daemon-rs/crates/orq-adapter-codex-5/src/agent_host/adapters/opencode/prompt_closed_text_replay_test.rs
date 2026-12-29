@@ -66,7 +66,6 @@ async fn commentary_closed_by_the_ask_folds_once() {
     let mut state = create_session_state(CreateSessionStateInput {
         thread_id: "t1".to_owned(),
         open_code_session_id: parent.clone(),
-        directory: "/repo".to_owned(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens: None,
     });

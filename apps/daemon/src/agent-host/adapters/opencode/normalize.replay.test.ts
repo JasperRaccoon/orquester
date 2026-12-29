@@ -89,7 +89,6 @@ function replay(
   const state = createSessionState({
     threadId: "thread-1",
     openCodeSessionId: parent,
-    directory: "/repo",
     runtimeMode: "approval-required",
     ...(options.contextMaxTokens !== undefined
       ? { contextMaxTokens: options.contextMaxTokens }
@@ -205,7 +204,6 @@ function liveSession(sessionId: string): Pick<Replay, "state" | "ctx"> {
   const state = createSessionState({
     threadId: "thread-1",
     openCodeSessionId: sessionId,
-    directory: "/repo",
     runtimeMode: "approval-required"
   });
   state.activeTurnId = "turn-1";

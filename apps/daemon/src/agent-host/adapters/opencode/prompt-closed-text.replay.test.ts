@@ -91,7 +91,6 @@ test("fixture 05: commentary closed by the question ask folds to its text exactl
   const state = createSessionState({
     threadId: "t1",
     openCodeSessionId: parent.id,
-    directory: "/repo",
     runtimeMode: "approval-required"
   });
   let counter = 0;

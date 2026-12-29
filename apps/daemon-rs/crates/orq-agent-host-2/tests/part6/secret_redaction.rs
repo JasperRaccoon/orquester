@@ -230,7 +230,6 @@ fn open_code_events(thread_id: &str, result: &CallToolResult) -> Vec<RuntimeEven
     let mut state = create_session_state(CreateSessionStateInput {
         thread_id: thread_id.into(),
         open_code_session_id: session_id.into(),
-        directory: "/repo".into(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens: None,
     });

@@ -11,7 +11,6 @@ fn absurd_token_counts_keep_the_meter() {
     let mut state = create_session_state(CreateSessionStateInput {
         thread_id: "thread-1".to_owned(),
         open_code_session_id: "ses_1".to_owned(),
-        directory: "/repo".to_owned(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens: None,
     });
@@ -37,7 +36,6 @@ fn a_field_of_another_type_is_read_as_a_missing_one() {
     let mut state = create_session_state(CreateSessionStateInput {
         thread_id: "thread-1".to_owned(),
         open_code_session_id: "ses_1".to_owned(),
-        directory: "/repo".to_owned(),
         runtime_mode: RuntimeMode::ApprovalRequired,
         context_max_tokens: None,
     });

@@ -262,7 +262,7 @@ function openCodeEvents(tool: string, args: Record<string, unknown>, result: Cal
   );
   assert.ok(parts.length >= 2);
   const sessionId = parts[0]!.data.properties.part.sessionID as string;
-  const state = createSessionState({ threadId: THREAD, openCodeSessionId: sessionId, directory: "/repo", runtimeMode: "full-access" });
+  const state = createSessionState({ threadId: THREAD, openCodeSessionId: sessionId, runtimeMode: "full-access" });
   state.activeTurnId = "turn-1";
   let n = 0;
   const ctx = { eventId: () => `oc-${++n}`, nowIso: () => "2026-09-21T00:00:00.000Z" };

@@ -458,7 +458,6 @@ export class OpenCodeThreadSession {
     const state = createSessionState({
       threadId: input.threadId,
       openCodeSessionId: sessionInfo.id,
-      directory: input.cwd,
       runtimeMode: input.runtimeMode,
       ...(contextMaxTokens !== undefined ? { contextMaxTokens } : {})
     });

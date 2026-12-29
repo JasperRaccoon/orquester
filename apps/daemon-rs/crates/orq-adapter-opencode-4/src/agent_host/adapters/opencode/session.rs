@@ -416,7 +416,6 @@ impl OpenCodeThreadSession {
         let state = create_session_state(CreateSessionStateInput {
             thread_id: thread_id.clone(),
             open_code_session_id: session_id.clone(),
-            directory: cwd.clone(),
             runtime_mode,
             context_max_tokens: context_limits.get(&model).copied(),
         });

@@ -624,7 +624,6 @@ export interface OpenCodeSessionState {
   readonly threadId: string;
   /** The upstream `ses_…` id. Re-pointed by a cwd fork and by a rollback fork. */
   openCodeSessionId: string;
-  directory: string;
   runtimeMode: RuntimeMode;
 
   /** The parent plus every descendant session id seen so far. */
@@ -767,14 +766,12 @@ export interface OpenCodeSessionState {
 export function createSessionState(input: {
   threadId: string;
   openCodeSessionId: string;
-  directory: string;
   runtimeMode: RuntimeMode;
   contextMaxTokens?: number;
 }): OpenCodeSessionState {
   return {
     threadId: input.threadId,
     openCodeSessionId: input.openCodeSessionId,
-    directory: input.directory,
     runtimeMode: input.runtimeMode,
     ...(input.contextMaxTokens !== undefined ? { contextMaxTokens: input.contextMaxTokens } : {}),
     processedTokens: 0,

@@ -199,7 +199,7 @@ function grokEvents(threadId: string, result: CallToolResult): RuntimeEvent[] {
 
 async function openCodeEvents(threadId: string, result: CallToolResult): Promise<RuntimeEvent[]> {
   const sessionId = "ses_secret";
-  const state = createSessionState({ threadId, openCodeSessionId: sessionId, directory: "/repo", runtimeMode: "approval-required" });
+  const state = createSessionState({ threadId, openCodeSessionId: sessionId, runtimeMode: "approval-required" });
   state.activeTurnId = "turn-1";
   let counter = 0;
   const ctx = { eventId: () => `oc-${(counter += 1)}`, nowIso: () => "2026-10-14T10:00:00.000Z" };
