@@ -36,7 +36,8 @@ export type SpawnMykg = (file: string, args: readonly string[], options: SpawnOp
 
 /**
  * Orquester's runtime patch of myKG, on the child's `PYTHONPATH` so Python loads it as
- * `sitecustomize` (`mykg-site/sitecustomize.py`: name normalization's batches asked at once).
+ * `sitecustomize` (`mykg-site/sitecustomize.py`: name normalization's batches asked at once;
+ * stable ids resolved per document and unified across related types).
  */
 export const MYKG_SITE_DIR = fileURLToPath(new URL("./mykg-site/", import.meta.url));
 
@@ -109,7 +110,6 @@ export function mykgEnv(runtime: Pick<KnowledgeRuntime, "mykgBin" | "tiktokenCac
 export interface MykgRunDeps {
   clock: Clock;
   spawn?: SpawnMykg;
-  killGraceMs?: number;
 }
 
 /** One running child. */
@@ -183,7 +183,7 @@ export class MykgRun {
     this.child.kill("SIGTERM");
     this.killTimer = this.deps.clock.setTimeout(() => {
       if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGKILL");
-    }, this.deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+    }, DEFAULT_KILL_GRACE_MS);
   }
 
   private onStdoutLine(text: string): void {
@@ -283,10 +283,9 @@ export interface StopStaleMykgOptions {
   termGraceMs?: number;
   /** How long a SIGKILL'd child gets to be gone before it is reported alive. */
   killWaitMs?: number;
-  /** Liveness re-checks while waiting (on the injected clock). */
-  pollMs?: number;
 }
 
+/** Liveness re-checks while waiting (on the injected clock). */
 const STALE_POLL_MS = 100;
 const STALE_KILL_WAIT_MS = 5_000;
 
@@ -296,7 +295,7 @@ const STALE_KILL_WAIT_MS = 5_000;
  * signalled only while the pid is still that child — a myKG `extract-graph` of this plugin's input
  * whose start time matches the recorded one (a reused pid is left alone); elsewhere than Linux
  * nothing is read, so nothing is killed. SIGTERM, then a wait for the exit (liveness re-checked
- * every `pollMs` on the injected clock), SIGKILL after `termGraceMs`, then a bounded wait again.
+ * every {@link STALE_POLL_MS} on the injected clock), SIGKILL after `termGraceMs`, then a bounded wait again.
  *
  * `none`: no such child; `stopped`: it is gone; `alive`: it outlived even SIGKILL's wait (the
  * caller must not start another myKG on its session).
@@ -314,7 +313,6 @@ export async function stopStaleMykg(child: StaleMykgChild, options: StopStaleMyk
     if (child.startTime !== null && (await probe.startTime(pid)) !== child.startTime) return false;
     return true;
   };
-  const pollMs = options.pollMs ?? STALE_POLL_MS;
   /** True once the child is gone, false when `ms` passed with it still there. */
   const gone = async (ms: number): Promise<boolean> => {
     const deadline = options.clock.now().getTime() + ms;
@@ -322,7 +320,7 @@ export async function stopStaleMykg(child: StaleMykgChild, options: StopStaleMyk
       if (!(await isChild())) return true;
       const left = deadline - options.clock.now().getTime();
       if (left <= 0) return false;
-      await new Promise<void>((resolve) => options.clock.setTimeout(resolve, Math.min(pollMs, left)));
+      await new Promise<void>((resolve) => options.clock.setTimeout(resolve, Math.min(STALE_POLL_MS, left)));
     }
   };
   if (!(await isChild())) return "none";
