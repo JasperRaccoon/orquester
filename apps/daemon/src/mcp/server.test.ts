@@ -31,20 +31,16 @@ const CONTRACT: Record<string, { required: string[]; annotations: object }> = {
   // hints: close and rewind discard; a retried interrupt goes on to stop background work, so not idempotent.
   control_session: { required: ["sessionId", "action"], annotations: { ...DESTROY, idempotentHint: false } },
   // Thread lineage: a retry forks again, and merges again. `sessionId` is required of external
-  // callers in the tool (a chat's defaults to itself); resolve_merge_back is merge_back_session {mergeId, action} and
-  // get_session_lineage is get_session's lineage.
+  // callers in the tool (a chat's defaults to itself).
   fork_session: { required: [], annotations: WRITE },
   merge_back_session: { required: [], annotations: WRITE },
   search_sessions: { required: ["query"], annotations: READ },
-  // implement_plan is send_message {implementPlan: true}.
   send_message: { required: ["sessionId"], annotations: WRITE },
   read_transcript: { required: ["sessionId"], annotations: READ },
   read_tool_output: { required: ["sessionId", "itemId"], annotations: READ },
-  // Unified MCP: answer_question / dismiss_question / resolve_approval in one tool.
   respond_to_request: { required: ["sessionId"], annotations: WRITE },
   wait_for_session: { required: [], annotations: READ },
   get_usage: { required: [], annotations: READ },
-  // Unified MCP: get_cost → get_usage {include: ["cost"]}, list_files → read_file on a directory.
   notify_user: { required: ["title"], annotations: WRITE },
   read_file: { required: ["path"], annotations: READ },
   get_git_state: { required: ["view"], annotations: READ },

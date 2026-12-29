@@ -19,8 +19,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use zod::mcp::object_from_shape;
 
-pub use orq_mcp_1::mcp::result::argument_problems;
-
 /// 16 MiB: room for inline base64 attachments.
 const MCP_BODY_LIMIT: i64 = 16 * 1024 * 1024;
 
@@ -41,7 +39,7 @@ impl McpDeps {
     }
 }
 
-/// 3.0.0: the unified catalog: 41 tools, renamed and merged from the 72-tool 2.x surface.
+/// The version `initialize` reports.
 pub const SERVER_VERSION: &str = "3.0.0";
 
 /// ≤ 2 KB: Claude Code truncates server instructions around there (and surfaces them only with tool search on), so every load-bearing rule

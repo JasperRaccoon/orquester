@@ -6,9 +6,7 @@ import type { DaemonApi } from "./daemon-api.ts";
 import { audienceDescription, audienceShape, type AnyOrquesterTool } from "./catalog/contract.ts";
 import { catalogFor } from "./catalog/index.ts";
 import { audienceSchema, executeToolCall } from "./executor.ts";
-import { argumentProblems, clipText, MAX_ECHO_CHARS } from "./result.ts";
-
-export { argumentProblems };
+import { clipText, MAX_ECHO_CHARS } from "./result.ts";
 
 /** 16 MiB: room for inline base64 attachments. */
 const MCP_BODY_LIMIT = 16 * 1024 * 1024;
@@ -24,7 +22,7 @@ export interface McpDeps {
   credentialId?: (authorization: string | undefined) => string | undefined;
 }
 
-/** 3.0.0: the unified catalog — 41 tools, renamed and merged from the 72-tool 2.x surface. */
+/** The version `initialize` reports. */
 export const SERVER_VERSION = "3.0.0";
 
 /**
@@ -38,26 +36,21 @@ Read only: read_file, get_git_state, get_usage (percentages are % used). Notes: 
 Workflows: list_workflow_block_types first, then create_workflow (dryRun validates); edit with update_workflow ops (revision from get_workflow); preview_expression checks a {{ }} template; run_workflow takes the revision; get_workflow_runs shows runs. Agent profiles (each CLI's MCP servers, skills, plugins, hooks, commands, instructions): get_agent_profile, then edit_agent_profile; secret values are write-only. Desktops: get_desktops, control_desktop.
 Errors carry a code (SESSION_BUSY, PENDING_REQUEST, INVALID_ARGUMENT…) and a message naming the fix.`;
 
-/** Every external tool, in tools/list order: the catalog's `external` audience. */
-function externalTools(): readonly AnyOrquesterTool[] {
-  return catalogFor("external");
-}
-
 /** A tool's highest chat tier, as `_meta` reports it (a per-call tier reports its widest: Admin). */
 function metaTier(tool: AnyOrquesterTool): string {
   return typeof tool.tier === "function" ? "admin" : tool.tier;
 }
 
 /**
- * A per-request McpServer with every tool bound to the caller's DaemonApi. The registrations are what `tools/list`
- * serves; `tools/call` is our own handler, installed over the SDK's through its public `server.setRequestHandler`: the
- * SDK answers an argument the schema refuses with its own text, outside the envelope. Ours parses the
- * arguments once (defaults applied; an unknown key refused; no `arguments` at all is `{}`),
- * answers a refusal as INVALID_ARGUMENT naming the fields, and turns anything `run` throws into a coded isError result.
- * An unknown tool is deliberately the JSON-RPC InvalidParams error (−32602), as the MCP spec has it: SDK 1.29's own
- * handler raises the same error but catches it into an `isError` tool result. What else that handler checks is skipped
- * on purpose: a tool's `enabled` flag (no tool is ever disabled), task support and output schemas (no tool declares
- * either).
+ * A per-request McpServer with every external tool, in tools/list order, bound to the caller's DaemonApi. The
+ * registrations are what `tools/list` serves; `tools/call` is our own handler, installed over the SDK's through its
+ * public `server.setRequestHandler`: the SDK answers an argument the schema refuses with its own text, outside the
+ * envelope. Ours parses the arguments once (defaults applied; an unknown key refused; no `arguments` at all is `{}`),
+ * answers a refusal as INVALID_ARGUMENT naming the fields, and turns anything `run` throws into a coded isError
+ * result. An unknown tool is deliberately the JSON-RPC InvalidParams error (−32602), as the MCP spec has it: SDK
+ * 1.29's own handler raises the same error but catches it into an `isError` tool result. What else that handler
+ * checks is skipped on purpose: a tool's `enabled` flag (no tool is ever disabled), task support and output schemas
+ * (no tool declares either).
  */
 function buildServer(deps: McpDeps, authorization: string | undefined, signal: AbortSignal): McpServer {
   const server = new McpServer({ name: "orquester", version: SERVER_VERSION }, { instructions: SERVER_INSTRUCTIONS });
@@ -65,7 +58,7 @@ function buildServer(deps: McpDeps, authorization: string | undefined, signal: A
   const credentialId = deps.credentialId?.(authorization);
   const principal = { kind: "external" as const, ...(credentialId ? { credentialId } : {}) };
   const tools = new Map<string, AnyOrquesterTool>();
-  for (const tool of externalTools()) {
+  for (const tool of catalogFor("external")) {
     tools.set(tool.name, tool);
     // Match tools/list's additionalProperties:false; reject misspelled keys instead of silently taking defaults.
     const shape = audienceShape(tool, "external");
