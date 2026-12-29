@@ -13,6 +13,7 @@ pub fn pattern(path: &str) -> String {
     uri::decode_uri_component(path).expect("a route path decodes")
 }
 
+/// Answers `code` in the envelope; TS's `chatError` is [`AgentChatErrorEnvelope::new`].
 pub fn refuse_chat(reply: &Reply, code: AgentChatErrorCode, message: &str) -> Result<Payload> {
     reply.code(status_for_code(code)).send_json(&AgentChatErrorEnvelope::new(code, message))
 }
