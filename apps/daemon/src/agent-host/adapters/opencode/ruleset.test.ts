@@ -20,12 +20,17 @@ import {
   type OpenCodePermissionRuleset
 } from "./ruleset.ts";
 
-function ruleFor(
+/** What OpenCode does with `permission` asked for `target`: the last rule matching both decides. */
+function decisionFor(
   rules: OpenCodePermissionRuleset,
   permission: string,
-  pattern = "*"
+  target = "anything"
 ): string | undefined {
-  return rules.find((rule) => rule.permission === permission && rule.pattern === pattern)?.action;
+  const matches = (pattern: string, text: string): boolean =>
+    new RegExp(`^${pattern.replaceAll(".", "\\.").replaceAll("*", ".*")}$`).test(text);
+  return rules
+    .filter((rule) => matches(rule.permission, permission) && matches(rule.pattern, target))
+    .at(-1)?.action;
 }
 
 // ---------------------------------------------------------------------------
@@ -83,35 +88,35 @@ test("full access: `*`→allow plus an explicit external_directory allow", () =>
 
 test("supervised: `*`→ask, reads allow except `.env`", () => {
   const rules = buildOpenCodePermissionRules("approval-required");
-  assert.equal(ruleFor(rules, "*"), "ask");
-  assert.equal(ruleFor(rules, "read"), "allow");
-  assert.equal(ruleFor(rules, "read", "*.env"), "ask");
-  assert.equal(ruleFor(rules, "read", "*.env.*"), "ask");
-  assert.equal(ruleFor(rules, "read", "*.env.example"), "allow");
-  assert.equal(ruleFor(rules, "edit"), "ask");
+  assert.equal(decisionFor(rules, "a_tool_no_rule_names"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/a.ts"), "allow");
+  assert.equal(decisionFor(rules, "read", "/repo/.env"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/.env.local"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/.env.example"), "allow");
+  assert.equal(decisionFor(rules, "edit"), "ask");
 });
 
 test("accept edits permits edits while shell and sensitive reads still ask", () => {
   const rules = buildOpenCodePermissionRules("auto-accept-edits");
-  assert.equal(ruleFor(rules, "edit"), "allow");
-  assert.equal(ruleFor(rules, "bash"), "ask");
-  assert.equal(ruleFor(rules, "read", "*.env"), "ask");
-  assert.equal(ruleFor(rules, "read", "*.env.*"), "ask");
+  assert.equal(decisionFor(rules, "edit"), "allow");
+  assert.equal(decisionFor(rules, "bash"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/.env"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/.env.local"), "ask");
 });
 
 test("auto keeps supervised approval for edits, shell and sensitive reads", () => {
   const rules = buildOpenCodePermissionRules("auto");
-  assert.equal(ruleFor(rules, "*"), "ask");
-  assert.equal(ruleFor(rules, "edit"), "ask");
-  assert.equal(ruleFor(rules, "bash"), "ask");
-  assert.equal(ruleFor(rules, "read", "*.env"), "ask");
-  assert.equal(ruleFor(rules, "read", "*.env.*"), "ask");
+  assert.equal(decisionFor(rules, "a_tool_no_rule_names"), "ask");
+  assert.equal(decisionFor(rules, "edit"), "ask");
+  assert.equal(decisionFor(rules, "bash"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/.env"), "ask");
+  assert.equal(decisionFor(rules, "read", "/repo/.env.local"), "ask");
 });
 
 test("the read-only and always-allowed tools are exactly the documented set", () => {
   const rules = buildOpenCodePermissionRules("approval-required");
   for (const permission of ["glob", "grep", "lsp", "skill", "todowrite", "question"]) {
-    assert.equal(ruleFor(rules, permission), "allow", `${permission} must be allowed`);
+    assert.equal(decisionFor(rules, permission), "allow", `${permission} must be allowed`);
   }
   for (const permission of [
     "bash",
@@ -121,7 +126,7 @@ test("the read-only and always-allowed tools are exactly the documented set", ()
     "external_directory",
     "doom_loop"
   ]) {
-    assert.equal(ruleFor(rules, permission), "ask", `${permission} must ask`);
+    assert.equal(decisionFor(rules, permission), "ask", `${permission} must ask`);
   }
 });
 

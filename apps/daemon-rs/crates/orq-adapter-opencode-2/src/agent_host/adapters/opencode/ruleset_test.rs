@@ -13,8 +13,13 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, CanonicalRequ
 
 use OpenCodePermissionAction::{Allow, Ask};
 
-fn rule_for(rules: &[OpenCodePermissionRule], permission: &str, pattern: &str) -> Option<OpenCodePermissionAction> {
-    rules.iter().find(|rule| rule.permission == permission && rule.pattern == pattern).map(|rule| rule.action)
+/// What OpenCode does with `permission` asked for `target`: the last rule matching both decides.
+fn decision_for(rules: &[OpenCodePermissionRule], permission: &str, target: &str) -> Option<OpenCodePermissionAction> {
+    let matches = |pattern: &str, text: &str| {
+        let source = pattern.replace('.', r"\.").replace('*', ".*");
+        rt::Regex::new(&format!("^{source}$"), "").unwrap().test(text)
+    };
+    rules.iter().rev().find(|rule| matches(&rule.permission, permission) && matches(&rule.pattern, target)).map(|rule| rule.action)
 }
 
 fn names(commands: &[SlashCommand]) -> Vec<&str> {
@@ -83,33 +88,33 @@ fn full_access_allows_everything_plus_an_explicit_external_directory() {
 #[test]
 fn supervised_asks_and_allows_reads_except_env() {
     let rules = build_open_code_permission_rules(RuntimeMode::ApprovalRequired);
-    assert_eq!(rule_for(&rules, "*", "*"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*"), Some(Allow));
-    assert_eq!(rule_for(&rules, "read", "*.env"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*.env.*"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*.env.example"), Some(Allow));
-    assert_eq!(rule_for(&rules, "edit", "*"), Some(Ask));
+    assert_eq!(decision_for(&rules, "a_tool_no_rule_names", "anything"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/a.ts"), Some(Allow));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env.local"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env.example"), Some(Allow));
+    assert_eq!(decision_for(&rules, "edit", "anything"), Some(Ask));
 }
 
 /// accept edits permits edits while shell and sensitive reads still ask
 #[test]
 fn accept_edits_permits_edits_while_shell_and_sensitive_reads_still_ask() {
     let rules = build_open_code_permission_rules(RuntimeMode::AutoAcceptEdits);
-    assert_eq!(rule_for(&rules, "edit", "*"), Some(Allow));
-    assert_eq!(rule_for(&rules, "bash", "*"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*.env"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*.env.*"), Some(Ask));
+    assert_eq!(decision_for(&rules, "edit", "anything"), Some(Allow));
+    assert_eq!(decision_for(&rules, "bash", "anything"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env.local"), Some(Ask));
 }
 
 /// auto keeps supervised approval for edits, shell and sensitive reads
 #[test]
 fn auto_keeps_supervised_approval_for_edits_shell_and_sensitive_reads() {
     let rules = build_open_code_permission_rules(RuntimeMode::Auto);
-    assert_eq!(rule_for(&rules, "*", "*"), Some(Ask));
-    assert_eq!(rule_for(&rules, "edit", "*"), Some(Ask));
-    assert_eq!(rule_for(&rules, "bash", "*"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*.env"), Some(Ask));
-    assert_eq!(rule_for(&rules, "read", "*.env.*"), Some(Ask));
+    assert_eq!(decision_for(&rules, "a_tool_no_rule_names", "anything"), Some(Ask));
+    assert_eq!(decision_for(&rules, "edit", "anything"), Some(Ask));
+    assert_eq!(decision_for(&rules, "bash", "anything"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env"), Some(Ask));
+    assert_eq!(decision_for(&rules, "read", "/repo/.env.local"), Some(Ask));
 }
 
 /// the read-only and always-allowed tools are exactly the documented set
@@ -117,10 +122,10 @@ fn auto_keeps_supervised_approval_for_edits_shell_and_sensitive_reads() {
 fn the_read_only_and_always_allowed_tools_are_exactly_the_documented_set() {
     let rules = build_open_code_permission_rules(RuntimeMode::ApprovalRequired);
     for permission in ["glob", "grep", "lsp", "skill", "todowrite", "question"] {
-        assert_eq!(rule_for(&rules, permission, "*"), Some(Allow), "{permission} must be allowed");
+        assert_eq!(decision_for(&rules, permission, "anything"), Some(Allow), "{permission} must be allowed");
     }
     for permission in ["bash", "webfetch", "websearch", "codesearch", "external_directory", "doom_loop"] {
-        assert_eq!(rule_for(&rules, permission, "*"), Some(Ask), "{permission} must ask");
+        assert_eq!(decision_for(&rules, permission, "anything"), Some(Ask), "{permission} must ask");
     }
 }
 
