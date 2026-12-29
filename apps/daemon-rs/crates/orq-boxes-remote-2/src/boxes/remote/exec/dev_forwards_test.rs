@@ -6,6 +6,7 @@ use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionO
 use orq_boxes_remote_1::boxes::remote::exec::testing::{FakeBoxes, box_record, fake_boxes};
 use orq_config_3::config_pkg::StoredBoxProject;
 use rt::events::Emitter;
+use rt::testing::temp_dir;
 use rt::http;
 use rt::{Deferred, fetch};
 
@@ -88,6 +89,7 @@ struct RigOptions {
     fake_forward: bool,
     browser_in_box: Option<bool>,
     own_ports: Option<Vec<u16>>,
+    saved: Option<BoxDevForwardSaved>,
 }
 
 struct Rig {
@@ -155,6 +157,7 @@ fn rig(options: RigOptions) -> Rig {
         own_ports: options
             .own_ports
             .map(|ports| Rc::new(move |box_id: &str| if box_id == "box-1" { ports.clone() } else { Vec::new() }) as Rc<dyn Fn(&str) -> Vec<u16>>),
+        saved: options.saved,
         ..BoxDevForwardDeps::new(boxes.registry.clone(), boxes.hub.clone(), sessions.clone(), browsers.clone())
     });
     Rig { connection, boxes, forwards, forward_calls, closed, forward_events, sessions, browsers }
@@ -240,11 +243,45 @@ async fn a_box_tab_opened_on_localhost_gets_a_same_port_forward_and_host_project
     r.forwards.dispose().await;
 }
 
+/// "localhost:<box port> gets its same-port forward also when a suggestion forwarded that port elsewhere"
+#[rt::test]
+async fn localhost_box_port_gets_its_same_port_forward_also_when_a_suggestion_forwarded_it_elsewhere() {
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), ..Default::default() });
+    let suggested = r.suggest(PROJECT, &["http://localhost:5173"]).await;
+    r.forwards.follow_browser(PROJECT, "http://localhost:5173/app").await;
+    r.forwards.follow_browser(PROJECT, "http://localhost:50000/").await;
+    assert_eq!(*r.forward_calls.borrow(), [(5173, None), (5173, Some(5173))]);
+    assert_eq!(r.suggest(PROJECT, &["http://localhost:5173"]).await, suggested);
+    r.forwards.dispose().await;
+}
+
+/// "a tab on a suggested address reaches the same dev server after a restart"
+#[rt::test]
+async fn a_tab_on_a_suggested_address_reaches_the_same_dev_server_after_a_restart() {
+    let dir = temp_dir("orq-dev-forwards-");
+    let saved = BoxDevForwardSaved {
+        file: dir.join("dev-forwards.json"),
+        write_json: Rc::new(|file, value| Box::pin(async move { rt::fs::write_file(&file, rt::json::stringify(&value)).await })),
+    };
+    let options = || RigOptions { fake_forward: true, ports: Some(Vec::new()), saved: Some(saved.clone()), ..Default::default() };
+    let before = rig(options());
+    let url = format!("{}/app", before.suggest(PROJECT, &["http://localhost:5173"]).await[0]);
+    before.browsers.tabs.replace(vec![tab(&url)]);
+    before.browsers.lifecycle.updated.emit(&Rig::browser(&url));
+    before.forwards.dispose().await;
+
+    let after = rig(options());
+    after.browsers.tabs.replace(vec![tab(&url)]);
+    after.forwards.restore().await;
+    assert_eq!(*after.forward_calls.borrow(), [(5173, Some(50000))]);
+    after.forwards.dispose().await;
+}
+
 /// "the VM browser's own debugging port in the box is never offered as a dev server"
 #[rt::test]
 async fn the_vm_browsers_own_debugging_port_in_the_box_is_never_offered_as_a_dev_server() {
     let ports = vec![port(37225, "127.0.0.1", "chrome"), port(8000, "0.0.0.0", "python3")];
-    let r = rig(RigOptions { fake_forward: true, browser_in_box: Some(true), own_ports: Some(vec![37225]), ports: Some(ports) });
+    let r = rig(RigOptions { fake_forward: true, browser_in_box: Some(true), own_ports: Some(vec![37225]), ports: Some(ports), ..Default::default() });
     assert_eq!(r.suggest(PROJECT, &["http://127.0.0.1:37225/json"]).await, ["http://localhost:8000"]);
     r.forwards.dispose().await;
 }

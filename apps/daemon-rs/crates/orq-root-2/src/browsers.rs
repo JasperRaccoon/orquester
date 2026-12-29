@@ -318,6 +318,9 @@ pub trait RemoteChromeLauncher {
 /// The launcher of a project whose Chromium does not run on the host, by project path; `None` = host.
 pub type RemoteChromeResolver = Rc<dyn Fn(&str) -> Option<Rc<dyn RemoteChromeLauncher>>>;
 
+/// Told a project and the URL one of its tabs is about to load, which waits for it.
+pub type BrowserBeforeLoad = Rc<dyn Fn(&str, &str) -> Promise<()>>;
+
 /// The payload of the `closed` lifecycle event.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct BrowserClosed {
@@ -363,6 +366,7 @@ pub struct BrowserManager {
     /// The index writes, one after the other.
     persist_chain: RefCell<Promise<()>>,
     remote_chrome: RefCell<Option<RemoteChromeResolver>>,
+    before_load: RefCell<Option<BrowserBeforeLoad>>,
 }
 
 impl BrowserManager {
@@ -377,12 +381,25 @@ impl BrowserManager {
             launch_aborts: RefCell::default(),
             persist_chain: RefCell::new(Promise::resolved(())),
             remote_chrome,
+            before_load: RefCell::default(),
         })
     }
 
     /// boxes: set by the box wiring, which is built after the manager.
     pub fn set_remote_chrome(&self, resolver: Option<RemoteChromeResolver>) {
         self.remote_chrome.replace(resolver);
+    }
+
+    /// boxes: set by the box wiring; what a page needs to be reachable (a dev server's forward) before it loads.
+    pub fn set_before_load(&self, before_load: Option<BrowserBeforeLoad>) {
+        self.before_load.replace(before_load);
+    }
+
+    async fn before_load(&self, project_path: &str, url: &str) {
+        let ready = self.before_load.borrow().as_ref().map(|before_load| before_load(project_path, url));
+        if let Some(ready) = ready {
+            ready.await;
+        }
     }
 
     /// Read the tab index; an unreadable or corrupt one starts empty.
@@ -554,6 +571,7 @@ impl BrowserManager {
                     // "localhost:5173" is a host and a port, not a scheme.
                     let has_scheme = rt::re!(r"^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))", "i").test(url);
                     let target = if has_scheme { url.to_owned() } else { format!("http://{url}") };
+                    self.before_load(&tab.project(), &target).await;
                     drop(page.goto(&target, goto_options()).await);
                 }
                 (BrowserNavAction::Goto, _) => {}
@@ -998,6 +1016,8 @@ impl BrowserManager {
         self.emit_updated(tab);
         let chrome = self.chrome_for(&tab.project()).await?;
         tab.0.borrow_mut().sandboxed = chrome.sandboxed;
+        let url = tab.0.borrow().record.url.clone();
+        self.before_load(&tab.project(), &url).await;
         let page = chrome.browser.new_page().await?;
         if !self.has(tab) {
             let _ = page.close().await;

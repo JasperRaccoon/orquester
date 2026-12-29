@@ -47,7 +47,7 @@ use orq_boxes_github_1::boxes::broker::credentials::node_credential_files;
 use orq_boxes_github_1::boxes::broker::register::{register_token_broker, register_token_broker_routes};
 use orq_boxes_providers_2::boxes::providers::box_providers;
 use orq_boxes_remote_1::boxes::remote::browser::box_browsers::{BoxBrowsers, BoxBrowsersDeps};
-use orq_boxes_remote_2::boxes::remote::exec::dev_forwards::{BoxDevForwardDeps, BoxDevForwards};
+use orq_boxes_remote_2::boxes::remote::exec::dev_forwards::{BoxDevForwardDeps, BoxDevForwardSaved, BoxDevForwards};
 use orq_boxes_remote_2::boxes::remote::exec::git::create_box_git_route_resolver;
 use orq_boxes_remote_2::boxes::remote::exec::sandbox::BoxSandboxDeps;
 use orq_boxes_remote_2::boxes::remote::exec::stats::{BoxStatsRouteDeps, register_box_stats_route};
@@ -85,7 +85,7 @@ use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::build_bootstrap;
 use orq_boxes_temporary_1::boxes::temporary::contract::{CreateTemporaryBoxInput, TemporaryBoxes};
 use orq_boxes_temporary_1::boxes::temporary::project_forwards::{ProjectBoxForwards, ProjectBoxForwardsDeps};
 use orq_boxes_temporary_1::boxes::temporary::tools::{TemporaryBoxTools, TemporaryBoxesConnection};
-use orq_config_3::config_pkg::{StoredBox, agent_accounts_dir, box_mcp_settings_path, box_pending_terminal_kills_path};
+use orq_config_3::config_pkg::{StoredBox, agent_accounts_dir, box_dev_forwards_path, box_mcp_settings_path, box_pending_terminal_kills_path};
 use orq_html_preview_1::plugins::plugins_service::PluginsService;
 use orq_root_2::browsers::BrowserManager;
 use orq_root_3::broadcaster::EventPublisher;
@@ -668,10 +668,19 @@ impl DaemonBoxes {
         let forwards = BoxDevForwards::new(BoxDevForwardDeps {
             browser_runs_in_box: Some(Rc::new(move |project_path| running.runs_in_box(project_path))),
             own_ports: Some(Rc::new(move |box_id| owning.own_ports(box_id))),
+            saved: Some(BoxDevForwardSaved { file: box_dev_forwards_path(&self.deps.base_dir), write_json: self.deps.write_json.clone() }),
             logger: Some(self.log.warn_with_meta()),
-            ..BoxDevForwardDeps::new(registry.clone(), hub.clone(), Rc::new(every_session), browsers)
+            ..BoxDevForwardDeps::new(registry.clone(), hub.clone(), Rc::new(every_session), browsers.clone())
         });
         self.forwards.replace(Some(forwards.clone()));
+        let preparing = Rc::downgrade(&forwards);
+        browsers.set_before_load(Some(Rc::new(move |project_path, url| match preparing.upgrade() {
+            Some(forwards) => {
+                let (project_path, url) = (project_path.to_owned(), url.to_owned());
+                rt::spawn(async move { forwards.follow_browser(&project_path, &url).await })
+            }
+            None => rt::Promise::resolved(()),
+        })));
         forwards.restore().await;
 
         let (this, changed_sessions) = (self.this.clone(), sessions.clone());

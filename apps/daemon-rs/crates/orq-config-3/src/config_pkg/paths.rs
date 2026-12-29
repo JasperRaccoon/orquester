@@ -394,6 +394,12 @@ pub fn box_pending_terminal_kills_path(base_dir: &str) -> String {
     join_path(&[&boxes_dir(base_dir), "pending-terminal-kills.json"])
 }
 
+/// boxes (remote/exec): the host ports of the dev-server forwards that box projects' Browser tabs point at
+/// (`{ version: 1, forwards: [{ boxId, boxPort, hostPort }] }`), so the tabs work after a restart.
+pub fn box_dev_forwards_path(base_dir: &str) -> String {
+    join_path(&[&boxes_dir(base_dir), "dev-forwards.json"])
+}
+
 /// boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`).
 pub fn box_mcp_settings_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "box-mcp.json"])

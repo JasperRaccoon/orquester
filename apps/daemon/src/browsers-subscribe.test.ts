@@ -153,6 +153,23 @@ test("goto takes a typed host:port for an address, not a URL scheme", async (t) 
   assert.deepEqual(chrome.visited, ["http://localhost:5173", "http://myhost:8080/path", "http://example.com", "https://example.com:8443/", "data:text/html,hi"]);
 });
 
+test("a page loads once what it needs to be reachable is ready, a typed address and a kept one", async (t) => {
+  const chrome = fakeChrome(jpegShot);
+  const manager = await managerWith(t, async () => chrome);
+  manager.setBeforeLoad(async (projectPath, url) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    chrome.visited.push(`ready ${projectPath} ${url}`);
+  });
+  const tab = await manager.create("/ws/acme/app", "http://localhost:3000/");
+  await manager.navigate(tab.id, "goto", "localhost:5173");
+  assert.deepEqual(chrome.visited, [
+    "ready /ws/acme/app http://localhost:3000/",
+    "http://localhost:3000/",
+    "ready /ws/acme/app http://localhost:5173",
+    "http://localhost:5173"
+  ]);
+});
+
 test("a cancelled touch reaches the page as a cancel, not as a tap", async (t) => {
   const touches: unknown[] = [];
   const chrome = fakeChrome(jpegShot, { "Input.dispatchTouchEvent": async (params) => void touches.push(params) });

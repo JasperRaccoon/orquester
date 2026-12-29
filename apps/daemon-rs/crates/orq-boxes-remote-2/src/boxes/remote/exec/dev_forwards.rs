@@ -8,7 +8,9 @@
 //!   the box, so their forwards take a free host port the host picks: a box never gets to bind a host port of its choosing (one a
 //!   host service or an OAuth callback would use later).
 //! - A Browser tab of a box project opened or navigated to `localhost:<port>` that no forward serves gets a same-port forward (the
-//!   port the tab already points at), if the host has it free.
+//!   port the tab already points at), if the host has it free, before its page loads.
+//! - The host port of a forward a tab points at is remembered with its box port (`deps.saved`), so the tab reaches the same dev server
+//!   after a restart.
 //! - Forwards stay up while the project has open sessions or a Browser tab points at them; once the project's sessions have all
 //!   ended, the forwards no tab uses are closed. A destroyed box's forwards are closed.
 //!
@@ -26,7 +28,8 @@ use orq_root_6::sessions::{ISessionManager, SessionLifecycle};
 use rt::events::Subscription;
 use rt::json::{Map, Value};
 use rt::url::Url;
-use rt::{Error, Promise, Result};
+use rt::{Error, LocalBoxFuture, Promise, Result};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -81,6 +84,15 @@ impl BoxDevForwardBrowsers for BrowserManager {
 /// `logger.warn(message, meta)`.
 pub type BoxDevForwardsWarn = Rc<dyn Fn(&str, &Map<String, Value>)>;
 
+/// Where the forwards Browser tabs point at are remembered.
+#[derive(Clone)]
+pub struct BoxDevForwardSaved {
+    /// `box_dev_forwards_path`.
+    pub file: String,
+    /// `(file, value)`: the daemon's atomic JSON write.
+    pub write_json: Rc<dyn Fn(String, Value) -> LocalBoxFuture<'static, Result<()>>>,
+}
+
 /// The constructor argument of [`BoxDevForwards`]: [`Self::new`], then the optional fields.
 #[derive(Clone)]
 pub struct BoxDevForwardDeps {
@@ -94,12 +106,14 @@ pub struct BoxDevForwardDeps {
     pub browser_runs_in_box: Option<Rc<dyn Fn(&str) -> bool>>,
     /// By box id: box ports that are Orquester's own, not a dev server (a VM browser's debugging port): never suggested.
     pub own_ports: Option<Rc<dyn Fn(&str) -> Vec<u16>>>,
+    /// Without it a restart forgets the forwards tabs point at.
+    pub saved: Option<BoxDevForwardSaved>,
     pub logger: Option<BoxDevForwardsWarn>,
 }
 impl BoxDevForwardDeps {
     /// The required ones; every other field is `None`.
     pub fn new(registry: Rc<dyn BoxRegistry>, hub: Rc<dyn BoxHub>, sessions: Rc<dyn BoxDevForwardSessions>, browsers: Rc<dyn BoxDevForwardBrowsers>) -> Self {
-        Self { registry, hub, sessions, browsers, browser_runs_in_box: None, own_ports: None, logger: None }
+        Self { registry, hub, sessions, browsers, browser_runs_in_box: None, own_ports: None, saved: None, logger: None }
     }
 }
 
@@ -107,9 +121,37 @@ impl BoxDevForwardDeps {
 struct ForwardEntry {
     box_port: u16,
     project_path: String,
+    /// The host port asked for; `None`: one the host picks.
+    asked: Option<u16>,
     forward: Promise<Result<Rc<dyn BoxHostForward>>>,
     /// Settled host port (once listening).
     host_port: Cell<Option<u16>>,
+}
+impl ForwardEntry {
+    /// Whether the forward has, or asked for, this host port.
+    fn serves_host_port(&self, host_port: u16) -> bool {
+        self.host_port.get() == Some(host_port) || self.asked == Some(host_port)
+    }
+}
+
+/// A forward a Browser tab points at, whose host port is not the box port's number.
+#[derive(Clone, PartialEq, Eq)]
+struct SavedForward {
+    box_id: String,
+    box_port: u16,
+    host_port: u16,
+}
+
+/// The forwards read from `deps.saved.file` (a missing or unreadable file: none).
+fn read_saved_forwards(file: Option<&str>) -> Vec<SavedForward> {
+    let Some(file) = file.filter(|file| !file.is_empty()) else { return Vec::new() };
+    let Ok(parsed) = rt::fs::sync::read_file_to_string(file).and_then(|text| rt::json::parse(&text)) else { return Vec::new() };
+    let port = |value: Option<&Value>| value.and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()).filter(|port| *port > 0);
+    let saved = |entry: &Value| {
+        let box_id = entry.get("boxId").and_then(Value::as_str).filter(|box_id| !box_id.is_empty())?.to_owned();
+        Some(SavedForward { box_id, box_port: port(entry.get("boxPort"))?, host_port: port(entry.get("hostPort"))? })
+    };
+    parsed.get("forwards").and_then(Value::as_array).map(|forwards| forwards.iter().filter_map(saved).collect()).unwrap_or_default()
 }
 
 /// `http://localhost:<port>`, or https.
@@ -156,16 +198,6 @@ fn close_forward(entry: &Rc<ForwardEntry>) -> Promise<()> {
     })
 }
 
-/// Which host port a forward takes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HostPort {
-    /// A free one the host picks: for every port the box names (sniffed from its output, reported as listening). The box never chooses
-    /// which host loopback port gets bound.
-    Any,
-    /// The box port's number: only for a port a Browser tab already points at.
-    Same,
-}
-
 /// A live forward, as [`BoxDevForwards::list`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxDevForward {
@@ -179,15 +211,26 @@ pub struct BoxDevForward {
 /// The dev-server forwards of box projects (see the module doc).
 pub struct BoxDevForwards {
     deps: BoxDevForwardDeps,
-    /// boxId → box port → forward.
-    forwards: RefCell<IndexMap<String, IndexMap<u16, Rc<ForwardEntry>>>>,
+    /// boxId → its forwards; one box port can have two (a host-picked port and its own number).
+    forwards: RefCell<IndexMap<String, Vec<Rc<ForwardEntry>>>>,
+    /// The forwards tabs point at, as last written to `deps.saved.file`.
+    saved: RefCell<Vec<SavedForward>>,
+    /// The writes of `deps.saved.file`, in order.
+    save_queue: RefCell<Promise<()>>,
     /// The listeners hold a `Weak` of this.
     unsubscribe: RefCell<Vec<Subscription>>,
 }
 impl BoxDevForwards {
     /// Starts listening to the sessions, the tabs, the registry and the hub.
     pub fn new(deps: BoxDevForwardDeps) -> Rc<Self> {
-        let this = Rc::new(Self { deps, forwards: RefCell::default(), unsubscribe: RefCell::default() });
+        let saved = read_saved_forwards(deps.saved.as_ref().map(|saved| saved.file.as_str()));
+        let this = Rc::new(Self {
+            deps,
+            forwards: RefCell::default(),
+            saved: RefCell::new(saved),
+            save_queue: RefCell::new(Promise::resolved(())),
+            unsubscribe: RefCell::default(),
+        });
         let sweep = || {
             let me = Rc::downgrade(&this);
             move || {
@@ -199,18 +242,27 @@ impl BoxDevForwards {
         let on_browser = || {
             let me = Rc::downgrade(&this);
             move |project_path: &str, url: &str| {
-                let Some(this) = me.upgrade().filter(|_| !project_path.is_empty() && !url.is_empty()) else { return };
+                let Some(this) = me.upgrade() else { return };
+                this.remember_tabs();
+                if project_path.is_empty() || url.is_empty() {
+                    return;
+                }
                 let (project_path, url) = (project_path.to_owned(), url.to_owned());
                 rt::spawn(async move { this.follow_browser(&project_path, &url).await }).detach();
             }
         };
         let (sessions, browsers) = (this.deps.sessions.lifecycle(), this.deps.browsers.lifecycle());
         let (closed, exited, tab_closed, created, updated) = (sweep(), sweep(), sweep(), on_browser(), on_browser());
-        let (me, restoring) = (Rc::downgrade(&this), Rc::downgrade(&this));
+        let (me, restoring, forgetting) = (Rc::downgrade(&this), Rc::downgrade(&this), Rc::downgrade(&this));
         let subscriptions = vec![
             sessions.closed.on(move |_| closed()),
             sessions.exited.on(move |_| exited()),
-            browsers.closed.on(move |_| tab_closed()),
+            browsers.closed.on(move |_| {
+                if let Some(this) = forgetting.upgrade() {
+                    this.remember_tabs();
+                }
+                tab_closed();
+            }),
             browsers.created.on(move |tab| created(&tab.project_path, &tab.url)),
             browsers.updated.on(move |tab| updated(&tab.project_path, &tab.url)),
             this.deps.registry.on_change(Rc::new(move |box_id| {
@@ -230,7 +282,7 @@ impl BoxDevForwards {
         this.unsubscribe.replace(subscriptions);
         this
     }
-    /// Stop listening and close every forward (daemon shutdown, tests).
+    /// Stop listening, close every forward and finish the queued writes (daemon shutdown, tests).
     pub async fn dispose(self: &Rc<Self>) {
         let subscriptions = self.unsubscribe.take();
         subscriptions.iter().for_each(Subscription::off);
@@ -240,6 +292,8 @@ impl BoxDevForwards {
             async move { this.close_box(&box_id).await }
         }))
         .await;
+        let saving = self.save_queue.borrow().clone();
+        saving.await;
     }
     fn warn(&self, message: &str, box_id: &str, port: Option<u16>, error: &Error) {
         let Some(warn) = &self.deps.logger else { return };
@@ -285,7 +339,7 @@ impl BoxDevForwards {
         }
         let mut out = Vec::new();
         for LoopbackTarget { scheme, port } in wanted {
-            match self.ensure(&box_id, &connection, project_path, port, HostPort::Any).await {
+            match self.ensure(&box_id, &connection, project_path, port, None).await {
                 Ok(host_port) => out.push(format!("{scheme}://localhost:{host_port}")),
                 Err(error) => self.warn("box port forward failed", &box_id, Some(port), &error),
             }
@@ -298,31 +352,35 @@ impl BoxDevForwards {
         let Some((box_id, connection)) = self.connection_for(project_path) else {
             return Err(Error::new("The project's box is not connected.").with_prop("status", 409).with_code("BOX_NOT_READY"));
         };
-        self.ensure(&box_id, &connection, project_path, box_port, HostPort::Any).await
+        self.ensure(&box_id, &connection, project_path, box_port, None).await
     }
-    /// The forward of `box_port` (made on first use): its host port.
+    /// The forward of `box_port` (made on first use): its host port. Without `host_port` (every port the box names: sniffed from its output,
+    /// reported as listening) it takes a free port the host picks: the box never chooses which host loopback port gets bound. `host_port`
+    /// is only for a port a Browser tab already points at.
     fn ensure(
         self: &Rc<Self>,
         box_id: &str,
         connection: &Rc<dyn BoxConnection>,
         project_path: &str,
         box_port: u16,
-        host_port: HostPort,
+        host_port: Option<u16>,
     ) -> Promise<Result<u16>> {
-        let existing = self.forwards.borrow_mut().entry(box_id.to_owned()).or_default().get(&box_port).cloned();
+        let same = |entry: &&Rc<ForwardEntry>| entry.box_port == box_port && host_port.is_none_or(|port| entry.serves_host_port(port));
+        let existing = self.forwards.borrow().get(box_id).and_then(|entries| entries.iter().find(same).cloned());
         if let Some(existing) = existing {
             let forward = existing.forward.clone();
             return rt::spawn(async move { Ok(forward.await?.host_port()) });
         }
-        let options = BoxForwardToHostOptions { host_port: (host_port == HostPort::Same).then_some(box_port) };
+        let options = BoxForwardToHostOptions { host_port };
         let connection = connection.clone();
         let entry = Rc::new(ForwardEntry {
             box_port,
             project_path: project_path.to_owned(),
+            asked: host_port,
             forward: rt::spawn(async move { connection.forward_to_host(box_port, options).await }),
             host_port: Cell::new(None),
         });
-        self.forwards.borrow_mut().entry(box_id.to_owned()).or_default().insert(box_port, entry.clone());
+        self.forwards.borrow_mut().entry(box_id.to_owned()).or_default().push(entry.clone());
         let (this, box_id) = (self.clone(), box_id.to_owned());
         rt::spawn(async move {
             match entry.forward.clone().await {
@@ -331,30 +389,68 @@ impl BoxDevForwards {
                     Ok(forward.host_port())
                 }
                 Err(error) => {
-                    if let Some(by_port) = this.forwards.borrow_mut().get_mut(&box_id)
-                        && by_port.get(&box_port).is_some_and(|own| Rc::ptr_eq(own, &entry))
-                    {
-                        by_port.shift_remove(&box_port);
-                    }
+                    this.drop_entry(&box_id, &entry);
                     Err(error)
                 }
             }
         })
     }
 
-    /// A box project's tab on `localhost:<port>` with no forward yet: forward that port to the same number. Not for a tab whose Chromium
-    /// runs in the box: its `localhost` already is the box's.
-    async fn follow_browser(self: &Rc<Self>, project_path: &str, url: &str) {
-        let Some(LoopbackTarget { port, .. }) = loopback_target(url).filter(|_| !self.browser_runs_in_box(project_path)) else { return };
-        let Some((box_id, connection)) = self.connection_for(project_path) else { return };
-        let served = |entry: &Rc<ForwardEntry>| entry.host_port.get() == Some(port) || entry.box_port == port;
-        if self.forwards.borrow().get(&box_id).is_some_and(|by_port| by_port.values().any(served)) {
-            return;
+    fn drop_entry(&self, box_id: &str, entry: &Rc<ForwardEntry>) {
+        if let Some(entries) = self.forwards.borrow_mut().get_mut(box_id) {
+            entries.retain(|own| !Rc::ptr_eq(own, entry));
         }
-        let _ = self.ensure(&box_id, &connection, project_path, port, HostPort::Same).await;
     }
 
-    /// Re-create the same-port forwards persisted Browser tabs of box projects point at (after a restart or reconnect).
+    /// A box project's tab on (or about to load) `localhost:<port>`, done once a forward serves that host port. With none yet, it is the
+    /// remembered forward of that port, else the box port of the same number. Not for a tab whose Chromium runs in the box: its `localhost`
+    /// already is the box's.
+    pub async fn follow_browser(self: &Rc<Self>, project_path: &str, url: &str) {
+        let Some(LoopbackTarget { port, .. }) = loopback_target(url).filter(|_| !self.browser_runs_in_box(project_path)) else { return };
+        let Some((box_id, connection)) = self.connection_for(project_path) else { return };
+        let box_port = self.box_port_of(&box_id, port).unwrap_or(port);
+        let _ = self.ensure(&box_id, &connection, project_path, box_port, Some(port)).await;
+    }
+
+    /// The box port that `host_port` forwards to, or did when a tab last pointed at it.
+    fn box_port_of(&self, box_id: &str, host_port: u16) -> Option<u16> {
+        let live = |entries: &Vec<Rc<ForwardEntry>>| entries.iter().find(|entry| entry.serves_host_port(host_port)).map(|entry| entry.box_port);
+        self.forwards.borrow().get(box_id).and_then(live).or_else(|| {
+            let saved = self.saved.borrow();
+            saved.iter().find(|entry| entry.box_id == box_id && entry.host_port == host_port).map(|entry| entry.box_port)
+        })
+    }
+
+    /// Write the forwards the Browser tabs point at when they changed (same-port ones need no record); a failed write is logged.
+    fn remember_tabs(&self) {
+        let Some(target) = self.deps.saved.clone() else { return };
+        let mut next: Vec<SavedForward> = Vec::new();
+        for tab in self.deps.browsers.list(None) {
+            let Some(LoopbackTarget { port: host_port, .. }) = loopback_target(&tab.url) else { continue };
+            let ProjectLocation::Box { box_id, .. } = self.deps.registry.locate(&tab.project_path) else { continue };
+            let Some(box_port) = self.box_port_of(&box_id, host_port).filter(|box_port| *box_port != host_port) else { continue };
+            let forward = SavedForward { box_id, box_port, host_port };
+            if !next.contains(&forward) {
+                next.push(forward);
+            }
+        }
+        if *self.saved.borrow() == next {
+            return;
+        }
+        let forwards: Vec<Value> = next.iter().map(|entry| json!({ "boxId": entry.box_id, "boxPort": entry.box_port, "hostPort": entry.host_port })).collect();
+        self.saved.replace(next);
+        let (before, logger) = (self.save_queue.borrow().clone(), self.deps.logger.clone());
+        let saving = rt::spawn(async move {
+            before.await;
+            let written = (target.write_json)(target.file, json!({ "version": 1, "forwards": forwards })).await;
+            if let (Err(error), Some(warn)) = (written, logger) {
+                warn("box dev-server forwards could not be saved", &Map::from_iter([("error".to_owned(), Value::from(error.message()))]));
+            }
+        });
+        self.save_queue.replace(saving);
+    }
+
+    /// Re-create the forwards persisted Browser tabs of box projects point at (after a restart or reconnect).
     pub async fn restore(self: &Rc<Self>) {
         rt::promise::all_settled(self.deps.browsers.list(None).into_iter().map(|tab| {
             let this = self.clone();
@@ -372,7 +468,7 @@ impl BoxDevForwards {
         let mut closing = Vec::new();
         let box_ids: Vec<String> = self.forwards.borrow().keys().cloned().collect();
         for box_id in box_ids {
-            let entries: Vec<Rc<ForwardEntry>> = self.forwards.borrow().get(&box_id).map(|by_port| by_port.values().cloned().collect()).unwrap_or_default();
+            let entries: Vec<Rc<ForwardEntry>> = self.forwards.borrow().get(&box_id).cloned().unwrap_or_default();
             for entry in entries {
                 let sessions = self.deps.sessions.list(Some(&entry.project_path));
                 if sessions.iter().any(|session| session.status == SessionStatus::Running) {
@@ -381,18 +477,16 @@ impl BoxDevForwards {
                 if entry.host_port.get().is_some_and(|port| self.ports_in_use(&entry.project_path).contains(&port)) {
                     continue;
                 }
-                if let Some(by_port) = self.forwards.borrow_mut().get_mut(&box_id) {
-                    by_port.shift_remove(&entry.box_port);
-                }
+                self.drop_entry(&box_id, &entry);
                 closing.push(close_forward(&entry));
             }
-            self.forwards.borrow_mut().retain(|own, by_port| *own != box_id || !by_port.is_empty());
+            self.forwards.borrow_mut().retain(|own, entries| *own != box_id || !entries.is_empty());
         }
         rt::promise::all_settled(closing).await;
     }
     async fn close_box(&self, box_id: &str) {
-        let Some(by_port) = self.forwards.borrow_mut().shift_remove(box_id) else { return };
-        rt::promise::all_settled(by_port.values().map(close_forward)).await;
+        let Some(entries) = self.forwards.borrow_mut().shift_remove(box_id) else { return };
+        rt::promise::all_settled(entries.iter().map(close_forward)).await;
     }
 
     /// Live forwards, for tests and status.
@@ -400,8 +494,8 @@ impl BoxDevForwards {
         self.forwards
             .borrow()
             .iter()
-            .flat_map(|(box_id, by_port)| {
-                by_port.values().map(move |entry| BoxDevForward {
+            .flat_map(|(box_id, entries)| {
+                entries.iter().map(move |entry| BoxDevForward {
                     box_id: box_id.clone(),
                     box_port: entry.box_port,
                     host_port: entry.host_port.get(),

@@ -220,6 +220,31 @@ async fn goto_takes_a_typed_host_and_port_for_an_address() {
     assert_eq!(*page.visited.borrow(), visited);
 }
 
+/// a page loads once what it needs to be reachable is ready, a typed address and a kept one
+#[rt::test]
+async fn a_page_loads_once_what_it_needs_is_ready() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(|_, _| Promise::resolved(Ok(json!({})))));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    // What was asked for, with how many pages had been visited once it was ready.
+    let ready: Rc<RefCell<Vec<(String, String, usize)>>> = Rc::default();
+    let (told, pages) = (ready.clone(), opened.clone());
+    manager.set_before_load(Some(Rc::new(move |project_path, url| {
+        let (told, pages, project_path, url) = (told.clone(), pages.clone(), project_path.to_owned(), url.to_owned());
+        rt::spawn(async move {
+            rt::promise::after_microtasks(8).await;
+            let visited = pages.borrow().as_ref().map_or(0, |page| page.visited.borrow().len());
+            told.borrow_mut().push((project_path, url, visited));
+        })
+    })));
+    let tab = manager.create("/ws/acme/app", Some("http://localhost:3000/")).await.unwrap();
+    manager.navigate(&tab.id, BrowserNavAction::Goto, Some("localhost:5173")).await.unwrap();
+    let asked = |url: &str, visited| ("/ws/acme/app".to_owned(), url.to_owned(), visited);
+    assert_eq!(*ready.borrow(), [asked("http://localhost:3000/", 0), asked("http://localhost:5173", 1)]);
+    let page = opened.borrow().clone().unwrap();
+    assert_eq!(*page.visited.borrow(), ["http://localhost:3000/", "http://localhost:5173"]);
+}
+
 /// a cancelled touch reaches the page as a cancel, not as a tap
 #[rt::test]
 async fn a_cancelled_touch_reaches_the_page_as_a_cancel() {

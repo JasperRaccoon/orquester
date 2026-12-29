@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createServer, get, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import type { BoxListeningPort, SessionSummary } from "@orquester/api";
 
 import type { BoxHostForward } from "../../contracts.ts";
 import { localBoxConnection } from "../../testing.ts";
-import { BoxDevForwards } from "./dev-forwards.ts";
+import { BoxDevForwards, type BoxDevForwardDeps } from "./dev-forwards.ts";
 import { boxRecord, fakeBoxes } from "./testing.ts";
 
 const PROJECT = "/srv/workspaces/acme/app";
@@ -17,7 +20,7 @@ function session(status: SessionSummary["status"]): SessionSummary {
   return { id: "s-1", kind: "shell", refId: "bash", title: "Bash", projectPath: PROJECT, cwd: PROJECT, cols: 80, rows: 24, status, order: 0, createdAt: "x" };
 }
 
-function rig(options: { ports?: BoxListeningPort[]; fakeForward?: boolean; browserInBox?: boolean; ownPorts?: number[] } = {}) {
+function rig(options: { ports?: BoxListeningPort[]; fakeForward?: boolean; browserInBox?: boolean; ownPorts?: number[]; saved?: BoxDevForwardDeps["saved"] } = {}) {
   const connection = localBoxConnection({ boxId: "box-1" });
   const forwardCalls: { boxPort: number; hostPort?: number }[] = [];
   const closed: number[] = [];
@@ -56,7 +59,8 @@ function rig(options: { ports?: BoxListeningPort[]; fakeForward?: boolean; brows
     sessions: { list: (projectPath) => sessions.filter((s) => projectPath === undefined || s.projectPath === projectPath), lifecycle: sessionEvents },
     browsers: { list: (projectPath) => tabs.filter((t) => projectPath === undefined || t.projectPath === projectPath), lifecycle: browserEvents },
     ...(options.browserInBox !== undefined ? { browserRunsInBox: (projectPath: string) => options.browserInBox! && boxes.registry.locate(projectPath).kind === "box" } : {}),
-    ...(options.ownPorts ? { ownPorts: (boxId: string) => (boxId === "box-1" ? options.ownPorts! : []) } : {})
+    ...(options.ownPorts ? { ownPorts: (boxId: string) => (boxId === "box-1" ? options.ownPorts! : []) } : {}),
+    ...(options.saved ? { saved: options.saved } : {})
   });
   return {
     connection,
@@ -162,6 +166,39 @@ test("a box tab opened on localhost:<port> gets a same-port forward; host projec
     assert.deepEqual(await r.forwards.suggestions(PROJECT, ["http://localhost:5173"]), [], "nothing to suggest while the box is away");
   } finally {
     await r.forwards.dispose();
+  }
+});
+
+test("localhost:<box port> gets its same-port forward also when a suggestion forwarded that port elsewhere", async () => {
+  const r = rig({ fakeForward: true, ports: [] });
+  try {
+    const suggested = await r.forwards.suggestions(PROJECT, ["http://localhost:5173"]);
+    await r.forwards.followBrowser(PROJECT, "http://localhost:5173/app");
+    await r.forwards.followBrowser(PROJECT, "http://localhost:50000/");
+    assert.deepEqual(r.forwardCalls, [{ boxPort: 5173 }, { boxPort: 5173, hostPort: 5173 }]);
+    assert.deepEqual(await r.forwards.suggestions(PROJECT, ["http://localhost:5173"]), suggested);
+  } finally {
+    await r.forwards.dispose();
+  }
+});
+
+test("a tab on a suggested address reaches the same dev server after a restart", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-dev-forwards-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const saved = { file: join(dir, "dev-forwards.json"), writeJson: (file: string, value: unknown) => writeFile(file, JSON.stringify(value)) };
+  const before = rig({ fakeForward: true, ports: [], saved });
+  const [url] = await before.forwards.suggestions(PROJECT, ["http://localhost:5173"]);
+  before.setTabs([{ projectPath: PROJECT, url: `${url}/app` }]);
+  before.browserEvents.emit("updated", { projectPath: PROJECT, url: `${url}/app` });
+  await before.forwards.dispose();
+
+  const after = rig({ fakeForward: true, ports: [], saved });
+  try {
+    after.setTabs([{ projectPath: PROJECT, url: `${url}/app` }]);
+    await after.forwards.restore();
+    assert.deepEqual(after.forwardCalls, [{ boxPort: 5173, hostPort: 50000 }]);
+  } finally {
+    await after.forwards.dispose();
   }
 });
 

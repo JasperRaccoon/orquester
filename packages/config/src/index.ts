@@ -390,6 +390,12 @@ export function boxPendingTerminalKillsPath(baseDir: string): string {
   return joinPath(boxesDir(baseDir), "pending-terminal-kills.json");
 }
 
+// boxes (remote/exec): the host ports of the dev-server forwards that box projects' Browser tabs point
+// at (`{ version: 1, forwards: [{ boxId, boxPort, hostPort }] }`), so the tabs work after a restart.
+export function boxDevForwardsPath(baseDir: string): string {
+  return joinPath(boxesDir(baseDir), "dev-forwards.json");
+}
+
 // boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`).
 export function boxMcpSettingsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "box-mcp.json");

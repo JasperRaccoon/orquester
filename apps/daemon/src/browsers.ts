@@ -113,6 +113,9 @@ export interface RemoteChromeLauncher {
 /** The launcher of a project whose Chromium does not run on the host; null = host. */
 export type RemoteChromeResolver = (projectPath: string) => RemoteChromeLauncher | null;
 
+/** Told a project and the URL one of its tabs is about to load, which waits for it. Must not reject. */
+export type BrowserBeforeLoad = (projectPath: string, url: string) => Promise<void>;
+
 export class BrowserManager {
   readonly lifecycle = new EventEmitter();
   private readonly tabs = new Map<string, Tab>();
@@ -126,6 +129,7 @@ export class BrowserManager {
   // fire close together) would otherwise race the same tmp file and corrupt it.
   private persistChain: Promise<void> = Promise.resolve();
   private remoteChrome: RemoteChromeResolver | null;
+  private beforeLoad: BrowserBeforeLoad | null = null;
 
   constructor(
     private readonly opts: {
@@ -142,6 +146,11 @@ export class BrowserManager {
   /** boxes: set by the box wiring, which is built after the manager. */
   setRemoteChrome(resolver: RemoteChromeResolver | null): void {
     this.remoteChrome = resolver;
+  }
+
+  /** boxes: set by the box wiring; what a page needs to be reachable (a dev server's forward) before it loads. */
+  setBeforeLoad(beforeLoad: BrowserBeforeLoad | null): void {
+    this.beforeLoad = beforeLoad;
   }
 
   async load(): Promise<void> {
@@ -279,6 +288,7 @@ export class BrowserManager {
       if (action === "goto" && url) {
         // "localhost:5173" is a host and a port, not a scheme.
         const target = /^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(url) ? url : `http://${url}`;
+        await this.beforeLoad?.(tab.record.projectPath, target);
         await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 });
       } else if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
       else if (action === "forward") await page.goForward({ waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -629,6 +639,7 @@ export class BrowserManager {
     this.emitUpdated(tab);
     const chrome = await this.chromeFor(tab.record.projectPath);
     tab.sandboxed = chrome.sandboxed;
+    await this.beforeLoad?.(tab.record.projectPath, tab.record.url);
     const page = await chrome.browser.newPage();
     if (!this.has(tab)) {
       await page.close().catch(() => undefined);

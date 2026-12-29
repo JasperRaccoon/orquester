@@ -26,7 +26,7 @@
  */
 
 import { EPHEMERAL_VMS_PLUGIN_ID, type DesktopVoxlStatus, type PluginsResponse } from "@orquester/api";
-import { agentAccountsDir, boxMcpSettingsPath, boxPendingTerminalKillsPath, type StoredBox } from "@orquester/config";
+import { agentAccountsDir, boxDevForwardsPath, boxMcpSettingsPath, boxPendingTerminalKillsPath, type StoredBox } from "@orquester/config";
 import type { FastifyInstance } from "fastify";
 
 import type { AccountsService } from "../accounts.ts";
@@ -132,7 +132,7 @@ export interface DaemonBoxesAttachment {
     hostLocalAccountIds(): ReadonlySet<string>;
     setBoxProjectPredicate(isBoxProject: (projectPath: string) => boolean): void;
   };
-  browsers: ConstructorParameters<typeof BoxDevForwards>[0]["browsers"] & Pick<BrowserManager, "setRemoteChrome">;
+  browsers: ConstructorParameters<typeof BoxDevForwards>[0]["browsers"] & Pick<BrowserManager, "setRemoteChrome" | "setBeforeLoad">;
   agentChat: AgentChatService;
   agentProfile: Pick<AgentProfileService, "snapshot">;
   temporaryBoxTools: TemporaryBoxTools;
@@ -594,8 +594,11 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
         browsers: attachment.browsers,
         browserRunsInBox: (projectPath) => vmBrowsers.runsInBox(projectPath),
         ownPorts: (boxId) => vmBrowsers.ownPorts(boxId),
+        saved: { file: boxDevForwardsPath(deps.baseDir), writeJson: deps.writeJson },
         logger: boxesLogger
       });
+      const devForwards = forwards;
+      attachment.browsers.setBeforeLoad((projectPath, url) => devForwards.followBrowser(projectPath, url));
       await forwards.restore().catch((error) => logger.warn("[boxes] Restoring dev-server forwards failed", errorText(error)));
 
       unsubscribers.push(
