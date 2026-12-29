@@ -550,7 +550,7 @@ describe("acceptance (d) / workflows: create → modify → enable → run (revi
       assert.deepEqual(ok(await w.uncarded("claude", "get_workflow_runs", { workflowId: id })).runs, [], "nothing ran");
       // run and wait: the shell block fails.
       const failed = ok(await w.uncarded("claude", "run_workflow", { workflowId: id, revision, wait: true, timeoutSeconds: 600 }));
-      assert.equal(failed.finished, true, JSON.stringify(failed.run));
+      assert.equal(failed.finished, true, JSON.stringify(failed));
       assert.equal(failed.run.status, "failed");
       const runId = failed.run.runId as string;
       // watch / inspect / debug: the run list, the run, the failing block's stderr.
@@ -567,7 +567,7 @@ describe("acceptance (d) / workflows: create → modify → enable → run (revi
       revision = ok(await w.uncarded("claude", "update_workflow", { workflowId: id, revision, ops: [{ op: "update_node", node: "Check", set: { config: { script: "echo build ok" } } }] })).revision;
       const started = ok(await w.uncarded("claude", "run_workflow", { workflowId: id, revision }));
       const watched = ok(await w.uncarded("claude", "get_workflow_runs", { runId: started.runId, waitSeconds: 600 }));
-      assert.equal(watched.run.status, "succeeded", JSON.stringify(watched.run));
+      assert.equal(watched.run.status, "succeeded", JSON.stringify(watched));
       const output = ok(await w.uncarded("claude", "get_workflow_runs", { runId: started.runId, nodeId: "Check" }));
       assert.match(JSON.stringify(output.output), /build ok/);
 
@@ -596,7 +596,7 @@ describe("acceptance (d) / workflows: create → modify → enable → run (revi
       const childRun = await w.carded("claude", "run_workflow", { workflowId: id, revision, wait: true, timeoutSeconds: 600 }, { decision: "approve" });
       assert.match(childRun.card.title, /Build check \(CI\)/);
       const ran = ok(childRun.result);
-      assert.equal(ran.run.status, "succeeded", JSON.stringify(ran.run));
+      assert.equal(ran.run.status, "succeeded", JSON.stringify(ran));
       // The user's workflow run directly: a card (never the agent's grant).
       const direct = await w.carded("claude", "run_workflow", { workflowId: childId, revision: w.workflows.service.get(childId)!.revision }, { decision: "deny" });
       refused(direct.result, "APPROVAL_DENIED");
@@ -643,7 +643,7 @@ describe("secrets and workspaces: a workflow secret is typed into its card and n
       // The run reads it; its stored output is redacted.
       const revision = w.workflows.service.get(id)!.revision;
       const ran = ok(await w.uncarded("claude", "run_workflow", { workflowId: id, revision, wait: true, timeoutSeconds: 600 }));
-      assert.equal(ran.run.status, "succeeded", JSON.stringify(ran.run));
+      assert.equal(ran.run.status, "succeeded", JSON.stringify(ran));
       const output = ok(await w.uncarded("claude", "get_workflow_runs", { runId: ran.run.runId, nodeId: "Call", log: "stdout" }));
       assert.match(JSON.stringify(output), /token=/, "the block ran with it");
       // Never anywhere the agent, a client or a log reader sees.
