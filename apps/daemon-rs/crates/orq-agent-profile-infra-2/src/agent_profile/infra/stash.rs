@@ -39,13 +39,6 @@ pub enum StashOriginal {
     Fragment { data: Value },
 }
 impl StashOriginal {
-    /// `original.path` of a `path` entry.
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::Path { path } => Some(path),
-            Self::Fragment { .. } => None,
-        }
-    }
     /// `original.data` of a `fragment` entry.
     pub fn data(&self) -> Option<&Value> {
         match self {
