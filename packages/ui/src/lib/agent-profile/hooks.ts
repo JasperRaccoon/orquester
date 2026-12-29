@@ -13,6 +13,7 @@ import type { AgentProfileAgentId } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
+import { reconnectWatcher } from "../connection/on-reconnect";
 import {
   agentProfileStore,
   EMPTY_AGENT_PROFILE_ENTRY,
@@ -30,25 +31,7 @@ interface AgentProfileView {
   pending: ReadonlySet<string>;
 }
 
-let watchingConnection = false;
-
-/**
- * Mark every loaded snapshot stale whenever the connection comes back: the
- * `/events` stream has no replay, so a change made while it was down is only
- * seen by asking again. Installed once, on the first panel mount.
- */
-function watchConnection(): void {
-  if (watchingConnection) return;
-  watchingConnection = true;
-  let previous = useAppStore.getState().connectionStatus;
-  useAppStore.subscribe((state) => {
-    const status = state.connectionStatus;
-    if (status === previous) return;
-    const was = previous;
-    previous = status;
-    if (status === "connected" && was !== "connected") markAgentProfileStale();
-  });
-}
+const watchConnection = reconnectWatcher(markAgentProfileStale);
 
 const getSnapshot = () => agentProfileStore.getState();
 

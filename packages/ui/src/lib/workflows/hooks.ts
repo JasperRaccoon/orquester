@@ -12,6 +12,7 @@ import type { WorkflowSecretName, WorkflowSummary } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
+import { reconnectWatcher } from "../connection/on-reconnect";
 import { workflowInProject } from "./format";
 import { workflowTempProjects, type WorkflowTempProjects } from "./temp-projects";
 import {
@@ -30,25 +31,7 @@ import {
   type WorkflowsState
 } from "./store";
 
-let watchingConnection = false;
-
-/**
- * Mark everything loaded stale whenever the connection comes back: the
- * `/events` stream has no replay, so a change made while it was down is only
- * seen by asking again. Installed once, on the first mount of a reader.
- */
-export function watchConnection(): void {
-  if (watchingConnection) return;
-  watchingConnection = true;
-  let previous = useAppStore.getState().connectionStatus;
-  useAppStore.subscribe((state) => {
-    const status = state.connectionStatus;
-    if (status === previous) return;
-    const was = previous;
-    previous = status;
-    if (status === "connected" && was !== "connected") markWorkflowsStale();
-  });
-}
+export const watchConnection = reconnectWatcher(markWorkflowsStale);
 
 /** The whole workflows store, re-rendering on every change. */
 export function useWorkflowsState(): WorkflowsState {
