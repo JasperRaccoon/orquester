@@ -294,6 +294,14 @@ async fn a_tab_whose_address_cannot_be_reached_loads_nothing_and_says_why() {
     assert_eq!((refused.status, refused.url.as_str()), (BrowserStatus::Error, "http://localhost:3000"));
     let page = opened.borrow().clone().unwrap();
     assert_eq!(*page.visited.borrow(), ["https://example.com/"]);
+    // Back is the page behind it.
+    page.set_url("https://example.com/");
+    manager.navigate(&id, BrowserNavAction::Goto, Some("localhost:3000")).await.unwrap();
+    assert!(sink.states.borrow().last().unwrap().can_go_back);
+    manager.navigate(&id, BrowserNavAction::Back, None).await.unwrap();
+    let back = manager.get(&id).unwrap();
+    assert_eq!((back.status, back.url.as_str()), (BrowserStatus::Running, "https://example.com/"));
+    manager.navigate(&id, BrowserNavAction::Goto, Some("localhost:3000")).await.unwrap();
 
     away.set(false);
     manager.retry_failed_load(&id, "http://localhost:3000").await.unwrap();
@@ -320,6 +328,30 @@ async fn a_failed_load_is_retried_only_while_the_tab_still_shows_it() {
     page.set_url("http://localhost:4000/");
     manager.retry_failed_load(&id, "http://localhost:4000/").await.unwrap();
     assert_eq!(page.visited.borrow().len(), 3, "another address, or a page that loaded");
+}
+
+/// an address that can be reached while its page is still being made is loaded
+#[rt::test]
+async fn an_address_that_can_be_reached_while_its_page_is_still_being_made_is_loaded() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(|_, _| Promise::resolved(Ok(jpeg_shot()))));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    let id = manager.create("/ws/acme/app", Some("http://localhost:3000/")).await.unwrap().id;
+    let retried: Rc<RefCell<Option<Promise<rt::Result<()>>>>> = Rc::default();
+    let (weak, tab, retry) = (Rc::downgrade(&manager), id.clone(), retried.clone());
+    manager.set_before_load(Some(Rc::new(move |_, url| {
+        if retry.borrow().is_some() {
+            return Promise::resolved(Ok(url.to_owned()));
+        }
+        let (manager, tab, url) = (weak.upgrade().unwrap(), tab.clone(), url.to_owned());
+        retry.replace(Some(rt::spawn(async move { manager.retry_failed_load(&tab, &url).await })));
+        Promise::resolved(Err(rt::Error::new("The project's box is not connected.")))
+    })));
+    let _watching = manager.subscribe(&id, Rc::new(Sink::default())).await.unwrap();
+    let retried = retried.borrow().clone().unwrap();
+    retried.await.unwrap();
+    assert_eq!(manager.get(&id).unwrap().status, BrowserStatus::Running);
+    assert_eq!(*opened.borrow().clone().unwrap().visited.borrow(), ["http://localhost:3000/"]);
 }
 
 /// a viewer sees the page a Relaunch makes

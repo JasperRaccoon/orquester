@@ -205,11 +205,12 @@ test("a box tab on a port the host has in use loads a forward on a free port, ne
 });
 
 test("a page that failed without its forward loads again once: when the forward is made, and when its box is back", async () => {
-  const r = rig({ fakeForward: true, ports: [] });
+  const r = rig({ fakeForward: true, ports: [], hostPortsInUse: [3000] });
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   try {
     const tab = { id: "tab-1", projectPath: PROJECT, url: "http://localhost:4000/" };
-    r.setTabs([tab, { id: "tab-2", projectPath: "/srv/workspaces/acme/host-project", url: "http://localhost:4000/" }]);
+    // The host has the port of tab-3 in use: loading it again is what finds it another.
+    r.setTabs([tab, { id: "tab-3", projectPath: PROJECT, url: "http://localhost:3000/" }, { id: "tab-2", projectPath: "/srv/workspaces/acme/host-project", url: "http://localhost:4000/" }]);
     r.browserEvents.emit("updated", tab);
     await settled();
     assert.deepEqual(r.retried, ["tab-1 http://localhost:4000/"]);
@@ -219,7 +220,7 @@ test("a page that failed without its forward loads again once: when the forward 
     r.connection.setConnected(false);
     r.connection.setConnected(true);
     await settled();
-    assert.equal(r.retried.length, 2);
+    assert.deepEqual(r.retried.slice(1).sort(), ["tab-1 http://localhost:4000/", "tab-3 http://localhost:3000/"]);
   } finally {
     await r.forwards.dispose();
   }

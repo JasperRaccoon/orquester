@@ -667,10 +667,9 @@ impl BrowserManager {
                     }
                 }
                 (BrowserNavAction::Goto, _) => {}
-                (BrowserNavAction::Back, _) => {
-                    self.recover(&tab);
-                    drop(page.go_back(options()).await);
-                }
+                // The page behind the refused address.
+                (BrowserNavAction::Back, _) if tab.0.borrow().refused => self.recover(&tab),
+                (BrowserNavAction::Back, _) => drop(page.go_back(options()).await),
                 (BrowserNavAction::Forward, _) => {
                     self.recover(&tab);
                     drop(page.go_forward(options()).await);
@@ -696,6 +695,11 @@ impl BrowserManager {
     /// Load `url` again in the tab that still has it as its address and could not load it; anything else is left alone. For an address that can
     /// be reached only since then.
     pub async fn retry_failed_load(self: &Rc<Self>, id: &str, url: &str) -> rt::Result<()> {
+        // A page being made may have asked for the address before it could be reached.
+        let ensuring = self.tab(id).and_then(|tab| tab.0.borrow().ensuring.clone());
+        if let Some(ensuring) = ensuring {
+            let _ = ensuring.await;
+        }
         let failed = self.tab(id).is_some_and(|tab| {
             let state = tab.0.borrow();
             let failed_page = |page: &Rc<dyn Page>| state.refused || page.url().starts_with("chrome-error:");
@@ -1303,7 +1307,7 @@ impl BrowserManager {
         }
         let mut state = tab.state();
         if history.is_some() {
-            state.can_go_back = current > 0.0;
+            state.can_go_back = current > 0.0 || (tab.0.borrow().refused && page.url() != "about:blank");
             state.can_go_forward = entries.is_some_and(|entries| current < entries.len() as f64 - 1.0);
         }
         tab.each_sink(|sink| sink.on_state(&state));

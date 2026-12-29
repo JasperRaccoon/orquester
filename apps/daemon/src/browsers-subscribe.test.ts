@@ -206,6 +206,13 @@ test("a tab whose address cannot be reached loads nothing and says why, until it
   await manager.navigate(tab.id, "goto", "localhost:3000");
   assert.deepEqual([manager.get(tab.id)!.status, manager.get(tab.id)!.url], ["error", "http://localhost:3000"]);
   assert.deepEqual(chrome.visited, ["https://example.com/"]);
+  // Back is the page behind it.
+  chrome.at.url = "https://example.com/";
+  await manager.navigate(tab.id, "goto", "localhost:3000");
+  assert.equal(sink.states.at(-1)!.canGoBack, true);
+  await manager.navigate(tab.id, "back");
+  assert.deepEqual([manager.get(tab.id)!.status, manager.get(tab.id)!.url], ["running", "https://example.com/"]);
+  await manager.navigate(tab.id, "goto", "localhost:3000");
 
   away = false;
   await manager.retryFailedLoad(tab.id, "http://localhost:3000");
@@ -226,6 +233,22 @@ test("a failed load is retried only while the tab still shows it", async (t) => 
   chrome.at.url = "http://localhost:4000/";
   await manager.retryFailedLoad(tab.id, "http://localhost:4000/");
   assert.equal(chrome.visited.length, 2, "another address, or a page that loaded");
+});
+
+test("an address that can be reached while its page is still being made is loaded", async (t) => {
+  const chrome = fakeChrome(jpegShot);
+  const manager = await managerWith(t, async () => chrome);
+  let retried: Promise<void> | null = null;
+  manager.setBeforeLoad(async (_projectPath, url) => {
+    if (retried) return url;
+    retried = manager.retryFailedLoad(tab.id, url);
+    throw new Error("The project's box is not connected.");
+  });
+  const tab = await manager.create("/ws/acme/app", "http://localhost:3000/");
+  await manager.subscribe(tab.id, recordingSink());
+  await retried;
+  assert.equal(manager.get(tab.id)!.status, "running");
+  assert.deepEqual(chrome.visited, ["http://localhost:3000/"]);
 });
 
 test("a viewer sees the page a Relaunch makes", async (t) => {

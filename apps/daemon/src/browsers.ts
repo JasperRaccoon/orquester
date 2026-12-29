@@ -333,6 +333,8 @@ export class BrowserManager {
         const target = /^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(url) ? url : `http://${url}`;
         const address = await this.reach(tab, target);
         if (address !== null) await page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      } else if (action === "back" && tab.refused) {
+        this.recover(tab); // the page behind the refused address
       } else if (action === "back" || action === "forward") {
         this.recover(tab);
         if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -355,6 +357,8 @@ export class BrowserManager {
    * else is left alone. For an address that can be reached only since then.
    */
   async retryFailedLoad(id: string, url: string): Promise<void> {
+    // A page being made may have asked for the address before it could be reached.
+    await this.tabs.get(id)?.ensuring?.catch(() => undefined);
     const tab = this.tabs.get(id);
     if (!tab?.page || tab.record.url !== url) return;
     if (tab.refused || tab.page.url().startsWith("chrome-error:")) await this.navigate(id, "goto", url);
@@ -899,7 +903,7 @@ export class BrowserManager {
     }
     const state = this.state(tab);
     if (history) {
-      state.canGoBack = history.currentIndex > 0;
+      state.canGoBack = history.currentIndex > 0 || (tab.refused && page.url() !== "about:blank");
       state.canGoForward = history.currentIndex < history.entries.length - 1;
     }
     for (const sink of tab.sinks) sink.onState(state);

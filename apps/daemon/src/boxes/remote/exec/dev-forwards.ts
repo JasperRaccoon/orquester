@@ -344,12 +344,17 @@ export class BoxDevForwards {
     if (port === null || !target) return;
     const listening = [...(this.forwards.get(target.boxId) ?? [])].some((entry) => entry.hostPort === port);
     const boxPort = this.boxPortOf(target.boxId, port) ?? port;
+    const failed = (error: unknown): void =>
+      this.deps.logger?.warn("box port forward failed", { boxId: target.boxId, port, error: error instanceof Error ? error.message : String(error) });
+    // Reconnected, also with the port in use on the host: `addressFor` finds a tab refused meanwhile another one.
+    let retry = reconnected;
     try {
       await this.ensure(target.boxId, target.connection, tab.projectPath, boxPort, port);
-      if (reconnected || !listening) await this.deps.browsers.retryFailedLoad(tab.id, tab.url);
+      retry ||= !listening;
     } catch (error) {
-      this.deps.logger?.warn("box port forward failed", { boxId: target.boxId, port, error: error instanceof Error ? error.message : String(error) });
+      failed(error);
     }
+    if (retry) await this.deps.browsers.retryFailedLoad(tab.id, tab.url).catch(failed);
   }
 
   /** The box port that `hostPort` forwards to, or did when a tab last pointed at it. */

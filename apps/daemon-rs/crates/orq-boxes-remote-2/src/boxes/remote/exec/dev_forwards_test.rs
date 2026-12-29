@@ -284,9 +284,11 @@ async fn a_box_tab_on_a_port_the_host_has_in_use_loads_a_forward_on_a_free_port(
 /// "a page that failed without its forward loads again once: when the forward is made, and when its box is back"
 #[rt::test]
 async fn a_page_that_failed_without_its_forward_loads_again_once() {
-    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), ..Default::default() });
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), host_ports_in_use: vec![3000], ..Default::default() });
     let url = "http://localhost:4000/";
-    r.browsers.tabs.replace(vec![tab(url), BoxDevForwardTab { id: "tab-2".into(), project_path: HOST_PROJECT.into(), url: url.into() }]);
+    // The host has the port of tab-3 in use: loading it again is what finds it another.
+    let taken = BoxDevForwardTab { id: "tab-3".into(), ..tab("http://localhost:3000/") };
+    r.browsers.tabs.replace(vec![tab(url), taken, BoxDevForwardTab { id: "tab-2".into(), project_path: HOST_PROJECT.into(), url: url.into() }]);
     r.browsers.lifecycle.updated.emit(&Rig::browser(url));
     rt::promise::after_microtasks(20).await;
     assert_eq!(*r.browsers.retried.borrow(), ["tab-1 http://localhost:4000/"]);
@@ -296,7 +298,9 @@ async fn a_page_that_failed_without_its_forward_loads_again_once() {
     r.connection.set_connected(false);
     r.connection.set_connected(true);
     rt::promise::after_microtasks(20).await;
-    assert_eq!(r.browsers.retried.borrow().len(), 2);
+    let mut again = r.browsers.retried.borrow()[1..].to_vec();
+    again.sort();
+    assert_eq!(again, ["tab-1 http://localhost:4000/", "tab-3 http://localhost:3000/"]);
     r.forwards.dispose().await;
 }
 

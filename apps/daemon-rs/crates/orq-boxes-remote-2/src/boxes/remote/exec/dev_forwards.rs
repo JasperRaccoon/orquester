@@ -457,12 +457,15 @@ impl BoxDevForwards {
         let listens = |entries: &Vec<Rc<ForwardEntry>>| entries.iter().any(|entry| entry.host_port.get() == Some(port));
         let listening = self.forwards.borrow().get(&box_id).is_some_and(listens);
         let box_port = self.box_port_of(&box_id, port).unwrap_or(port);
-        let mut followed = self.ensure(&box_id, &connection, &tab.project_path, box_port, Some(port)).await.map(drop);
-        if followed.is_ok() && (reconnected || !listening) {
-            followed = self.deps.browsers.clone().retry_failed_load(tab.id.clone(), tab.url.clone()).await;
+        let failed = |error: Error| self.warn("box port forward failed", &box_id, Some(port), &error);
+        // Reconnected, also with the port in use on the host: `address_for` finds a tab refused meanwhile another one.
+        let mut retry = reconnected;
+        match self.ensure(&box_id, &connection, &tab.project_path, box_port, Some(port)).await {
+            Ok(_) => retry |= !listening,
+            Err(error) => failed(error),
         }
-        if let Err(error) = followed {
-            self.warn("box port forward failed", &box_id, Some(port), &error);
+        if retry && let Err(error) = self.deps.browsers.clone().retry_failed_load(tab.id.clone(), tab.url.clone()).await {
+            failed(error);
         }
     }
 
