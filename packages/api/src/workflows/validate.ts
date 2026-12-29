@@ -108,7 +108,8 @@ interface ZodIssueLike {
   message: string;
 }
 
-function issueText(issue: ZodIssueLike): string {
+/** "path: message" of a schema issue, as clients read it. */
+export function issueText(issue: ZodIssueLike): string {
   return issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
 }
 

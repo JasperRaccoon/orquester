@@ -118,7 +118,8 @@ impl Place for WorkflowProblem {
     }
 }
 
-fn issue_text(issue: &ZodIssue) -> String {
+/// "path: message" of a schema issue, as clients read it.
+pub fn issue_text(issue: &ZodIssue) -> String {
     if issue.path.is_empty() { issue.message.clone() } else { format!("{}: {}", issue.path_join("."), issue.message) }
 }
 
