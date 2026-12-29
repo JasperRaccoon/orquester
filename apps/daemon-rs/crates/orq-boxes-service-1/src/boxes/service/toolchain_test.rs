@@ -80,9 +80,13 @@ fn an_nvmrc_lts_line_installs_that_line() {
     assert_eq!(install("lts/iron\n"), "mise use -g node@20");
     assert_eq!(install("lts/Jod\n"), "mise use -g node@22");
     assert_eq!(install("lts/*\n"), "mise use -g node@lts");
-    let unknown = plan(&[(".nvmrc", "lts/nosuchline\n")]);
-    assert_eq!(unknown.mode, ToolchainPlanMode::None);
-    assert!(unknown.notes.join("\n").contains("Ignored the version in .nvmrc"));
+    assert_eq!(install("lts-jod\n"), "mise use -g node@22");
+    assert_eq!(install("lts-latest\n"), "mise use -g node@lts");
+    for nvmrc in ["lts/nosuchline\n", "lts-nosuchline\n"] {
+        let unknown = plan(&[(".nvmrc", nvmrc)]);
+        assert_eq!(unknown.mode, ToolchainPlanMode::None);
+        assert!(unknown.notes.join("\n").contains("Ignored the version in .nvmrc"));
+    }
 }
 
 /// nothing to do, and Windows, are reported as such

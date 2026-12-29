@@ -81,7 +81,7 @@ const NPM_GLOBAL_MARKER = "# orquester: npm global bin";
 /** Where the box's agent CLI installs put npm's global packages (`ensureBoxAgentCli`). */
 const NPM_GLOBAL_LINE = `export PATH="$HOME/.npm-global/bin:$PATH" ${NPM_GLOBAL_MARKER}`;
 
-/** Node.js's LTS lines by codename, as version files name them (`lts/iron`). */
+/** Node.js's LTS lines by codename, as version files name them (nvm's `lts/iron`, fnm's `lts-iron`). */
 const NODE_LTS_MAJORS: Readonly<Record<string, string>> = {
   argon: "4",
   boron: "6",
@@ -124,10 +124,10 @@ function firstToken(text: string | undefined): string | null {
 function nodeVersion(text: string | undefined): string | null {
   const token = firstToken(text);
   if (token === null) return null;
-  if (/^lts(\/\*)?$/i.test(token)) return "lts";
-  const line = /^lts\/([a-z]+)$/i.exec(token)?.[1]?.toLowerCase();
-  // A line this build does not know stays as written, which `addTool` ignores with a note.
-  if (line !== undefined) return NODE_LTS_MAJORS[line] ?? token;
+  if (/^lts([/-](\*|latest))?$/i.test(token)) return "lts";
+  const line = /^lts[/-]([a-z]+)$/i.exec(token)?.[1]?.toLowerCase();
+  // `addTool` ignores a line this build does not know, with a note.
+  if (line !== undefined) return NODE_LTS_MAJORS[line] ?? `lts/${line}`;
   if (token === "node" || token === "stable" || token === "latest") return "latest";
   return token.replace(/^v/i, "");
 }

@@ -94,7 +94,7 @@ const NPM_GLOBAL_MARKER: &str = "# orquester: npm global bin";
 /// Where the box's agent CLI installs put npm's global packages (`ensureBoxAgentCli`).
 const NPM_GLOBAL_LINE: &str = r#"export PATH="$HOME/.npm-global/bin:$PATH" # orquester: npm global bin"#;
 
-/// Node.js's LTS lines by codename, as version files name them (`lts/iron`).
+/// Node.js's LTS lines by codename, as version files name them (nvm's `lts/iron`, fnm's `lts-iron`).
 const NODE_LTS_MAJORS: &[(&str, &str)] = &[
     ("argon", "4"),
     ("boron", "6"),
@@ -140,13 +140,13 @@ fn first_token(text: Option<&str>) -> Option<String> {
 
 fn node_version(text: Option<&str>) -> Option<String> {
     let token = first_token(text)?;
-    if re!(r"^lts(/\*)?$", "i").test(&token) {
+    if re!(r"^lts([/-](\*|latest))?$", "i").test(&token) {
         return Some("lts".into());
     }
-    if let Some(line) = re!(r"^lts/([a-z]+)$", "i").exec(&token).map(|found| found.str(1).to_lowercase()) {
-        // A line this build does not know stays as written, which `plan_toolchain` ignores with a note.
+    if let Some(line) = re!(r"^lts[/-]([a-z]+)$", "i").exec(&token).map(|found| found.str(1).to_lowercase()) {
+        // `plan_toolchain` ignores a line this build does not know, with a note.
         let major = NODE_LTS_MAJORS.iter().find(|(codename, _)| *codename == line).map(|(_, major)| (*major).to_owned());
-        return Some(major.unwrap_or(token));
+        return Some(major.unwrap_or_else(|| format!("lts/{line}")));
     }
     if token == "node" || token == "stable" || token == "latest" {
         return Some("latest".into());

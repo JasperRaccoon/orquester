@@ -73,9 +73,13 @@ test("an .nvmrc that names an LTS line installs that line; one no build knows is
   assert.deepEqual(labels("lts/iron\n"), ["install mise", "mise use -g node@20"]);
   assert.deepEqual(labels("lts/Jod\n"), ["install mise", "mise use -g node@22"]);
   assert.deepEqual(labels("lts/*\n"), ["install mise", "mise use -g node@lts"]);
-  const unknown = plan({ ".nvmrc": "lts/nosuchline\n" });
-  assert.equal(unknown.mode, "none");
-  assert.match(unknown.notes.join("\n"), /Ignored the version in \.nvmrc/);
+  assert.deepEqual(labels("lts-jod\n"), ["install mise", "mise use -g node@22"]);
+  assert.deepEqual(labels("lts-latest\n"), ["install mise", "mise use -g node@lts"]);
+  for (const nvmrc of ["lts/nosuchline\n", "lts-nosuchline\n"]) {
+    const unknown = plan({ ".nvmrc": nvmrc });
+    assert.equal(unknown.mode, "none");
+    assert.match(unknown.notes.join("\n"), /Ignored the version in \.nvmrc/);
+  }
 });
 
 test("nothing to do, and Windows, are reported as such", () => {
