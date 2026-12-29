@@ -9,7 +9,7 @@ import type { ThreadActivityItem, ThreadItem, ThreadSnapshotPayload } from "@orq
 import type { DaemonResponse } from "../daemon-api.ts";
 import type { ToolError } from "../errors.ts";
 import { busEvent, FakeDaemonApi } from "../testing.ts";
-import { activity, chatSummary, head, message, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
+import { accounts, activity, chatSummary, head, message, providers, registry, shellSummary, snapshot, stamp, turn } from "../fixtures.ts";
 import type { CallContext } from "../catalog/contract.ts";
 import { catalogFor } from "../catalog/index.ts";
 import { createSessionTool } from "./messages.ts";
@@ -34,16 +34,6 @@ const sessionsFamilyTool = (name: string) => {
   const found = catalogFamily.find((t) => t.name === name)!;
   return { run: (args: Record<string, unknown>, ctx: ToolContext) => found.run(args as never, external(ctx)) as Promise<Record<string, unknown>> };
 };
-const registry = { shells: [], ides: [], fileExplorers: [], browsers: [], agents: [
-  { id: "claude", kind: "agent", name: "Claude Code", bin: ["claude"], enabled: true, installState: "idle", chat: { adapter: "claude" } },
-  { id: "grok", kind: "agent", name: "Grok Build", bin: ["grok"], enabled: false, installState: "idle", chat: { adapter: "grok" } }
-] };
-const providers = { hostInstanceId: "h", providers: [{ id: "claude", refIds: ["claude"], installed: true, version: "2", status: "ready", auth: { status: "authenticated" }, checkedAt: stamp(0), slashCommands: [], skills: [],
-  capabilities: { sessionModelSwitch: "in-session", supportsConversationRollback: true, showPlanModeToggle: true, reportsContextWindow: true, compaction: { type: "slash-command", command: "/compact" } },
-  models: [{ slug: "default", name: "Default", isDefault: true, capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }] } }, { slug: "haiku", name: "Haiku", capabilities: null },
-    // Not the default, and it takes options: an options-only change on it must keep it. (haiku takes none.)
-    { slug: "opus", name: "Opus", capabilities: { optionDescriptors: [{ id: "effort", label: "Effort", type: "select", options: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium", isDefault: true }, { id: "high", label: "High" }] }, { id: "thinking", label: "Thinking", type: "boolean" }] } }] }] };
-const accounts = { accounts: [{ id: "acc-1", agent: "claude", label: "jasperclaude", email: null, plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }, { id: "acc-2", agent: "codex", label: "e@x.io", email: "e@x.io", plan: null, needsReauth: false, createdAt: stamp(0), importedAt: stamp(0) }], defaults: { claude: "acc-1", codex: "acc-2", grok: null } };
 
 async function harness(sessions = [chatSummary(), shellSummary()], snap = snapshot()) {
   const root = await mkdtemp(join(tmpdir(), "mcp-sess-"));

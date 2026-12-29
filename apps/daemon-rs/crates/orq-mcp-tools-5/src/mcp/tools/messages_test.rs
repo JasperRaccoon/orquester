@@ -8,12 +8,13 @@
 //! - a `/goal` the host runs (Codex) is answered to an external call in either reply mode.
 use super::{create_session_tool, send_message_tool};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    HistoryCursor, ThreadItem, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
+    HistoryCursor, ThreadMessageRole, agent_chat_routes, encode_history_cursor,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse, UploadAttachmentResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
-use orq_mcp_3::mcp::fixtures::{self, WF, chat_summary, shell_summary, stamp, workflow_roster};
+use orq_mcp_3::mcp::fixtures::json::{accounts, activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
+use orq_mcp_3::mcp::fixtures::{WF, shell_summary, stamp, workflow_roster};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::test_caller;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, CallContext, CallTurn, NowFn, ScopeContext, ThreadCaller, ToolCaller};
@@ -23,7 +24,6 @@ use rt::json::{self, Map, Value};
 use rt::promise::{Deferred, after_microtasks};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Promise, Result, date, fs, str16, time};
-use serde::Serialize;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -34,44 +34,12 @@ const THREAD: &str = "/api/sessions/c1/thread";
 const TURN: &str = "/api/sessions/c1/turn";
 const PROVIDERS: &str = "/api/agent/providers";
 
-// --- Fixtures as JSON, each with TS's `over` spread on it ---
-
-fn with(base: impl Serialize, over: Value) -> Value {
-    let mut base = json::to_value(&base);
-    json::spread(base.as_object_mut().unwrap(), &over);
-    base
-}
-
-fn chat(over: Value) -> Value {
-    with(chat_summary(), over)
-}
-
-fn snapshot(over: Value) -> Value {
-    with(fixtures::snapshot(), over)
-}
-
-fn head(over: Value) -> Value {
-    with(fixtures::head(), over)
-}
-
-fn turn(over: Value) -> Value {
-    with(fixtures::turn(), over)
-}
-
-fn message(role: ThreadMessageRole, text: &str, over: Value) -> Value {
-    with(ThreadItem::from(fixtures::message(role, text)), over)
-}
-
 fn user(text: &str, over: Value) -> Value {
     message(ThreadMessageRole::User, text, over)
 }
 
 fn assistant(text: &str, over: Value) -> Value {
     message(ThreadMessageRole::Assistant, text, over)
-}
-
-fn activity(kind: &str, payload: Value, over: Value) -> Value {
-    with(ThreadItem::from(fixtures::activity(kind, payload)), over)
 }
 
 /// The completed turn `t<n>`, from `stamp(from)` to the next.
@@ -99,35 +67,6 @@ fn command_approval() -> Value {
 
 fn png() -> Value {
     json!([{ "name": "a.png", "base64": rt::base64::encode("png") }])
-}
-
-// --- The fake routes every test shares ---
-
-fn registry() -> Value {
-    json!({ "shells": [], "ides": [], "fileExplorers": [], "browsers": [], "agents": [
-        { "id": "claude", "kind": "agent", "name": "Claude Code", "bin": ["claude"], "enabled": true, "installState": "idle", "chat": { "adapter": "claude" } },
-        { "id": "grok", "kind": "agent", "name": "Grok Build", "bin": ["grok"], "enabled": false, "installState": "idle", "chat": { "adapter": "grok" } }
-    ] })
-}
-
-fn providers() -> Value {
-    json!({ "hostInstanceId": "h", "providers": [{ "id": "claude", "refIds": ["claude"], "installed": true, "version": "2", "status": "ready",
-        "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
-        "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true,
-            "compaction": { "type": "slash-command", "command": "/compact" } },
-        "models": [
-            { "slug": "default", "name": "Default", "isDefault": true, "capabilities": { "optionDescriptors": [
-                { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] }
-            ] } },
-            { "slug": "haiku", "name": "Haiku", "capabilities": null }
-        ] }] })
-}
-
-fn accounts() -> Value {
-    json!({ "accounts": [
-        { "id": "acc-1", "agent": "claude", "label": "jasperclaude", "email": null, "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) },
-        { "id": "acc-2", "agent": "codex", "label": "e@x.io", "email": "e@x.io", "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) }
-    ], "defaults": { "claude": "acc-1", "codex": "acc-2", "grok": null } })
 }
 
 fn reply(status: i64, body: Value) -> DaemonResponse {
@@ -274,15 +213,6 @@ impl Harness {
             UploadAttachmentResponse { status: 200, value }
         });
     }
-}
-
-fn place(project_path: &str, session: Value) -> Value {
-    with(session, json!({ "projectPath": project_path, "cwd": project_path }))
-}
-
-fn thread(project_path: &str, snap: Value) -> DaemonResponse {
-    let head = place(project_path, snap["head"].clone());
-    ok(json!({ "kind": "snapshot", "thread": with(snap, json!({ "head": head })) }))
 }
 
 async fn harness(sessions: Vec<Value>, snap: Value) -> Harness {

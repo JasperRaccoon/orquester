@@ -1,9 +1,10 @@
 //! Port of apps/daemon/src/mcp/tools/sessions.test.ts
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadItem, ThreadMessageRole};
+use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::result_bytes;
-use orq_mcp_3::mcp::fixtures::{self, chat_summary, shell_summary, stamp};
+use orq_mcp_3::mcp::fixtures::json::{accounts, activity, chat, head, message, place, providers, registry, snapshot, thread, turn, with};
+use orq_mcp_3::mcp::fixtures::{shell_summary, stamp};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, bus_event};
 use orq_mcp_catalog_1::mcp::catalog::contract::{AnyOrquesterTool, Audience, CallContext, CallTurn, NowFn, ScopeContext, ToolCaller};
 use orq_mcp_catalog_2::mcp::catalog::catalog_for;
@@ -15,7 +16,6 @@ use rt::json::{self, Map, Value};
 use rt::promise::{Deferred, after_microtasks};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Promise, Result, date, fs, time};
-use serde::Serialize;
 use serde_json::json;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -28,40 +28,8 @@ const PROFILES: &str = "/api/session-profiles";
 const CONVERSATIONS: &str = "/api/agents/conversations";
 const DIFF: &str = "/api/sessions/c1/turns/2/diff";
 
-// --- Fixtures as JSON, each with TS's `over` spread on it ---
-
-fn with(base: impl Serialize, over: Value) -> Value {
-    let mut base = json::to_value(&base);
-    json::spread(base.as_object_mut().unwrap(), &over);
-    base
-}
-
-fn chat(over: Value) -> Value {
-    with(chat_summary(), over)
-}
-
 fn shell() -> Value {
     json::to_value(&shell_summary())
-}
-
-fn snapshot(over: Value) -> Value {
-    with(fixtures::snapshot(), over)
-}
-
-fn head(over: Value) -> Value {
-    with(fixtures::head(), over)
-}
-
-fn turn(over: Value) -> Value {
-    with(fixtures::turn(), over)
-}
-
-fn message(role: ThreadMessageRole, text: &str, over: Value) -> Value {
-    with(ThreadItem::from(fixtures::message(role, text)), over)
-}
-
-fn activity(kind: &str, payload: Value, over: Value) -> Value {
-    with(ThreadItem::from(fixtures::activity(kind, payload)), over)
 }
 
 /// The summary of a chat in turn `id`.
@@ -70,38 +38,6 @@ fn running(id: &str, started: i64) -> Value {
 }
 
 // --- The fake routes every test shares ---
-
-fn registry() -> Value {
-    json!({ "shells": [], "ides": [], "fileExplorers": [], "browsers": [], "agents": [
-        { "id": "claude", "kind": "agent", "name": "Claude Code", "bin": ["claude"], "enabled": true, "installState": "idle", "chat": { "adapter": "claude" } },
-        { "id": "grok", "kind": "agent", "name": "Grok Build", "bin": ["grok"], "enabled": false, "installState": "idle", "chat": { "adapter": "grok" } }
-    ] })
-}
-
-fn providers() -> Value {
-    json!({ "hostInstanceId": "h", "providers": [{ "id": "claude", "refIds": ["claude"], "installed": true, "version": "2", "status": "ready",
-        "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
-        "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true,
-            "compaction": { "type": "slash-command", "command": "/compact" } },
-        "models": [
-            { "slug": "default", "name": "Default", "isDefault": true, "capabilities": { "optionDescriptors": [
-                { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] }
-            ] } },
-            { "slug": "haiku", "name": "Haiku", "capabilities": null },
-            // Not the default, and it takes options: an options-only change on it must keep it. (haiku takes none.)
-            { "slug": "opus", "name": "Opus", "capabilities": { "optionDescriptors": [
-                { "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "low", "label": "Low" }, { "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] },
-                { "id": "thinking", "label": "Thinking", "type": "boolean" }
-            ] } }
-        ] }] })
-}
-
-fn accounts() -> Value {
-    json!({ "accounts": [
-        { "id": "acc-1", "agent": "claude", "label": "jasperclaude", "email": null, "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) },
-        { "id": "acc-2", "agent": "codex", "label": "e@x.io", "email": "e@x.io", "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) }
-    ], "defaults": { "claude": "acc-1", "codex": "acc-2", "grok": null } })
-}
 
 /// `GET /api/session-profiles`: two profiles, one ready for Claude, one whose Claude preparation failed.
 fn profiles() -> Value {
@@ -183,15 +119,6 @@ async fn harness(sessions: Vec<Value>, snap: Value) -> Harness {
 
 async fn plain() -> Harness {
     harness(vec![chat(json!({})), shell()], snapshot(json!({}))).await
-}
-
-fn place(project_path: &str, session: Value) -> Value {
-    with(session, json!({ "projectPath": project_path, "cwd": project_path }))
-}
-
-fn thread(project_path: &str, snap: Value) -> DaemonResponse {
-    let head = place(project_path, snap["head"].clone());
-    ok(json!({ "kind": "snapshot", "thread": with(snap, json!({ "head": head })) }))
 }
 
 impl Harness {

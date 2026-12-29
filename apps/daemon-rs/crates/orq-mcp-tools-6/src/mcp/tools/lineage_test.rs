@@ -7,12 +7,12 @@ use super::lineage_family;
 use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_3::mcp::fixtures::json::{chat, with};
 use orq_mcp_3::mcp::fixtures::{chat_summary, head, snapshot, stamp, turn};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{CallContext, CallTurn, ScopeContext, ToolCaller};
 use rt::abort::AbortController;
 use rt::json::{self, Map, Value};
-use serde::Serialize;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -50,17 +50,6 @@ async fn fork_refused(args: Value, api: &Rc<FakeDaemonApi>, code: &str, texts: &
 
 fn reply(status: i64, body: Value) -> DaemonResponse {
     DaemonResponse { status, body }
-}
-
-/// `value` with `over`'s keys.
-fn with(value: impl Serialize, over: Value) -> Value {
-    let mut value = json::to_value(&value);
-    json::spread(value.as_object_mut().unwrap(), &over);
-    value
-}
-
-fn chat(over: Value) -> Value {
-    with(chat_summary(), over)
 }
 
 fn posts(api: &Rc<FakeDaemonApi>) -> Vec<Map<String, Value>> {

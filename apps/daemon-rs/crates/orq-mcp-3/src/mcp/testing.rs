@@ -9,8 +9,10 @@ use orq_contracts_1::mcp::daemon_api_contract::{
 };
 use orq_workflows_1::workflows::reference_index::{ReferenceIndexSource, WorkflowReferenceIndex};
 use rt::events::Subscription;
+use rt::fs::{MkdirOptions, sync};
 use rt::path::{basename, dirname};
 use rt::stream::{Bytes, Readable};
+use rt::testing::{TempDir, temp_dir};
 use rt::{LocalBoxFuture, Result, date, json, num, uri};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -346,6 +348,49 @@ pub fn head_from_thread_read(read: DaemonResponse, query: Option<&IndexMap<Strin
     let snapshot: ThreadSnapshotPayload = json::from_ref(thread).unwrap_or_else(|error| panic!("the thread route served no snapshot: {error}"));
     let query = thread_head_query_of(|name| query?.get(name).cloned());
     DaemonResponse { status: read.status, body: json::to_value(&thread_head_of(&snapshot, &query)) }
+}
+
+/// `realpath(mkdtemp(prefix))` with `dirs` in it, gone with the test.
+pub struct Root {
+    _dir: TempDir,
+    pub path: String,
+}
+impl Root {
+    pub fn new(prefix: &str, dirs: &[&str]) -> Self {
+        let dir = temp_dir(prefix);
+        let path = sync::realpath(dir.path()).unwrap();
+        let root = Self { _dir: dir, path };
+        for sub in dirs {
+            root.mkdir(sub);
+        }
+        root
+    }
+    pub fn join(&self, relative: &str) -> String {
+        format!("{}/{relative}", self.path)
+    }
+    pub fn mkdir(&self, relative: &str) {
+        sync::mkdir(&self.join(relative), MkdirOptions::RECURSIVE).unwrap();
+    }
+    /// `writeFile(join(root, relative), data)`; its directory exists.
+    pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) {
+        sync::write_file(&self.join(relative), data).unwrap();
+    }
+}
+
+/// The entries of a list.
+#[track_caller]
+pub fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// One string field of each entry of a list.
+pub fn pluck(entries: &Value, key: &str) -> Vec<String> {
+    list(entries).iter().map(|entry| text_of(entry, key)).collect()
+}
+
+/// A string field, "" when it is no string.
+pub fn text_of(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_owned()
 }
 
 /// [`serve_workflow_references`]' optional argument.
