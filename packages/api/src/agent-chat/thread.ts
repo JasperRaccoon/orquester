@@ -422,7 +422,7 @@ export type ThreadActivityTone = "info" | "tool" | "approval" | "error";
  *
  * The presentation resolver reads `tone`, `activityKind`, `status`, `turnId`,
  * `agentId`, `parentToolUseId` plus the top-level payload
- * fields, which `slim.ts` leaves untouched.
+ * fields, which `slim.ts` keeps (it only caps their strings).
  *
  * *T3: `orchestration.ts:641-650` (`OrchestrationThreadActivity`).*
  */
@@ -813,8 +813,8 @@ export interface ThreadSnapshotPayload {
 
 /**
  * The history boundary stamped on a snapshot. Until a client has loaded an older
- * page, it offers older turns only when `indexed` and `hasOlder` are both true
- * (or its own window evicted rows). `beforeCursor` is the opaque cursor of the
+ * page, it offers older turns only when `indexed` is true and either `hasOlder` is
+ * or its own window evicted rows. `beforeCursor` is the opaque cursor of the
  * FIRST older page (the turns just below the retained window — or, on a bounded
  * snapshot (`ThreadReadWindow` `"recent"`), just below the turns it kept whole).
  * The ordinals say which turns are missing ("turn 12 of 87"). `indexed: false`

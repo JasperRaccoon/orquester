@@ -586,7 +586,7 @@ rt::string_enum! {
 /// payload so the roster folds without decoding it.
 ///
 /// The presentation resolver reads `tone`, `activity_kind`, `status`, `turn_id`, `agent_id`, `parent_tool_use_id` plus the
-/// top-level payload fields, which `slim` leaves untouched.
+/// top-level payload fields, which `slim` keeps (it only caps their strings).
 ///
 /// Its JSON starts with `kind: "activity"`, which reading ignores: decode a [`ThreadItem`] to tell the two kinds apart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1298,7 +1298,7 @@ pub struct ThreadSnapshotPayload {
 rt::as_read!(ThreadSnapshotPayload);
 
 /// The history boundary stamped on a snapshot. Until a client has loaded an older page, it offers older turns only when
-/// `indexed` and `has_older` are both true (or its own window evicted rows). `before_cursor` is the opaque cursor of the FIRST
+/// `indexed` is true and either `has_older` is or its own window evicted rows. `before_cursor` is the opaque cursor of the FIRST
 /// older page (the turns just below the retained window, or, on a bounded snapshot (`ThreadReadWindow` `"recent"`), just below
 /// the turns it kept whole). The ordinals say which turns are missing ("turn 12 of 87"). `indexed: Some(false)` means the host
 /// has no usable index right now: nothing older can be offered, whatever the log holds.
