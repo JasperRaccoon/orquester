@@ -43,6 +43,7 @@ pub struct HttpRequest {
     /// `request.json()`.
     pub json: ReadJson,
 }
+
 const STANDALONE: &str = "_GET_stream";
 
 /// Where the answers to a request go.

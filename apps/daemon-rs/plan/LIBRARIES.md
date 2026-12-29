@@ -340,6 +340,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - Client-side ajv check of `structuredContent` (only its presence is checked, so a mismatch the SDK rejects passes)
 - OAuth `authProvider`, tasks, and `McpServer` resource, prompt and completion registration (low-level handlers work)
 - `createMessage`/`elicitInput` helpers, typed client methods for prompts, resources and completion (use `request`), the stdio process and WebSocket transports, and the legacy SSE server
+- `eventStore` (a `Last-Event-ID` is ignored) with `closeSSEStream`, `enforceStrictCapabilities`, `debouncedNotificationMethods`, client `listChanged` handlers, fallback handlers, `authInfo`, and changing or removing a registered tool
 
 ## claude-sdk
 `claude-sdk` is written and committed as c29e0ae3 and 749bf812, in `crates/claude-sdk`.
