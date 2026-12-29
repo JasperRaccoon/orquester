@@ -332,10 +332,10 @@ export class ActivityTracker {
 
   /**
    * The session's command exited: a finished process is something the user
-   * should look at, so it raises "finished" attention with a timestamp for the Attention Center. No
-   * push rides this — the "exit" cause is deliberately not one of the
-   * push-triggering causes, since a hook-reporting agent already pushed
-   * "finished" and a bell-only one already pushed its bell.
+   * should look at, so it raises "finished" attention with a timestamp for the
+   * Attention Center. No push rides this — the "exit" cause is deliberately not
+   * one of the push-triggering causes, since a hook-reporting agent already
+   * pushed "finished" and a bell-only one already pushed its bell.
    */
   noteExit(now: number = Date.now()): void {
     this.clearIdleTimer();
