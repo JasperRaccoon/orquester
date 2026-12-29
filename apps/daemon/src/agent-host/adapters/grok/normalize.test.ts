@@ -868,21 +868,17 @@ test("a resume clears `listed`: a snapshot without the resumed agent does not en
 });
 
 test("only grok_build's spawn_subagent launches a subagent; `background` is its background flag", () => {
-  const SPAWN = "spawn_subagent";
   const grok = normalizer();
   const elsewhere = grok.handleSessionUpdate(
     frame({
-      sessionUpdate: "tool_call",
-      toolCallId: "call-mcp",
-      title: "spawn_subagent",
-      rawInput: { prompt: "p" },
+      ...spawnStartUpdate("call-mcp", { prompt: "p" }),
       _meta: { "x.ai/tool": { ...SPAWN_META["x.ai/tool"], namespace: "mcp" } }
     })
   );
   assert.deepEqual(agentRows(elsewhere), [], "another namespace's tool of that name is not the CLI's");
   assert.equal(only(elsewhere, "item.started")[0]!.payload.itemType, "dynamic_tool_call");
   const bare = grok.handleSessionUpdate(
-    frame({ sessionUpdate: "tool_call", toolCallId: "call-b", title: SPAWN, rawInput: { prompt: "p" } })
+    frame({ sessionUpdate: "tool_call", toolCallId: "call-b", title: "spawn_subagent", rawInput: { prompt: "p" } })
   );
   assert.deepEqual(agentRows(bare), [], "no vendor block: no namespace to trust");
   const started = startedBy(grok, "call-s1", { prompt: "p", description: "d", is_background: true });

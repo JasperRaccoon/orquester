@@ -11,6 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HISTORICAL_RAW_SOURCE, ProviderThreadTurnSnapshot, RuntimeEvent, ThreadSnapshot, html_render_reference_of_activity_payload, slim_activity_payload,
 };
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::{JsonRpcFrame, agent_frames, read_capture};
+use orq_html_preview_1::agent_host::adapters::grok::testing::spawn_frames::spawn_start;
 use rt::json;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -379,15 +380,7 @@ fn a_replayed_shell_is_a_command_row_and_a_cut_call_failed() {
 #[test]
 fn a_replayed_spawn_subagent_call_is_a_launch_row() {
     let mut replay = Replay::default();
-    let spawn =
-        json!({ "version": 1, "name": "spawn_subagent", "kind": "other", "namespace": "grok_build", "label": "Spawn Subagent", "read_only": false });
-    replay.acp(&json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "call-spawn",
-        "title": "spawn_subagent",
-        "rawInput": { "description": "look around" },
-        "_meta": { "x.ai/tool": spawn },
-    }));
+    replay.acp(&spawn_start("call-spawn", json!({ "description": "look around" })));
     replay.acp(&json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-spawn", "status": "completed" }));
     replay.turn_completed("p1");
     assert_eq!(only(&replay.project(), "item.completed")[0]["payload"]["itemType"], "collab_agent_tool_call");

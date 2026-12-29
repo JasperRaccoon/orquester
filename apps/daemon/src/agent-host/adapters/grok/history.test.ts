@@ -27,6 +27,7 @@ import {
 } from "./history.ts";
 import { GrokNormalizer } from "./normalize.ts";
 import type { SessionNotification } from "./acp/_generated/schema.ts";
+import { spawnStart } from "./testing/spawn-frames.ts";
 
 function stamps(): { stamp: () => { eventId: string; createdAt: string } } {
   let n = 0;
@@ -404,13 +405,7 @@ test("a replayed shell is a command row; a call the replay never saw end is clos
 
 test("a replayed spawn_subagent call is an agent launch row", () => {
   const collector = new GrokHistoryCollector();
-  collector.observeAcpUpdate({
-    sessionUpdate: "tool_call",
-    toolCallId: "call-spawn",
-    title: "spawn_subagent",
-    rawInput: { description: "look around" },
-    _meta: { "x.ai/tool": { version: 1, name: "spawn_subagent", kind: "other", namespace: "grok_build", label: "Spawn Subagent", read_only: false } }
-  });
+  collector.observeAcpUpdate(spawnStart("call-spawn", { description: "look around" }));
   collector.observeAcpUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call-spawn", status: "completed" });
   collector.observeXaiUpdate({ sessionUpdate: "turn_completed", prompt_id: "p1" });
   const row = completedItems(project(collector.snapshotTurns()))[0];
