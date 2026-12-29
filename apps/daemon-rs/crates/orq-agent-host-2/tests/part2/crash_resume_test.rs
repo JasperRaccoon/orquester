@@ -273,6 +273,7 @@ async fn a_box_thread_resumes_in_its_box() {
     next.boot().await;
     assert_eq!(resumes_of(&next, &thread_id), 1);
     assert_eq!(next.adapter.last_start().unwrap().box_, Some(box_), "the session starts in the thread's box");
+    assert_eq!(*next.snapshots.overlays.borrow(), [""; 0], "this machine's skills around the project's path are not the chat's");
     next.stop().await.unwrap();
 }
 

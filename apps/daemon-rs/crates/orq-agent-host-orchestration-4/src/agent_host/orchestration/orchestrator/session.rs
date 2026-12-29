@@ -146,7 +146,7 @@ impl Core {
                 );
             }
             if !decision.restart || blocker.is_some() {
-                self.snapshots.ensure_workspace_snapshot(head.adapter, &head.cwd);
+                self.ensure_workspace_overlay(runtime, &head);
                 return Ok(bound.session);
             }
             self.logger.info(
@@ -360,6 +360,15 @@ impl Core {
         self.append_activity(runtime, warning).await
     }
 
+    /// The thread's per-cwd skills overlay, forked so it never delays a turn. boxes: what this machine has around a box project's path is not the
+    /// chat's, so a box thread asks for none.
+    fn ensure_workspace_overlay(&self, runtime: &ThreadRuntime, head: &ThreadHead) {
+        let boxed = runtime.launch.borrow().as_ref().is_some_and(|launch| launch.box_.is_some());
+        if !boxed {
+            self.snapshots.ensure_workspace_snapshot(head.adapter, &head.cwd);
+        }
+    }
+
     /// The version gate, the profile refresh and its lease, then the start itself.
     pub(crate) async fn start_session_now(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, head: Rc<ThreadHead>, start: SessionStart) -> Result<ProviderSession> {
         // An out-of-range CLI is refused with the required version in the message rather than started and allowed to fail on the first frame.
@@ -470,8 +479,7 @@ impl Core {
             origin: rt::Origin::new(),
         };
         self.persist_session(runtime, state, PersistSessionOptions { fresh_cursor: session.resume_cursor.is_some(), ..Default::default() }).await?;
-        // Forked off the session start so it never delays a turn.
-        self.snapshots.ensure_workspace_snapshot(head.adapter, &head.cwd);
+        self.ensure_workspace_overlay(runtime, &head);
         Ok(session)
     }
 

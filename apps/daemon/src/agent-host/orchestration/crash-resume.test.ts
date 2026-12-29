@@ -289,10 +289,13 @@ describe("crash-safe resume", () => {
     await first.stop();
 
     const next = hostFrom(2, { store: first.store, launchConfigs: first.launchConfigs, continuationEnabled: () => true });
+    const overlays: string[] = [];
+    next.snapshots.ensureWorkspaceSnapshot = (_adapterId, cwd) => void overlays.push(cwd);
     await next.orchestrator.reconcile();
     await next.settle();
     assert.equal(resumesOf(next, threadId).length, 1);
     assert.deepEqual(next.adapter.lastStart?.box, box, "the session starts in the thread's box");
+    assert.deepEqual(overlays, [], "this machine's skills around the project's path are not the chat's");
     await next.stop();
   });
 

@@ -102,6 +102,8 @@ pub struct TestThreadInput {
 pub struct StubSnapshotRegistry {
     /// Replaces `apply_usage_limits`, which does nothing by itself.
     pub on_usage_limits: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
+    /// Every cwd an overlay was asked for, in order.
+    pub overlays: RefCell<Vec<String>>,
     snapshots: RefCell<IndexMap<AgentAdapterId, Rc<ProviderSnapshot>>>,
 }
 impl StubSnapshotRegistry {
@@ -120,7 +122,9 @@ impl ProviderSnapshotRegistry for StubSnapshotRegistry {
     fn refresh(&self, adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Promise<Result<Rc<ProviderSnapshot>>> {
         Promise::resolved(self.get(adapter_id).ok_or_else(|| Error::new(format!("no snapshot for {}", adapter_id.as_str()))))
     }
-    fn ensure_workspace_snapshot(&self, _adapter_id: AgentAdapterId, _cwd: &str) {}
+    fn ensure_workspace_snapshot(&self, _adapter_id: AgentAdapterId, cwd: &str) {
+        self.overlays.borrow_mut().push(cwd.to_owned());
+    }
     fn apply_usage_limits(&self, adapter_id: AgentAdapterId, event: &RuntimeEvent) {
         if let Some(replacement) = self.on_usage_limits.get() {
             replacement(adapter_id, event);
