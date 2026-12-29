@@ -86,6 +86,7 @@ use orq_knowledge_linking_1::knowledge::linking::mykg_files::{
     read_failed_entry_ids,
 };
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger, invalid};
+use orq_knowledge_linking_1::knowledge::store::validate::head_units;
 use orq_root_5::ts_worker::start_ts_worker;
 use rt::date::Date;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, write_file_with};
@@ -718,9 +719,9 @@ async fn read_marker(dir: &str) -> Result<KnowledgeGraphExportMarker> {
     }
 }
 
-/// `text`'s first `max` characters, trimmed.
+/// `text`'s first `max` UTF-16 units without half a character, trimmed.
 fn cut(text: &str, max: usize) -> String {
-    str16::trim(&str16::slice(text, 0, max as i64)).to_owned()
+    str16::trim(&head_units(text, max)).to_owned()
 }
 
 /// The record fields, cut to this build's limits (the registry numbers a name that is taken).

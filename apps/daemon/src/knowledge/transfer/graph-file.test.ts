@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import yauzl from "yauzl";
+import { KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX } from "@orquester/api";
 import {
   KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE,
   emptyKnowledgeLinkingState,
@@ -341,6 +342,23 @@ test("a file made by hand cannot carry what an export leaves out: the saving cha
   }
   const read = parseKnowledgeLinkingState(JSON.parse(await readFile(join(dir, "state.json"), "utf8")));
   assert.deepEqual({ rebuild: read.rebuildRequested, resume: read.resumeSession, tokens: read.tokens.total, workers: read.workers }, { rebuild: false, resume: null, tokens: { in: 0, out: 0 }, workers: [] });
+});
+
+test("a graph's name, description and subject cut to this build's limits do not end in half an emoji", async (t) => {
+  const source = await sourceGraph(t);
+  const files = await unzip(await exported(source));
+  const cut = (max: number): string => "x".repeat(max - 1);
+  const long = (max: number): string => `${cut(max)}\u{1F600} and more`;
+  const graph = { name: long(KNOWLEDGE_GRAPH_NAME_MAX), description: long(KNOWLEDGE_GRAPH_DESCRIPTION_MAX), subject: long(KNOWLEDGE_GRAPH_SUBJECT_MAX), prompts: "neutral" };
+  const marker = { ...(JSON.parse(files.get(KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE)!) as Record<string, unknown>), graph };
+  const file = await zipOf(join(source.root, "long.zip"), { ...Object.fromEntries(files), [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify(marker) });
+  const unpacked = await unpackGraphFile({ file, dir: join(source.root, "unpacked"), now: NOW });
+  assert.deepEqual(unpacked.graph, {
+    name: cut(KNOWLEDGE_GRAPH_NAME_MAX),
+    description: cut(KNOWLEDGE_GRAPH_DESCRIPTION_MAX),
+    subject: cut(KNOWLEDGE_GRAPH_SUBJECT_MAX),
+    prompts: "neutral"
+  });
 });
 
 test("anything that is not a graph file this build reads refuses the whole file and leaves nothing unpacked", async (t) => {

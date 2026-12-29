@@ -7,7 +7,10 @@ use crate::knowledge::store::entry_file::parse_entry_file;
 use crate::knowledge::transfer::zip_writer::{ZipFileWriter, ZipFileWriterOptions};
 use futures::StreamExt;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{KnowledgeEntrySource, KnowledgeErrorCode, KnowledgeGraphPrompts, KnowledgeLinkState, KnowledgeSavedBy};
+use orq_api_5::api_pkg::{
+    KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX, KnowledgeEntrySource, KnowledgeErrorCode,
+    KnowledgeGraphPrompts, KnowledgeLinkState, KnowledgeSavedBy,
+};
 use orq_config_3::config_pkg::{
     KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE, KnowledgeLinkingStateRecord, empty_knowledge_linking_state, knowledge_graph_dir, knowledge_state_path,
     parse_knowledge_collections_config, parse_knowledge_linking_state, serialize_knowledge_linking_state,
@@ -505,6 +508,24 @@ async fn a_file_made_by_hand_cannot_carry_what_an_export_leaves_out() {
     assert_eq!(state.resume_session, None);
     assert_eq!((state.tokens.total.in_, state.tokens.total.out), (0, 0));
     assert!(state.workers.is_empty());
+}
+
+/// a graph's name, description and subject cut to this build's limits do not end in half an emoji
+#[rt::test]
+async fn a_graphs_fields_cut_to_the_limits_do_not_end_in_half_an_emoji() {
+    let source = source_graph(|_| ()).await;
+    let files = unzip(&exported(&source).await).await;
+    let cut = |max: usize| "x".repeat(max - 1);
+    let long = |max: usize| format!("{}\u{1F600} and more", cut(max));
+    let (name, description, subject) = (KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX);
+    let mut marker = json::parse(&files[MARKER]).unwrap();
+    marker["graph"] = json!({ "name": long(name), "description": long(description), "subject": long(subject), "prompts": "neutral" });
+    let file = zip_of(source.root.join("long.zip"), &with(&files, &[(MARKER, &json::stringify(&marker))])).await;
+    let graph = unpack(&file, &source.root.join("unpacked")).await.graph;
+    assert_eq!(
+        graph,
+        UnpackedGraphRecord { name: cut(name), description: cut(description), subject: cut(subject), prompts: KnowledgeGraphPrompts::Neutral }
+    );
 }
 
 #[rt::test]

@@ -111,6 +111,7 @@ import { parseEntryFile, serializeEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
 import { isTempName, readTextOrNull } from "../store/fs.ts";
 import { newKnowledgeCollectionId } from "../store/ids.ts";
+import { headUnits } from "../store/validate.ts";
 import { entryFileNames } from "./baseline.ts";
 import { ZipFileWriter, ZipTooLargeError, askWorker, type ZipItem } from "./zip-writer.ts";
 
@@ -576,14 +577,14 @@ async function readMarker(dir: string): Promise<KnowledgeGraphExportMarker> {
 
 /** The record fields, cut to this build's limits (the registry numbers a name that is taken). */
 function graphOf(marker: KnowledgeGraphExportMarker): UnpackedGraphFile["graph"] {
-  let name = oneLine(marker.graph.name).slice(0, KNOWLEDGE_GRAPH_NAME_MAX).trim();
+  let name = headUnits(oneLine(marker.graph.name), KNOWLEDGE_GRAPH_NAME_MAX).trim();
   if (name.length === 0 || KNOWLEDGE_GRAPH_ID_PATTERN.test(name)) name = "Imported graph";
   const prompts: KnowledgeGraphPrompts = marker.graph.prompts === KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS ? "original" : "neutral";
   return {
     name,
-    description: oneLine(marker.graph.description).slice(0, KNOWLEDGE_GRAPH_DESCRIPTION_MAX).trim(),
+    description: headUnits(oneLine(marker.graph.description), KNOWLEDGE_GRAPH_DESCRIPTION_MAX).trim(),
     // The original prompts take no subject.
-    subject: prompts === "original" ? "" : marker.graph.subject.replace(/\r\n?/g, "\n").trim().slice(0, KNOWLEDGE_GRAPH_SUBJECT_MAX).trim(),
+    subject: prompts === "original" ? "" : headUnits(marker.graph.subject.replace(/\r\n?/g, "\n").trim(), KNOWLEDGE_GRAPH_SUBJECT_MAX).trim(),
     prompts
   };
 }
