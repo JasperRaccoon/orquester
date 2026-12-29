@@ -7,15 +7,19 @@
 //! - Logins: OpenCode in a box works with API-key providers only. The host's `auth.json` never goes to the box; each API key in it rides the
 //!   server's `OPENCODE_CONFIG_CONTENT` (process env) as `provider.<id>.options.apiKey`. A provider signed in with OAuth refuses the launch
 //!   with a clear message: its refresh token must never leave the host.
-//! - MCP: the servers of the config files this server loads (the global dir and `OPENCODE_CONFIG_DIR`, a profile server's own ones) that must
-//!   run here are bridged through the same `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files.
+//! - MCP: the servers of the config files this server loads (the global dir, `OPENCODE_CONFIG`, `~/.opencode` and `OPENCODE_CONFIG_DIR`, a
+//!   profile server's own ones) that must run here are bridged through the same `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its
+//!   config files; the others ride it as they are configured.
+//! - Of the `OPENCODE_CONFIG` file and `~/.opencode` only the MCP servers reach the box: config sync keeps host paths, and the box's OpenCode
+//!   reads `~/.opencode` from the box's own home. Their agents, commands and plugins stay on the host.
 use indexmap::IndexMap;
+use orq_adapter_codex_3::agent_isolation::{OPENCODE_HOME_CONFIG_FILES, OPENCODE_TEST_HOME_ENV};
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterContext;
 use orq_agent_host_boxes_1::agent_host::boxes::box_env::BoxEnvResult;
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::{BoxLaunchError, BoxLaunchErrorCode};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::McpBridgeTarget;
-use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpServerSpec, open_code_mcp_spec};
+use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::open_code_mcp_spec;
 use orq_agent_host_store_1::agent_host::orchestration::version_gate::check_minimum_version;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AgentAdapterId};
@@ -124,7 +128,7 @@ fn parse_jsonc(text: &str) -> Option<Map<String, Value>> {
 }
 
 /// A config file whose `{env:VAR}` and `{file:path}` references are replaced in its text, as OpenCode itself does: a bridged server's
-/// definition never reaches it. A file that cannot be read keeps its reference.
+/// definition never reaches it. A file that cannot be read keeps its reference. `env` holds the variables they name.
 async fn read_config(path: &str, env: &Env, home: &str) -> Option<Map<String, Value>> {
     let raw = fs::read_file_to_string(path).await.ok()?;
     let text = rt::re!(r"\{env:([^}]+)\}", "g").replace_with(&raw, |found| env.get(found.str(1)).cloned().unwrap_or_default());
@@ -149,20 +153,34 @@ async fn read_config(path: &str, env: &Env, home: &str) -> Option<Map<String, Va
     parse_jsonc(&out)
 }
 
-/// The MCP servers of the config a server started with `env` loads: the files of the global dir, then those of `OPENCODE_CONFIG_DIR`,
-/// deep-merged in OpenCode's order (the project's own `opencode.json` lives in the box and runs there).
-async fn configured_mcp_servers(env: &Env, home: &str) -> Vec<McpServerSpec> {
+/// An `mcp` entry with `disabled` spelled as `enabled`, so a later file's switch wins over an earlier one's in either spelling.
+fn with_enabled_spelling(entry: &mut Value) {
+    let Some(entry) = entry.as_object_mut().filter(|entry| !entry.contains_key("enabled")) else { return };
+    if let Some(disabled) = entry.get("disabled").and_then(Value::as_bool) {
+        entry.shift_remove("disabled");
+        entry.insert("enabled".to_owned(), (!disabled).into());
+    }
+}
+
+/// The `mcp` entries of the config a server started with `env` loads, deep-merged in OpenCode's order (1.19.5): the files of the global dir,
+/// `OPENCODE_CONFIG`, `~/.opencode`, then `OPENCODE_CONFIG_DIR`. The project's own `opencode.json` lives in the box and runs there, as a
+/// relative `OPENCODE_CONFIG` does. `references`: the variables `{env:VAR}` reads.
+async fn configured_mcp_entries(env: &Env, home: &str, references: &Env) -> Map<String, Value> {
     let dirs = open_code_dirs(env, home);
     let mut files: Vec<String> = ["config.json", "opencode.json", "opencode.jsonc"].iter().map(|name| join(&[&dirs.config, name])).collect();
-    if let Some(extra) = &dirs.extra_config {
-        files.extend(["opencode.json", "opencode.jsonc"].iter().map(|name| join(&[extra, name])));
+    files.extend(env.get("OPENCODE_CONFIG").filter(|file| is_absolute(file)).cloned());
+    let opencode_home = env.get(OPENCODE_TEST_HOME_ENV).filter(|home| !home.is_empty()).map_or(home, String::as_str);
+    for dir in [Some(join(&[opencode_home, ".opencode"])), dirs.extra_config].iter().flatten() {
+        files.extend(OPENCODE_HOME_CONFIG_FILES.iter().map(|name| join(&[dir, name])));
     }
-    let mut config = Map::new();
+    let mut entries = Map::new();
     for file in files {
-        merge(&mut config, &read_config(&file, env, home).await.unwrap_or_default());
+        let config = read_config(&file, references, home).await;
+        let Some(Value::Object(mut mcp)) = config.and_then(|mut config| config.shift_remove("mcp")) else { continue };
+        mcp.values_mut().for_each(with_enabled_spelling);
+        merge(&mut entries, &mcp);
     }
-    let servers = config.get("mcp").and_then(Value::as_object);
-    servers.into_iter().flatten().filter_map(|(name, entry)| open_code_mcp_spec(name, entry)).collect()
+    entries
 }
 
 /// The host's `auth.json`. No `Debug`: it holds API keys.
@@ -264,9 +282,18 @@ async fn box_server(launch: Rc<BoxLaunch>, host_env: Env, home: String, api_keys
 
 /// [`OpenCodeBoxServer::config_content`].
 async fn box_config(launch: Rc<BoxLaunch>, server_env: Env, home: String, provider: Map<String, Value>) -> Result<OpenCodeBoxConfig> {
-    let specs = configured_mcp_servers(&server_env, &home).await;
+    let entries = configured_mcp_entries(&server_env, &home, &server_env).await;
+    let specs: Vec<_> = entries.iter().filter_map(|(name, entry)| open_code_mcp_spec(name, entry)).collect();
     let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Caller).await?;
     let mut mcp = Map::new();
+    if !plan.in_box.is_empty() || !plan.direct.is_empty() {
+        // The box may lack the file that names one, or hold it with its values blanked. It runs there, so its references name the box's
+        // variables: never a credential the box env leaves out.
+        let mut entries = configured_mcp_entries(&server_env, &home, &launch.env(&server_env).env).await;
+        for server in plan.in_box.iter().chain(&plan.direct) {
+            mcp.extend(entries.shift_remove(&server.name).map(|entry| (server.name.clone(), entry)));
+        }
+    }
     for server in &plan.bridged {
         let command: Vec<&String> = [&server.command].into_iter().chain(&server.args).collect();
         let mut local = json!({ "type": "local", "command": command, "enabled": true });

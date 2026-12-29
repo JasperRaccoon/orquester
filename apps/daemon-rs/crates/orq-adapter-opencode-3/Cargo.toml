@@ -8,6 +8,7 @@ rt.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 jsonc.workspace = true
+orq-adapter-codex-3.workspace = true
 orq-adapter-opencode-1.workspace = true
 orq-adapter-opencode-2.workspace = true
 orq-agent-host-boxes-1.workspace = true

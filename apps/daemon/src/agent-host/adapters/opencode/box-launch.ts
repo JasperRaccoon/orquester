@@ -11,10 +11,14 @@
  *   `OPENCODE_CONFIG_CONTENT` (process env) as `provider.<id>.options.apiKey`.
  *   A provider signed in with OAuth refuses the launch with a clear message —
  *   its refresh token must never leave the host.
- * - MCP: the servers of the config files this server loads (the global dir and
- *   `OPENCODE_CONFIG_DIR`, a profile server's own ones) that must run here are
- *   bridged through the same `OPENCODE_CONFIG_CONTENT`, which OpenCode merges
- *   over its config files.
+ * - MCP: the servers of the config files this server loads (the global dir,
+ *   `OPENCODE_CONFIG`, `~/.opencode` and `OPENCODE_CONFIG_DIR`, a profile server's
+ *   own ones) that must run here are bridged through the same
+ *   `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over its config files; the
+ *   others ride it as they are configured.
+ * - Of the `OPENCODE_CONFIG` file and `~/.opencode` only the MCP servers reach the
+ *   box: config sync keeps host paths, and the box's OpenCode reads `~/.opencode`
+ *   from the box's own home. Their agents, commands and plugins stay on the host.
  */
 
 import { readFile } from "node:fs/promises";
@@ -24,6 +28,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 import { isRecord } from "@orquester/config/json";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
+import { OPENCODE_HOME_CONFIG_FILES, OPENCODE_TEST_HOME_ENV } from "../../../agent-isolation/opencode-home.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
 import { BoxLaunchError } from "../../boxes/errors.ts";
 import { openCodeMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
@@ -77,7 +82,7 @@ async function readJsonc(path: string, expand = async (text: string) => text): P
 /**
  * A config file whose `{env:VAR}` and `{file:path}` references are replaced in its text, as OpenCode
  * itself does: a bridged server's definition never reaches it. A file that cannot be read keeps
- * its reference.
+ * its reference. `env` holds the variables they name.
  */
 function readConfig(path: string, env: Record<string, string>, home: string): Promise<Record<string, unknown> | null> {
   return readJsonc(path, async (raw) => {
@@ -95,21 +100,37 @@ function readConfig(path: string, env: Record<string, string>, home: string): Pr
   });
 }
 
+/** An `mcp` entry with `disabled` spelled as `enabled`, so a later file's switch wins over an earlier one's in either spelling. */
+function withEnabledSpelling(entry: unknown): unknown {
+  if (!isRecord(entry) || entry.enabled !== undefined || typeof entry.disabled !== "boolean") return entry;
+  const { disabled, ...rest } = entry;
+  return { ...rest, enabled: !disabled };
+}
+
 /**
- * The MCP servers of the config a server started with `env` loads: the files of the global dir, then
- * those of `OPENCODE_CONFIG_DIR`, deep-merged in OpenCode's order (the project's own
- * `opencode.json` lives in the box and runs there).
+ * The `mcp` entries of the config a server started with `env` loads, deep-merged in OpenCode's order
+ * (1.19.5): the files of the global dir, `OPENCODE_CONFIG`, `~/.opencode`, then `OPENCODE_CONFIG_DIR`.
+ * The project's own `opencode.json` lives in the box and runs there, as a relative
+ * `OPENCODE_CONFIG` does. `references`: the variables `{env:VAR}` reads.
  */
-async function configuredMcpServers(env: Record<string, string>, home: string): Promise<McpServerSpec[]> {
+async function configuredMcpEntries(
+  env: Record<string, string>,
+  home: string,
+  references: Record<string, string>
+): Promise<Record<string, unknown>> {
   const dirs = openCodeDirs(env, home);
   const files = ["config.json", "opencode.json", "opencode.jsonc"].map((name) => join(dirs.config, name));
-  if (dirs.extraConfig !== null) files.push(join(dirs.extraConfig, "opencode.json"), join(dirs.extraConfig, "opencode.jsonc"));
-  let config: Record<string, unknown> = {};
-  for (const file of files) config = mergeRecords(config, (await readConfig(file, env, home)) ?? {});
-  return Object.entries(isRecord(config.mcp) ? config.mcp : {}).flatMap(([name, entry]) => {
-    const spec = openCodeMcpSpec(name, entry);
-    return spec === null ? [] : [spec];
-  });
+  if (env.OPENCODE_CONFIG !== undefined && isAbsolute(env.OPENCODE_CONFIG)) files.push(env.OPENCODE_CONFIG);
+  for (const dir of [join(env[OPENCODE_TEST_HOME_ENV] || home, ".opencode"), dirs.extraConfig]) {
+    if (dir !== null) files.push(...OPENCODE_HOME_CONFIG_FILES.map((name) => join(dir, name)));
+  }
+  let entries: Record<string, unknown> = {};
+  for (const file of files) {
+    const mcp = (await readConfig(file, references, home))?.mcp;
+    if (!isRecord(mcp)) continue;
+    entries = mergeRecords(entries, Object.fromEntries(Object.entries(mcp).map(([name, entry]) => [name, withEnabledSpelling(entry)])));
+  }
+  return entries;
 }
 
 /**
@@ -183,9 +204,18 @@ export async function prepareOpenCodeBoxServer(input: {
         const serverEnv = { ...hostEnv };
         for (const name of spec.unsetEnv) delete serverEnv[name];
         Object.assign(serverEnv, spec.env);
-        const specs = await configuredMcpServers(serverEnv, home);
+        const specs = Object.entries(await configuredMcpEntries(serverEnv, home, serverEnv)).flatMap(
+          ([name, entry]) => openCodeMcpSpec(name, entry) ?? []
+        );
         const plan = await launch.bridgeMcpServers(specs, { owner: "caller" });
         const mcp: Record<string, unknown> = {};
+        const unbridged = [...plan.inBox, ...plan.direct];
+        if (unbridged.length > 0) {
+          // The box may lack the file that names one, or hold it with its values blanked. It runs there,
+          // so its references name the box's variables: never a credential the box env leaves out.
+          const entries = await configuredMcpEntries(serverEnv, home, launch.env(serverEnv).env);
+          for (const server of unbridged) mcp[server.name] = entries[server.name];
+        }
         for (const server of plan.bridged) {
           const local = { type: "local", command: [server.command, ...server.args], enabled: true };
           if (server.target.transport === "stdio") {

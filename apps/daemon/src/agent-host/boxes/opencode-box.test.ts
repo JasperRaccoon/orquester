@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+
+import { boxMcpSettingsPath, withRunInBox } from "@orquester/config";
 
 import { localBoxConnection } from "../../boxes/testing.ts";
 import { createFakeContext } from "../adapters/codex/testing.ts";
-import { prepareOpenCodeBoxServer } from "../adapters/opencode/box-launch.ts";
+import { prepareOpenCodeBoxServer, type OpenCodeBoxServerSpec } from "../adapters/opencode/box-launch.ts";
 import { OpenCodeServerPool } from "../adapters/opencode/server.ts";
 import { makePeer } from "../adapters/opencode/testing/peer.ts";
 import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../host-protocol.ts";
@@ -77,6 +79,29 @@ function boxPool() {
   return { pool, abort };
 }
 
+/** The host commands the bridged servers of a config content's `mcp` run, by name. */
+async function hostCommands(appdir: string, boxId: string, mcp: unknown): Promise<Record<string, string>> {
+  const commands: Record<string, string> = {};
+  for (const [name, { command }] of Object.entries((mcp ?? {}) as Record<string, { command?: string[] }>)) {
+    const target = (await readMcpBridgeEntry(appdir, boxId, command?.[2] ?? ""))?.target;
+    if (target?.transport === "stdio") commands[name] = target.command;
+  }
+  return commands;
+}
+
+/** The `mcp` of the config content a box server with `spec` would start with, and the host commands it bridges. */
+async function configuredMcp({ appdir, connection, fake, box, hostEnv }: Awaited<ReturnType<typeof setup>>, spec: Partial<OpenCodeBoxServerSpec> = {}) {
+  const server = await prepareOpenCodeBoxServer({
+    context: fake.context,
+    start: { threadId: "t1", home: { kind: "system", path: hostEnv.HOME }, cwd: hostEnv.HOME, box },
+    hostEnv
+  });
+  const { content, release } = await server.configContent({ env: {}, unsetEnv: [], ...spec });
+  const commands = await hostCommands(appdir, connection.boxId, content.mcp);
+  await release();
+  return { mcp: content.mcp as Record<string, unknown>, commands };
+}
+
 /** Starts a box server the way a chat does and answers the host commands its config content bridges, by name. */
 async function bridgedCommands(
   { appdir, connection, fake, box, hostEnv }: Awaited<ReturnType<typeof setup>>,
@@ -91,12 +116,8 @@ async function bridgedCommands(
     });
     const handle = await pool.acquire(hostEnv.HOME, chat.serverPool, server);
     const reported = await handle.client(hostEnv.HOME).get<{ OPENCODE_CONFIG_CONTENT: string }>("/__peer/env", { label: "peer env", timeoutMs: 10_000 });
-    const { mcp = {} } = JSON.parse(reported?.OPENCODE_CONFIG_CONTENT ?? "{}") as { mcp?: Record<string, { command: string[] }> };
-    const commands: Record<string, string> = {};
-    for (const [name, { command }] of Object.entries(mcp)) {
-      const target = (await readMcpBridgeEntry(appdir, connection.boxId, command[2]!))?.target;
-      if (target?.transport === "stdio") commands[name] = target.command;
-    }
+    const { mcp } = JSON.parse(reported?.OPENCODE_CONFIG_CONTENT ?? "{}") as { mcp?: unknown };
+    const commands = await hostCommands(appdir, connection.boxId, mcp);
     handle.release();
     return commands;
   } finally {
@@ -182,6 +203,58 @@ test("a profile chat's OpenCode in a box is bridged the profile's MCP servers, n
       serverPool: { key: "profile:p1", env: { XDG_CONFIG_HOME: join(preparedDir, "xdg"), OPENCODE_CONFIG_DIR: join(preparedDir, "opencode") } }
     });
     assert.deepEqual(commands, { tracker: "tracker-mcp" });
+  } finally {
+    s.peer.cleanup();
+  }
+});
+
+test("OpenCode in a box is bridged the servers of the OPENCODE_CONFIG file and of ~/.opencode, merged between the global dir and OPENCODE_CONFIG_DIR", async (t) => {
+  const s = await setup(t, {});
+  const homeDir = join(s.hostEnv.HOME, ".opencode");
+  const extraDir = join(s.appdir, "extra");
+  const custom = join(s.appdir, "custom.json");
+  await mkdir(homeDir);
+  await mkdir(extraDir);
+  await writeFile(custom, JSON.stringify({ mcp: { github: localServer("custom-gh"), a: localServer("custom"), b: localServer("custom") } }), "utf8");
+  await writeFile(join(homeDir, "opencode.jsonc"), JSON.stringify({ mcp: { a: localServer("home"), b: localServer("home") } }), "utf8");
+  await writeFile(join(extraDir, "opencode.json"), JSON.stringify({ mcp: { b: localServer("extra") } }), "utf8");
+  Object.assign(s.hostEnv, { OPENCODE_CONFIG: custom, OPENCODE_CONFIG_DIR: extraDir });
+  try {
+    assert.deepEqual((await configuredMcp(s)).commands, { github: "custom-gh", a: "home", b: "extra" });
+    const elsewhere = { env: { OPENCODE_TEST_HOME: s.appdir }, unsetEnv: ["OPENCODE_CONFIG"] };
+    assert.deepEqual((await configuredMcp(s, elsewhere)).commands, { github: "gh-mcp", b: "extra" });
+  } finally {
+    s.peer.cleanup();
+  }
+});
+
+test("OpenCode in a box is handed the servers that are not bridged, with the box's variables in their references", async (t) => {
+  const s = await setup(t, {});
+  await mkdir(join(s.hostEnv.HOME, ".opencode"));
+  const docs = { type: "remote", url: "https://docs.example.com/mcp" };
+  const linter = { type: "local", command: ["lint-mcp"], environment: { TOKEN: "{env:GITHUB_TOKEN}", MODE: "{env:LINT_MODE}" } };
+  await writeFile(join(s.hostEnv.HOME, ".opencode", "opencode.json"), JSON.stringify({ mcp: { docs, linter } }), "utf8");
+  await mkdir(dirname(boxMcpSettingsPath(s.appdir)), { recursive: true });
+  await writeFile(boxMcpSettingsPath(s.appdir), JSON.stringify(withRunInBox({}, "opencode", "linter", true)), "utf8");
+  Object.assign(s.hostEnv, { GITHUB_TOKEN: "ghp_host_only", LINT_MODE: "strict" });
+  try {
+    const { docs: direct, linter: inBox } = (await configuredMcp(s)).mcp;
+    assert.deepEqual(direct, docs);
+    assert.deepEqual(inBox, { ...linter, environment: { TOKEN: "", MODE: "strict" } });
+  } finally {
+    s.peer.cleanup();
+  }
+});
+
+test("an OpenCode server switched on or off by a later config file follows that file, in either spelling", async (t) => {
+  const s = await setup(t, {});
+  const globalDir = join(s.hostEnv.XDG_CONFIG_HOME, "opencode");
+  const earlier = { github: { enabled: false }, off: { ...localServer("off-mcp"), enabled: true }, on: { ...localServer("on-mcp"), enabled: false } };
+  const later = { off: { disabled: true }, on: { disabled: false } };
+  await writeFile(join(globalDir, "opencode.json"), JSON.stringify({ mcp: earlier }), "utf8");
+  await writeFile(join(globalDir, "opencode.jsonc"), JSON.stringify({ mcp: later }), "utf8");
+  try {
+    assert.deepEqual((await configuredMcp(s)).commands, { on: "on-mcp" });
   } finally {
     s.peer.cleanup();
   }

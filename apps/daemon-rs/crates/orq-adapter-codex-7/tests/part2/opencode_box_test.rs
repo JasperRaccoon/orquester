@@ -6,7 +6,7 @@ use orq_adapter_codex_7::agent_host::adapters::codex::testing::{FakeContext, cre
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeRequestOptions;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::{Peer, make_peer};
 use orq_adapter_opencode_3::agent_host::adapters::opencode::box_launch::{
-    OpenCodeBoxConfig, OpenCodeBoxStart, PrepareOpenCodeBoxServerInput, prepare_open_code_box_server,
+    OpenCodeBoxConfig, OpenCodeBoxServerSpec, OpenCodeBoxStart, PrepareOpenCodeBoxServerInput, prepare_open_code_box_server,
 };
 use orq_adapter_opencode_3::agent_host::adapters::opencode::server::{OpenCodeServerPool, OpenCodeServerPoolOptions};
 use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
@@ -16,9 +16,11 @@ use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile, HostThreadServerPool};
 use orq_boxes_1::boxes::contracts::BoxConnection;
 use orq_boxes_client_1::boxes::testing::LocalBoxConnection;
+use orq_config_3::config_pkg::box_mcp::with_run_in_box;
+use orq_config_3::config_pkg::box_mcp_settings_path;
 use rt::abort::AbortController;
 use rt::fs::sync;
-use rt::path::join;
+use rt::path::{dirname, join};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Env, Error, json};
 use serde_json::{Value, json};
@@ -98,6 +100,27 @@ fn box_pool() -> (Rc<OpenCodeServerPool>, AbortController) {
     (pool, abort)
 }
 
+/// The host commands the bridged servers of a config content's `mcp` run, by name.
+async fn host_commands(s: &Setup, mcp: &Value) -> Value {
+    let mut commands = json!({});
+    for (name, server) in mcp.as_object().into_iter().flatten() {
+        let Some(server_id) = server["command"][2].as_str() else { continue };
+        let entry = read_mcp_bridge_entry(&s.appdir, s.connection.box_id(), server_id).await.unwrap();
+        commands[name] = json::to_value(&entry.target)["command"].take();
+    }
+    commands
+}
+
+/// The `mcp` of the config content a box server with `spec` would start with, and the host commands it bridges.
+async fn configured_mcp(s: &Setup, spec: OpenCodeBoxServerSpec) -> (Value, Value) {
+    let server = prepare_open_code_box_server(s.input(&s.home)).await.unwrap();
+    let config = server.config_content(spec).await.unwrap();
+    let mcp = config.content["mcp"].clone();
+    let commands = host_commands(s, &mcp).await;
+    config.release().await;
+    (mcp, commands)
+}
+
 /// Starts a box server the way a chat does and answers the host commands its config content bridges, by name.
 async fn bridged_commands(s: &Setup, profile: Option<HostThreadProfile>, server_pool: Option<HostThreadServerPool>) -> Value {
     let (pool, abort) = box_pool();
@@ -109,11 +132,7 @@ async fn bridged_commands(s: &Setup, profile: Option<HostThreadProfile>, server_
     options.label = Some("peer env".to_owned());
     let reported: Value = handle.client(&s.home, None).get("/__peer/env", options).await.unwrap();
     let content = json::parse(reported["OPENCODE_CONFIG_CONTENT"].as_str().unwrap_or("{}")).unwrap();
-    let mut commands = json!({});
-    for (name, server) in content["mcp"].as_object().into_iter().flatten() {
-        let entry = read_mcp_bridge_entry(&s.appdir, s.connection.box_id(), server["command"][2].as_str().unwrap()).await.unwrap();
-        commands[name] = json::to_value(&entry.target)["command"].take();
-    }
+    let commands = host_commands(s, &content["mcp"]).await;
     handle.release();
     pool.stop_all().await.unwrap();
     abort.abort();
@@ -206,6 +225,66 @@ async fn a_profile_chat_in_a_box_is_bridged_the_profiles_mcp_servers() {
     let profile = HostThreadProfile { profile_id: "p1".to_owned(), revision: "1".to_owned(), prepared_dir };
     let server_pool = HostThreadServerPool { key: "profile:p1".to_owned(), env: Some(env), unset_env: None };
     assert_eq!(bridged_commands(&s, Some(profile), Some(server_pool)).await, json!({ "tracker": "tracker-mcp" }));
+    s.peer.cleanup();
+}
+
+/// OpenCode in a box is bridged the servers of the OPENCODE_CONFIG file and of ~/.opencode, merged between the global dir and OPENCODE_CONFIG_DIR
+#[rt::test]
+async fn open_code_in_a_box_is_bridged_the_servers_of_the_other_config_files() {
+    let mut s = setup(json!({}));
+    let (extra_dir, custom) = (s.appdir.join("extra"), s.appdir.join("custom.json"));
+    mkdirs(&extra_dir);
+    mkdirs(&s.home.join(".opencode"));
+    let servers = |servers: Value| json!({ "mcp": servers });
+    write_json(&custom, &servers(json!({ "github": local_server("custom-gh"), "a": local_server("custom"), "b": local_server("custom") })));
+    write_json(&s.home.join(".opencode/opencode.jsonc"), &servers(json!({ "a": local_server("home"), "b": local_server("home") })));
+    write_json(&join(&[&extra_dir, "opencode.json"]), &servers(json!({ "b": local_server("extra") })));
+    s.host_env.insert("OPENCODE_CONFIG".to_owned(), custom);
+    s.host_env.insert("OPENCODE_CONFIG_DIR".to_owned(), extra_dir);
+    let (_, commands) = configured_mcp(&s, OpenCodeBoxServerSpec::default()).await;
+    assert_eq!(commands, json!({ "github": "custom-gh", "a": "home", "b": "extra" }));
+    let elsewhere = OpenCodeBoxServerSpec {
+        env: [("OPENCODE_TEST_HOME".to_owned(), s.appdir.to_string())].into_iter().collect(),
+        unset_env: vec!["OPENCODE_CONFIG".to_owned()],
+    };
+    assert_eq!(configured_mcp(&s, elsewhere).await.1, json!({ "github": "gh-mcp", "b": "extra" }));
+    s.peer.cleanup();
+}
+
+/// OpenCode in a box is handed the servers that are not bridged, with the box's variables in their references
+#[rt::test]
+async fn open_code_in_a_box_is_handed_the_servers_that_are_not_bridged() {
+    let mut s = setup(json!({}));
+    mkdirs(&s.home.join(".opencode"));
+    let docs = json!({ "type": "remote", "url": "https://docs.example.com/mcp" });
+    let linter =
+        json!({ "type": "local", "command": ["lint-mcp"], "environment": { "TOKEN": "{env:GITHUB_TOKEN}", "MODE": "{env:LINT_MODE}" } });
+    write_json(&s.home.join(".opencode/opencode.json"), &json!({ "mcp": { "docs": docs, "linter": linter } }));
+    let settings = box_mcp_settings_path(&s.appdir);
+    mkdirs(&dirname(&settings));
+    write_json(&settings, &with_run_in_box(&json!({}), "opencode", "linter", true));
+    s.host_env.insert("GITHUB_TOKEN".to_owned(), "ghp_host_only".to_owned());
+    s.host_env.insert("LINT_MODE".to_owned(), "strict".to_owned());
+    let (mcp, _) = configured_mcp(&s, OpenCodeBoxServerSpec::default()).await;
+    assert_eq!(mcp["docs"], docs);
+    let in_box = json!({ "type": "local", "command": ["lint-mcp"], "environment": { "TOKEN": "", "MODE": "strict" } });
+    assert_eq!(mcp["linter"], in_box);
+    s.peer.cleanup();
+}
+
+/// an OpenCode server switched on or off by a later config file follows that file, in either spelling
+#[rt::test]
+async fn an_open_code_server_follows_the_switch_of_the_later_file() {
+    let s = setup(json!({}));
+    let earlier = json!({
+        "github": { "enabled": false },
+        "off": { "type": "local", "command": ["off-mcp"], "enabled": true },
+        "on": { "type": "local", "command": ["on-mcp"], "enabled": false }
+    });
+    let later = json!({ "off": { "disabled": true }, "on": { "disabled": false } });
+    write_json(&s.xdg.join("config/opencode/opencode.json"), &json!({ "mcp": earlier }));
+    write_json(&s.xdg.join("config/opencode/opencode.jsonc"), &json!({ "mcp": later }));
+    assert_eq!(configured_mcp(&s, OpenCodeBoxServerSpec::default()).await.1, json!({ "on": "on-mcp" }));
     s.peer.cleanup();
 }
 
