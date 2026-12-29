@@ -173,6 +173,7 @@ export class MachineRegistry implements MachineAccessPort {
   private pairing: MachinePairingPort | null = null;
   private wake: MachineWakePort | null = null;
   private sshAccess: MachineSshAccessPort | null = null;
+  private unsubscribeSshAccess: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private lastPublished: string | null = null;
   private lastPolicies: string | null = null;
@@ -230,7 +231,9 @@ export class MachineRegistry implements MachineAccessPort {
   }
 
   setSshAccess(port: MachineSshAccessPort | null): void {
+    this.unsubscribeSshAccess?.();
     this.sshAccess = port;
+    this.unsubscribeSshAccess = port?.onChange(() => this.queueRebuild()) ?? null;
     this.lastSshEntries = null;
     this.rebuild();
   }

@@ -484,6 +484,31 @@ async fn the_include_setting_adds_one_line_and_removes_exactly_it() {
     agent_ssh.stop().await;
 }
 
+/// "listeners hear when a machine alias starts or stops working, and when its command changes"
+#[rt::test]
+async fn listeners_hear_when_a_machine_alias_or_its_command_changes() {
+    let World { dir, home, registry, hub, agent_ssh, .. } = setup().await;
+    registry.set(StoredBox { purpose: "machine".into(), provider: "byo".into(), machine_name: Some("Jasper".into()), thread_id: Some(None), ..record("m1") });
+    agent_ssh.start().await.unwrap();
+    agent_ssh.sync_machines(vec![MachineSshAccessEntry { machine_id: "ts:jasper".into(), box_id: "m1".into(), alias: "jasper".into() }]).await;
+    let heard: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+    let first: Deferred<()> = Deferred::new();
+    let (commands, ssh, once) = (heard.clone(), agent_ssh.clone(), first.clone());
+    let listening = agent_ssh.on_change(Rc::new(move || {
+        commands.borrow_mut().push(ssh.machine_alias_for("m1", None).map(|alias| alias.command));
+        once.resolve(());
+    }));
+    hub.add(&built_in_server_box("m1", dir.path(), 1));
+    hub.set_connected("m1", true);
+    first.promise().await;
+    agent_ssh.set_include_enabled(true).await;
+    agent_ssh.sync_machines(vec![]).await;
+    listening.off();
+    let by_config = format!("ssh -F {} orq-jasper", managed_ssh_config_path(&home, "jasper"));
+    assert_eq!(*heard.borrow(), [Some(by_config), Some("ssh orq-jasper".into()), None]);
+    agent_ssh.stop().await;
+}
+
 /// "after a restart a live alias keeps its name and key, served before its box reconnects"
 #[rt::test]
 async fn after_a_restart_a_live_alias_keeps_its_name_and_key() {

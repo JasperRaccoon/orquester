@@ -139,6 +139,7 @@ pub struct MachineRegistry {
     pairing: RefCell<Option<Rc<dyn MachinePairingPort>>>,
     wake: RefCell<Option<Rc<dyn MachineWakePort>>>,
     ssh_access: RefCell<Option<Rc<dyn MachineSshAccessPort>>>,
+    unsubscribe_ssh_access: RefCell<Option<Subscription>>,
     /// Registration number → listener, in insertion order.
     listeners: RefCell<IndexMap<u64, Rc<dyn Fn()>>>,
     next_listener: Cell<u64>,
@@ -175,6 +176,7 @@ impl MachineRegistry {
             pairing: RefCell::default(),
             wake: RefCell::default(),
             ssh_access: RefCell::default(),
+            unsubscribe_ssh_access: RefCell::default(),
             listeners: RefCell::default(),
             next_listener: Cell::new(0),
             last_published: RefCell::default(),
@@ -243,6 +245,17 @@ impl MachineRegistry {
     }
     /// Wire (or unwire) the machine-level agent SSH aliases.
     pub fn set_ssh_access(&self, port: Option<Rc<dyn MachineSshAccessPort>>) {
+        let this = self.this.clone();
+        let changed = port.as_ref().map(|port| {
+            port.on_change(Rc::new(move || {
+                if let Some(this) = this.upgrade() {
+                    this.queue_rebuild();
+                }
+            }))
+        });
+        if let Some(before) = self.unsubscribe_ssh_access.replace(changed) {
+            before.off();
+        }
         self.ssh_access.replace(port);
         self.last_ssh_entries.replace(None);
         self.rebuild();

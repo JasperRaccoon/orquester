@@ -337,6 +337,26 @@ test("the Include setting adds one line on top of ~/.ssh/config and removes exac
   assert.equal((await stat(config)).mode & 0o777, 0o600);
 });
 
+test("listeners hear when a machine alias starts or stops working, and when its command changes", async (t) => {
+  const { dir, home, registry, hub, agentSsh } = await setup(t);
+  registry.set(record("m1", { purpose: "machine", provider: "byo", machineName: "Jasper", threadId: null }));
+  await agentSsh.start();
+  await agentSsh.syncMachines([{ machineId: "ts:jasper", boxId: "m1", alias: "jasper" }]);
+  const heard: (string | undefined)[] = [];
+  const first = new Promise<void>((resolve) => {
+    agentSsh.onChange(() => {
+      heard.push(agentSsh.machineAliasFor("m1", null)?.command);
+      resolve();
+    });
+  });
+  hub.connections.set("m1", builtInServerBox(t, "m1", dir, 1));
+  hub.setConnected("m1", true);
+  await first;
+  await agentSsh.setIncludeEnabled(true);
+  await agentSsh.syncMachines([]);
+  assert.deepEqual(heard, [`ssh -F ${managedSshConfigPath(home, "jasper")} orq-jasper`, "ssh orq-jasper", undefined]);
+});
+
 test("after a restart a live alias keeps its name and key, served before its box reconnects", async (t) => {
   const port = await echoServer(t);
   const first = await setup(t);

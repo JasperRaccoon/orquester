@@ -67,7 +67,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_root_1::shell_quote::shell_word;
 use rt::crypto::random_hex;
-use rt::events::Subscription;
+use rt::events::{Emitter, Subscription};
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::process::{ExecException, ExecFileOptions, exec_file};
 use rt::promise::tick;
@@ -303,6 +303,7 @@ pub struct AgentSsh {
     /// The chat list is loaded: `chats.is_open` is believed (before, every chat counts as open).
     chats_known: Cell<bool>,
     unsubscribers: RefCell<Vec<Subscription>>,
+    changes: Emitter<()>,
     files: RefCell<Promise<()>>,
     /// Aliases are issued one at a time over all boxes, so that no two of them choose the same name.
     issuing: RefCell<Promise<()>>,
@@ -331,6 +332,7 @@ impl AgentSsh {
             machines_synced: Cell::default(),
             chats_known: Cell::default(),
             unsubscribers: RefCell::default(),
+            changes: Emitter::new(),
             files: RefCell::new(Promise::resolved(())),
             issuing: RefCell::new(Promise::resolved(())),
             include_active: Cell::default(),
@@ -367,6 +369,9 @@ impl AgentSsh {
             Err(error) => self.warn("agent SSH: the Include setting could not be read; leaving ~/.ssh/config alone", &error, json!({})),
         }
         self.recover().await?;
+        if !self.aliases.borrow().is_empty() {
+            self.changes.emit(&());
+        }
         let this = self.this.clone();
         let proxy = SshProxyServer::new(SshProxyServerOptions {
             socket_path: ssh_proxy_socket_path(&self.deps.base_dir),
@@ -541,6 +546,11 @@ impl AgentSsh {
     pub async fn set_include_enabled(&self, enabled: bool) {
         let this = self.rc();
         rt::spawn(async move { this.apply_include(enabled).await }).await;
+    }
+
+    /// An alias started or stopped working, or the command that opens it changed.
+    pub fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.changes.on(move |()| listener())
     }
 
     // The proxy (socket and project-box forwards)
@@ -784,6 +794,9 @@ impl AgentSsh {
     /// Forget an alias on this host: its config, key and pin. The box side follows in [`Self::sync_box`].
     async fn revoke_on_host(&self, alias: &Rc<Alias>) -> Result<()> {
         self.aliases.borrow_mut().shift_remove(&alias.key);
+        if alias.ready.get() {
+            self.changes.emit(&());
+        }
         let files = [managed_ssh_config_path(&self.deps.home, &alias.name), alias.key_path.clone(), format!("{}.pub", alias.key_path)];
         self.serial_files(async move {
             for file in &files {
@@ -825,7 +838,9 @@ impl AgentSsh {
                 Vec::new()
             }
         };
+        let mut changed = false;
         for alias in &aliases {
+            let was_ready = alias.ready.get();
             alias.user.replace(Some(connection.sys().user.clone()));
             alias.host_keys.replace(host_keys.clone());
             alias.via.set(via);
@@ -834,6 +849,10 @@ impl AgentSsh {
                 alias.ready.set(false);
                 self.warn("agent SSH: an alias config could not be written", &error, json!({ "boxId": box_id }));
             }
+            changed |= alias.ready.get() != was_ready;
+        }
+        if changed {
+            self.changes.emit(&());
         }
         Ok(())
     }
@@ -1231,6 +1250,7 @@ impl AgentSsh {
                 self.warn(&format!("agent SSH: the Include line could not be {change} ~/.ssh/config"), &error, json!({}));
             }
         }
+        self.changes.emit(&());
     }
 
     /// Host file work, one at a time in the order asked.
@@ -1324,5 +1344,8 @@ impl MachineSshAccessPort for MachineSshAccess {
     }
     fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias> {
         self.0.alias_for(thread_id, box_id).map(|AgentSshAliasInfo { alias, command }| MachineSshAlias { alias, command })
+    }
+    fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.0.on_change(listener)
     }
 }

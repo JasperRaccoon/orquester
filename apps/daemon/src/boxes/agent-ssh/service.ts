@@ -236,6 +236,7 @@ export class AgentSsh {
   /** The chat list is loaded: `chats.isOpen` is believed (before, every chat counts as open). */
   private chatsKnown = false;
   private readonly unsubscribers: (() => void)[] = [];
+  private readonly changeListeners = new Set<() => void>();
   private files: Promise<void> = Promise.resolve();
   /** Aliases are issued one at a time over all boxes, so that no two of them choose the same name. */
   private issuing: Promise<void> = Promise.resolve();
@@ -271,6 +272,7 @@ export class AgentSsh {
     // Both ways: a line left by a run whose removal failed goes too (a file without it is not written).
     if (include !== null) await this.setIncludeEnabled(include);
     await this.recover();
+    if (this.aliases.size > 0) this.changed();
     const proxy = new SshProxyServer({
       socketPath: sshProxySocketPath(this.deps.baseDir),
       open: (request) => this.openProxy(request),
@@ -413,6 +415,17 @@ export class AgentSsh {
     } catch (error) {
       this.warn(`agent SSH: the Include line could not be ${enabled ? "added to" : "removed from"} ~/.ssh/config`, error);
     }
+    this.changed();
+  }
+
+  /** An alias started or stopped working, or the command that opens it changed. Returns the unsubscribe. */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => void this.changeListeners.delete(listener);
+  }
+
+  private changed(): void {
+    for (const listener of [...this.changeListeners]) listener();
   }
 
   // -------------------------------------------------------------------------
@@ -589,6 +602,7 @@ export class AgentSsh {
   /** Forget an alias on this host: its config, key and pin. The box side follows in {@link syncBox}. */
   private async revokeOnHost(alias: Alias): Promise<void> {
     this.aliases.delete(alias.key);
+    if (alias.ready) this.changed();
     await this.serialFiles(async () => {
       await rm(managedSshConfigPath(this.deps.home, alias.name), { force: true });
       await rm(alias.keyPath, { force: true });
@@ -644,7 +658,9 @@ export class AgentSsh {
       this.warn("agent SSH: the box side could not be set up; its aliases are not offered until it reconnects", error, { boxId });
       hostKeys = [];
     }
+    let changed = false;
     for (const alias of aliases) {
+      const wasReady = alias.ready;
       alias.user = connection.sys.user;
       alias.hostKeys = hostKeys;
       alias.via = via;
@@ -653,7 +669,9 @@ export class AgentSsh {
         alias.ready = false;
         this.warn("agent SSH: an alias config could not be written", error, { boxId });
       });
+      if (alias.ready !== wasReady) changed = true;
     }
+    if (changed) this.changed();
   }
 
   /** Phase 1: `~/.ssh/authorized_keys` of the work user holds exactly `aliases`' lines among this box's tagged ones. */
@@ -951,10 +969,11 @@ function labelOf(record: StoredBox): string {
 }
 
 /** The machines registry's port onto the agent SSH service (`machines/ports.ts`). */
-export function createMachineSshAccess(agentSsh: Pick<AgentSsh, "syncMachines" | "machineAliasFor" | "aliasFor">): MachineSshAccessPort {
+export function createMachineSshAccess(agentSsh: Pick<AgentSsh, "syncMachines" | "machineAliasFor" | "aliasFor" | "onChange">): MachineSshAccessPort {
   return {
     sync: (entries) => agentSsh.syncMachines(entries),
     machineAlias: (boxId, threadId) => agentSsh.machineAliasFor(boxId, threadId),
-    chatAlias: (threadId, boxId) => agentSsh.aliasFor(threadId, boxId)
+    chatAlias: (threadId, boxId) => agentSsh.aliasFor(threadId, boxId),
+    onChange: (listener) => agentSsh.onChange(listener)
   };
 }

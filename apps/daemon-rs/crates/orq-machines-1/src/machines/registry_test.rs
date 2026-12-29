@@ -88,6 +88,8 @@ fn named(name: &'static str) -> impl FnOnce(&mut StoredBox) {
 struct Harness {
     dir: TempDir,
     boxes: Rc<Boxes>,
+    /// The payloads of `machines.changed`.
+    published: Rc<RefCell<Vec<MachinesResponse>>>,
     status: Rc<RefCell<Value>>,
 }
 struct Opened {
@@ -105,12 +107,13 @@ impl Harness {
                 released: RefCell::default(),
                 changes: Emitter::new(),
             }),
+            published: Rc::default(),
             status: Rc::new(RefCell::new(json::parse(&fixture("machines/fixtures/localapi-status.json")).unwrap())),
         }
     }
     async fn open(&self) -> Opened {
         let store = MachinePolicyStore::new(MachinePolicyStoreOptions { path: machines_store_path(&self.dir), logger: Some(silent()) });
-        let status = self.status.clone();
+        let (status, published) = (self.status.clone(), self.published.clone());
         let registry = MachineRegistry::new(MachineRegistryDeps {
             store: store.clone(),
             boxes: self.boxes.clone(),
@@ -121,7 +124,7 @@ impl Harness {
                 })),
                 cli: Some(Rc::new(|| Box::pin(async { Err(Error::new("unused")) }))),
             }),
-            publish: Rc::new(|_| {}),
+            publish: Rc::new(move |payload| published.borrow_mut().push(payload)),
             now: None,
             logger: Some(silent()),
             poll_ms: Some(3_600_000),
@@ -259,18 +262,25 @@ async fn states_follow_the_link_and_the_peer() {
 }
 
 #[derive(Default)]
-struct Synced(RefCell<Vec<Vec<MachineSshAccessEntry>>>, Cell<bool>);
+struct Synced {
+    entries: RefCell<Vec<Vec<MachineSshAccessEntry>>>,
+    ready: Cell<bool>,
+    changes: Emitter<()>,
+}
 #[async_trait(?Send)]
 impl MachineSshAccessPort for Synced {
     async fn sync(&self, entries: Vec<MachineSshAccessEntry>) -> Result<()> {
-        self.0.borrow_mut().push(entries);
+        self.entries.borrow_mut().push(entries);
         Ok(())
     }
     fn machine_alias(&self, box_id: &str, _thread_id: Option<&str>) -> Option<MachineSshAlias> {
-        self.1.get().then(|| MachineSshAlias { alias: "orq-jasper".into(), command: format!("ssh -F {box_id}.conf orq-jasper") })
+        self.ready.get().then(|| MachineSshAlias { alias: "orq-jasper".into(), command: format!("ssh -F {box_id}.conf orq-jasper") })
     }
     fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias> {
         Some(MachineSshAlias { alias: "orq-lent".into(), command: format!("ssh -F {thread_id}-{box_id}.conf orq-lent") })
+    }
+    fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.changes.on(move |()| listener())
     }
 }
 
@@ -393,13 +403,15 @@ async fn policy_effects_reach_the_box_and_its_alias() {
     let free = change(Some(MachineVisibility::Free), Some(PartialMachineCapabilities { commands: Some(true), ..NOTHING }));
     registry.update_policy(JASPER, free).await.unwrap();
     assert_eq!(get(&registry, JASPER).unwrap().ssh_alias, None, "no alias before it works");
-    synced.1.set(true);
-    let jasper = get(&registry, JASPER).unwrap();
+    synced.ready.set(true);
+    synced.changes.emit(&());
+    after_microtasks(1).await;
+    let jasper = h.published.borrow().last().unwrap().machines.iter().find(|machine| machine.id == JASPER).cloned().unwrap();
     assert_eq!((jasper.ssh_alias.as_deref(), jasper.ssh_command.as_deref()), (Some("orq-jasper"), Some("ssh -F byo-jasper.conf orq-jasper")));
     let entry = MachineSshAccessEntry { machine_id: JASPER.into(), box_id: "byo-jasper".into(), alias: "jasper".into() };
-    assert_eq!(synced.0.borrow().last(), Some(&vec![entry]));
+    assert_eq!(synced.entries.borrow().last(), Some(&vec![entry]));
     registry.update_policy(JASPER, change(None, Some(PartialMachineCapabilities { commands: Some(false), ..NOTHING }))).await.unwrap();
-    assert_eq!(synced.0.borrow().last(), Some(&vec![]), "turning SSH off revokes the alias");
+    assert_eq!(synced.entries.borrow().last(), Some(&vec![]), "turning SSH off revokes the alias");
     let view = registry.list(&agent).machines;
     assert_eq!(view.iter().map(|machine| machine.id.as_str()).collect::<Vec<_>>(), [JASPER], "still visible for its other uses");
     assert!(!view.iter().any(|machine| machine.self_ == Some(true)), "the daemon's own host is never listed to agents");

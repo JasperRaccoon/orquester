@@ -68,6 +68,8 @@ pub trait MachineSshAccessPort {
     fn machine_alias(&self, box_id: &str, thread_id: Option<&str>) -> Option<MachineSshAlias>;
     /// The chat's own alias of a box lent to it; `None` when it has none (yet).
     fn chat_alias(&self, thread_id: &str, box_id: &str) -> Option<MachineSshAlias>;
+    /// An alias started or stopped working, or its command changed.
+    fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription;
 }
 
 /// Who a wake is for. The owner's own wake may be sent by any of their connected machines; an agent's (`agent`) never by a Hidden one, and its

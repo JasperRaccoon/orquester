@@ -69,6 +69,8 @@ export interface MachineSshAccessPort {
   machineAlias(boxId: string, threadId: string | null): MachineSshAlias | null;
   /** The chat's own alias of a box lent to it; null when it has none (yet). */
   chatAlias(threadId: string, boxId: string): MachineSshAlias | null;
+  /** An alias started or stopped working, or its command changed. Returns the unsubscribe. */
+  onChange(listener: () => void): () => void;
 }
 
 /**

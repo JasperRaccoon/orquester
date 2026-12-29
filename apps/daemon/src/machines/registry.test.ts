@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { setImmediate as immediate } from "node:timers/promises";
+import type { MachinesResponse } from "@orquester/api";
 
 import { machinesStorePath, type StoredBox } from "@orquester/config";
 
@@ -60,6 +62,8 @@ class Boxes implements MachineBoxSource {
 interface Harness {
   dir: string;
   boxes: Boxes;
+  /** The payloads of `machines.changed`. */
+  published: MachinesResponse[];
   status: { BackendState: string; Self: unknown; Peer: Record<string, Record<string, unknown>> };
   open(): Promise<{ registry: MachineRegistry; store: MachinePolicyStore }>;
 }
@@ -68,6 +72,7 @@ async function harness(t: test.TestContext): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), "orq-machines-"));
   const status = structuredClone(JSON.parse(readFileSync(new URL("./fixtures/localapi-status.json", import.meta.url), "utf8")));
   const boxes = new Boxes();
+  const published: MachinesResponse[] = [];
   const opened: MachineRegistry[] = [];
   t.after(async () => {
     for (const registry of opened) await registry.stop();
@@ -76,6 +81,7 @@ async function harness(t: test.TestContext): Promise<Harness> {
   return {
     dir,
     boxes,
+    published,
     status,
     async open() {
       const store = new MachinePolicyStore({ path: machinesStorePath(dir), logger: { warn: () => undefined, error: () => undefined } });
@@ -83,7 +89,7 @@ async function harness(t: test.TestContext): Promise<Harness> {
         store,
         boxes,
         readTailnet: createTailnetReader({ localApi: async () => JSON.stringify(status), cli: () => Promise.reject(new Error("unused")) }),
-        publish: () => undefined,
+        publish: (payload) => void published.push(payload),
         pollMs: 3_600_000,
         logger: { warn: () => undefined }
       });
@@ -246,10 +252,15 @@ test("policy effects: the device switch reaches the box, Hidden refuses the box 
   const { registry } = await h.open();
   const synced: MachineSshAccessEntry[][] = [];
   let ready = false;
+  let aliasChanged!: () => void;
   registry.setSshAccess({
     sync: async (entries) => void synced.push([...entries]),
     machineAlias: (boxId) => (ready ? { alias: "orq-jasper", command: `ssh -F ${boxId}.conf orq-jasper` } : null),
-    chatAlias: (threadId, boxId) => ({ alias: "orq-lent", command: `ssh -F ${threadId}-${boxId}.conf orq-lent` })
+    chatAlias: (threadId, boxId) => ({ alias: "orq-lent", command: `ssh -F ${threadId}-${boxId}.conf orq-lent` }),
+    onChange: (listener) => {
+      aliasChanged = listener;
+      return () => undefined;
+    }
   });
   let notified = 0;
   registry.onChange(() => (notified += 1));
@@ -276,7 +287,9 @@ test("policy effects: the device switch reaches the box, Hidden refuses the box 
   await registry.updatePolicy(JASPER, { visibility: "free", capabilities: { commands: true } });
   assert.equal(registry.get(JASPER)?.sshAlias, undefined, "no alias before it works");
   ready = true;
-  const { sshAlias, sshCommand } = registry.get(JASPER)!;
+  aliasChanged();
+  await immediate();
+  const { sshAlias, sshCommand } = h.published.at(-1)!.machines.find((machine) => machine.id === JASPER)!;
   assert.deepEqual([sshAlias, sshCommand], ["orq-jasper", "ssh -F byo-jasper.conf orq-jasper"]);
   assert.deepEqual(synced.at(-1), [{ machineId: JASPER, boxId: "byo-jasper", alias: "jasper" }]);
   await registry.updatePolicy(JASPER, { capabilities: { commands: false } });
