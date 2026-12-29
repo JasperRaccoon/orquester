@@ -8,7 +8,7 @@
 
 /**
  * EUR → USD for providers that bill in euros (Hetzner, IONOS, OVH, Scaleway,
- * Exoscale, UpCloud). A constant on purpose: prices are estimates shown before
+ * UpCloud). A constant on purpose: prices are estimates shown before
  * renting, and a fixed rate keeps them stable between page loads. ECB reference
  * rate, rounded, as of 2026-10-19.
  */

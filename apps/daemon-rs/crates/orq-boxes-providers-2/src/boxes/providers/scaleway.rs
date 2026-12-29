@@ -36,15 +36,16 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::entries;
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{entries, iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{
+    ProviderHttpError, ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_request,
+};
 use orq_boxes_providers_1::boxes::providers::price_tables::{
     SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR, eur_to_usd, round_usd,
 };
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, abortable_delay, assert_kind, base_size_id, instance_ref, is_gpu_kind, is_managed_name,
-    is_not_found, iso_or_null, items, managed_box_id, number, offers_by_regional_price, present, read, ref_string, require_credential, shown,
-    sort_sizes, spread, validate_with,
+    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, assert_kind, base_size_id, box_id_from_tags, is_gpu_kind, is_managed_name, items,
+    managed_box_id, number, offers_by_regional_price, read, ref_string, require_credential, sort_sizes, spread, validate_with,
 };
 use rt::abort::AbortSignal;
 use rt::json::{get, get_str, truthy_opt};
@@ -269,10 +270,6 @@ fn block_volume_ids(server: &Value) -> Vec<String> {
         .collect()
 }
 
-fn box_id_from_tags(tags: &[Value]) -> Option<&str> {
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
-}
-
 fn has_box_tag(tags: &[Value]) -> bool {
     tags.iter().any(|tag| tag == BOX_TAG_KEY)
 }
@@ -291,9 +288,6 @@ async fn resolve_image(
     image: &str,
     options: &ProviderCallOptions,
 ) -> Result<String> {
-    if is_uuid(image) {
-        return Ok(image.to_owned());
-    }
     let query = format!("image_label={}&zone={}&type=instance_sbs", encode_uri_component(image), encode_uri_component(zone));
     let candidates = list_pages(credentials, &format!("{API}/marketplace/v2/local-images?{query}"), "local_images", options).await?;
     for entry in &candidates {
@@ -700,7 +694,7 @@ impl BoxProviderAdapter for ScalewayAdapter {
         }
 
         Ok(ProviderCreateResult {
-            ref_: instance_ref([
+            ref_: object([
                 ("serverId", server.and_then(|server| server.get("id")).cloned()),
                 ("zone", Some(zone.into())),
                 ("volumeIds", Some(volume_ids.into())),
@@ -782,14 +776,14 @@ impl BoxProviderAdapter for ScalewayAdapter {
                 continue;
             }
             managed.push(ProviderManagedInstance {
-                ref_: instance_ref([
+                ref_: object([
                     ("serverId", server.get("id").cloned()),
                     ("zone", server.get("zone").cloned()),
                     ("volumeIds", Some(block_volume_ids(server).into())),
                 ]),
-                box_id: managed_box_id(box_id_from_tags(tags), &name),
+                box_id: managed_box_id(box_id_from_tags(server.get("tags")), &name),
                 name,
-                created_at: iso_or_null(server.get("creation_date"))?,
+                created_at: iso_time(server.get("creation_date"))?,
                 state: map_state(server.get("state")),
             });
         }
@@ -798,13 +792,13 @@ impl BoxProviderAdapter for ScalewayAdapter {
             for volume in entry.volumes.iter().filter(|volume| !held.contains(&shown(volume.get("id")))) {
                 let name = shown(volume.get("name"));
                 managed.push(ProviderManagedInstance {
-                    ref_: instance_ref([
+                    ref_: object([
                         ("zone", Some(present(volume.get("zone")).cloned().unwrap_or_else(|| entry.zone.into()))),
                         ("volumeIds", Some(json!([volume.get("id")]))),
                     ]),
-                    box_id: managed_box_id(box_id_from_tags(volume_tags(volume)), &name),
+                    box_id: managed_box_id(box_id_from_tags(volume.get("tags")), &name),
                     name,
-                    created_at: iso_or_null(volume.get("created_at"))?,
+                    created_at: iso_time(volume.get("created_at"))?,
                     // Billing with no server: a live record holding it is destroyed, an orphan swept.
                     state: ProviderInstanceState::Error,
                 });

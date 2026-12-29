@@ -6,7 +6,7 @@
 use indexmap::IndexMap;
 use std::sync::LazyLock;
 
-/// EUR → USD for providers that bill in euros (Hetzner, IONOS, OVH, Scaleway, Exoscale, UpCloud). A constant on purpose: prices are
+/// EUR → USD for providers that bill in euros (Hetzner, IONOS, OVH, Scaleway, UpCloud). A constant on purpose: prices are
 /// estimates shown before renting, and a fixed rate keeps them stable between page loads. ECB reference rate, rounded, as of
 /// 2026-10-19.
 pub const EUR_TO_USD: f64 = 1.16;

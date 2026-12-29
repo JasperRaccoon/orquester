@@ -14,10 +14,9 @@
 //! labels: the marker is the pod name `orq-<boxId>` plus an `ORQUESTER_BOX_ID`
 //! env var.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, checked_iso_time, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, sort_by_price, str, text, text_or_null,
-    throw_if_aborted, validate_with,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, shown, sort_by_price, str, text_or_null, validate_with,
 };
-use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
+use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request};
 use async_trait::async_trait;
 use futures::FutureExt;
 use indexmap::IndexMap;
@@ -146,10 +145,10 @@ fn sizes_for(gpus: &[Value], cloud: RunpodCloud) -> Result<Vec<BoxSizeOffer>> {
             continue;
         }
         let Some(price) = hourly(num(json::get(gpu, &["price", key]))) else { continue };
-        let info = BoxGpuInfo { model: text(gpu.get("name")), count: 1, vram_gb: num(gpu.get("memory")) };
-        let data_centers = list(gpu.get("dataCenters"), "dataCenters")?.iter().filter(|dc| available(dc)).map(|dc| text(dc.get("id")));
+        let info = BoxGpuInfo { model: shown(gpu.get("name")), count: 1, vram_gb: num(gpu.get("memory")) };
+        let data_centers = list(gpu.get("dataCenters"), "dataCenters")?.iter().filter(|dc| available(dc)).map(|dc| shown(dc.get("id")));
         sizes.push(BoxSizeOffer {
-            id: format!("{key}:{}", text(gpu.get("id"))),
+            id: format!("{key}:{}", shown(gpu.get("id"))),
             label: gpu_size_label(&info, GpuSizeLabelExtras { note: Some(format!("{label} cloud")), ..Default::default() }),
             // RunPod sizes the pod's vCPU and RAM per GPU at placement; they are known once it exists.
             vcpu: 0.0,
@@ -262,9 +261,8 @@ impl BoxProviderAdapter for RunpodAdapter {
         let RunpodSize { cloud, gpu_id } = parse_runpod_size(&request.size)?;
         let image = request.image.as_deref().unwrap_or(RUNPOD_DEFAULT_IMAGE);
         let min_cuda_version = RUNPOD_IMAGES.iter().find(|candidate| candidate.id == image).and_then(|image| image.min_cuda_version);
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
         let mut env = request.bootstrap.env.clone();
-        env.insert("ORQUESTER_BOX_ID".into(), box_id.clone());
+        env.insert("ORQUESTER_BOX_ID".into(), request.box_id.clone());
         let placed = !request.region.is_empty() && request.region != RUNPOD_ANY_REGION;
         let gpu = object([("id", Some(json!(gpu_id))), ("count", Some(json!(1))), ("minCudaVersion", min_cuda_version.map(Value::from))]);
         let body = object([
@@ -359,7 +357,7 @@ impl BoxProviderAdapter for RunpodAdapter {
         let mut managed = vec![];
         let mut cursor: Option<String> = None;
         loop {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let after = cursor.map(|cursor| format!("&cursor={}", encode_uri_component(&cursor))).unwrap_or_default();
             let request = ProviderRequest { url: format!("{API}/pods?limit=500{after}"), headers: headers(credentials)?, ..Default::default() };
             let data = provider_request(PROVIDER, request, options).await?.data;
@@ -374,7 +372,7 @@ impl BoxProviderAdapter for RunpodAdapter {
                     ]),
                     name: name.to_owned(),
                     box_id: str(json::get(pod, &["env", "ORQUESTER_BOX_ID"])).map(str::to_owned).or_else(|| box_id_from_instance_name(name)),
-                    created_at: checked_iso_time(pod.get("createdAt"))?,
+                    created_at: iso_time(pod.get("createdAt"))?,
                     state: pod_state(json::get_str(pod, &["status"])),
                 });
             }

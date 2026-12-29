@@ -233,19 +233,15 @@ async function availability(credentials: ProviderCredentials, zone: string, opti
   return levels;
 }
 
-async function listServers(
-  credentials: ProviderCredentials,
-  zone: string,
-  query: string,
-  options: ProviderCallOptions
-): Promise<ScalewayServer[]> {
-  const servers: ScalewayServer[] = [];
-  await forEachPage(credentials, zoneUrl(zone, `/servers?${query}`), options, (data) => {
-    const page = (data as { servers?: ScalewayServer[] }).servers ?? [];
-    servers.push(...page);
+/** Every page's `data[key] ?? []`. */
+async function listPages<T>(credentials: ProviderCredentials, url: string, key: string, options: ProviderCallOptions): Promise<T[]> {
+  const all: T[] = [];
+  await forEachPage(credentials, url, options, (data) => {
+    const page = (data as Record<string, T[] | undefined>)[key] ?? [];
+    all.push(...page);
     return page.length;
   });
-  return servers;
+  return all;
 }
 
 /** Server types a kind may use: GPU types only for linux-gpu, never the `-WIN` licence types. */
@@ -321,14 +317,8 @@ async function resolveImage(
   image: string,
   options: ProviderCallOptions
 ): Promise<string> {
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(image)) return image;
   const query = `image_label=${encodeURIComponent(image)}&zone=${encodeURIComponent(zone)}&type=instance_sbs`;
-  const candidates: MarketplaceLocalImage[] = [];
-  await forEachPage(credentials, `${API}/marketplace/v2/local-images?${query}`, options, (data) => {
-    const page = (data as { local_images?: MarketplaceLocalImage[] }).local_images ?? [];
-    candidates.push(...page);
-    return page.length;
-  });
+  const candidates = await listPages<MarketplaceLocalImage>(credentials, `${API}/marketplace/v2/local-images?${query}`, "local_images", options);
   const match = candidates.find((entry) => entry.compatible_commercial_types.includes(commercialType));
   if (!match) throw new ProviderInputError(PROVIDER, `image ${image} is not available for ${commercialType} in ${zone}`);
   return match.id;
@@ -369,13 +359,9 @@ async function remainingVolumes(credentials: ProviderCredentials, zone: string, 
 
 /** Tagged volumes in a zone that no server holds: leftovers of a destroy cut off before its volume went. */
 async function looseVolumes(credentials: ProviderCredentials, zone: string, options: ProviderCallOptions): Promise<ScalewayBlockVolume[]> {
-  const volumes: ScalewayBlockVolume[] = [];
   const query = `project_id=${encodeURIComponent(projectId(credentials))}&tags=${encodeURIComponent(BOX_TAG_KEY)}`;
-  await forEachPage(credentials, `${API}/block/v1/zones/${encodeURIComponent(zone)}/volumes?${query}`, options, (data) => {
-    const page = (data as { volumes?: ScalewayBlockVolume[] }).volumes ?? [];
-    volumes.push(...page);
-    return page.length;
-  });
+  const url = `${API}/block/v1/zones/${encodeURIComponent(zone)}/volumes?${query}`;
+  const volumes = await listPages<ScalewayBlockVolume>(credentials, url, "volumes", options);
   return volumes.filter(
     (volume) =>
       (volume.tags ?? []).includes(BOX_TAG_KEY) &&
@@ -533,15 +519,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
           return { zone: zone.id, types, levels };
         })
       ),
-      (async () => {
-        const all: MarketplaceImage[] = [];
-        await forEachPage(credentials, `${API}/marketplace/v2/images?arch=x86_64`, options, (data) => {
-          const page = (data as { images?: MarketplaceImage[] }).images ?? [];
-          all.push(...page);
-          return page.length;
-        });
-        return all;
-      })()
+      listPages<MarketplaceImage>(credentials, `${API}/marketplace/v2/images?arch=x86_64`, "images", options)
     ]);
 
     // Per type: the price in each zone that stocks it, and one representative definition.
@@ -720,7 +698,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
     const perZone = await Promise.all(
       ZONES.map(async (zone) => ({
         zone: zone.id,
-        servers: await listServers(credentials, zone.id, query, options),
+        servers: await listPages<ScalewayServer>(credentials, zoneUrl(zone.id, `/servers?${query}`), "servers", options),
         volumes: await looseVolumes(credentials, zone.id, options)
       }))
     );

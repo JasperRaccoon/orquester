@@ -28,7 +28,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { gpuSizeLabel, hourly, isNotFound, isoTime, num, requireCredential, str, throwIfAborted, validateWith } from "./gpu-common.ts";
+import { gpuSizeLabel, hourly, isNotFound, isoTime, num, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { boxIdFromInstanceName, providerRequest } from "./http.ts";
 
 const PROVIDER = "RunPod";
@@ -223,7 +223,6 @@ export const runpodAdapter: BoxProviderAdapter = {
     const { cloud, gpuId } = parseRunpodSize(request.size);
     const image = request.image ?? RUNPOD_DEFAULT_IMAGE;
     const minCudaVersion = RUNPOD_IMAGES.find((candidate) => candidate.id === image)?.minCudaVersion ?? null;
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
     const body = {
       name: request.name,
       image,
@@ -234,7 +233,7 @@ export const runpodAdapter: BoxProviderAdapter = {
       // Exec form: the image's own start script (sshd, Jupyter) is replaced by the bootstrap.
       entrypoint: request.bootstrap.containerCommand,
       cmd: [],
-      env: { ...request.bootstrap.env, ORQUESTER_BOX_ID: boxId },
+      env: { ...request.bootstrap.env, ORQUESTER_BOX_ID: request.boxId },
       ports: [],
       startSsh: false,
       startJupyter: false
@@ -285,7 +284,7 @@ export const runpodAdapter: BoxProviderAdapter = {
     const managed: ProviderManagedInstance[] = [];
     let cursor: string | null = null;
     do {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       const url: string = `${API}/pods?limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
       const response = await providerRequest<RunpodPodList>(PROVIDER, { url, headers: headers(credentials) }, options);
       const data: RunpodPodList = response.data;
