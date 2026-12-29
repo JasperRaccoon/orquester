@@ -50,7 +50,6 @@ import { CodexPeer } from "./protocol.ts";
 import {
   MINIMUM_CODEX_VERSION,
   meetsMinimumVersion,
-  pendingCodexSnapshot,
   probeCodex,
   uninstalledCodexSnapshot
 } from "./probe.ts";

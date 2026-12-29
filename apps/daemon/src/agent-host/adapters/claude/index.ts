@@ -52,7 +52,6 @@ import {
   CLAUDE_CAPABILITIES,
   CLAUDE_PROBE_CACHE_MS,
   mergeWorkspaceSnapshot,
-  pendingClaudeSnapshot,
   probeClaudeCapabilities,
   probeClaudeVersion,
   type ClaudeProbeResult
