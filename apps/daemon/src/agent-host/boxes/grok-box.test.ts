@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { boxMcpSettingsPath, withRunInBox } from "@orquester/config";
 
 import { localBoxConnection } from "../../boxes/testing.ts";
+import { grokBoxMcpServers } from "../adapters/grok/box-launch.ts";
 import { createGrokAdapter } from "../adapters/grok/index.ts";
 import { createFakeContext, EventCollector } from "../adapters/codex/testing.ts";
 import type { HostThreadBox } from "../host-protocol.ts";
@@ -118,4 +119,42 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
   } finally {
     await adapter.stopAll();
   }
+});
+
+test("a `grok inspect` that fails in the box is logged with how it ended, and no server is bridged", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "grok-box-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, ".local", "bin", "grok");
+  await mkdir(dirname(bin), { recursive: true });
+  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', { mode: 0o755 });
+  await writeFile(bin, '#!/bin/sh\n[ "$1" = inspect ] || exit 0\necho "bad config, Bearer abc.def" >&2\nexit 3\n', { mode: 0o755 });
+  const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
+  const { context, logs } = createFakeContext();
+  const boxes = createAgentHostBoxes({
+    appdir: home,
+    connector: () => connection,
+    tokens: recordingTokens({ accessToken: "unused", expiresAt: null }),
+    sync: recordingSync(),
+    logger: context.logger
+  });
+  const launch = await boxes.launch({
+    threadId: "t1",
+    agent: "grok",
+    box: {
+      boxId: connection.boxId,
+      socketPath: "/nonexistent/relay.sock",
+      sys: connection.sys,
+      paths: connection.paths,
+      tooling: { pathPrepend: [], env: {}, nodeRequire: [] }
+    },
+    home: { kind: "account", accountId: "acct-7", path: join(home, "grok-home") },
+    cwd: home
+  });
+  t.after(() => launch.close());
+  const servers = await grokBoxMcpServers({ launch, env: {}, hostEnv: {}, envUnset: [], cwd: home, logger: context.logger });
+  assert.deepEqual(servers, []);
+  const [warning, ...others] = logs.filter((log) => log.level === "warn");
+  assert.deepEqual(others, []);
+  assert.match(warning!.message, /could not list the box's MCP servers/);
+  assert.equal((warning!.detail as Error).message, "grok inspect --json in the box exited with code 3: bad config, Bearer [redacted]");
 });

@@ -1,10 +1,12 @@
 //! Port of apps/daemon/src/agent-host/boxes/grok-box.test.ts
 use crate::support::{
-    Quiet, account, assert_matches_re, box_connection, connector, frames_of, grant, launch_box, methods_of, mkdirs, model, write_json, write_login_shell,
+    Quiet, account, assert_matches_re, box_connection, connector, frames_of, grant, launch_box, methods_of, mkdirs, model, write_executable, write_json,
+    write_login_shell,
 };
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{EventCollector, create_fake_context};
+use orq_adapter_grok_3::agent_host::adapters::grok::box_launch::{GrokBoxMcpServersInput, grok_box_mcp_servers};
 use orq_agent_host_boxes_1::agent_host::adapter::{SendTurnInput, StartSessionInput};
-use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, create_agent_host_boxes};
+use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
 use orq_agent_host_index_1::agent_host::boxes::testing::{ReplayPeerExtras, recording_sync, recording_tokens, write_replay_peer};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read_mcp_bridge_entry;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{InteractionMode, RuntimeEventType, RuntimeMode};
@@ -126,4 +128,35 @@ async fn grok_in_a_box() {
     );
     adapter.stop_all().await.unwrap();
     sync::rm(&peer.dir, RmOptions::RECURSIVE_FORCE).unwrap();
+}
+
+/// a `grok inspect` that fails in the box is logged with how it ended, and no server is bridged
+#[rt::test]
+async fn a_grok_inspect_that_fails_in_the_box_is_logged() {
+    let home = temp_dir("grok-box-home-");
+    write_login_shell(&home);
+    let script = "#!/bin/sh\n[ \"$1\" = inspect ] || exit 0\necho \"bad config, Bearer abc.def\" >&2\nexit 3\n";
+    write_executable(&join(&[&home, ".local", "bin", "grok"]), script);
+    let connection = box_connection(&home);
+    let fake = create_fake_context(|_| {});
+    let logger = fake.context.logger.clone();
+    let boxes = create_agent_host_boxes(AgentHostBoxesOptions::new(
+        home.path(),
+        connector(connection.clone()),
+        recording_tokens(grant("unused", None)),
+        recording_sync(),
+        logger.clone(),
+    ));
+    let grok_home = account("acct-7", &home.join("grok-home"));
+    let launch = boxes.launch(BoxLaunchInput::new("t1", BoxLaunchAgent::Grok, launch_box(&*connection), grok_home, home.path())).await.unwrap();
+    let (env, host_env) = (Env::default(), Env::default());
+    let input = GrokBoxMcpServersInput { launch: launch.clone(), env, host_env, env_unset: vec![], cwd: home.to_string(), logger };
+    assert_eq!(json::to_value(&grok_box_mcp_servers(input).await.unwrap()), json!([]));
+    let logs = fake.logs.borrow().clone();
+    let warnings: Vec<_> = logs.iter().filter(|log| log.level == "warn").collect();
+    assert_eq!(warnings.len(), 1, "{logs:?}");
+    assert!(warnings[0].message.contains("could not list the box's MCP servers"));
+    let detail = warnings[0].detail.as_ref().unwrap().as_str().unwrap();
+    assert!(detail.contains("grok inspect --json in the box exited with code 3: bad config, Bearer [redacted]"), "{detail}");
+    launch.close().await;
 }

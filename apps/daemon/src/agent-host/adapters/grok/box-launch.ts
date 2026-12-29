@@ -30,8 +30,9 @@ import { parse as parseToml } from "@decimalturn/toml-patch";
 
 import type { AdapterContext, StartSessionInput } from "../../adapter.ts";
 import { requireBoxes, type BoxLaunch } from "../../boxes/index.ts";
-import { runInBox } from "../../boxes/box-tools.ts";
+import { runInBox, type BoxCommandResult } from "../../boxes/box-tools.ts";
 import { claudeMcpSpec, expandMcpSpec, tomlMcpSpec, type McpServerSpec } from "../../boxes/mcp-plan.ts";
+import { redactStderr, stripAnsi } from "../../support/stderr.ts";
 import { parsePluginNames, type GrokPluginNamesResult, type grokDiscoveredPluginNames } from "../../../agent-isolation/grok.ts";
 import type { McpServer } from "./acp/_generated/schema.ts";
 import type { GrokBoxMcpServers } from "./session-tools.ts";
@@ -80,6 +81,13 @@ const INSPECT_TIMEOUT_MS = 30_000;
 /** A config file `grok inspect` names as a server's source is read from the box up to this size. */
 const CONFIG_SOURCE_MAX_BYTES = 1024 * 1024;
 
+/** How a failed `grok inspect` ended, with the last lines of its stderr, redacted. */
+function inspectFailure(result: BoxCommandResult): string {
+  const tail = redactStderr(stripAnsi(result.stderr)).trim().split("\n").slice(-3).join("\n");
+  const how = result.code !== null ? `exited with code ${result.code}` : `was stopped by ${result.signal ?? "a signal"}`;
+  return `grok inspect --json in the box ${how}${tail ? `: ${tail}` : ""}`;
+}
+
 /**
  * `grokDiscoveredPluginNames` run in the box: the same contract (host paths and a host-built env
  * in, `{ ok, names | error }` out, never throws), with `grokBin` the box's `grok`, the env and
@@ -104,9 +112,7 @@ export function boxGrokPluginNames(launch: BoxLaunch): typeof grokDiscoveredPlug
       return { ok: false, error: `grok inspect in the box did not finish: ${error instanceof Error ? error.message : String(error)}` };
     }
     if (result.code !== 0) {
-      const tail = result.stderr.trim().split("\n").slice(-3).join("\n");
-      const how = result.code !== null ? `exited with code ${result.code}` : `was stopped by ${result.signal ?? "a signal"}`;
-      return { ok: false, error: `grok inspect --json in the box ${how}${tail ? `: ${tail}` : ""}` };
+      return { ok: false, error: inspectFailure(result) };
     }
     if (Buffer.byteLength(result.stdout) > INSPECT_MAX_BYTES) {
       return { ok: false, error: `grok inspect --json printed more than ${INSPECT_MAX_BYTES} bytes` };
@@ -204,7 +210,8 @@ export async function grokBoxMcpServers(input: {
       maxOutputBytes: 8 * 1024 * 1024,
       label: "grok inspect in the box"
     });
-    listed = result.code === 0 ? (JSON.parse(result.stdout) as unknown) : null;
+    if (result.code !== 0) throw new Error(inspectFailure(result));
+    listed = JSON.parse(result.stdout) as unknown;
   } catch (error) {
     input.logger.warn("grok: could not list the box's MCP servers; they run in the box as configured there", error);
     return [];

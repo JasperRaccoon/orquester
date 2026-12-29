@@ -23,14 +23,15 @@ use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{
 use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::GrokBoxMcpServers;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{BoxLaunch, BoxLaunchAgent, BoxLaunchInput, BoxMcpBridgeOwner, require_boxes};
-use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{RunInBoxInput, run_in_box};
+use orq_agent_host_orchestration_1::agent_host::boxes::box_tools::{BoxCommandResult, RunInBoxInput, run_in_box};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{
     McpServerSpec, McpServerTransport, claude_mcp_spec, expand_mcp_spec, toml_mcp_spec,
 };
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
+use orq_agent_host_support_1::agent_host::support::stderr::{RedactOptions, redact_stderr, strip_ansi};
 use orq_api_1::api_pkg::box_protocol::{BoxFsKind, BoxFsStatParams, BoxPathMap, box_methods, box_to_host_path};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
-use rt::{Env, Result, fs, json, str16};
+use rt::{Env, Error, Result, fs, json, str16};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use toml_patch::TomlValue;
@@ -87,6 +88,20 @@ fn inspect_args() -> Vec<String> {
     vec!["inspect".to_owned(), "--json".to_owned()]
 }
 
+/// How a failed `grok inspect` ended, with the last lines of its stderr, redacted.
+fn inspect_failure(result: &BoxCommandResult) -> String {
+    let stderr = redact_stderr(&strip_ansi(&result.stderr), RedactOptions::default());
+    let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join("\n");
+    let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
+    let how = match (result.code, result.signal) {
+        (Some(code), _) => format!("exited with code {code}"),
+        (None, Some(signal)) => format!("was stopped by {signal}"),
+        (None, None) => "was stopped by a signal".to_owned(),
+    };
+    format!("grok inspect --json in the box {how}{tail}")
+}
+
 async fn discover_plugin_names(launch: Rc<BoxLaunch>, options: GrokDiscoveredPluginNamesOptions) -> GrokPluginNamesResult {
     let box_env = launch.env(&options.env);
     let input = RunInBoxInput {
@@ -104,15 +119,7 @@ async fn discover_plugin_names(launch: Rc<BoxLaunch>, options: GrokDiscoveredPlu
         .await
         .map_err(|error| format!("grok inspect in the box did not finish: {}", error.message()))?;
     if result.code != Some(0) {
-        let lines: Vec<&str> = str16::trim(&result.stderr).split('\n').collect();
-        let tail = lines[lines.len().saturating_sub(3)..].join("\n");
-        let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
-        let how = match (result.code, result.signal) {
-            (Some(code), _) => format!("exited with code {code}"),
-            (None, Some(signal)) => format!("was stopped by {signal}"),
-            (None, None) => "was stopped by a signal".to_owned(),
-        };
-        return Err(format!("grok inspect --json in the box {how}{tail}"));
+        return Err(inspect_failure(&result));
     }
     if result.stdout.len() > INSPECT_MAX_BYTES {
         return Err(format!("grok inspect --json printed more than {INSPECT_MAX_BYTES} bytes"));
@@ -213,7 +220,7 @@ pub async fn grok_box_mcp_servers(input: GrokBoxMcpServersInput) -> Result<Vec<M
     };
     let listed = match run_in_box(&launch.connection, command).await {
         Ok(result) if result.code == Some(0) => json::parse(&result.stdout),
-        Ok(_) => Ok(Value::Null),
+        Ok(result) => Err(Error::new(inspect_failure(&result))),
         Err(error) => Err(error),
     };
     let listed = match listed {
