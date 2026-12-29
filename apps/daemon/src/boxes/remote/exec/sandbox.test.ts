@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import type { DetailedSandboxRunner, SandboxExitDetail } from "../../../workflow
 import type { BoxExecOptions } from "../../contracts.ts";
 import { localBoxConnection } from "../../testing.ts";
 import { ResultLineFilter, createBoxAwareSandboxRunner } from "./sandbox.ts";
-import { boxRecord, fakeAgentConnection, fakeBoxes } from "./testing.ts";
+import { boxRecord, fakeAgentConnection, fakeBoxes, shortProcess } from "./testing.ts";
 
 let root: string;
 let project: string;
@@ -144,6 +144,14 @@ describe("shell blocks in a box", () => {
   });
 });
 
+test("a block whose exit arrives with its spawn still ends", async () => {
+  const r = localRig();
+  r.connection.exec = () => shortProcess("done\n", 4);
+  const { exit, stdout } = await runIn(r.runner, request({ kind: "shell", source: "echo done; exit 4", attemptDir: await freshDir() }));
+  assert.deepEqual([exit.code, exit.timedOut, exit.interrupted], [4, false, undefined]);
+  assert.equal(stdout, "done\n");
+});
+
 describe("code blocks in a box", () => {
   test("input and secrets travel on stdin only; the result comes back and is cut out of the log", async () => {
     const r = localRig();
@@ -197,22 +205,33 @@ describe("code blocks in a box", () => {
   });
 });
 
+/** The box's hub as one daemon run hears it: nothing more once that daemon `exited`. */
+function hubOfOneRun(boxes: ReturnType<typeof fakeBoxes>) {
+  let alive = true;
+  return {
+    hub: {
+      get: boxes.hub.get,
+      onConnectionChange: (listener: (boxId: string, connected: boolean) => void) =>
+        boxes.hub.onConnectionChange((boxId, connected) => {
+          if (alive) listener(boxId, connected);
+        })
+    },
+    exited: () => (alive = false)
+  };
+}
+
+const resultLine = (nonce: string, result: unknown): string => `\x1eORQ-RESULT:${nonce}:${Buffer.from(JSON.stringify(result)).toString("base64")}\n`;
+
+const nonceOf = (attemptDir: string): string => (JSON.parse(readFileSync(join(attemptDir, "box.json"), "utf8")) as { nonce: string }).nonce;
+
 describe("box attempts across a daemon restart", () => {
   test("a fresh runner re-adopts the attempt and reattaches from the recorded offset", async () => {
     const connection = fakeAgentConnection({ sys: { agentPath: "/opt/orq/orq-agent" } });
     const boxes = fakeBoxes();
     boxes.add(boxRecord("box-1", { project: { workspace: "ws", name: "app", path: project } }), connection);
     const host = hostRunner();
-    // The first daemon run's runner stops hearing the hub when that daemon "exits".
-    let firstAlive = true;
-    const firstHub = {
-      get: boxes.hub.get,
-      onConnectionChange: (listener: (boxId: string, connected: boolean) => void) =>
-        boxes.hub.onConnectionChange((boxId, connected) => {
-          if (firstAlive) listener(boxId, connected);
-        })
-    };
-    const first = createBoxAwareSandboxRunner(host, { registry: boxes.registry, hub: firstHub });
+    const firstRun = hubOfOneRun(boxes);
+    const first = createBoxAwareSandboxRunner(host, { registry: boxes.registry, hub: firstRun.hub });
     const attemptDir = await freshDir();
     const handle = await first.spawn(request({ kind: "shell", source: "long-running", attemptDir }));
     const procId = connection.execs.find((e) => e.detach)!.detach!.procId;
@@ -231,7 +250,7 @@ describe("box attempts across a daemon restart", () => {
     await logged;
 
     // The daemon goes away; the work keeps running and finishes in the box.
-    firstAlive = false;
+    firstRun.exited();
     connection.dropLink();
     control.write("during\n");
     control.write("oops\n", 2);
@@ -248,6 +267,93 @@ describe("box attempts across a daemon restart", () => {
     assert.equal(second.isAlive(handle), false);
     assert.equal((await second.readExit(attemptDir))?.code, 0);
     assert.ok(connection.calls.some((c) => c.method === "proc.release"));
+  });
+
+  test("stderr that arrives behind a held result line neither costs the result nor is logged twice after a restart", async () => {
+    const connection = fakeAgentConnection();
+    const boxes = fakeBoxes();
+    boxes.add(boxRecord("box-1", { project: { workspace: "ws", name: "app", path: project } }), connection);
+    const firstRun = hubOfOneRun(boxes);
+    const first = createBoxAwareSandboxRunner(hostRunner(), { registry: boxes.registry, hub: firstRun.hub });
+    const attemptDir = await freshDir();
+    const handle = await first.spawn(request({ kind: "code", source: "export default 1", attemptDir }));
+    const control = connection.proc(connection.execs.find((e) => e.detach)!.detach!.procId)!;
+    const line = resultLine(nonceOf(attemptDir), { ok: true, value: "kept" });
+
+    let onLogs: (bytes: { stdout: number; stderr: number }) => void = () => undefined;
+    const logged = (match: (bytes: { stdout: number; stderr: number }) => boolean): Promise<void> =>
+      new Promise((resolve) => (onLogs = (bytes) => match(bytes) && resolve()));
+    void first.wait(handle, { ...waitOpts(), onLogs: (bytes) => onLogs(bytes) });
+    const stdoutKept = logged((bytes) => bytes.stdout === "log\n".length);
+    control.write(`log\n${line.slice(0, 40)}`);
+    await stdoutKept;
+    const stderrKept = logged((bytes) => bytes.stderr === "late\n".length);
+    control.write("late\n", 2);
+    await stderrKept;
+
+    // The daemon restarts with the result line half read.
+    firstRun.exited();
+    connection.dropLink();
+    control.write("later\n", 2);
+    control.write(line.slice(40));
+    control.exit(0);
+    const second = createBoxAwareSandboxRunner(hostRunner(), { registry: boxes.registry, hub: boxes.hub });
+    const waited = second.wait(handle, waitOpts());
+    connection.restoreLink();
+    assert.deepEqual((await waited).result, { ok: true, value: "kept" });
+    assert.equal(await readFile(join(attemptDir, "stdout.log"), "utf8"), "log\n");
+    assert.equal(await readFile(join(attemptDir, "stderr.log"), "utf8"), "late\nlater\n");
+  });
+
+  test("a block whose start, then whose reattach, loses the link unconfirmed is followed once the box is back", async () => {
+    const connection = fakeAgentConnection({
+      behavior: (control) => ({
+        // The box's code host: it answers once it was given its input.
+        onInput(data) {
+          const { nonce } = JSON.parse(data) as { nonce: string };
+          control.write(resultLine(nonce, { ok: true, value: "done" }));
+          control.exit(0);
+        }
+      })
+    });
+    const boxes = fakeBoxes();
+    boxes.add(boxRecord("box-1", { project: { workspace: "ws", name: "app", path: project } }), connection);
+    const runner = createBoxAwareSandboxRunner(hostRunner(), { registry: boxes.registry, hub: boxes.hub });
+    connection.withholdOpens(2);
+    const started = connection.nextExec((spec) => spec.detach !== undefined);
+    const spawning = runner.spawn(request({ kind: "code", source: "export default 1", attemptDir: await freshDir() }));
+    await started;
+    connection.dropLink();
+    const waiting = runner.wait(await spawning, waitOpts());
+
+    const reattaching = connection.nextCall("proc.list");
+    connection.restoreLink();
+    await reattaching;
+    // Gone and back before the reattach hears of it.
+    connection.dropLink();
+    connection.restoreLink();
+    const exit = await waiting;
+    assert.equal(exit.code, 0);
+    assert.equal(exit.interrupted, undefined);
+    assert.deepEqual(exit.result, { ok: true, value: "done" });
+  });
+
+  test("an attempt whose end cannot be written down still ends, with its result", async () => {
+    const connection = fakeAgentConnection();
+    const boxes = fakeBoxes();
+    boxes.add(boxRecord("box-1", { project: { workspace: "ws", name: "app", path: project } }), connection);
+    const runner = createBoxAwareSandboxRunner(hostRunner(), { registry: boxes.registry, hub: boxes.hub });
+    const attemptDir = await freshDir();
+    const handle = await runner.spawn(request({ kind: "code", source: "export default 1", attemptDir }));
+    const control = connection.proc(connection.execs.find((e) => e.detach)!.detach!.procId)!;
+    const line = resultLine(nonceOf(attemptDir), { ok: true, value: 1 });
+    const waiting = runner.wait(handle, waitOpts());
+    await rm(attemptDir, { recursive: true });
+    control.write(line);
+    control.exit(0);
+    const exit = await waiting;
+    assert.equal(exit.code, 0);
+    assert.deepEqual(exit.result, { ok: true, value: 1 });
   });
 
   test("the deadline SIGTERMs the box process and records a timeout; a cancel records a cancel", async () => {

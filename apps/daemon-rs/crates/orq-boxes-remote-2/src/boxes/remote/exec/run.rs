@@ -16,11 +16,10 @@
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::host_to_box_path;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt};
-use rt::abort::AbortSignal;
+use orq_boxes_client_1::boxes::client::mux::{BOX_DISCONNECTED, disconnected_error};
 use rt::events::Subscription;
 use rt::json::{Map, Value};
 use rt::process::SIGTERM;
-use rt::stream::Bytes;
 use rt::time::{Timer, set_timeout};
 use rt::{Deferred, Error, ErrorClass, Result, buffer};
 use std::borrow::Cow;
@@ -34,14 +33,10 @@ pub struct BoxRunOptions {
     pub cwd: Option<String>,
     /// Merged over `orq-agent`'s own environment.
     pub env: Option<IndexMap<String, String>>,
-    pub env_unset: Option<Vec<String>>,
     /// Kill the process after this many ms (SIGTERM), like execFile's `timeout`. 0 = none.
     pub timeout: Option<i64>,
     /// Per-stream output cap in bytes (default 64 MiB).
     pub max_buffer: Option<usize>,
-    /// Written to stdin, which is then closed. Without it stdin is closed at once.
-    pub input: Option<Bytes>,
-    pub signal: Option<AbortSignal>,
 }
 
 /// What [`run_in_box`] answers. The same struct as the host's `execFile`, so a `GitRunner` can return it.
@@ -102,8 +97,14 @@ impl ErrorClass for BoxRunError {
     }
 }
 
-/// Returns once a box process is running; fails with its spawn error (or an exit before it ran). Await it before anything else
-/// awaits: its listeners are attached on the first poll.
+/// Whether a box process was given up on because the link dropped: it may be running in the box.
+pub fn is_link_lost(error: &Error) -> bool {
+    error.code() == Some(BOX_DISCONNECTED)
+}
+
+/// Returns once a box process is running; fails with its spawn error (or an exit before it ran), and with an [`is_link_lost`] error
+/// when the link dropped before the box confirmed a detached one. Await it before anything else awaits: its listeners are attached
+/// on the first poll.
 ///
 /// `listen` runs within the spawn event: attach the listeners of what follows there, not after the await. JS resumes after
 /// `await waitSpawned(proc)` before the link reports anything more; a task here may resume only after the exit of a short process.
@@ -132,13 +133,18 @@ pub async fn wait_spawned(proc: &dyn BoxProcess, listen: impl FnOnce() + 'static
         clean();
         failed.reject(error.clone());
     });
+    let (clean, lost) = (cleanup.clone(), settled.clone());
+    let on_detached = proc.on_detached(move || {
+        clean();
+        lost.reject(disconnected_error().into());
+    });
     let ended = settled.clone();
     let on_exit = proc.on_exit(move |code, signal| {
         cleanup();
         let status = code.map_or_else(|| signal.unwrap_or("no status").to_owned(), |code| format!("exit {code}"));
         ended.reject(Error::new(format!("The process ended before it started ({status}).")));
     });
-    listening.replace(vec![on_spawn, on_error, on_exit]);
+    listening.replace(vec![on_spawn, on_error, on_detached, on_exit]);
     settled.promise().await
 }
 
@@ -193,8 +199,6 @@ pub async fn run_in_box(connection: &dyn BoxConnection, file: &str, args: &[impl
         args: args.iter().map(|arg| arg.as_ref().to_owned()).collect(),
         cwd: options.cwd.as_deref().map(|cwd| host_to_box_path(&connection.paths(), cwd)).transpose()?,
         env: options.env,
-        env_unset: options.env_unset.filter(|names| !names.is_empty()),
-        signal: options.signal,
         ..Default::default()
     })?;
     // Its own listeners reach the process through this, let go of once it ended.
@@ -287,13 +291,10 @@ pub async fn run_in_box(connection: &dyn BoxConnection, file: &str, args: &[impl
         timer.replace(Some(set_timeout(ms, move || stop(KilledBy::Timeout)).unref()));
     }
 
-    // The process may exit before reading its input; the exit tells the story.
+    // The process may exit before its stdin is closed; the exit tells the story.
     let stdin = child.stdin();
     stdin.on_error(|_| ());
-    match options.input {
-        Some(input) => stdin.end_with(input),
-        None => stdin.end(),
-    }
+    stdin.end();
     drop(child);
     settled.promise().await
 }

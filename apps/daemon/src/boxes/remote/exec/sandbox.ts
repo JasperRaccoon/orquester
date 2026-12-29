@@ -40,10 +40,10 @@ import { appendNodeRequireOption } from "@orquester/config";
 
 import { AGENT_LAUNCH_ENV_VAR } from "../../../agent-host/support/leftover-processes.ts";
 import type { Clock, SandboxHandle, SandboxSpawnRequest, WorkflowLogger } from "../../../workflows/contracts.ts";
-import type { DetailedSandboxRunner, SandboxExitDetail } from "../../../workflows/sandbox/sandbox.ts";
+import { clampMemoryMb, parseResult, type DetailedSandboxRunner, type SandboxExitDetail } from "../../../workflows/sandbox/sandbox.ts";
 import type { BoxConnection, BoxHub, BoxProcess, BoxRegistry, BoxToolingProvisioner } from "../../contracts.ts";
 import { boxToolingEnv, toolingFor } from "./env.ts";
-import { waitSpawned } from "./run.ts";
+import { isLinkLost, waitSpawned } from "./run.ts";
 
 /** SIGTERM → SIGKILL grace, as the host runner's. */
 const KILL_GRACE_MS = 5_000;
@@ -79,8 +79,10 @@ interface BoxAttemptState {
   kind: "code" | "shell";
   /** Code: tags the result line; null for shell. */
   nonce: string | null;
-  /** Output offset to reattach from (bytes consumed and kept). */
+  /** Output offset to reattach from: the first byte that is neither in a log nor done with. */
   resumeOffset: number;
+  /** Stderr bytes from `resumeOffset` on that are already in the log (stdout before them is held). */
+  stderrAhead: number;
   stdoutWritten: number;
   stderrWritten: number;
   stdoutProduced: number;
@@ -92,9 +94,7 @@ interface BoxAttemptState {
 }
 
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(value), { mode: 0o600 });
-  await rename(tmp, path);
+  await writeJsonAtomicRaw(path, JSON.stringify(value));
 }
 
 function readState(attemptDir: string): BoxAttemptState | null {
@@ -108,6 +108,7 @@ function readState(attemptDir: string): BoxAttemptState | null {
       kind: value.kind === "code" ? "code" : "shell",
       nonce: typeof value.nonce === "string" ? value.nonce : null,
       resumeOffset: Number(value.resumeOffset) || 0,
+      stderrAhead: Number(value.stderrAhead) || 0,
       stdoutWritten: Number(value.stdoutWritten) || 0,
       stderrWritten: Number(value.stderrWritten) || 0,
       stdoutProduced: Number(value.stdoutProduced) || 0,
@@ -268,6 +269,14 @@ class BoxAttempt {
   readonly stdout: CappedLog;
   readonly stderr: CappedLog;
   readonly filter: ResultLineFilter | null;
+  /** The process's stdin, held until its stream is followed for the first time; null once sent. */
+  input: string | null = null;
+  /** Offset of the first stdout byte the filter holds; null while it holds none. */
+  private heldStart: number | null = null;
+  /** Stderr bytes consumed since `heldStart`. */
+  private stderrSinceHeld = 0;
+  /** Stderr bytes still to come that an earlier daemon run already logged. */
+  private stderrReplay: number;
   private queue: Promise<void> = Promise.resolve();
   private resultWritten = false;
   private exitStatus: { code: number | null; signal: NodeJS.Signals | null } | null = null;
@@ -288,6 +297,7 @@ class BoxAttempt {
     }
   ) {
     this.offset = state.resumeOffset;
+    this.stderrReplay = state.stderrAhead;
     const maxLog = WORKFLOW_LIMITS.maxLogBytes;
     this.stdout = new CappedLog(join(attemptDir, "stdout.log"), "stdout", maxLog, state.stdoutWritten, state.stdoutProduced, state.stdoutCapped);
     this.stderr = new CappedLog(join(attemptDir, "stderr.log"), "stderr", maxLog, state.stderrWritten, state.stderrProduced, state.stderrCapped);
@@ -308,6 +318,11 @@ class BoxAttempt {
   /** Consume a live stream (`startOffset` = the stream's first byte). */
   pump(proc: BoxProcess, startOffset: number): void {
     this.proc = proc;
+    if (startOffset > this.offset) {
+      const lost = startOffset - this.offset;
+      this.stderrReplay = Math.max(0, this.stderrReplay - lost);
+      this.enqueue(() => this.stderr.note(`${lost} bytes of output were lost while the daemon was away.`));
+    }
     this.offset = startOffset;
     const onData = (which: "stdout" | "stderr") => (chunk: Buffer) => {
       if (this.proc !== proc) return;
@@ -334,13 +349,32 @@ class BoxAttempt {
       this.runner.logger?.warn("box sandbox stream failed", { attemptDir: this.attemptDir, error: error.message });
       void this.reattach();
     });
+    if (this.input !== null) {
+      proc.stdin.end(this.input || undefined);
+      this.input = null;
+    }
     if (this.owedSignal) this.signal(this.owedSignal);
   }
 
   private consume(which: "stdout" | "stderr", chunk: Buffer): void {
     this.offset += chunk.length;
-    const kept = which === "stdout" && this.filter ? this.filter.push(chunk) : chunk;
-    const resumeOffset = this.offset - (this.filter?.held ?? 0);
+    let kept = chunk;
+    if (which === "stderr") {
+      const replayed = Math.min(this.stderrReplay, chunk.length);
+      this.stderrReplay -= replayed;
+      kept = chunk.subarray(replayed);
+      if (this.heldStart !== null) this.stderrSinceHeld += chunk.length;
+    } else if (this.filter) {
+      kept = this.filter.push(chunk);
+      const held = this.filter.held;
+      // Held bytes that began in an earlier chunk keep their start: stderr may lie between them.
+      if (held <= chunk.length) {
+        this.heldStart = held > 0 ? this.offset - held : null;
+        this.stderrSinceHeld = 0;
+      }
+    }
+    const resumeOffset = this.heldStart ?? this.offset;
+    const stderrAhead = this.stderrSinceHeld + this.stderrReplay;
     const log = which === "stdout" ? this.stdout : this.stderr;
     const bytes = log.take(kept);
     const result = this.filter?.result ?? null;
@@ -352,6 +386,7 @@ class BoxAttempt {
         this.resultWritten = true;
       }
       this.state.resumeOffset = resumeOffset;
+      this.state.stderrAhead = stderrAhead;
       await this.saveState();
       this.reportLogs();
     });
@@ -427,6 +462,9 @@ class BoxAttempt {
     const connection = this.connection();
     if (!connection) return;
     this.reattaching = true;
+    // Once the stream is followed the reattach is over, and another may run by the time this returns.
+    let followed = false;
+    let linkLost = false;
     try {
       const procs = await connection.request("proc.list", {});
       const info = procs.find((entry) => entry.procId === this.state.procId);
@@ -442,24 +480,27 @@ class BoxAttempt {
         return;
       }
       const start = Math.max(this.offset, info.bufferStart);
-      if (start > this.offset) {
-        const lost = start - this.offset;
-        this.enqueue(() => this.stderr.note(`${lost} bytes of output were lost while the daemon was away.`));
-      }
       const proc = connection.attach(this.state.procId, start);
       try {
-        await waitSpawned(proc);
-      } catch {
+        await waitSpawned(proc, () => {
+          followed = true;
+          this.reattaching = false;
+          this.pump(proc, start);
+        });
+      } catch (error) {
+        if (isLinkLost(error)) throw error;
         // The box no longer has the process: what the daemon kept is all there is.
         await this.finishLost();
         return;
       }
-      this.pump(proc, start);
     } catch (error) {
+      linkLost = isLinkLost(error);
       this.runner.logger?.warn("box sandbox reattach failed", { attemptDir: this.attemptDir, error: String(error) });
     } finally {
-      this.reattaching = false;
+      if (!followed) this.reattaching = false;
     }
+    // A link that is already back announced itself while this one was failing.
+    if (linkLost) await this.reattach();
   }
 
   private exitRecord(): SandboxExitDetail & Record<string, unknown> {
@@ -489,14 +530,20 @@ class BoxAttempt {
     }
     const result = this.filter?.result ?? null;
     await this.drain();
-    if (result !== null && !this.resultWritten) {
-      await writeJsonAtomicRaw(join(this.attemptDir, "result.json"), result);
-      this.resultWritten = true;
-    }
     const exit = this.exitRecord();
-    this.state.resumeOffset = this.offset;
-    await this.saveState().catch(() => undefined);
-    await writeJsonAtomic(join(this.attemptDir, "exit.json"), exit);
+    try {
+      if (result !== null && !this.resultWritten) {
+        await writeJsonAtomicRaw(join(this.attemptDir, "result.json"), result);
+        this.resultWritten = true;
+      }
+      this.state.resumeOffset = this.offset;
+      this.state.stderrAhead = 0;
+      await this.saveState().catch(() => undefined);
+      await writeJsonAtomic(join(this.attemptDir, "exit.json"), exit);
+    } catch (error) {
+      // Its end is known all the same: whoever waits is told.
+      this.runner.logger?.warn("box sandbox exit could not be recorded", { attemptDir: this.attemptDir, error: String(error) });
+    }
     const connection = this.connection();
     if (connection) void connection.request("proc.release", { procId: this.state.procId }).catch(() => undefined);
     this.settle(await this.withResult(exit));
@@ -530,8 +577,8 @@ class BoxAttempt {
 
   private async withResult(exit: SandboxExitDetail): Promise<SandboxExitDetail> {
     try {
-      const value = JSON.parse(await readFile(join(this.attemptDir, "result.json"), "utf8")) as SandboxExitDetail["result"];
-      if (value && typeof value === "object") return { ...exit, result: normalizeResult(value) ?? undefined } as SandboxExitDetail;
+      const result = parseResult(JSON.parse(this.filter?.result ?? (await readFile(join(this.attemptDir, "result.json"), "utf8"))));
+      if (result) return { ...exit, result };
     } catch {
       // no result (a shell block, or a code block that never reported one)
     }
@@ -550,20 +597,6 @@ async function writeJsonAtomicRaw(path: string, json: string): Promise<void> {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(tmp, json, { mode: 0o600 });
   await rename(tmp, path);
-}
-
-/** The result shape the executors read (the host runner's `parseResult`). */
-function normalizeResult(value: unknown): SandboxExitDetail["result"] | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (record.stop === true) return typeof record.reason === "string" ? { stop: true, reason: record.reason } : { stop: true };
-  if (record.ok === true) return { ok: true, value: record.value ?? null };
-  if (record.ok === false) {
-    const error = record.error as Record<string, unknown> | undefined;
-    const message = typeof error?.message === "string" ? error.message : "The code block failed.";
-    return typeof error?.stack === "string" ? { ok: false, error: { message, stack: error.stack } } : { ok: false, error: { message } };
-  }
-  return null;
 }
 
 const realClock: Clock = {
@@ -599,12 +632,6 @@ async function boxSandboxEnv(request: SandboxSpawnRequest, connection: BoxConnec
   env.ORQUESTER_WORKFLOW_ID = request.workflowId;
   env[AGENT_LAUNCH_ENV_VAR] = randomUUID();
   return env;
-}
-
-function clampMemoryMb(value: number | undefined): number {
-  const { default: fallback, min, max } = WORKFLOW_LIMITS.codeMemoryMb;
-  if (value === undefined || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.floor(value)));
 }
 
 /** The host runner, with box projects' attempts run in their box (see the module doc). */
@@ -735,6 +762,7 @@ export function createBoxAwareSandboxRunner(host: DetailedSandboxRunner, deps: B
       kind: request.kind,
       nonce: request.kind === "code" ? randomBytes(18).toString("base64url") : null,
       resumeOffset: 0,
+      stderrAhead: 0,
       stdoutWritten: 0,
       stderrWritten: 0,
       stdoutProduced: 0,
@@ -756,7 +784,7 @@ export function createBoxAwareSandboxRunner(host: DetailedSandboxRunner, deps: B
     const cwd = hostToBoxPath(connection.paths, request.cwd);
     let command: string;
     let args: string[];
-    let input: string | null = null;
+    let input = "";
     if (request.kind === "code") {
       command = "node";
       args = [`--max-old-space-size=${clampMemoryMb(request.memoryMb)}`, "--input-type=module", "-e", boxCodeHostSource()];
@@ -775,25 +803,27 @@ export function createBoxAwareSandboxRunner(host: DetailedSandboxRunner, deps: B
     }
 
     const attempt = new BoxAttempt(attemptDir, state, runnerContext);
+    attempt.input = input;
     attempts.set(attemptDir, attempt);
     void attempt.done.then(() => attempts.delete(attemptDir));
-    let proc: BoxProcess;
+    let pid: number | null = null;
     try {
-      proc = connection.exec({ command, args, cwd, env, detach: { procId: state.procId, bufferBytes: DETACH_BUFFER_BYTES } });
-      await waitSpawned(proc);
+      const proc = connection.exec({ command, args, cwd, env, detach: { procId: state.procId, bufferBytes: DETACH_BUFFER_BYTES } });
+      await waitSpawned(proc, () => attempt.pump(proc, 0));
+      pid = proc.pid;
     } catch (error) {
-      attempts.delete(attemptDir);
-      await Promise.all([STATE_FILE, "handle.json"].map((name) => rm(join(attemptDir, name), { force: true })));
-      const code = (error as { code?: unknown }).code;
-      if (code === "ENOENT" && request.kind === "code") throw new Error("Node.js is not installed in the box (code blocks run with `node` there).");
-      if (code === "ENOENT") throw new Error(`\`${command}\` is not installed in the box.`);
-      throw error;
+      // It may be running in the box: the reconnect follows it, or finds it never started.
+      if (!isLinkLost(error)) {
+        attempts.delete(attemptDir);
+        await Promise.all([STATE_FILE, "handle.json"].map((name) => rm(join(attemptDir, name), { force: true })));
+        const code = (error as { code?: unknown }).code;
+        if (code === "ENOENT" && request.kind === "code") throw new Error("Node.js is not installed in the box (code blocks run with `node` there).");
+        if (code === "ENOENT") throw new Error(`\`${command}\` is not installed in the box.`);
+        throw error;
+      }
     }
-    attempt.pump(proc, 0);
-    if (input !== null) proc.stdin.end(input);
-    else proc.stdin.end();
 
-    const handle: SandboxHandle = { pid: proc.pid && proc.pid > 0 ? proc.pid : 1, starttime: BOX_SANDBOX_STARTTIME, attemptDir };
+    const handle: SandboxHandle = { pid: pid && pid > 0 ? pid : 1, starttime: BOX_SANDBOX_STARTTIME, attemptDir };
     await writeJsonAtomic(join(attemptDir, "handle.json"), handle);
     deps.logger?.debug("box sandbox attempt started", { boxId, attemptDir, kind: request.kind });
     return handle;
