@@ -1,6 +1,6 @@
 //! A project's repo as a GitHub-Desktop-style tab. Stateless: every route resolves and sandboxes `path` (the project dir) to the fs root as
 //! the file routes do, then shells out via `GitService`. Allowed on both transports (no secret is returned).
-use super::{body, git_error, given, no_method, on, path_argument, query, refuse, words};
+use super::{body, filled, git_error, given, no_method, on, path_argument, query, refuse, words};
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply, Request};
@@ -210,7 +210,7 @@ fn stash_route(ctx: &Rc<ServerContext>, operation: StashOperation) -> impl Fn(Re
         Box::pin(async move {
             let body = body(&request);
             let index = body.get("index").filter(|index| index.is_number()).and_then(Value::as_f64);
-            let sha = body.get("sha").filter(|sha| truthy(sha)).map(json::string);
+            let sha = filled(&body, "sha").map(str::to_owned);
             let (true, Some(index), Some(sha)) = (truthy_opt(body.get("path")), index, sha) else {
                 return refuse(&reply, 400, "INVALID_REQUEST", "path, index and sha required.");
             };

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 
 import { testServer } from "./server-testing.ts";
@@ -69,6 +69,22 @@ test("an account a terminal without its tab may run under is not deleted until t
     const ended = await app.inject({ method: "DELETE", url: "/api/agent-accounts/acc-ended" });
     assert.equal(ended.statusCode, 200);
     assert.deepEqual(removed, ["acc-ended"]);
+  } finally {
+    await app.close();
+    await cleanup();
+  }
+});
+
+test("the host's own grok login is imported whatever else the request carries", async () => {
+  const imported: { from: string; label?: string }[] = [];
+  const importAccount = async (input: { from: string; label?: string }) => (imported.push(input), { id: "acc-grok" });
+  const { app, cleanup } = await accountsRoute(new Set(), [], { agentAccounts: { importAccount } });
+  try {
+    const res = await app.inject({ method: "POST", url: "/api/agent-accounts", payload: { fromSystem: "grok", from: 5, label: 5 } });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(imported.length, 1);
+    assert.equal(basename(imported[0]!.from), "auth.json");
+    assert.equal(imported[0]!.label, undefined);
   } finally {
     await app.close();
     await cleanup();

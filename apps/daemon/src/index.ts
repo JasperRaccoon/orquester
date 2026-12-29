@@ -3472,7 +3472,8 @@ export function createServer(
         await accounts.setToken(
           request.params.id,
           request.body?.token ?? "",
-          request.body?.tokenExpiresAt
+          // Text only: accounts.json with anything else is refused whole at the next read.
+          typeof request.body?.tokenExpiresAt === "string" ? request.body.tokenExpiresAt : undefined
         );
         return reply.code(204).send();
       } catch (error) {
@@ -4213,7 +4214,7 @@ export function createServer(
       `/api/git/stash/${suffix}`,
       async (request, reply): Promise<GitOpResult | void> => {
         const { path, index, sha } = request.body ?? {};
-        if (!path || typeof index !== "number" || !sha) {
+        if (!path || typeof index !== "number" || typeof sha !== "string" || !sha) {
           return reply
             .code(400)
             .send({ code: "INVALID_REQUEST", message: "path, index and sha required." });
@@ -4443,7 +4444,7 @@ export function createServer(
       if (body.fromSystem === "grok") {
         const from = join(process.env.GROK_HOME || join(resolved.vars.userhome, ".grok"), "auth.json");
         try {
-          return await agentAccounts.importAccount({ from, label: body.label });
+          return await agentAccounts.importAccount({ from, label: typeof body.label === "string" ? body.label : undefined });
         } catch (error) {
           if ((error as { code?: string }).code === "ENOENT") {
             return reply.code(400).send({
@@ -4952,7 +4953,8 @@ export function createServer(
           }
         }
 
-        const name = uploadFileName(request.query.name ?? "", request.query.type);
+        const { name: nameHint } = request.query;
+        const name = uploadFileName(typeof nameHint === "string" ? nameHint : "", request.query.type);
         const dir = sessionUploadsDir(resolved.daemonDir, id);
         const path = join(dir, name);
         // Mirror the accounts.json / keys conventions: 0700 dir, 0600 file. A
@@ -5049,7 +5051,7 @@ export function createServer(
   // Errors map TodoError.status (else 500) to { code:"TODO_ERROR", message }.
   app.get<{ Querystring: { scope?: string; refKey?: string } }>("/api/todos", async (request, reply) => {
     const { scope, refKey } = request.query;
-    if ((scope !== "workspace" && scope !== "project") || !refKey) {
+    if ((scope !== "workspace" && scope !== "project") || typeof refKey !== "string" || !refKey) {
       return reply.code(400).send({ code: "BAD_REQUEST", message: "scope and refKey required" });
     }
     return reply.send(todos.list(scope, refKey));

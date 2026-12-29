@@ -25,7 +25,8 @@ export function testServer(root: string, services: Record<string, unknown>, mode
     remotesFile: join(root, "remotes.json"),
     workspacesDir: root,
     workspacesMetaFile: join(root, "workspaces.json"),
-    fsRoot: root
+    fsRoot: root,
+    vars: { userhome: root }
   };
   return createServer(
     config,

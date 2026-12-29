@@ -22,6 +22,8 @@ test("fsPathFromQuery: `p` decodes base64url UTF-8, `path` is the plain fallback
   // meant it, and a plaintext `path` beside it is the thing filters key on.
   assert.equal(fsPathFromQuery({ p: b64url("/a"), path: "/b" }), "/a");
   assert.equal(fsPathFromQuery({}), undefined);
+  // `?path=/a&path=/b` names no one path.
+  assert.equal(fsPathFromQuery({ path: ["/a", "/b"] as unknown as string }), undefined);
 });
 
 test("fsPathFromQuery: a malformed `p` is unusable (never partially decoded)", () => {

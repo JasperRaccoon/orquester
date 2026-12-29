@@ -886,7 +886,7 @@ export class GitService {
     index: number,
     sha: string
   ): Promise<GitOpResult> {
-    if (!Number.isInteger(index) || index < 0) {
+    if (!Number.isSafeInteger(index) || index < 0) {
       throw new GitError(400, "A stash index is required.");
     }
     if (!sha?.trim()) {

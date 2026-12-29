@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { GitService } from "./git.ts";
 import { localServer } from "./server-testing.ts";
 
 // Route-level coverage for the two guards that keep a scaffold flow from
@@ -171,4 +172,36 @@ test("a git account is added from the fields that are text", async (t) => {
   const res = await h.app.inject({ method: "POST", url: "/api/accounts", payload: { provider: "github", label: 5, token: "t" } });
   assert.equal(res.statusCode, 200, res.body);
   assert.deepEqual(added, [{ provider: "github", token: "t" }]);
+});
+
+test("an expiry that is no text is not stored with a git account's token", async (t) => {
+  const saved: unknown[] = [];
+  const h = await harness(t, { setToken: async (...given: unknown[]) => void saved.push(given) });
+
+  for (const tokenExpiresAt of [42, "2030-01-01"]) {
+    const res = await h.app.inject({ method: "POST", url: "/api/accounts/a/token", payload: { token: "t", tokenExpiresAt } });
+    assert.equal(res.statusCode, 204, res.body);
+  }
+  assert.deepEqual(saved, [["a", "t", undefined], ["a", "t", "2030-01-01"]]);
+});
+
+test("a stash action whose sha is no text or whose index is no position is a 400", async (t) => {
+  const h = await localServer(t, { git: new GitService() });
+
+  for (const [given, message] of [
+    [{ index: 0, sha: 5 }, "path, index and sha required."],
+    [{ index: 0, sha: ["a"] }, "path, index and sha required."],
+    [{ index: 1e300, sha: "a" }, "A stash index is required."]
+  ] as const) {
+    const res = await h.app.inject({ method: "POST", url: "/api/git/stash/drop", payload: { path: h.root, ...given } });
+    assert.deepEqual([res.statusCode, res.json().message], [400, message]);
+  }
+});
+
+test("a to-do list or a file asked for with several names is refused", async (t) => {
+  const h = await localServer(t, { todos: { list: () => [] } });
+
+  for (const url of ["/api/todos?scope=project&refKey=a&refKey=b", "/api/fs/read?path=a&path=b"]) {
+    assert.equal((await h.app.inject({ url })).statusCode, 400, url);
+  }
 });

@@ -6,6 +6,7 @@ use crate::support::{FakeSessions, LOCAL, call, resolved, send, server, session}
 use async_trait::async_trait;
 use fastify::Fastify;
 use orq_api_5::api_pkg::AgentAccount;
+use orq_root_4::agent_accounts::ImportAccountInput;
 use orq_root_4::claude_oauth_link::{ClaudeLinkErrorCode, ClaudeLinkRefusal, ClaudeLinkSubmitResult};
 use orq_root_7::daemon_index::{AgentAccountHomes, ClaudeSignIn, Services};
 use rt::Result;
@@ -18,12 +19,17 @@ use std::rc::Rc;
 #[derive(Default)]
 struct Homes {
     removed: RefCell<Vec<String>>,
+    imported: RefCell<Vec<ImportAccountInput>>,
 }
 #[async_trait(?Send)]
 impl AgentAccountHomes for Homes {
     async fn remove_account(&self, id: &str) -> Result<()> {
         self.removed.borrow_mut().push(id.to_owned());
         Ok(())
+    }
+    async fn import_account(&self, input: ImportAccountInput) -> Result<AgentAccount> {
+        self.imported.borrow_mut().push(input);
+        Ok(AgentAccount::default())
     }
 }
 
@@ -75,6 +81,20 @@ async fn an_account_a_terminal_without_its_tab_may_run_under_is_not_deleted_unti
     let ended = call(&app, "DELETE", "/api/agent-accounts/acc-ended").await;
     assert_eq!(ended.status_code, 200);
     assert_eq!(*homes.removed.borrow(), ["acc-ended"]);
+    app.close().await.unwrap();
+}
+
+/// the host's own grok login is imported whatever else the request carries
+#[rt::test]
+async fn the_hosts_own_grok_login_is_imported_whatever_else_the_request_carries() {
+    let homes = Rc::new(Homes::default());
+    let (app, _appdir) = accounts_route(&[], homes.clone(), None);
+    let res = send(&app, "POST", "/api/agent-accounts", &json!({ "fromSystem": "grok", "from": 5, "label": 5 })).await;
+    assert_eq!(res.status_code, 200, "{}", res.body());
+    let imported = homes.imported.borrow();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].from.as_deref().map(rt::path::basename).as_deref(), Some("auth.json"));
+    assert_eq!(imported[0].label, None);
     app.close().await.unwrap();
 }
 

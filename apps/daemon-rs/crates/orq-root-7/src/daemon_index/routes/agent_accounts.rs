@@ -67,7 +67,14 @@ fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
 
 async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let body = body(&request);
-    let from = words(&body, "from", if ctx.options.mode == ServerMode::Remote { "body.from?.trim" } else { "input.from?.trim" })?.map(str::to_owned);
+    let grok_login = text(&body, "fromSystem") == Some("grok");
+    let from = match ctx.options.mode {
+        ServerMode::Remote => words(&body, "from", "body.from?.trim")?,
+        // The host's own login has a path of its own.
+        ServerMode::Local if grok_login => None,
+        ServerMode::Local => words(&body, "from", "input.from?.trim")?,
+    };
+    let from = from.map(str::to_owned);
     // Reading an arbitrary host path bypasses the file API's sandbox, so it is allowed only over the local unix socket; remote clients must
     // upload `content`.
     if ctx.options.mode == ServerMode::Remote && from.as_deref().is_some_and(|from| !str16::trim(from).is_empty()) {
@@ -77,13 +84,12 @@ async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
             "Importing from a host path is only allowed locally over the unix socket; upload the file content instead.",
         );
     }
-    let label = words(&body, "label", "input.label?.trim").map(|label| label.map(str::to_owned));
     // `fromSystem: "grok"` adopts the host's own terminal `grok login`: a FIXED server-side path (no traversal surface), so it stays allowed
     // on the remote transport.
-    if text(&body, "fromSystem") == Some("grok") {
+    if grok_login {
         let home = env::get("GROK_HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| join(&[&ctx.resolved.vars.userhome, ".grok"]));
         let from = Some(join(&[&home, "auth.json"]));
-        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label: label?, content: None }).await;
+        let imported = accounts(&ctx, "importAccount")?.import_account(ImportAccountInput { from, label: text(&body, "label").map(str::to_owned), content: None }).await;
         if imported.as_ref().is_err_and(|error| error.code() == Some("ENOENT")) {
             return refuse(&reply, 400, "No grok login found on the server — run `grok login` in a terminal first.");
         }
@@ -98,7 +104,7 @@ async fn import(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Resul
     };
     // The label is read only once there is a credential file to name.
     let given = |text: &Option<String>| text.as_deref().is_some_and(|text| !str16::trim(text).is_empty());
-    let label = if given(&content) || given(&from) { label? } else { None };
+    let label = if given(&content) || given(&from) { words(&body, "label", "input.label?.trim")?.map(str::to_owned) } else { None };
     let input = ImportAccountInput { content, from, label };
     settle(&reply, accounts(&ctx, "importAccount")?.import_account(input).await)
 }

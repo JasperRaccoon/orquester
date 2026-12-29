@@ -3,11 +3,12 @@
 //! The two guards that keep a scaffold flow from landing on top of someone's work: the non-empty-dir 409 on project create, and the bounds on
 //! the typed `initialCommand`; and the visibility of a new repository. Inject only: nothing listens.
 use crate::assert_matches_re;
-use crate::support::{FakeSessions, LOCAL, body, config, resolved_split, send, server_with, session};
+use crate::support::{FakeSessions, LOCAL, body, call, config, resolved_split, send, server_with, session};
 use async_trait::async_trait;
 use fastify::{Fastify, InjectResponse};
 use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest, RepoSummary, RepoVisibility};
 use orq_providers_1::providers::types::CreateRepoOpts;
+use orq_root_3::git::GitService;
 use orq_root_7::daemon_index::{GitAccounts, Services};
 use rt::fs::{MkdirOptions, sync};
 use rt::json::Value;
@@ -76,14 +77,18 @@ async fn a_project_name_that_is_an_existing_file_is_refused() {
     h.app.close().await.unwrap();
 }
 
-/// Accounts that refuse every new repository, keeping the visibility asked for, and keep the accounts they are asked to add.
+/// Accounts that refuse every new repository, keeping the visibility asked for, and keep the accounts and the tokens they are asked to add.
 #[derive(Default)]
-struct NoMoreRepos(RefCell<Vec<RepoVisibility>>, RefCell<Vec<CreateAccountRequest>>);
+struct NoMoreRepos(RefCell<Vec<RepoVisibility>>, RefCell<Vec<CreateAccountRequest>>, RefCell<Vec<Value>>);
 #[async_trait(?Send)]
 impl GitAccounts for NoMoreRepos {
     async fn add(&self, request: CreateAccountRequest) -> rt::Result<AccountSummary> {
         self.1.borrow_mut().push(request);
         Ok(AccountSummary::default())
+    }
+    async fn set_token(&self, id: &str, token: &str, token_expires_at: Option<&str>) -> rt::Result<()> {
+        self.2.borrow_mut().push(json!([id, token, token_expires_at]));
+        Ok(())
     }
     async fn create_repo(&self, _: &str, opts: &CreateRepoOpts) -> rt::Result<RepoSummary> {
         self.0.borrow_mut().push(opts.visibility);
@@ -192,5 +197,46 @@ async fn a_git_account_is_added_from_the_fields_that_are_text() {
     let res = h.post("/api/accounts", json!({ "provider": "github", "label": 5, "token": "t" })).await;
     assert_eq!(res.status_code, 200, "{}", res.body());
     assert_eq!(*accounts.1.borrow(), [CreateAccountRequest::Github { label: String::new(), token: "t".into() }]);
+    h.app.close().await.unwrap();
+}
+
+/// an expiry that is no text is not stored with a git account's token
+#[rt::test]
+async fn an_expiry_that_is_no_text_is_not_stored_with_a_git_accounts_token() {
+    let accounts = Rc::new(NoMoreRepos::default());
+    let h = Harness::with(Services { accounts: Some(accounts.clone()), ..Default::default() });
+    for expiry in [json!(42), json!("2030-01-01")] {
+        let res = h.post("/api/accounts/a/token", json!({ "token": "t", "tokenExpiresAt": expiry })).await;
+        assert_eq!(res.status_code, 204, "{}", res.body());
+    }
+    assert_eq!(*accounts.2.borrow(), [json!(["a", "t", null]), json!(["a", "t", "2030-01-01"])]);
+    h.app.close().await.unwrap();
+}
+
+/// a stash action whose sha is no text or whose index is no position is a 400
+#[rt::test]
+async fn a_stash_action_whose_sha_is_no_text_or_whose_index_is_no_position_is_a_400() {
+    let root = temp_dir("orquester-stash-fields-");
+    let app = server_with(config(), resolved_split(&root), Services { git: Some(GitService::new()), ..Services::default() }, LOCAL);
+    let path = root.join("workspaces");
+    sync::mkdir(&path, MkdirOptions::RECURSIVE).unwrap();
+    for (index, sha, message) in [
+        (json!(0), json!(5), "path, index and sha required."),
+        (json!(0), json!(["a"]), "path, index and sha required."),
+        (json!(1e300), json!("a"), "A stash index is required."),
+    ] {
+        let res = send(&app, "POST", "/api/git/stash/drop", json!({ "path": path, "index": index, "sha": sha })).await;
+        assert_eq!((res.status_code, body(&res)["message"].as_str()), (400, Some(message)));
+    }
+    app.close().await.unwrap();
+}
+
+/// a to-do list or a file asked for with several names is refused
+#[rt::test]
+async fn a_to_do_list_or_a_file_asked_for_with_several_names_is_refused() {
+    let h = Harness::new();
+    for url in ["/api/todos?scope=project&refKey=a&refKey=b", "/api/fs/read?path=a&path=b"] {
+        assert_eq!(call(&h.app, "GET", url).await.status_code, 400, "{url}");
+    }
     h.app.close().await.unwrap();
 }

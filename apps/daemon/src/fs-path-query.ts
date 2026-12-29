@@ -49,5 +49,6 @@ export function fsPathFromQuery(query: { path?: string; p?: string }): string | 
   if (query.p !== undefined) {
     return decodeFsPathParam(query.p);
   }
-  return query.path || undefined;
+  // Several `path` are a list, which names no one path.
+  return typeof query.path === "string" && query.path ? query.path : undefined;
 }

@@ -92,4 +92,5 @@ test("a terminal upload with a name as long as the disk allows is stored under a
   assert.equal(await send(`${"a".repeat(251)}.png`), `${"a".repeat(242)}.png`);
   assert.equal(await send(`a.${"b".repeat(253)}`), `a.${"b".repeat(244)}`);
   assert.equal(await send("notes.txt"), "notes.txt");
+  assert.equal(await send("a.txt&name=b.txt"), "pasted");
 });

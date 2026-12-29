@@ -109,6 +109,7 @@ async fn a_terminal_upload_with_a_name_as_long_as_the_disk_allows_is_stored() {
         (format!("{}.png", "a".repeat(251)), format!("{}.png", "a".repeat(242))),
         (format!("a.{}", "b".repeat(253)), format!("a.{}", "b".repeat(244))),
         ("notes.txt".to_owned(), "notes.txt".to_owned()),
+        ("a.txt&name=b.txt".to_owned(), "pasted".to_owned()),
     ];
     for (name, kept) in cases {
         let sent = Inject::post(format!("/api/sessions/s1/upload?name={name}")).header("content-type", "application/octet-stream");

@@ -31,6 +31,8 @@ async fn p_decodes_base64url_utf8_and_path_is_the_plain_fallback() {
     // key on.
     assert_eq!(read(&[("p", &b64url("/a")), ("path", "/b")]).as_deref(), Some("/a"));
     assert_eq!(read(&[]), None);
+    // `?path=/a&path=/b` names no one path.
+    assert_eq!(read(&[("path", "/a"), ("path", "/b")]), None);
 }
 
 /// fsPathFromQuery: a malformed `p` is unusable (never partially decoded)
