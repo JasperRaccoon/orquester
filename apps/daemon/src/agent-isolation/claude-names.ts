@@ -42,6 +42,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isRecord } from "@orquester/config/json";
 import { parseMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
 import { HostProjectFs, type ProjectFs, type ProjectFsDirEntry } from "../boxes/remote/fs/project-fs.ts";
+import { isInside } from "../path-probes.ts";
 
 type Doc = Record<string, unknown>;
 
@@ -181,7 +182,7 @@ function manifestPaths(root: string, value: unknown): string[] {
   for (const entry of list) {
     if (isAbsolute(entry)) continue;
     const path = resolve(root, entry);
-    if (path === root || path.startsWith(root + sep)) out.push(path);
+    if (isInside(root, path)) out.push(path);
   }
   return out;
 }

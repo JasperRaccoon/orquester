@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import {
   isRunActive,
   WORKFLOW_LIMITS,
@@ -27,6 +27,7 @@ import {
   type WorkflowRunSummary
 } from "@orquester/api";
 import { writeFileAtomic } from "../agent-hooks.ts";
+import { isInside } from "../path-probes.ts";
 import type { PersistedRun, RunStore } from "./contracts.ts";
 import { jsonBytes, subWorkflowRevisionsOf, toRunSummary } from "./run-context.ts";
 
@@ -280,8 +281,7 @@ export class FileRunStore implements RunStore {
 
   async readOutputFile(path: string): Promise<unknown> {
     const target = resolve(path);
-    const rel = relative(this.dir, target);
-    if (rel === "" || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel)) {
+    if (target === this.dir || !isInside(this.dir, target)) {
       throw new Error("An output file lies inside the workflow runs directory");
     }
     return JSON.parse(await readFile(target, "utf8")) as unknown;

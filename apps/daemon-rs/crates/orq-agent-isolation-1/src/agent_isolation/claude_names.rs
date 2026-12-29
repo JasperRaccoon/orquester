@@ -30,7 +30,7 @@ use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
     BoxProjectFs, HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
 };
 use rt::json::{self, Map, Value};
-use rt::path::{SEP, basename, dirname, is_absolute, join, resolve};
+use rt::path::{SEP, basename, dirname, is_absolute, is_inside, join, resolve};
 use rt::stream::Bytes;
 use rt::{LocalBoxFuture, Result, intl, sort, str16};
 
@@ -217,8 +217,7 @@ fn manifest_paths(root: &str, value: Option<&Value>) -> Vec<String> {
         _ => Vec::new(),
     };
     let relative = list.into_iter().filter(|entry| !is_absolute(entry));
-    let inside = |path: &String| path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with(SEP));
-    relative.map(|entry| resolve(&[root, entry])).filter(inside).collect()
+    relative.map(|entry| resolve(&[root, entry])).filter(|path| is_inside(root, path)).collect()
 }
 
 /// `path.slice(path.lastIndexOf(sep) + 1)`.

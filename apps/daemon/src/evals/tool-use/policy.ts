@@ -7,8 +7,9 @@
  * with the case's text or a plain refusal. Orquester's own tools never come here: the stub answers.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
+import { isInside } from "../../path-probes.ts";
 import type { ToolUseCase } from "./case.ts";
 
 export type NativeDecision =
@@ -65,8 +66,7 @@ function outsideCwd(input: Record<string, unknown>, cwd: string): string | undef
   for (const key of PATH_KEYS) {
     const value = input[key];
     if (typeof value !== "string" || value.length === 0) continue;
-    const rel = relative(cwd, resolve(cwd, value));
-    if (rel.startsWith("..") || isAbsolute(rel)) return value;
+    if (!isInside(cwd, resolve(cwd, value))) return value;
   }
   return undefined;
 }

@@ -3,7 +3,7 @@ use orq_api_5::api_pkg::{ProjectSummary, WorkspaceSummary};
 use super::config_files::{run_after, write_json_file};
 use orq_config_3::config_pkg::{WorkspacesConfig, create_default_workspaces_config, parse_workspaces_config};
 use orq_root_5::repo_id::{detect_repo_info, remote_repo_fields};
-use rt::path::join;
+use rt::path::{is_inside, join};
 use rt::{Error, Promise, Result, console, fs, intl, json, promise, sort};
 use std::cell::RefCell;
 
@@ -13,10 +13,7 @@ pub(super) async fn resolve_within_workspaces(target: &str, root: &str) -> Optio
     // An error: the target (or root) doesn't exist.
     let real_target = fs::realpath(target).await.ok()?;
     let real_root = fs::realpath(root).await.ok()?;
-    if real_target == real_root || real_target.starts_with(&format!("{real_root}/")) {
-        return Some(real_target);
-    }
-    None
+    is_inside(&real_root, &real_target).then_some(real_target)
 }
 
 /// Whether `path` itself is a symlink; false when there is nothing there.

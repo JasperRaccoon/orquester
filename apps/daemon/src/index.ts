@@ -220,6 +220,7 @@ import { cloneRefProblem } from "./workflows/git-remote";
 import type { ProjectOps, WorkflowEngine } from "./workflows/contracts.ts";
 import { WorkflowService, publishWorkflowEvents } from "./workflows/service.ts";
 import { WorkflowSecretsService } from "./workflows/secrets.ts";
+import { isInside } from "./path-probes.ts";
 import { FileRunStore } from "./workflows/run-store.ts";
 import { WorkflowStateStore } from "./workflows/state-store.ts";
 import { registerWorkflowRoutes } from "./workflows/routes.ts";
@@ -5856,10 +5857,7 @@ async function resolveWithinWorkspaces(target: string, root: string): Promise<st
   } catch {
     return null; // target (or root) doesn't exist
   }
-  if (realTarget === realRoot || realTarget.startsWith(realRoot + sep)) {
-    return realTarget;
-  }
-  return null;
+  return isInside(realRoot, realTarget) ? realTarget : null;
 }
 
 /** Whether `path` itself is a symlink; false when there is nothing there. */

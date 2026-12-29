@@ -363,7 +363,7 @@ pub async fn claude_plugin_source(install_location: &str, plugin: &str, catalog_
             };
             let root = path::resolve(&[install_location]);
             let dir = path::resolve(&[&root, &relative]);
-            if dir != root && !dir.starts_with(&format!("{root}{}", path::SEP)) {
+            if !path::is_inside(&root, &dir) {
                 return Err(rt::Error::new("the plugin's source lies outside the marketplace"));
             }
             Ok(ClaudePluginSource { version, entry: declared, source: PluginSource::Local { dir } })

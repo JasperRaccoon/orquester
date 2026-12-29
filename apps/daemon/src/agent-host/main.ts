@@ -23,7 +23,7 @@ import { readCodeStamp } from "./support/code-stamp.ts";
 import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve as resolvePath, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 
 import {
   agentChatDir,
@@ -85,6 +85,7 @@ import {
 import { systemClock, systemIdGen } from "./orchestration/runtime-seams.ts";
 import { createAgentHostServer, type AgentHostServer } from "./server/index.ts";
 import { createThreadStore } from "./store/index.ts";
+import { isInside } from "../path-probes.ts";
 import { buildProviderEnv, providerNodePreload } from "./support/env.ts";
 import { stopThreadProviderGroups } from "./support/leftover-processes.ts";
 import {
@@ -439,8 +440,7 @@ export async function startAgentHost(
       // to; refusing every per-cwd refresh would be worse than today.
       return true;
     }
-    const resolved = resolvePath(candidate);
-    return resolved === workspacesRoot || resolved.startsWith(`${workspacesRoot}${sep}`);
+    return isInside(workspacesRoot, candidate);
   };
 
   const shutdown = new AbortController();

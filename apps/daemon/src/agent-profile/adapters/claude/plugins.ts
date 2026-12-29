@@ -6,12 +6,12 @@
  */
 
 import { readdir, readFile, rm } from "node:fs/promises";
-import { join, normalize, resolve, sep } from "node:path";
+import { join, normalize, resolve } from "node:path";
 import type { MarketplaceSource, ProfileItem } from "@orquester/api";
 import { isRecord } from "@orquester/config/json";
 import type { PluginFetchSource, PluginSourceLocation } from "../types.ts";
 import { readTextIfExists } from "../../infra/index.ts";
-import { exists } from "../../../path-probes.ts";
+import { exists, isInside } from "../../../path-probes.ts";
 import { parseJsonText } from "./settings.ts";
 
 /** One user-scope record of `installed_plugins.json`. */
@@ -338,7 +338,7 @@ export async function claudePluginSource(
     const relative = source.startsWith("./") || source.startsWith("../") || pluginRoot === "" ? source : join(pluginRoot, source);
     const root = resolve(installLocation);
     const dir = resolve(root, relative);
-    if (dir !== root && !dir.startsWith(`${root}${sep}`)) throw new Error("the plugin's source lies outside the marketplace");
+    if (!isInside(root, dir)) throw new Error("the plugin's source lies outside the marketplace");
     return { ...head, source: { type: "local", dir } };
   }
   if (isRecord(source)) {

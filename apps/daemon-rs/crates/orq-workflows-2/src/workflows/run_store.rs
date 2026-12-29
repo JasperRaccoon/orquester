@@ -578,8 +578,7 @@ impl FileRunStore {
     /// Reads one back; fails on a path outside the runs directory.
     pub async fn read_output_file(&self, path: &str) -> Result<Value> {
         let target = path::resolve(&[path]);
-        let relative = path::relative(&self.0.dir, &target);
-        if relative.is_empty() || relative.starts_with("../") || relative == ".." || path::is_absolute(&relative) {
+        if target == self.0.dir || !path::is_inside(&self.0.dir, &target) {
             return Err(Error::new("An output file lies inside the workflow runs directory"));
         }
         json::parse(&fs::read_file_to_string(&target).await?)

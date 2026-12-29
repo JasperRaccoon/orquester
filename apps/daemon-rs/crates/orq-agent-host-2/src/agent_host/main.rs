@@ -713,8 +713,7 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
     let is_allowed_cwd = move |candidate: &str| {
         // The daemon's config could not be read, so there is no root to confine to; refusing every per-cwd refresh would be worse than today.
         let Some(root) = &workspaces_root else { return true };
-        let resolved = path::resolve(&[candidate]);
-        resolved == *root || resolved.strip_prefix(root.as_str()).is_some_and(|rest| rest.starts_with(path::SEP))
+        path::is_inside(root, candidate)
     };
 
     let shutdown = AbortController::new();
