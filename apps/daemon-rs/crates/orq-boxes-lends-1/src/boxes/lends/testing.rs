@@ -23,7 +23,7 @@ use orq_config_3::config_pkg::{StoredBox, agent_accounts_dir, agent_accounts_fil
 use orq_root_4::agent_accounts::{AccountRefreshOutcome, RefreshNowOptions};
 use orq_root_4::boxes::service::registry::StoreBoxRegistry;
 use orq_root_4::boxes::service::store::{BoxStore, BoxStoreOptions};
-use rt::console::{Logger, silent};
+use rt::console::silent;
 use rt::events::{Emitter, Subscription};
 use rt::path::join;
 use rt::testing::{TempDir, temp_dir};
@@ -156,14 +156,6 @@ impl LendAccounts for Accounts {
     }
 }
 
-/// Keeps what the service warns of.
-struct Warnings(Rc<RefCell<Vec<String>>>);
-impl Logger for Warnings {
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-}
-
 /// Everything a lending test touches. Clones share it; the service stops and the appdir goes with the last one.
 #[derive(Clone)]
 pub struct LendWorld {
@@ -188,7 +180,6 @@ pub struct LendWorld {
     pub enabled_reads: Rc<Cell<usize>>,
     /// TS `published.count`.
     pub published: Rc<Cell<usize>>,
-    pub warnings: Rc<RefCell<Vec<String>>>,
     /// The login index on the "VM".
     pub vm_index_path: String,
     session_listeners: Emitter<()>,
@@ -258,7 +249,6 @@ pub async fn lend_world(change: impl FnOnce(&mut StoredBox)) -> LendWorld {
     let refresh_calls: Rc<RefCell<Vec<String>>> = Rc::default();
     let (enabled, enabled_reads, sessions_loaded) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(0)), Rc::new(Cell::new(true)));
     let published = Rc::new(Cell::new(0));
-    let warnings: Rc<RefCell<Vec<String>>> = Rc::default();
 
     let refresh: RefreshImpl = {
         let (files, calls, base) = (files.clone(), refresh_calls.clone(), base.clone());
@@ -338,7 +328,7 @@ pub async fn lend_world(change: impl FnOnce(&mut StoredBox)) -> LendWorld {
             Rc::new(move || published.set(published.get() + 1))
         },
         now: Some(Rc::new(now_ms)),
-        logger: Rc::new(Warnings(warnings.clone())),
+        logger: silent(),
     };
     let make_service: Rc<dyn Fn() -> Rc<AccountLends>> = {
         let registry = registry.clone();
@@ -370,7 +360,6 @@ pub async fn lend_world(change: impl FnOnce(&mut StoredBox)) -> LendWorld {
         enabled,
         enabled_reads,
         published,
-        warnings,
         session_listeners,
         links,
         make_service,
