@@ -589,6 +589,18 @@ async fn deleting_or_renaming_an_off_mcp_server_keeps_an_inherited_one_off() {
     assert_eq!(fx.item("mcp:claude-srv").await.source.r#type, ProfileItemSourceType::Inherited);
 }
 
+/// an MCP server that gets the name of a gone one from the off list is on
+#[rt::test]
+async fn an_mcp_server_that_gets_the_name_of_a_gone_one_is_on() {
+    let fx = setup().await;
+    let text = format!("disabled_mcp_servers = [\"gone\", \"gone-2\"]\n{}", fx.config().await);
+    write(&fx.grok("config.toml"), &text);
+    let named = |name: &str| json!({ "kind": "mcp", "mcp": { "name": name, "transport": "stdio", "command": "own" } });
+    fx.create(named("gone"), Fail).await;
+    fx.update("mcp:serena", named("gone-2")).await;
+    assert_eq!([fx.item("mcp:gone").await.enabled, fx.item("mcp:gone-2").await.enabled], [true, true]);
+}
+
 /// skills and commands: create, edit, toggle via [skills] disabled (inherited too), delete
 #[rt::test]
 async fn skills_and_commands_create_edit_toggle_delete() {

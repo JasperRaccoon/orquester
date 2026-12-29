@@ -1694,7 +1694,9 @@ impl GrokProfileAdapter {
             }
         }
         let table = build_mcp_table(draft, existing, false)?;
-        self.write_config(&model.config, [Some(TomlEdit::set(&["mcp_servers", &name], table))]).await?;
+        // The off list can still have the name of a server that is gone.
+        let list = if taken.contains(&name) { None } else { off_list_edit(&model.config.doc, &["disabled_mcp_servers"], &name, true)? };
+        self.write_config(&model.config, [Some(TomlEdit::set(&["mcp_servers", &name], table)), list]).await?;
         Ok(mutated(ProfileItemKind::Mcp, &name, notes))
     }
 
@@ -1876,7 +1878,10 @@ impl GrokProfileAdapter {
         let list = if self.keeps_mcp_name_off(model, name, table).await {
             list_edit(doc, &path, &[name, &draft.name], None, true)?
         } else {
-            rename_in_list(doc, &path, name, &draft.name, false)?
+            match rename_in_list(doc, &path, name, &draft.name, false)? {
+                None => off_list_edit(doc, &path, &draft.name, true)?,
+                renamed => renamed,
+            }
         };
         let edits = [
             Some(TomlEdit::delete(&["mcp_servers", name])),

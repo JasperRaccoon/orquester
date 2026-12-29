@@ -455,6 +455,17 @@ test("deleting or renaming an off MCP server keeps an inherited server of its na
   assert.equal((await item(fx, "mcp:claude-srv")).source.type, "inherited");
 });
 
+test("an MCP server that gets the name of a gone one from the off list is on", async (t) => {
+  const fx = await setup(t);
+  await write(join(fx.homes.grokHome, "config.toml"), `disabled_mcp_servers = ["gone", "gone-2"]\n${CONFIG}`);
+  await fx.adapter.create({ kind: "mcp", mcp: { name: "gone", transport: "stdio", command: "own" } }, { onConflict: "fail" });
+  await fx.adapter.update("mcp:serena", (await item(fx, "mcp:serena")).revision, {
+    kind: "mcp",
+    mcp: { name: "gone-2", transport: "stdio", command: "own" }
+  });
+  assert.deepEqual([(await item(fx, "mcp:gone")).enabled, (await item(fx, "mcp:gone-2")).enabled], [true, true]);
+});
+
 test("skills and commands: create, edit, toggle via [skills] disabled (inherited too), delete", async (t) => {
   const fx = await setup(t);
   await fx.adapter.create(

@@ -1573,7 +1573,11 @@ export class GrokProfileAdapter implements ProfileAdapter {
       }
     }
     const table = this.buildMcpTable(draft, existing, false);
-    await this.writeConfig(model, [{ op: "set", path: ["mcp_servers", name], value: table }]);
+    await this.writeConfig(model, [
+      { op: "set", path: ["mcp_servers", name], value: table },
+      // The off list can still have the name of a server that is gone.
+      mcpTaken(name) ? null : listEdit(model.config.doc, ["disabled_mcp_servers"], { remove: (entry) => entry === name }, true)
+    ]);
     return { itemIds: [itemId("mcp", name)], notes };
   }
 
@@ -1896,7 +1900,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       { op: "set", path: ["mcp_servers", draft.name], value: table },
       (await this.keepsMcpNameOff(model, ref))
         ? listEdit(doc, listPath, { add: [ref.name, draft.name] }, true)
-        : renameInList(doc, listPath, ref.name, draft.name)
+        : (renameInList(doc, listPath, ref.name, draft.name) ?? listEdit(doc, listPath, { remove: (entry) => entry === draft.name }, true))
     ]);
     return { itemIds: [itemId("mcp", draft.name)], notes: [] };
   }
