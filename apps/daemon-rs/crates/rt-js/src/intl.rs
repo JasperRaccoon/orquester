@@ -1,5 +1,5 @@
 //! `localeCompare`, `toLocaleString`, `Intl.DateTimeFormat`, `Intl.Segmenter`.
-use crate::date::{Date, Zone, local_zone};
+use crate::date::{DAYS, Date, MONTHS, Zone, local_zone};
 use icu_collator::options::{CaseLevel, CollatorOptions as IcuOptions, Strength};
 use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
@@ -7,8 +7,6 @@ use icu_locale::Locale;
 use rt_core::{Error, Result};
 use std::cell::OnceCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
-use std::sync::Mutex;
 
 // ---------------------------------------------------------------- collation
 
@@ -257,9 +255,6 @@ impl DateTimeFormat {
         if [o.weekday, o.year, o.month, o.day, o.hour, o.minute, o.second].iter().all(|s| s.is_empty()) {
             (o.year, o.month, o.day) = ("numeric", "numeric", "numeric");
         }
-        const MONTHS: [&str; 12] =
-            ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
         let two = |n: i64, pad: bool| if pad { format!("{n:02}") } else { n.to_string() };
         let mut out: Vec<DateTimeFormatPart> = Vec::new();
         let add = |out: &mut Vec<DateTimeFormatPart>, before: &str, kind: &'static str, value: String| {

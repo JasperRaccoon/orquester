@@ -20,8 +20,9 @@ console.log(JSON.stringify({
   data: data.toString("hex"), keys, encrypted,
   jwks: jwks.map((j) => [j, attempt(() => c.createPublicKey({ key: j, format: "jwk" }).type), attempt(() => c.createPrivateKey({ key: j, format: "jwk" }).type)]),
   pems: ["zzz", encrypted, pairs.rsa.publicKey.export({ type: "spki", format: "pem" }), "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"].map((p) => [p, attempt(() => c.createPrivateKey(p).type)]),
-  hashes: messages.flatMap((m) => ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"].map((h) => [h, m, c.createHash(h).update(m).digest("hex"), c.createHash(h).update(m).digest("base64"), c.createHash(h).update(m).digest("base64url"), c.createHmac(h, "kéy").update(m).digest("hex")])),
+  hashes: messages.flatMap((m) => ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"].map((h) => [h, m, c.createHash(h).update(m).digest("hex"), c.createHash(h).update(m).digest("base64"), c.createHash(h).update(m).digest("base64url")])),
+  hmacs: messages.map((m) => [m, ...["sha1", "sha256"].map((h) => c.createHmac(h, "kéy").update(m).digest("hex"))]),
   gcm, hkdf: Buffer.from(c.hkdfSync("sha256", "ikm", "salt", "info", 42)).toString("hex"),
   ecdh: [a.getPrivateKey("hex"), a.getPublicKey("hex"), b.getPublicKey("hex"), a.computeSecret(b.getPublicKey()).toString("hex")],
-  errors: [attempt(() => c.createHash("zz")), attempt(() => c.createHmac("zz", "k")), attempt(() => c.timingSafeEqual(Buffer.alloc(1), Buffer.alloc(2))), attempt(() => c.sign("sha256", data, pairs.ed25519.privateKey)), attempt(() => c.sign("sha256", data, pairs.rsa.publicKey)), attempt(() => c.sign("zz", data, pairs.rsa.privateKey))],
+  errors: [attempt(() => c.createHash("zz")), attempt(() => c.timingSafeEqual(Buffer.alloc(1), Buffer.alloc(2))), attempt(() => c.sign("sha256", data, pairs.ed25519.privateKey)), attempt(() => c.sign("sha256", data, pairs.rsa.publicKey)), attempt(() => c.sign("zz", data, pairs.rsa.privateKey))],
 }));

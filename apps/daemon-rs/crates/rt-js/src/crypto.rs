@@ -181,10 +181,6 @@ pub fn hmac_sha256(key: impl AsRef<[u8]>) -> Hmac {
 pub fn hmac_sha1(key: impl AsRef<[u8]>) -> Hmac {
     Hmac(HmacKind::new(Algorithm::Sha1, key.as_ref()))
 }
-/// `createHmac(name, key)` with a computed name.
-pub fn create_hmac(name: &str, key: impl AsRef<[u8]>) -> Result<Hmac> {
-    digest_named(name).map(|a| Hmac(HmacKind::new(a, key.as_ref())))
-}
 fn digest_named(name: &str) -> Result<Algorithm> {
     Algorithm::from_name(name).ok_or_else(|| Error::type_error(format!("Invalid digest: {name}")).with_code("ERR_CRYPTO_INVALID_DIGEST"))
 }
@@ -294,34 +290,10 @@ pub enum KeyFormat {
     Pkcs8,
     /// `type: "spki"`, public keys.
     Spki,
-    /// `type: "pkcs1"`, RSA.
-    Pkcs1,
-    /// `type: "sec1"`, EC private keys.
-    Sec1,
 }
 fn rsa_public(n: BigUint, e: BigUint) -> Key {
     let usable = RsaPublicKey::new_with_max_size(n.clone(), e.clone(), 16384).ok();
     Key::RsaPublic(n, e, usable)
-}
-/// `ECPrivateKey` as OpenSSL writes it, curve named (RustCrypto leaves the name out).
-fn sec1_der(secret: &[u8], point: &[u8]) -> Vec<u8> {
-    let item = |tag: u8, body: &[u8]| {
-        let mut out = vec![tag];
-        match body.len() {
-            n @ 0..0x80 => out.push(n as u8),
-            n @ 0x80..0x100 => out.extend([0x81, n as u8]),
-            n => out.extend([0x82, (n >> 8) as u8, n as u8]),
-        }
-        out.extend(body);
-        out
-    };
-    let curve: &[u8] = match secret.len() {
-        32 => &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 3, 1, 7],
-        48 => &[0x2B, 0x81, 4, 0, 0x22],
-        _ => &[0x2B, 0x81, 4, 0, 0x23],
-    };
-    let bits = [&[0], point].concat();
-    item(0x30, &[item(2, &[1]), item(4, secret), item(0xA0, &item(6, curve)), item(0xA1, &item(3, &bits))].concat())
 }
 fn unsupported() -> Error {
     Error::new("error:1E08010C:DECODER routines::unsupported").with_code("ERR_OSSL_UNSUPPORTED")
@@ -354,10 +326,6 @@ impl KeyObject {
             Key::EdPrivate(_) | Key::EdPublic(_) => "ed25519",
             _ => "ec",
         }
-    }
-    /// `key.equals(other)`.
-    pub fn equals(&self, other: &KeyObject) -> bool {
-        self.key_type() == other.key_type() && self.export_jwk() == other.export_jwk()
     }
     /// `key.export({ format: "jwk" })`, Node's key order.
     pub fn export_jwk(&self) -> Value {
@@ -414,15 +382,12 @@ impl KeyObject {
     }
     /// `key.export({ type, format: "der" })`; a `type` the key does not have is an error.
     pub fn export_der(&self, format: KeyFormat) -> Result<Vec<u8>> {
-        use rsa::pkcs1::{EncodeRsaPrivateKey, EncodeRsaPublicKey};
         use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey};
         let wrong = || Error::type_error("The key does not have that export type").with_code("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS");
         let failed = |e: String| Error::new(e);
         Ok(match (&*self.0, format) {
             (Key::RsaPrivate(k), KeyFormat::Pkcs8) => k.to_pkcs8_der().map_err(|e| failed(e.to_string()))?.as_bytes().to_vec(),
-            (Key::RsaPrivate(k), KeyFormat::Pkcs1) => k.to_pkcs1_der().map_err(|e| failed(e.to_string()))?.as_bytes().to_vec(),
             (Key::RsaPublic(_, _, Some(k)), KeyFormat::Spki) => k.to_public_key_der().map_err(|e| failed(e.to_string()))?.into_vec(),
-            (Key::RsaPublic(_, _, Some(k)), KeyFormat::Pkcs1) => k.to_pkcs1_der().map_err(|e| failed(e.to_string()))?.into_vec(),
             (Key::EdPrivate(k), KeyFormat::Pkcs8) => {
                 // As OpenSSL writes it: version 1, without the public key.
                 let mut out = vec![0x30, 0x2E, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
@@ -431,19 +396,15 @@ impl KeyObject {
             }
             (Key::EdPublic(k), KeyFormat::Spki) => k.to_public_key_der().map_err(|e| failed(e.to_string()))?.into_vec(),
             (key, KeyFormat::Pkcs8) => on_curve!(key, private, _p, c => private.as_ref().ok_or_else(wrong)?.to_pkcs8_der().map_err(|e| failed(e.to_string()))?.as_bytes().to_vec(), _ => return Err(wrong())),
-            (key, KeyFormat::Sec1) => on_curve!(key, private, public, _c => sec1_der(&private.as_ref().ok_or_else(wrong)?.to_bytes(), &public.to_sec1_bytes()), _ => return Err(wrong())),
             (key, KeyFormat::Spki) if !self.is_private() => on_curve!(key, _p, public, c => public.to_public_key_der().map_err(|e| failed(e.to_string()))?.into_vec(), _ => return Err(wrong())),
             _ => return Err(wrong()),
         })
     }
     /// `key.export({ type, format: "pem" })`.
     pub fn export_pem(&self, format: KeyFormat) -> Result<String> {
-        let label = match (format, self.is_private()) {
-            (KeyFormat::Pkcs8, _) => "PRIVATE KEY",
-            (KeyFormat::Spki, _) => "PUBLIC KEY",
-            (KeyFormat::Pkcs1, true) => "RSA PRIVATE KEY",
-            (KeyFormat::Pkcs1, false) => "RSA PUBLIC KEY",
-            (KeyFormat::Sec1, _) => "EC PRIVATE KEY",
+        let label = match format {
+            KeyFormat::Pkcs8 => "PRIVATE KEY",
+            KeyFormat::Spki => "PUBLIC KEY",
         };
         let text = base64::encode(self.export_der(format)?);
         let mut out = format!("-----BEGIN {label}-----\n");
@@ -617,22 +578,6 @@ pub fn generate_key_pair_rsa(modulus_length: usize) -> Result<KeyPair> {
 /// `generateKeyPairSync("ed25519")`.
 pub fn generate_key_pair_ed25519() -> KeyPair {
     pair(Key::EdPrivate(ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng)))
-}
-/// `generateKeyPairSync("ec", { namedCurve })`: `prime256v1`/`P-256`, `secp384r1`/`P-384`, `secp521r1`/`P-521`.
-pub fn generate_key_pair_ec(named_curve: &str) -> Result<KeyPair> {
-    macro_rules! curve {
-        ($c:ident, $v:ident) => {{
-            let k = $c::SecretKey::random(&mut rand::rngs::OsRng);
-            let public = k.public_key();
-            Ok(pair(Key::$v(Some(k), public)))
-        }};
-    }
-    match named_curve {
-        "prime256v1" | "P-256" => curve!(p256, P256),
-        "secp384r1" | "P-384" => curve!(p384, P384),
-        "secp521r1" | "P-521" => curve!(p521, P521),
-        _ => Err(Error::type_error("Invalid EC curve name").with_code("ERR_CRYPTO_INVALID_CURVE")),
-    }
 }
 
 /// How an ECDSA signature is written: `dsaEncoding`.

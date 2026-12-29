@@ -22,10 +22,6 @@ pub fn to_latin1(bytes: &[u8]) -> String {
 pub fn from_latin1(s: &str) -> Vec<u8> {
     s.encode_utf16().map(|u| u as u8).collect()
 }
-/// `buffer.toString("ascii")`: the high bit dropped.
-pub fn to_ascii(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| (b & 0x7F) as char).collect()
-}
 /// `buffer.toString("utf16le")`; an odd last byte is ignored.
 pub fn to_utf16le(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
@@ -75,12 +71,10 @@ fn incomplete(bytes: &[u8]) -> usize {
     }
     0
 }
-/// `new TextDecoder("utf-8", { fatal, ignoreBOM })`.
+/// `new TextDecoder("utf-8", { fatal })`.
 #[derive(Clone, Debug, Default)]
 pub struct TextDecoder {
     pub fatal: bool,
-    /// Keep a leading BOM (JS's name, JS's sense).
-    pub ignore_bom: bool,
     held: Vec<u8>,
     started: bool,
 }
@@ -109,7 +103,7 @@ impl TextDecoder {
         };
         if !self.started && !text.is_empty() {
             self.started = true;
-            if !self.ignore_bom && text.starts_with('\u{FEFF}') {
+            if text.starts_with('\u{FEFF}') {
                 text.drain(..3);
             }
         }

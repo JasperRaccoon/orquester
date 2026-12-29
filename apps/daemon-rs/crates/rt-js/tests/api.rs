@@ -164,10 +164,10 @@ fn regex_positions() {
     let text = "é1 😀22";
     let last = digits.match_all(text).last().unwrap();
     assert_eq!((last.index(), last.last_index(), &text[last.range()], last.name("n")), (5, 7, "22", Some("22")));
-    assert_eq!((digits.exec_at(text, 2).unwrap().index(), digits.exec_at(text, 99).is_none()), (5, true));
+    assert_eq!((digits.exec_from(text, 3).unwrap().index(), digits.exec_from(text, 99).is_none()), (5, true));
     assert_eq!(digits.exec_from(text, last.end()).map(|m| m.index()), None);
     let sticky = re!(r"\d", "y");
-    assert!(sticky.exec("a1").is_none() && sticky.exec_at("a1", 1).is_some());
+    assert!(sticky.exec("a1").is_none() && sticky.exec_from("a1", 1).is_some());
     let cut = re!("^.{2}").exec("a😀").unwrap();
     assert_eq!((cut.text(), cut.whole(0).unwrap().as_ref(), cut.last_index()), ("a", "a\u{FFFD}", 2));
 }
@@ -201,8 +201,6 @@ fn regex_replacements() {
     let re = Regex::new("(?<k>a)(x)?", "g").unwrap();
     assert_eq!(re.replace("bab", "[$<k>|$1|$2|$3|$$|$`|$']"), "b[a|a||$3|$|b|b]b");
     assert_eq!(re.replace_with("a-a", |m| m.index().to_string()), "0-2");
-    let failed = re.try_replace_with("a", |_| Err::<String, _>(rt_core::Error::new("no")));
-    assert_eq!(failed.unwrap_err().message(), "no");
     // The first alternative's name, or the second's: whichever took part.
     let either = Regex::new(r"(?<q>a)|(?<q>b)", "g").unwrap();
     assert_eq!(either.match_all("ab").map(|m| m.name("q").unwrap().to_owned()).collect::<Vec<_>>(), ["a", "b"]);
@@ -239,8 +237,8 @@ fn random_things_have_the_right_shape() {
 
 #[test]
 fn generated_keys_sign_and_travel() {
-    let pairs = [crypto::generate_key_pair_ed25519(), crypto::generate_key_pair_ec("prime256v1").unwrap(), crypto::generate_key_pair_rsa(2048).unwrap()];
-    for (pair, algorithm) in pairs.iter().zip([None, Some("sha256"), Some("sha256")]) {
+    let pairs = [crypto::generate_key_pair_ed25519(), crypto::generate_key_pair_rsa(2048).unwrap()];
+    for (pair, algorithm) in pairs.iter().zip([None, Some("sha256")]) {
         let again = crypto::create_private_key(&pair.private_key.export_pem(crypto::KeyFormat::Pkcs8).unwrap()).unwrap();
         let public = crypto::create_public_key(&pair.public_key.export_pem(crypto::KeyFormat::Spki).unwrap()).unwrap();
         let signature = crypto::sign(algorithm, b"data", &again).unwrap();

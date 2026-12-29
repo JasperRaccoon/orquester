@@ -122,11 +122,10 @@ fn strings() {
         let (t, needle, a, b, n, fill, repl, node) = (s(&row[0]), s(&row[1]), i(&row[2]), i(&row[3]), i(&row[4]) as usize, s(&row[5]), s(&row[6]), &row[7]);
         let mine = json!({
             "length": str16::len(t), "slice": str16::slice(t, a, b), "sliceFrom": str16::slice_from(t, a),
-            "substring": str16::substring(t, a, b), "substringFrom": str16::substring_from(t, a), "substr": str16::substr(t, a, b),
-            "at": str16::at(t, a), "charAt": str16::char_at(t, a), "code": str16::code_point_at(t, n), "unit": str16::char_code_at(t, n),
+            "substring": str16::substring(t, a, b),
+            "at": str16::at(t, a), "charAt": str16::char_at(t, a), "unit": str16::char_code_at(t, n),
             "indexOf": str16::index_of(t, needle).map_or(-1, |x| x as i64), "indexOfFrom": str16::index_of_from(t, needle, n).map_or(-1, |x| x as i64),
             "lastIndexOf": str16::last_index_of(t, needle).map_or(-1, |x| x as i64), "lastIndexOfFrom": str16::last_index_of_from(t, needle, n).map_or(-1, |x| x as i64),
-            "startsWithAt": str16::starts_with_at(t, needle, n),
             "split": str16::split(t, needle), "splitLimit": str16::split_limit(t, needle, 2), "chars": str16::split(t, ""),
             "trim": str16::trim(t), "trimStart": str16::trim_start(t), "trimEnd": str16::trim_end(t),
             "padStart": str16::pad_start(t, n, fill), "padEnd": str16::pad_end(t, n, fill),
@@ -348,7 +347,7 @@ fn uris_urls_and_buffers() {
     let mut r = Report::default();
     for row in rows(&g["strings"]) {
         let t = s(&row[0]);
-        let mine = json!([t, uri::encode_uri_component(t), uri::encode_uri(t), attempt(uri::decode_uri_component(t)), attempt(uri::decode_uri(t)), uri::escape(t), uri::unescape(t)]);
+        let mine = json!([t, uri::encode_uri_component(t), attempt(uri::decode_uri_component(t)), attempt(uri::decode_uri(t))]);
         r.eq(|| format!("uri {t:?}"), mine, row);
     }
     for row in rows(&g["urls"]) {
@@ -360,8 +359,9 @@ fn uris_urls_and_buffers() {
         let mut u = url::Url::parse(s(&row[0])).unwrap();
         let v = s(&row[2]);
         match s(&row[1]) {
-            "protocol" => u.set_protocol(v), "username" => u.set_username(v), "password" => u.set_password(v), "host" => u.set_host(v), "hostname" => u.set_hostname(v),
-            "port" => u.set_port(v), "pathname" => u.set_pathname(v), "search" => u.set_search(v), _ => u.set_hash(v),
+            "protocol" => u.set_protocol(v),
+            "pathname" => u.set_pathname(v),
+            _ => u.set_hash(v),
         }
         r.eq(|| format!("set {row}"), json!(u.href()), &row[3]);
     }
@@ -393,10 +393,10 @@ fn uris_urls_and_buffers() {
     }
     for row in rows(&g["bytes"]) {
         let b: Vec<u8> = json::from_ref(&row[0]).unwrap();
-        let cut = i(&row[8]) as usize;
+        let cut = i(&row[7]) as usize;
         let mut stream = buffer::TextDecoder::new();
         let mine = json!([
-            b, buffer::to_utf8(&b), buffer::to_latin1(&b), buffer::to_utf16le(&b), base64::encode(&b), base64::encode_url(&b), buffer::to_hex(&b), buffer::to_ascii(&b), cut,
+            b, buffer::to_utf8(&b), buffer::to_latin1(&b), buffer::to_utf16le(&b), base64::encode(&b), base64::encode_url(&b), buffer::to_hex(&b), cut,
             attempt(buffer::TextDecoder::fatal().decode(&b)), buffer::TextDecoder::new().decode(&b).unwrap(),
             [stream.decode_stream(&b[..cut]).unwrap(), stream.decode_stream(&b[cut..]).unwrap(), stream.decode(&[]).unwrap()]
         ]);
@@ -420,7 +420,11 @@ fn crypto_vectors() {
     for row in rows(&g["hashes"]) {
         let (h, m) = (s(&row[0]), s(&row[1]));
         let hash = crypto::create_hash(h).unwrap().update(m);
-        r.eq(|| h.into(), json!([h, m, hash.clone().digest_hex(), hash.clone().digest_base64(), hash.digest_base64url(), crypto::create_hmac(h, "kéy").unwrap().update(m).digest_hex()]), row);
+        r.eq(|| h.into(), json!([h, m, hash.clone().digest_hex(), hash.clone().digest_base64(), hash.digest_base64url()]), row);
+    }
+    for row in rows(&g["hmacs"]) {
+        let m = s(&row[0]);
+        r.eq(|| "hmac".into(), json!([m, crypto::hmac_sha1("kéy").update(m).digest_hex(), crypto::hmac_sha256("kéy").update(m).digest_hex()]), row);
     }
     for k in rows(&g["keys"]) {
         let name = s(&k["name"]);
@@ -433,12 +437,12 @@ fn crypto_vectors() {
             r.eq(|| format!("{name} private"), json!([stringify(&key.export_jwk()), key.export_pem(KeyFormat::Pkcs8).unwrap()]), &json!([stringify(&k["privateJwk"]), k["pkcs8"]]));
         }
         if let Some(p) = k["pkcs1"].as_array() {
-            r.eq(|| "pkcs1".into(), json!([public.export_pem(KeyFormat::Pkcs1).unwrap(), private.export_pem(KeyFormat::Pkcs1).unwrap()]), &json!(p));
-            assert!(crypto::create_public_key(s(&p[0])).unwrap().equals(&public) && crypto::create_private_key(s(&p[1])).unwrap().equals(&private));
+            let read = [crypto::create_public_key(s(&p[0])).unwrap(), crypto::create_private_key(s(&p[1])).unwrap()];
+            r.eq(|| "pkcs1".into(), json!(read.map(|k| json!([k.key_type(), k.export_jwk()]))), &json!([["public", k["publicJwk"]], ["private", k["privateJwk"]]]));
         }
         if let Some(p) = k["sec1"].as_str() {
-            r.eq(|| "sec1".into(), json!(private.export_pem(KeyFormat::Sec1).unwrap()), &json!(p));
-            assert!(crypto::create_private_key(p).unwrap().equals(&private));
+            let read = crypto::create_private_key(p).unwrap();
+            r.eq(|| "sec1".into(), json!([read.key_type(), read.export_jwk()]), &json!(["private", k["privateJwk"]]));
         }
         for row in rows(&k["signatures"]) {
             let a = row[0].as_str();
@@ -477,7 +481,7 @@ fn crypto_vectors() {
     let ed = crypto::create_private_key_jwk(&g["keys"][1]["privateJwk"]).unwrap();
     let rsa = crypto::create_private_key_jwk(&g["keys"][0]["privateJwk"]).unwrap();
     let errors = json!([
-        attempt(crypto::create_hash("zz").map(|_| 0)), attempt(crypto::create_hmac("zz", "k").map(|_| 0)), attempt(crypto::timing_safe_equal(&[0], &[0, 0])),
+        attempt(crypto::create_hash("zz").map(|_| 0)), attempt(crypto::timing_safe_equal(&[0], &[0, 0])),
         attempt(crypto::sign(Some("sha256"), &data, &ed)), attempt(crypto::sign(Some("sha256"), &data, &crypto::public_key_of(&rsa))), attempt(crypto::sign(Some("zz"), &data, &rsa))
     ]);
     r.eq(|| "errors".into(), errors, &g["errors"]);

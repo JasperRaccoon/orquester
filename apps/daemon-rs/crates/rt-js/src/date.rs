@@ -6,8 +6,8 @@ use rt_core::{Error, Result, time};
 use std::fmt;
 
 const DAY: f64 = 86_400_000.0;
-const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS: [&str; 12] =
+pub(crate) const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub(crate) const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// The local zone (`.name()` is its IANA name). Follows changes to `TZ`.
@@ -47,10 +47,6 @@ fn full_year(year: f64) -> f64 {
 /// Pass 1 for a day TS leaves out, 0 for the rest.
 pub fn utc(year: i64, month: i64, day: i64, hours: i64, minutes: i64, seconds: i64, ms: i64) -> i64 {
     clip(make(full_year(year as f64), month as f64, day as f64, hours as f64, minutes as f64, seconds as f64, ms as f64)) as i64
-}
-/// `Date.UTC` of numbers that may be `NaN` or fractional.
-pub fn utc_f64(year: f64, month: f64, day: f64, hours: f64, minutes: f64, seconds: f64, ms: f64) -> f64 {
-    clip(make(full_year(year), month, day, hours, minutes, seconds, ms))
 }
 /// `Date.now()`; follows the mocked clock in tests.
 pub fn now() -> i64 {
@@ -204,27 +200,20 @@ impl Date {
     pub fn get_timezone_offset(&self) -> i64 {
         if self.is_valid() { i64::from(-local_zone().offset_seconds(self.0 as i64) / 60) } else { 0 }
     }
-    fn edit(&self, zone: &Zone, f: impl FnOnce(&mut Fields)) -> Date {
-        let Some(mut x) = self.fields_in(zone) else { return *self };
+    fn edit(&self, f: impl FnOnce(&mut Fields)) -> Date {
+        let zone = local_zone();
+        let Some(mut x) = self.fields_in(&zone) else { return *self };
         f(&mut x);
         let wall = make(x.year as f64, x.month as f64, x.day as f64, x.hours as f64, x.minutes as f64, x.seconds as f64, x.ms as f64);
-        Date::new(to_utc(zone, wall))
+        Date::new(to_utc(&zone, wall))
     }
     /// `date.setHours(hours, minutes, seconds, ms)` in the local zone.
     pub fn set_hours(&self, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
-        self.edit(&local_zone(), |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
+        self.edit(|f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
     }
     /// `date.setDate(day)` in the local zone; overflow moves the month.
     pub fn set_date(&self, day: i64) -> Date {
-        self.edit(&local_zone(), |f| f.day = day)
-    }
-    /// `date.setUTCHours(hours, minutes, seconds, ms)`.
-    pub fn set_utc_hours(&self, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
-        self.edit(&Zone::utc(), |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
-    }
-    /// `date.setUTCDate(day)`.
-    pub fn set_utc_date(&self, day: i64) -> Date {
-        self.edit(&Zone::utc(), |f| f.day = day)
+        self.edit(|f| f.day = day)
     }
 }
 fn signed_year(y: i64) -> String {
