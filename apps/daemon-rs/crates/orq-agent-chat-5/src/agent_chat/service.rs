@@ -493,7 +493,9 @@ impl AgentChatService {
         // waiting for its replacement.
         self.supervisor.init(SupervisorInitOptions { update_after_boot: true }).await?;
         // Clear the durable delete queue as soon as a host is adopted, and again on every later adoption (a respawn or the drain-restart).
-        self.replay_pending_thread_deletes().await;
+        // Not awaited: a chat of a box waits for its box, which connects only once the daemon listens, after this boot.
+        let replay = self.clone();
+        rt::spawn(async move { replay.replay_pending_thread_deletes().await }).detach();
         // ...and settle every fork tab whose host answer was lost the same way.
         self.reconcile_forks().await;
         let service = Rc::downgrade(self);

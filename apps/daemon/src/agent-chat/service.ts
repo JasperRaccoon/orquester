@@ -632,8 +632,9 @@ export class AgentChatService {
     // with the old host serving instead of waiting for its replacement.
     await this.supervisor.init({ updateAfterBoot: true });
     // Clear the durable delete queue as soon as a host is adopted, and again on
-    // every later adoption (a respawn or the drain-restart).
-    await this.replayPendingThreadDeletes();
+    // every later adoption (a respawn or the drain-restart). Not awaited: a chat of a box waits
+    // for its box, which connects only once the daemon listens, after this boot.
+    void this.replayPendingThreadDeletes();
     // …and settle every fork tab whose host answer was lost (`reconcileForks`) the same way.
     await this.reconcileForks();
     this.supervisor.onChange((status) => {

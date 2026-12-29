@@ -2041,6 +2041,16 @@ test("a fork whose tab is closed while the host forks is refused, and the child 
   );
 });
 
+test("the boot replays a queued delete without waiting for its answer", async (t) => {
+  const f = await makeFixture(CLAUDE, null, { adopt: false });
+  t.after(() => f.cleanup());
+  f.service.chat.adoptPendingDeletes(["closed"]);
+  const asked = once(f.requests, "/threads/closed");
+  await f.service.init();
+  assert.deepEqual(f.service.chat.pendingThreadDeletes(), ["closed"]);
+  await asked;
+});
+
 test("a new chat is announced as pending until the host has its thread, then confirmed with an update", async () => {
   const f = await makeFixture(CLAUDE, null);
   const events: Array<[string, boolean | undefined]> = [];

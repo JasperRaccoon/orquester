@@ -1596,6 +1596,18 @@ async fn a_fork_whose_tab_is_closed_while_the_host_forks_is_refused_and_the_chil
     f.cleanup().await;
 }
 
+/// the boot replays a queued delete without waiting for its answer
+#[rt::test]
+async fn the_boot_replays_a_queued_delete_without_waiting_for_its_answer() {
+    let f = Fixture::new(claude(), None).await;
+    f.service().chat.adopt_pending_deletes(&["closed".to_owned()]);
+    let asked = f.host.requests.once("/threads/closed");
+    f.service().init().await.unwrap();
+    assert_eq!(f.service().chat.pending_thread_deletes(), ["closed"]);
+    asked.await;
+    f.cleanup().await;
+}
+
 /// a new chat is announced as pending until the host has its thread, then confirmed with an update
 #[rt::test]
 async fn a_new_chat_is_announced_as_pending_until_the_host_has_its_thread_then_confirmed_with_an_update() {
