@@ -13,12 +13,14 @@ use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{
     GrokPluginInspect, GrokProfileSpawn, GrokProfileSpawnInput, prepare_grok_profile_spawn,
 };
 use orq_adapters_1::agent_host::adapters::profile_manifest::ProfileLaunchError;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, Clock, IdGen, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, Clock, IdGen, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
 use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens};
 use orq_agent_host_index_1::agent_host::index::testing::test_logger;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, ModelSelection, RuntimeMode};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AccountHome, AccountHomeKind, InteractionMode, ModelSelection, RuntimeEventBody, RuntimeMode, SlashCommand,
+};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxConnection};
 use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnectionOptions, local_box_connection};
 use orq_html_preview_1::agent_host::adapters::grok::create_grok_adapter;
@@ -32,7 +34,7 @@ use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::process::node_path;
 use rt::testing::fixture_path;
-use rt::{Env, Error, Promise, json};
+use rt::{Deferred, Env, Error, Promise, json};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -347,6 +349,7 @@ struct Rig {
     adapter: Rc<dyn AgentAdapter>,
     controller: AbortController,
     drain: Promise<()>,
+    turn_ended: Deferred<()>,
     record: String,
 }
 async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
@@ -401,10 +404,16 @@ async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
     })
     .await
     .unwrap();
-    // Consumed so the adapter's queue never grows.
-    let stream = adapter.events();
-    let drain = rt::spawn(async move { while stream.next().await.unwrap().is_some() {} });
-    Rig { adapter, controller, drain, record }
+    let (stream, turn_ended) = (adapter.events(), Deferred::new());
+    let ended = turn_ended.clone();
+    let drain = rt::spawn(async move {
+        while let Some(event) = stream.next().await.unwrap() {
+            if matches!(event.body, RuntimeEventBody::TurnCompleted(_)) {
+                ended.resolve(());
+            }
+        }
+    });
+    Rig { adapter, controller, drain, turn_ended, record }
 }
 impl Rig {
     async fn stop(self) {
@@ -466,6 +475,30 @@ async fn a_profile_start_spawns_with_the_profile_options_and_env() {
     );
     assert_eq!(rig.env(), spawned_env(&setup.prepared_dir, &setup.env["GROK_AUTH_PATH"], "false"));
     assert_eq!(setup.plugins(), json!({"disabled": ["superpowers"]}));
+    rig.stop().await;
+}
+
+/// a profile session's commands never enter the machine's catalog: a Global chat's menu does not offer them
+#[rt::test]
+async fn a_profile_sessions_commands_never_enter_the_machines_catalog() {
+    let setup = setup().await;
+    let rig = setup.rig(0).await;
+    rig.adapter.start_session(start_input(&setup.root.path, Some(&setup.profile))).await.unwrap();
+    let turn = SendTurnInput {
+        thread_id: "t1".into(),
+        input: "hi".into(),
+        attachments: vec![],
+        model_selection: None,
+        interaction_mode: InteractionMode::Default,
+        continuation: None,
+    };
+    rig.adapter.send_turn(turn).await.unwrap();
+    rig.turn_ended.promise().await;
+    let offers_loop = |commands: &[SlashCommand]| commands.iter().any(|command| command.name == "loop");
+    let own = rig.adapter.session_catalog("t1").await.unwrap().unwrap();
+    assert!(offers_loop(&own.slash_commands), "the profile session reported it");
+    let machine = rig.adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap();
+    assert!(!offers_loop(&machine.slash_commands));
     rig.stop().await;
 }
 

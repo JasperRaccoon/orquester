@@ -261,9 +261,13 @@ describe("Grok adapter — profile starts", () => {
       signal: controller.signal
     };
     const adapter = await createGrokAdapter(context);
+    let turnEnded!: () => void;
+    const turnEnd = new Promise<void>((resolve) => {
+      turnEnded = resolve;
+    });
     const drain = (async () => {
-      for await (const _event of adapter.events) {
-        // consumed so the adapter's queue never grows
+      for await (const event of adapter.events) {
+        if (event.type === "turn.completed") turnEnded();
       }
     })();
     const stop = async (): Promise<void> => {
@@ -274,6 +278,7 @@ describe("Grok adapter — profile starts", () => {
     return {
       adapter,
       stop,
+      turnEnd,
       argv: async () => (await readFile(`${record}.argv`, "utf8")).trim().split("\n"),
       env: async () => Object.fromEntries((await readFile(`${record}.env`, "utf8")).trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)))
     };
@@ -310,6 +315,23 @@ describe("Grok adapter — profile starts", () => {
         GROK_CLAUDE_SKILLS_ENABLED: ""
       });
       assert.deepEqual((await readToml(join(preparedDir, "config.toml"))).plugins, { disabled: ["superpowers"] });
+    } finally {
+      await rig.stop();
+    }
+  });
+
+  it("a profile session's commands never enter the machine's catalog: a Global chat's menu does not offer them", async () => {
+    const { root, profile, preparedDir, env } = await setup();
+    const rig = await adapterRig(root, { ...env, GROK_HOME: preparedDir });
+    try {
+      await rig.adapter.startSession(startInput(root, profile));
+      await rig.adapter.sendTurn({ threadId: "t1", input: "hi", attachments: [], interactionMode: "default" });
+      await rig.turnEnd;
+      const names = (commands?: Array<{ name: string }>): string[] => commands?.map((command) => command.name) ?? [];
+      const own = await rig.adapter.sessionCatalog!("t1");
+      assert.ok(names(own?.slashCommands).includes("loop"), "the profile session reported it");
+      const machine = await rig.adapter.refreshSnapshot();
+      assert.equal(names(machine.slashCommands).includes("loop"), false);
     } finally {
       await rig.stop();
     }

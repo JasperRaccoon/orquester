@@ -41,6 +41,7 @@ import type {
   ProviderSnapshot,
   RuntimeEvent,
   Skill,
+  SlashCommand,
   ThreadSnapshot,
   WorkspaceSnapshot
 } from "@orquester/api/agent-chat";
@@ -68,6 +69,7 @@ import { pendingStatusMessage } from "../pending.ts";
 import {
   COMPACT_SLASH_COMMAND,
   FALLBACK_GROK_MODELS,
+  FILTERED_SLASH_COMMANDS,
   parseGrokInspectSkills,
   probeGrok,
   probeSkills
@@ -184,19 +186,17 @@ class GrokAdapter implements AgentAdapter {
    */
   private readonly sweeps = new Set<Promise<void>>();
   /**
-   * Every session stop in flight — a restart's, a replaced session's, the
-   * host's teardown's — so {@link stopAll} waits for all of them, not only
-   * for the ones its own call started. The host's teardown calls it twice:
-   * this adapter's abort listener takes the session map and starts every
-   * stop, and `main.ts`'s own call, right after, used to find the map empty
-   * and return at once — the process then exited with the helper sweep and
-   * the closing rows still in flight.
+   * Every session stop in flight (a restart's, a replaced session's, the host's
+   * teardown's). The abort listener and `main.ts` both call {@link stopAll}, and
+   * the second call finds the session map empty: it must still wait for the
+   * first one's stops, or the process exits mid-sweep.
    */
   private readonly stopping = new Set<Promise<void>>();
   private readonly queue: RuntimeEvent[] = [];
   private waiter: ((value: void) => void) | null = null;
   private closed = false;
-  private readonly workspaceSnapshots = new Map<string, WorkspaceSnapshot>();
+  /** The skills found per cwd; {@link withWorkspaces} adds the machine-level commands. */
+  private readonly workspaceSnapshots = new Map<string, Omit<WorkspaceSnapshot, "slashCommands">>();
   private lastSnapshot: ProviderSnapshot | null = null;
   private refreshInFlight: Promise<ProviderSnapshot> | null = null;
   /**
@@ -411,15 +411,15 @@ class GrokAdapter implements AgentAdapter {
       // Under the host's own tmp dir: the overlay is ours, and `/tmp` is
       // unavailable under `ProtectSystem=strict`.
       overlayDir: join(this.context.tmpDir(), "grok-config", input.threadId),
-      // A crashed child would otherwise leave a dead session in the map, so
-      // `hasSession` stays true and `listSessions()` keeps reporting it to the
-      // reconcile and the drain-restart.
       persistTaskSessions: async (launchId, sessions) => {
         const path = this.context.leftoverWorkPath?.(input.threadId);
         if (path !== undefined) {
           await recordLeftoverWork(path, { launchId, recordedAt: this.context.clock.nowIso(), sessions });
         }
       },
+      // A crashed child would otherwise leave a dead session in the map, so
+      // `hasSession` stays true and `listSessions()` keeps reporting it to the
+      // reconcile and the drain-restart.
       onClosed: (threadId) => {
         grant?.revoke();
         // boxes: the session's bridge registrations go with it.
@@ -488,10 +488,8 @@ class GrokAdapter implements AgentAdapter {
         : this.context.resolveAttachmentPath;
     const attachments = await Promise.all(
       planAttachments(input.attachments, () => false).map(async ({ attachment, pathLabel }) => ({
-        id: attachment.id,
         name: pathLabel,
-        path: await resolve(input.threadId, attachment.id),
-        ...(attachment.mimeType === undefined ? {} : { mimeType: attachment.mimeType })
+        path: await resolve(input.threadId, attachment.id)
       }))
     );
     const result = await session.sendTurn({
@@ -524,12 +522,9 @@ class GrokAdapter implements AgentAdapter {
   }
 
   /**
-   * The host's cancel (`options.cancel`: a Stop, the session's stop, a closed
-   * tab) withdraws the question — `{outcome: "cancelled"}` to the CLI, as the
-   * adapter's own teardown answers it. Passed through as an answer, its `{}`
-   * reached the CLI as `{outcome: "accepted", answers: {}}`: the user had
-   * answered, nothing. A user's own answer, an empty one or a skip included,
-   * stays an answer.
+   * The host's cancel (a Stop, the session's stop, a closed tab) withdraws the
+   * question as `{outcome: "cancelled"}`; sent as an answer, its `{}` would read
+   * as accepted with no answers. A user's own empty answer or skip stays an answer.
    */
   async respondToUserInput(
     threadId: string,
@@ -562,29 +557,10 @@ class GrokAdapter implements AgentAdapter {
   }
 
   /**
-   * The provider-side snapshot used to reconcile after a restart.
-   *
-   * Grok exposes no transcript RPC, and `session/load` replays only a fraction
-   * of the history (39 events produced, 5 replayed), so the only honest source
-   * is what this adapter itself observed: one opaque item per settled turn,
-   * carrying the provider's own prompt id and stop reason. The items are
-   * opaque, and that is exactly what they are here.
-   */
-  /**
-   * Rebuild a timeline for a thread whose history the host has never seen
-   * — a resume of somebody else's conversation, or one whose
-   * `events.ndjson` predates this host.
-   *
-   * Grok has no transcript RPC; the only source is what `session/load`
-   * replays — the session's persisted update log, its chunks coalesced
-   * (README 10: capture `02` produced 39 events, replay returned 5 with the
-   * same text). Each turn comes back as its prompt, reasoning, answer and one
-   * row per tool call (`history.ts`), and every projected turn reports
-   * `tokenUsage: unavailable`. A thread with nothing replayed projects `[]`.
-   *
-   * The replay needs a signed-in identity: `session/load` under a home with
-   * no login answers "Authentication required", the session never opens and
-   * nothing reaches here — a resume must launch under an account that works.
+   * The replayed turns as timeline events (`history.ts`); `[]` when nothing was
+   * replayed. `session/load` under a home with no login answers "Authentication
+   * required" and replays nothing, so a resume must launch under an account that
+   * works.
    */
   projectHistory(snapshot: ThreadSnapshot): RuntimeEvent[] {
     return projectGrokHistory(snapshot, {
@@ -593,6 +569,7 @@ class GrokAdapter implements AgentAdapter {
     });
   }
 
+  /** The turns `session/load` replayed (`GrokSession.turns`); the ones this process ran are in the host's own log. */
   async readThread(threadId: string): Promise<ThreadSnapshot> {
     const session = this.requireSession(threadId);
     return { threadId: session.threadId, turns: session.turns };
@@ -856,15 +833,20 @@ class GrokAdapter implements AgentAdapter {
   }
 
   private withWorkspaces(snapshot: ProviderSnapshot): ProviderSnapshot {
-    const overlays = [...this.workspaceSnapshots.values()];
     // A live session's `available_commands_update` carries the REAL catalog —
     // 69 commands against the 7 `initialize` advertises — so any live session
     // beats the probe, and the last update wins because the list grows as
-    // plugins load (observation 20).
-    const live = [...this.sessions.values()].map((session) => session.slashCommands).find((list) => list.length > 0);
+    // plugins load (observation 20). Only a Global session's: an Agent
+    // Profile's or a box's list names commands no other chat has.
+    const live = [...this.sessions.values()]
+      .filter((session) => session.isGlobal)
+      .map((session) => session.slashCommands)
+      .find((list) => list.length > 0);
+    const slashCommands = live === undefined ? snapshot.slashCommands : mergeCommands(snapshot.slashCommands, live);
+    const overlays = [...this.workspaceSnapshots.values()].map((overlay) => ({ ...overlay, slashCommands }));
     return {
       ...snapshot,
-      ...(live === undefined ? {} : { slashCommands: mergeCommands(snapshot.slashCommands, live) }),
+      slashCommands,
       ...(overlays.length === 0 ? {} : { workspaceSnapshots: overlays })
     };
   }
@@ -897,9 +879,6 @@ class GrokAdapter implements AgentAdapter {
     this.workspaceSnapshots.set(cwd, {
       cwd,
       checkedAt: this.context.clock.nowIso(),
-      // The machine-level catalog is the command source; the overlay carries
-      // only skills.
-      slashCommands: this.lastSnapshot?.slashCommands ?? [COMPACT_SLASH_COMMAND],
       skills
     });
     while (this.workspaceSnapshots.size > MAX_WORKSPACE_SNAPSHOTS) {
@@ -920,15 +899,12 @@ class GrokAdapter implements AgentAdapter {
   }
 }
 
-function mergeCommands(
-  base: ReadonlyArray<{ name: string; description?: string; input?: { hint: string } }>,
-  live: ReadonlyArray<{ name: string; description?: string; input?: { hint: string } }>
-): Array<{ name: string; description?: string; input?: { hint: string } }> {
+function mergeCommands(base: readonly SlashCommand[], live: readonly SlashCommand[]): SlashCommand[] {
   const byName = new Map(base.map((command) => [command.name, command]));
   for (const command of live) {
-    // The same two names the probe filters are filtered here too: a live
-    // catalog must not smuggle back a command the host refuses to forward.
-    if (command.name.toLowerCase() === "always-approve" || command.name.toLowerCase() === "context") {
+    // What the probe filters is filtered here too: a live catalog must not
+    // smuggle back a command the host refuses to forward.
+    if (FILTERED_SLASH_COMMANDS.has(command.name.toLowerCase())) {
       continue;
     }
     byName.set(command.name, command);

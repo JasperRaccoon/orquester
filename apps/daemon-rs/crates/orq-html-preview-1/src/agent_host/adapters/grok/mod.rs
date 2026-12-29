@@ -36,7 +36,7 @@ use orq_adapter_grok_3::agent_host::adapters::grok::box_launch::{
 };
 use orq_adapter_grok_3::agent_host::adapters::grok::launch::{GROK_EXTRA_ENV, grok_auto_compact_percent};
 use orq_adapter_grok_3::agent_host::adapters::grok::probe::{
-    COMPACT_SLASH_COMMAND, FALLBACK_GROK_MODELS, ProbeDeps, parse_grok_inspect_skills, probe_grok, probe_skills,
+    COMPACT_SLASH_COMMAND, FALLBACK_GROK_MODELS, FILTERED_SLASH_COMMANDS, ProbeDeps, parse_grok_inspect_skills, probe_grok, probe_skills,
 };
 use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{GrokProfileSpawn, GrokProfileSpawnInput, prepare_grok_profile_spawn};
 use orq_adapter_grok_3::agent_host::adapters::grok::session::{
@@ -213,13 +213,12 @@ struct GrokAdapter {
     /// The leftover sweeps of sessions that already left the map (a CLI that exited on its own), so the host's teardown still waits for them
     /// (`GrokSession::stop_leftovers`).
     sweeps: RefCell<Vec<Promise<()>>>,
-    /// Every session stop in flight (a restart's, a replaced session's, the host's teardown's), so [`AgentAdapter::stop_all`] waits for all of
-    /// them, not only for the ones its own call started. The host's teardown calls it twice: this adapter's abort listener takes the session map
-    /// and starts every stop, and `main.rs`'s own call, right after, used to find the map empty and return at once; the process then exited with
-    /// the helper sweep and the closing rows still in flight.
+    /// Every session stop in flight (a restart's, a replaced session's, the host's teardown's). The abort listener and `main.rs` both call
+    /// [`AgentAdapter::stop_all`], and the second call finds the session map empty: it must still wait for the first one's stops, or the process
+    /// exits mid-sweep.
     stopping: RefCell<Vec<Promise<Result<()>>>>,
     events: Rc<GrokEvents>,
-    /// By cwd, oldest first.
+    /// The skills found per cwd, oldest first; [`Self::with_workspaces`] fills in the machine-level commands.
     workspace_snapshots: RefCell<IndexMap<String, WorkspaceSnapshot>>,
     last_snapshot: RefCell<Option<ProviderSnapshot>>,
     refresh_in_flight: RefCell<Option<Promise<Result<ProviderSnapshot>>>>,
@@ -669,7 +668,6 @@ impl GrokAdapter {
             env,
             cwd: cwd.unwrap_or_else(|| self.context.tmp_dir()),
             client_info: AcpClientInfo { name: "orquester-probe".to_owned(), version: "1".to_owned() },
-            home_dirs: Vec::new(),
             logger: Some(self.context.logger.clone()),
         })
         .await?;
@@ -702,15 +700,19 @@ impl GrokAdapter {
 
     fn with_workspaces(&self, mut snapshot: ProviderSnapshot) -> ProviderSnapshot {
         // A live session's `available_commands_update` carries the REAL catalog (69 commands against the 7 `initialize` advertises), so any live
-        // session beats the probe, and the last update wins because the list grows as plugins load (observation 20).
-        let live = self.all_sessions().iter().map(|session| session.slash_commands()).find(|commands| !commands.is_empty());
+        // session beats the probe, and the last update wins because the list grows as plugins load (observation 20). Only a Global session's: an
+        // Agent Profile's or a box's list names commands no other chat has.
+        let sessions = self.all_sessions();
+        let global = sessions.iter().filter(|session| session.is_global());
+        let live = global.map(|session| session.slash_commands()).find(|commands| !commands.is_empty());
         if let Some(live) = live {
             snapshot.slash_commands = merge_commands(&snapshot.slash_commands, &live);
         }
         let overlays = self.workspace_snapshots.borrow();
         if !overlays.is_empty() {
             snapshot.origin = snapshot.origin.then("workspaceSnapshots");
-            snapshot.workspace_snapshots = Some(overlays.values().cloned().collect());
+            let with_commands = |overlay: &WorkspaceSnapshot| WorkspaceSnapshot { slash_commands: snapshot.slash_commands.clone(), ..overlay.clone() };
+            snapshot.workspace_snapshots = Some(overlays.values().map(with_commands).collect());
         }
         snapshot
     }
@@ -729,11 +731,9 @@ impl GrokAdapter {
             return Ok(());
         }
         overlays.shift_remove(cwd);
-        // The machine-level catalog is the command source; the overlay carries only skills.
-        let slash_commands =
-            self.last_snapshot.borrow().as_ref().map_or_else(|| vec![COMPACT_SLASH_COMMAND.clone()], |last| last.slash_commands.clone());
         let checked_at = self.context.clock.now_iso();
-        overlays.insert(cwd.to_owned(), WorkspaceSnapshot { cwd: cwd.to_owned(), checked_at, slash_commands, skills, origin: rt::Origin::new() });
+        let overlay = WorkspaceSnapshot { cwd: cwd.to_owned(), checked_at, slash_commands: Vec::new(), skills, origin: rt::Origin::new() };
+        overlays.insert(cwd.to_owned(), overlay);
         while overlays.len() > MAX_WORKSPACE_SNAPSHOTS {
             overlays.shift_remove_index(0);
         }
@@ -761,8 +761,8 @@ fn keep<T: Clone>(next: Vec<T>, stale: bool, before: Option<&Vec<T>>) -> Vec<T> 
 fn merge_commands(base: &[SlashCommand], live: &[SlashCommand]) -> Vec<SlashCommand> {
     let mut by_name: IndexMap<&str, &SlashCommand> = base.iter().map(|command| (command.name.as_str(), command)).collect();
     for command in live {
-        // The same two names the probe filters are filtered here too: a live catalog must not smuggle back a command the host refuses to forward.
-        if matches!(command.name.to_lowercase().as_str(), "always-approve" | "context") {
+        // What the probe filters is filtered here too: a live catalog must not smuggle back a command the host refuses to forward.
+        if FILTERED_SLASH_COMMANDS.contains(&command.name.to_lowercase().as_str()) {
             continue;
         }
         by_name.insert(&command.name, command);
@@ -798,9 +798,8 @@ impl AgentAdapter for GrokAdapter {
     fn respond_to_approval(&self, thread_id: &str, request_id: &str, decision: ApprovalDecision, _options: ApprovalResponseOptions) -> Promise<Result<()>> {
         Promise::resolved(self.require_session(thread_id).and_then(|session| session.respond_to_approval(request_id, decision)))
     }
-    /// The host's cancel (`options.cancel`: a Stop, the session's stop, a closed tab) withdraws the question: `{outcome: "cancelled"}` to the CLI,
-    /// as the adapter's own teardown answers it. Passed through as an answer, its `{}` reached the CLI as `{outcome: "accepted", answers: {}}`: the
-    /// user had answered, nothing. A user's own answer, an empty one or a skip included, stays an answer.
+    /// The host's cancel (a Stop, the session's stop, a closed tab) withdraws the question as `{outcome: "cancelled"}`; sent as an answer, its `{}`
+    /// would read as accepted with no answers. A user's own empty answer or skip stays an answer.
     fn respond_to_user_input(&self, thread_id: &str, request_id: &str, answers: Map<String, Value>, options: UserInputResponseOptions) -> Promise<Result<()>> {
         Promise::resolved(self.require_session(thread_id).and_then(|session| {
             if options.cancel == Some(true) { session.withdraw_user_input(request_id) } else { session.respond_to_user_input(request_id, answers) }
@@ -819,24 +818,12 @@ impl AgentAdapter for GrokAdapter {
         rt::spawn(async move { sent?.await.map(drop) })
     }
 
-    /// Rebuild a timeline for a thread whose history the host has never seen: a resume of somebody else's conversation, or one whose
-    /// `events.ndjson` predates this host.
-    ///
-    /// Grok has no transcript RPC; the only source is what `session/load` replays: the session's persisted update log, its chunks coalesced
-    /// (README 10: capture `02` produced 39 events, replay returned 5 with the same text). Each turn comes back as its prompt, reasoning, answer and
-    /// one row per tool call (`history.rs`), and every projected turn reports `tokenUsage: unavailable`. A thread with nothing replayed projects
-    /// `[]`.
-    ///
-    /// The replay needs a signed-in identity: `session/load` under a home with no login answers "Authentication required", the session never opens
-    /// and nothing reaches here: a resume must launch under an account that works.
+    /// The replayed turns as timeline events (`history.rs`); empty when nothing was replayed. `session/load` under a home with no login answers
+    /// "Authentication required" and replays nothing, so a resume must launch under an account that works.
     fn project_history(&self, snapshot: &ThreadSnapshot) -> Result<Vec<RuntimeEvent>> {
         Ok(project_grok_history(snapshot, &ProjectHistoryDeps { thread_id: snapshot.thread_id.clone(), stamp: self.stamp() }))
     }
-    /// The provider-side snapshot used to reconcile after a restart.
-    ///
-    /// Grok exposes no transcript RPC, and `session/load` replays only a fraction of the history (39 events produced, 5 replayed), so the only
-    /// honest source is what this adapter itself observed: one opaque item per settled turn, carrying the provider's own prompt id and stop reason.
-    /// The items are opaque, and that is exactly what they are here.
+    /// The turns `session/load` replayed (`GrokSession::turns`); the ones this process ran are in the host's own log.
     fn read_thread(&self, thread_id: &str) -> Promise<Result<ThreadSnapshot>> {
         Promise::resolved(
             self.require_session(thread_id).map(|session| ThreadSnapshot { thread_id: session.thread_id.clone(), turns: session.turns() }),
