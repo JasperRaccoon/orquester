@@ -39,14 +39,14 @@ use orq_api_5::api_pkg::{
 };
 use orq_boxes_temporary_1::boxes::temporary::contract::{BoxExecRequest, BoxExecResult, BoxOutputTail, BoxShell, BoxTransferRequest, BoxTransferResult};
 use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonOutcome, DaemonRequestOptions, DaemonResponse,
+    DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse,
 };
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, unwrap};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, PerCall, ScopeClaim, ScopeContext, ScopeReads,
-    ScopeResolution, ScopeSelf, ThreadCaller, Tier, ToolAnnotations, ToolCaller, ToolSpec, define_tool,
+    ScopeResolution, ThreadCaller, Tier, ToolAnnotations, ToolSpec, chat_caller, define_tool, own_chat_claim,
 };
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions};
 use rt::json::{self, Map, Value};
@@ -93,17 +93,8 @@ zod::schema! {
     static BOX_ID_FIELD = z::string().trim().min(1).max(100).describe("A box id from create_box or list_boxes.");
 }
 
-fn thread_caller<'c>(caller: &'c ToolCaller, tool: &str) -> Result<&'c ThreadCaller> {
-    caller.thread().ok_or_else(|| ToolError::new("TOOL_NOT_FOUND", format!("{tool} is a chat tool.")).into())
-}
-
 fn invalid(message: String) -> rt::Error {
     ToolError::new("INVALID_ARGUMENT", message).into()
-}
-
-/// A box operation's refusal as a tool error (the daemon's message is written for the agent).
-fn unwrap<T>(outcome: DaemonOutcome<T>) -> Result<T> {
-    outcome.map_err(|refusal| ToolError::new(refusal.code, refusal.message).into())
 }
 
 fn unwired() -> rt::Error {
@@ -115,18 +106,12 @@ fn accepted(res: DaemonResponse) -> Result<Value> {
     if res.status >= 400 { Err(daemon_error(&res, None).into()) } else { Ok(res.body) }
 }
 
-/// The claim of a call on the caller's own box: no project, the caller itself.
-fn own_box_scope(ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> ScopeClaim {
-    let sessions = ctx.caller.thread().map(|thread| thread.thread_id.clone()).into_iter().collect();
-    ScopeClaim { sessions, self_: Some(ScopeSelf::Allow), reads, writes, ..Default::default() }
-}
-
 /// The claim of a transfer: the box call's, plus the host path it reads (upload) or writes (download). The gate classifies that path
 /// like any other tool's (outside every project is refused; another project's is a card below Full access) before the daemon's own check
 /// that it lies in this chat's project (`boxes/temporary/tools.rs`).
 fn transfer_scope(local_path: &str, ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> Result<ScopeClaim> {
     let paths = ctx.caller.thread().map(|thread| Ok::<_, rt::Error>(vec![host_path(thread, local_path)?])).transpose()?;
-    Ok(ScopeClaim { paths, ..own_box_scope(ctx, reads, writes) })
+    Ok(ScopeClaim { paths, ..own_chat_claim(ctx, reads, writes) })
 }
 
 /// A host path the agent gave ([`caller_host_path`]): relative ones are taken from its cwd (else its project root).
@@ -562,7 +547,7 @@ fn rental(args: CreateArgs, pins: &IndexMap<String, String>) -> Option<CreateTem
 }
 
 async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "create_box")?;
+    chat_caller(&ctx.caller, "create_box")?;
     let mut pins = ctx.approval.as_ref().and_then(|approval| approval.pins.clone());
     if pins.is_none() {
         // No card: only one of the owner's Free-use machines, checked again now (fail closed).
@@ -649,7 +634,7 @@ fn create_box() -> AnyOrquesterTool {
         ]),
     );
     let scope = async |args: CreateArgs, ctx: ScopeContext| {
-        let claim = own_box_scope(&ctx, ScopeReads::None, true);
+        let claim = own_chat_claim(&ctx, ScopeReads::None, true);
         if ctx.caller.thread().is_none() || args.provider.as_deref().is_some_and(|provider| provider != BYO_PROVIDER_ID.as_str()) {
             return Ok(claim);
         }
@@ -665,7 +650,7 @@ fn create_box() -> AnyOrquesterTool {
                 _ => Some(SpendFamily::Boxes),
             }))
             .with_approval(async |args: CreateArgs, ctx| {
-                let caller = thread_caller(&ctx.caller, "create_box")?;
+                let caller = chat_caller(&ctx.caller, "create_box")?;
                 let plan = plan_box(&*ctx.api, args.plan()).await?;
                 Ok(box_card(&plan, &args.purpose, is_unattended(caller)))
             }),
@@ -677,7 +662,7 @@ fn create_box() -> AnyOrquesterTool {
 struct NoArgs {}
 
 async fn run_list_boxes(_args: NoArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "list_boxes")?;
+    chat_caller(&ctx.caller, "list_boxes")?;
     let api = &*ctx.api;
     let (boxes, lends) = finish2(
         api.request(DaemonMethod::Get, temporary_box_routes::LIST, DaemonRequestOptions::default()),
@@ -713,7 +698,7 @@ fn list_boxes() -> AnyOrquesterTool {
         hints(true, None, true, false),
         ZodRawShape::default(),
     );
-    define_tool(OrquesterTool::new(spec, async |_: NoArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::Metadata, false)), run_list_boxes))
+    define_tool(OrquesterTool::new(spec, async |_: NoArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::Metadata, false)), run_list_boxes))
 }
 
 #[derive(Deserialize)]
@@ -728,7 +713,7 @@ struct ExecArgs {
 }
 
 async fn run_box_exec(args: ExecArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_exec")?;
+    chat_caller(&ctx.caller, "box_exec")?;
     let Some(exec) = ctx.api.optional().box_exec else { return Err(unwired()) };
     let request = BoxExecRequest {
         command: args.command,
@@ -789,7 +774,7 @@ fn box_exec() -> AnyOrquesterTool {
             ("background", z::boolean().optional()),
         ]),
     );
-    define_tool(OrquesterTool::new(spec, async |_: ExecArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::Content, true)), run_box_exec))
+    define_tool(OrquesterTool::new(spec, async |_: ExecArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::Content, true)), run_box_exec))
 }
 
 #[derive(Deserialize)]
@@ -801,7 +786,7 @@ struct ExecOutputArgs {
 }
 
 async fn run_box_exec_output(args: ExecOutputArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_exec_output")?;
+    chat_caller(&ctx.caller, "box_exec_output")?;
     let Some(job_output) = ctx.api.optional().box_job_output else { return Err(unwired()) };
     let job = unwrap(job_output(args.box_id, args.job_id, args.wait_seconds.unwrap_or(0) * 1000, aborted_with(&ctx)).await?)?;
     let mut result = Map::new();
@@ -829,7 +814,7 @@ fn box_exec_output() -> AnyOrquesterTool {
             ("wait_seconds", z::number().int().min(0).max(BOX_OUTPUT_MAX_WAIT_SECONDS).optional()),
         ]),
     );
-    define_tool(OrquesterTool::new(spec, async |_: ExecOutputArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::Content, false)), run_box_exec_output))
+    define_tool(OrquesterTool::new(spec, async |_: ExecOutputArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::Content, false)), run_box_exec_output))
 }
 
 #[derive(Deserialize)]
@@ -848,7 +833,7 @@ fn transfer_input() -> ZodRawShape {
 }
 
 async fn run_transfer(args: TransferArgs, ctx: CallContext, tool: &'static str) -> Result<Map<String, Value>> {
-    let thread = thread_caller(&ctx.caller, tool)?;
+    let thread = chat_caller(&ctx.caller, tool)?;
     let ops = ctx.api.optional();
     let Some(transfer) = (if tool == "box_upload" { ops.box_upload } else { ops.box_download }) else { return Err(unwired()) };
     let request = BoxTransferRequest { local_path: host_path(thread, &args.local_path)?, remote_path: args.remote_path };
@@ -891,7 +876,7 @@ struct ForwardArgs {
 }
 
 async fn run_box_forward_port(args: ForwardArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_forward_port")?;
+    chat_caller(&ctx.caller, "box_forward_port")?;
     let Some(forward_port) = ctx.api.optional().box_forward_port else { return Err(unwired()) };
     let forward = unwrap(forward_port(args.box_id, args.port, aborted_with(&ctx)).await?)?;
     let mut result = Map::new();
@@ -932,7 +917,7 @@ fn box_forward_port() -> AnyOrquesterTool {
         ToolAnnotations { idempotent_hint: Some(true), open_world_hint: Some(false), ..MUTATING },
         z::shape([("box_id", BOX_ID_FIELD.clone()), ("port", z::number().int().min(1).max(65_535))]),
     );
-    define_tool(OrquesterTool::new(spec, async |_: ForwardArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true)), run_box_forward_port))
+    define_tool(OrquesterTool::new(spec, async |_: ForwardArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true)), run_box_forward_port))
 }
 
 #[derive(Deserialize)]
@@ -941,7 +926,7 @@ struct DestroyArgs {
 }
 
 async fn run_destroy_box(args: DestroyArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "destroy_box")?;
+    chat_caller(&ctx.caller, "destroy_box")?;
     let res = ctx.api.request(DaemonMethod::Delete, &temporary_box_routes::box_(&args.box_id), with_reason("agent")).await?;
     Ok(box_view(&json::from_value::<BoxResponse>(accepted(res)?)?.r#box))
 }
@@ -955,7 +940,7 @@ fn destroy_box() -> AnyOrquesterTool {
         ToolAnnotations { open_world_hint: Some(true), ..DESTRUCTIVE },
         z::shape([("box_id", BOX_ID_FIELD.clone())]),
     );
-    let scope = async |_: DestroyArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true));
+    let scope = async |_: DestroyArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Stopping spend is never refused while planning.
     define_tool(OrquesterTool::new(spec, scope, run_destroy_box).with_plan_safe())
 }
@@ -1110,7 +1095,7 @@ struct LendArgs {
 }
 
 async fn approve_lend(args: LendArgs, ctx: ScopeContext) -> Result<ApprovalPreview> {
-    let caller = thread_caller(&ctx.caller, "box_lend_accounts")?;
+    let caller = chat_caller(&ctx.caller, "box_lend_accounts")?;
     let named = args.claude.as_ref().map_or(0, Vec::len) + args.codex.as_ref().map_or(0, Vec::len);
     if named == 0 {
         return Err(invalid("Name at least one account in claude or codex (labels from list_agents).".to_owned()));
@@ -1132,7 +1117,7 @@ async fn approve_lend(args: LendArgs, ctx: ScopeContext) -> Result<ApprovalPrevi
 }
 
 async fn run_box_lend_accounts(args: LendArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    thread_caller(&ctx.caller, "box_lend_accounts")?;
+    chat_caller(&ctx.caller, "box_lend_accounts")?;
     // Fail closed: logins are lent only as a card showed them.
     let Some(pinned) = read_lend_pins(ctx.approval.as_ref().and_then(|approval| approval.pins.as_ref())) else {
         return Err(ToolError::new("PERMISSION_DENIED", "box_lend_accounts needs the owner's approval on its card.").into());
@@ -1181,7 +1166,7 @@ fn box_lend_accounts() -> AnyOrquesterTool {
             ("box_id", BOX_ID_FIELD.optional().describe("Default: this chat's VM, or its only temporary box.")),
         ]),
     );
-    let scope = async |_: LendArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true));
+    let scope = async |_: LendArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     define_tool(OrquesterTool::new(spec, scope, run_box_lend_accounts).with_spend_family(Some(SpendFamily::Accounts)).with_approval(approve_lend))
 }
 
@@ -1199,7 +1184,7 @@ struct ReturnArgs {
 }
 
 async fn run_box_return_accounts(args: ReturnArgs, ctx: CallContext) -> Result<Map<String, Value>> {
-    let thread = thread_caller(&ctx.caller, "box_return_accounts")?;
+    let thread = chat_caller(&ctx.caller, "box_return_accounts")?;
     let res = ctx.api.request(DaemonMethod::Get, account_lend_routes::ALL, DaemonRequestOptions::default()).await?;
     // This chat's own lends: another chat's on the same VM stay.
     let mine = json::from_value::<AccountLendsResponse>(accepted(res)?)?.lends;
@@ -1253,7 +1238,7 @@ fn box_return_accounts() -> AnyOrquesterTool {
             ("codex", lend_names()),
         ]),
     );
-    let scope = async |_: ReturnArgs, ctx| Ok(own_box_scope(&ctx, ScopeReads::None, true));
+    let scope = async |_: ReturnArgs, ctx| Ok(own_chat_claim(&ctx, ScopeReads::None, true));
     // Ending a lend stops quota use: never refused while planning.
     define_tool(OrquesterTool::new(spec, scope, run_box_return_accounts).with_plan_safe())
 }

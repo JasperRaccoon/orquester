@@ -18,9 +18,9 @@ pub mod workflows;
 pub mod workflows_guide;
 
 use orq_api_5::api_pkg::{ApprovalPreviewFieldRow, ApprovalPreviewSection, ApprovalPreviewWarningLevel};
-use orq_contracts_1::mcp::daemon_api_contract::{DaemonOutcome, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::ToolError;
-use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, ToolCaller};
+use orq_contracts_1::mcp::daemon_api_contract::DaemonRequestOptions;
+use orq_mcp_1::mcp::errors::{ToolError, unwrap};
+use orq_mcp_catalog_1::mcp::catalog::contract::{chat_caller, own_chat_claim};
 use rt::json::{self, Map, Value};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -65,11 +65,6 @@ fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
     ToolError::new(code, message).into()
 }
 
-/// The value of a daemon answer, or its refusal as a `ToolError`.
-fn unwrap<T>(outcome: DaemonOutcome<T>) -> rt::Result<T> {
-    outcome.map_err(|refusal| tool_error(&refusal.code, refusal.message))
-}
-
 /// `{ query: { … } }`.
 fn with_query<const N: usize>(query: [(&str, &str); N]) -> DaemonRequestOptions {
     let query = query.into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect();
@@ -79,17 +74,6 @@ fn with_query<const N: usize>(query: [(&str, &str); N]) -> DaemonRequestOptions 
 /// `{ body }`.
 fn with_body(body: Value) -> DaemonRequestOptions {
     DaemonRequestOptions { body: Some(body), ..Default::default() }
-}
-
-/// The calling chat of a chat tool: the executor never serves one to an external caller (defence in depth).
-fn chat_caller<'c>(caller: &'c ToolCaller, tool: &str) -> rt::Result<&'c ThreadCaller> {
-    caller.thread().ok_or_else(|| tool_error("TOOL_NOT_FOUND", format!("{tool} is a chat tool.")))
-}
-
-/// What a tool working on the calling chat alone claims: that chat, itself allowed.
-fn own_chat_claim(ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> ScopeClaim {
-    let sessions = ctx.caller.thread().map(|caller| caller.thread_id.clone()).into_iter().collect();
-    ScopeClaim { sessions, self_: Some(ScopeSelf::Allow), reads, writes, ..Default::default() }
 }
 
 // Sections, as this crate's cards write them

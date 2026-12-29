@@ -18,6 +18,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{CausedBy, InteractionMode, Runt
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_config_3::config_pkg::agent_tools::{AgentToolGrantQuery, AgentToolGrantRecord};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
+use orq_mcp_1::mcp::errors::ToolError;
 use orq_session_tools_1::session_tools::contract::SessionSecretRequests;
 use rt::abort::AbortSignal;
 use rt::{LocalBoxFuture, Promise, Result};
@@ -109,6 +110,11 @@ pub struct ThreadCaller {
     pub exchange: Option<CallerExchange>,
     /// Resolves true once the call's result reached the host; false when dropped.
     pub delivered: Option<Promise<bool>>,
+}
+
+/// The calling chat of a chat tool: the executor never serves one to an external caller (defence in depth).
+pub fn chat_caller<'c>(caller: &'c ToolCaller, tool: &str) -> Result<&'c ThreadCaller> {
+    caller.thread().ok_or_else(|| ToolError::new("TOOL_NOT_FOUND", format!("{tool} is a chat tool.")).into())
 }
 
 // --- Scope ---
@@ -227,6 +233,12 @@ impl ScopeContext {
     pub fn now(&self) -> i64 {
         (self.now)()
     }
+}
+
+/// What a tool working on the calling chat alone claims: that chat, itself allowed.
+pub fn own_chat_claim(ctx: &ScopeContext, reads: ScopeReads, writes: bool) -> ScopeClaim {
+    let sessions = ctx.caller.thread().map(|caller| caller.thread_id.clone()).into_iter().collect();
+    ScopeClaim { sessions, self_: Some(ScopeSelf::Allow), reads, writes, ..Default::default() }
 }
 
 // --- Approvals: the port is implemented in `agent_tools/approval_port.rs` ---

@@ -54,6 +54,7 @@ import {
   knowledgeRoutes,
   knowledgeWorkerCharSize,
   knowledgeWorkerTextSize,
+  oneLine,
   type KnowledgeCollectionsResponse,
   type KnowledgeConceptDetail,
   type KnowledgeConceptSummary,
@@ -87,7 +88,7 @@ import {
 } from "@orquester/api";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { closedWorld, defineTool, DESTRUCTIVE, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim, type ToolCaller } from "../catalog/contract.ts";
+import { chatCaller, closedWorld, defineTool, DESTRUCTIVE, MUTATING, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim } from "../catalog/contract.ts";
 import type { DaemonApi, DaemonMethod } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 import { capText, clipText } from "../result.ts";
@@ -173,12 +174,6 @@ const CONCEPT_ENTRY_IDS_MAX = 200;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** The calling chat: every knowledge route resolves visibility (and workers) from it. */
-function sessionIdOf(caller: ToolCaller, tool: string): string {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
-  return caller.threadId;
-}
-
 /** The knowledge base is the daemon's own state and belongs to no project: nothing for the gate to classify. */
 const knowledgeScope = (reads: ScopeClaim["reads"], writes: boolean): ScopeClaim => ({ projects: [], sessions: [], reads, writes, causesTurnIn: [] });
 
@@ -228,7 +223,6 @@ async function collectionNames(api: DaemonApi): Promise<Map<string, string>> {
   return new Map(lists.flat().map((collection) => [collection.id, collection.name] as const));
 }
 
-const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 /** `<lead>+N more` when `total` is over what is `shown`, else "". */
 const moreThan = (total: number, shown: number, lead: string): string => (total > shown ? `${lead}+${total - shown} more` : "");
 /** The first `max` items, comma-joined, and how many more there are. */
@@ -1096,7 +1090,7 @@ const knowledgeSearch = defineTool({
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_search");
+    const sessionId = chatCaller(caller, "knowledge_search").threadId;
     const similarTo = [...new Set(args.similarTo ?? [])];
     const unlike = [...new Set(args.unlike ?? [])];
     if (args.query === undefined && similarTo.length === 0) {
@@ -1140,7 +1134,7 @@ const knowledgeGet = defineTool({
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_get");
+    const sessionId = chatCaller(caller, "knowledge_get").threadId;
     if ((args.id === undefined) === (args.ids === undefined)) throw new ToolError("INVALID_ARGUMENT", `Pass id, or ids (up to ${KNOWLEDGE_GET_MAX_IDS}): exactly one of them.`);
     const ids = args.ids !== undefined ? [...new Set(args.ids)] : [args.id!];
     if (args.from !== undefined && args.from > 0 && ids.length > 1) throw new ToolError("INVALID_ARGUMENT", "from reads on in one entry: pass it with id.");
@@ -1179,7 +1173,7 @@ const knowledgeSave = defineTool({
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_save");
+    const sessionId = chatCaller(caller, "knowledge_save").threadId;
     const body: KnowledgeSaveRequest = {
       entries: args.entries.map(toSaveItem),
       sessionId,
@@ -1202,7 +1196,7 @@ const knowledgeUpdate = defineTool({
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_update");
+    const sessionId = chatCaller(caller, "knowledge_update").threadId;
     const { id, ...fields } = args;
     const body = toUpdateRequest(fields);
     const changed = Object.keys(body);
@@ -1224,7 +1218,7 @@ const knowledgeDelete = defineTool({
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(DESTRUCTIVE),
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_delete");
+    const sessionId = chatCaller(caller, "knowledge_delete").threadId;
     const outcomes: KnowledgeDeleteOutcome[] = [];
     let firstError: ToolError | null = null;
     for (const id of new Set(args.ids)) {
@@ -1262,7 +1256,7 @@ const knowledgeMerge = defineTool({
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(DESTRUCTIVE),
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_merge");
+    const sessionId = chatCaller(caller, "knowledge_merge").threadId;
     const ids = [...new Set(args.ids)];
     if (ids.length < 2) throw new ToolError("INVALID_ARGUMENT", "Pass at least two different entry ids to merge.");
     if (args.keep !== undefined && !ids.includes(args.keep)) throw new ToolError("INVALID_ARGUMENT", "keep must be one of ids.");
@@ -1290,7 +1284,7 @@ const knowledgeCollections = defineTool({
   scope: async () => knowledgeScope("metadata", false),
   annotations: READ_ONLY,
   async run(args, { api, caller }: CallContext) {
-    sessionIdOf(caller, "knowledge_collections");
+    chatCaller(caller, "knowledge_collections");
     // No graph named: every graph the chat knows (this is how it learns it may save into one it does not search).
     const graphs = args.graph === undefined ? await knownGraphs(api) : [];
     if (graphs.length > 1) {
@@ -1345,7 +1339,7 @@ const knowledgeInsights = defineTool({
   scope: async () => knowledgeScope("content", false),
   annotations: READ_ONLY,
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_insights");
+    const sessionId = chatCaller(caller, "knowledge_insights").threadId;
     const refs = [...new Set(args.collections ?? [])];
     const query: Record<string, string> = { sessionId, limit: String(args.limit ?? KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT), ...graphQuery(args.graph) };
     if (refs.length > 0) query.collections = await insightsCollections(api, refs, args.graph);
@@ -1374,7 +1368,7 @@ const workerNextTask = defineTool({
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_worker_next_task");
+    const sessionId = chatCaller(caller, "knowledge_worker_next_task").threadId;
     if (args.taskId === undefined) {
       if (args.part !== undefined) throw new ToolError("INVALID_ARGUMENT", "A part needs the taskId of the task it belongs to.");
       return text(renderWorkerNext(await call<KnowledgeWorkerNextResponse>(api, "POST", knowledgeRoutes.workerNext, { body: { sessionId } })));
@@ -1409,7 +1403,7 @@ const workerSubmit = defineTool({
   scope: async () => knowledgeScope("none", true),
   annotations: closedWorld(MUTATING),
   async run(args, { api, caller }: CallContext) {
-    const sessionId = sessionIdOf(caller, "knowledge_worker_submit");
+    const sessionId = chatCaller(caller, "knowledge_worker_submit").threadId;
     const body: KnowledgeWorkerSubmitRequest = { sessionId, taskId: args.taskId, answer: args.answer };
     const response = await call<KnowledgeWorkerSubmitResponse>(api, "POST", knowledgeRoutes.workerSubmit, { body });
     if (!response.accepted) {

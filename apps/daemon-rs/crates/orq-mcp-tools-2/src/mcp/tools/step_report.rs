@@ -10,9 +10,8 @@ use super::workflow_preview::expect_workflow_ok;
 use mcp_sdk::types::CallToolResult;
 use orq_api_5::api_pkg::{ToolsetId, WORKFLOW_LIMITS, workflow_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolSpec, define_tool,
+    AnyOrquesterTool, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, Tier, ToolAnnotations, ToolSpec, chat_caller, define_tool,
 };
 use rt::json::{self, Map, Value};
 use serde::{Deserialize, Serialize};
@@ -50,9 +49,7 @@ fn report_step_result() -> AnyOrquesterTool {
     // No project, session or turn: nothing for the gate to card (never an approval card).
     let scope = async |_: ReportArgs, _| Ok(ScopeClaim { writes: true, ..Default::default() });
     let run = async |args: ReportArgs, ctx: CallContext| {
-        if ctx.caller.thread().is_none() {
-            return Err(ToolError::new("TOOL_NOT_FOUND", "report_step_result is a chat tool.").into());
-        }
+        chat_caller(&ctx.caller, "report_step_result")?;
         // The executor binds the caller's agent principal: the route finds the step from it.
         let opts = DaemonRequestOptions { body: Some(json::to_value(&args)), ..Default::default() };
         expect_workflow_ok::<Value>(ctx.api.request(DaemonMethod::Post, workflow_routes::STEP_REPORT, opts).await?)?;

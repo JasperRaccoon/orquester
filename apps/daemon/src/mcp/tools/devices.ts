@@ -49,9 +49,9 @@ import {
 
 import type { DeviceToolList } from "../../devices/tools-port.ts";
 import { callerHostPath } from "../addressing.ts";
-import { defineTool, DESTRUCTIVE, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
-import type { DaemonApi, DaemonOutcome } from "../daemon-api.ts";
-import { ToolError } from "../errors.ts";
+import { chatCaller, defineTool, DESTRUCTIVE, ownChatClaim, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
+import type { DaemonApi } from "../daemon-api.ts";
+import { ToolError, unwrap } from "../errors.ts";
 import { imageResult } from "../../session-tools/results.ts";
 import { money } from "./boxes.ts";
 
@@ -61,26 +61,11 @@ import { money } from "./boxes.ts";
 
 const DISABLED = "Device simulators are not available right now. Ask the owner to turn the plugin on in Settings → Plugins.";
 
-function threadCaller(caller: ToolCaller, tool: string): ThreadCaller {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
-  return caller;
-}
-
-function unwrap<T>(outcome: DaemonOutcome<T>): T {
-  if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-  return outcome.value;
-}
-
 /** The method, or a refusal when this transport has no device backend. */
 function method<K extends keyof DaemonApi>(api: DaemonApi, key: K): NonNullable<DaemonApi[K]> {
   const fn = api[key];
   if (typeof fn !== "function") throw new ToolError("DEVICES_DISABLED", DISABLED);
   return (fn as (...args: unknown[]) => unknown).bind(api) as NonNullable<DaemonApi[K]>;
-}
-
-/** A call on the caller's own devices: no project, the caller itself. */
-function ownScope(ctx: ScopeContext, reads: ScopeClaim["reads"], writes: boolean): ScopeClaim {
-  return { projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads, writes, causesTurnIn: [] };
 }
 
 /** How a lease reads in results. */
@@ -211,10 +196,10 @@ const listDevices = defineTool({
   audiences: ["chat"],
   toolset: "devices",
   tier: "read",
-  scope: async (_args, ctx) => ownScope(ctx, "metadata", false),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", false),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   async run(_args, { api, caller }) {
-    threadCaller(caller, "list_devices");
+    chatCaller(caller, "list_devices");
     return listView(unwrap(await method(api, "devicesList")()));
   }
 });
@@ -253,7 +238,7 @@ const openDevice = defineTool({
   // Only a call that must rent a host the owner did not pre-approve spends (looked up by `scope`).
   spendFamily: (_args, scope) => scope.resolved?.spendFamily,
   async scope(args, ctx) {
-    const claim = ownScope(ctx, "none", true);
+    const claim = ownChatClaim(ctx, "none", true);
     // A named host already exists: nothing to rent.
     if (ctx.caller.kind !== "thread" || !ctx.api.devicesPlanOpen || args.host !== undefined) return claim;
     const plan = await ctx.api.devicesPlanOpen(args.platform, { signal: ctx.signal });
@@ -261,7 +246,7 @@ const openDevice = defineTool({
     return { ...claim, resolved: { tier: "act", spendFamily: "devices" } };
   },
   async approval(args, ctx): Promise<ApprovalPreview> {
-    threadCaller(ctx.caller, "open_device");
+    chatCaller(ctx.caller, "open_device");
     const plan = unwrap(await method(ctx.api, "devicesPlanOpen")(args.platform, { signal: ctx.signal }));
     const rental = plan.rental;
     if (!rental) throw new ToolError("PREVIEW_STALE", "No host needs renting any more: call open_device again.");
@@ -307,7 +292,7 @@ const openDevice = defineTool({
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async run(args, ctx) {
-    threadCaller(ctx.caller, "open_device");
+    chatCaller(ctx.caller, "open_device");
     const opened = unwrap(
       await method(ctx.api, "deviceOpen")(
         {
@@ -411,10 +396,10 @@ const deviceAction = defineTool({
   // Snapshots, screenshots, logs and waits change nothing.
   tier: (args) => (isReadOnlyDeviceAction(args.action) ? "read" : "act"),
   planSafe: false,
-  scope: async (args, ctx) => ownScope(ctx, "content", !isReadOnlyDeviceAction(args.action)),
+  scope: async (args, ctx) => ownChatClaim(ctx, "content", !isReadOnlyDeviceAction(args.action)),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async run(args, ctx): Promise<Record<string, unknown> | CallToolResult> {
-    threadCaller(ctx.caller, "device_action");
+    chatCaller(ctx.caller, "device_action");
     const result = unwrap(await method(ctx.api, "deviceAction")(args.device, actionInput(args), { signal: ctx.signal }));
     const value: Record<string, unknown> = {
       device: result.lease.key ?? result.lease.id,
@@ -454,10 +439,10 @@ const deviceForwardPort = defineTool({
   audiences: ["chat"],
   toolset: "devices",
   tier: (args) => (args.action === "list" ? "read" : "act"),
-  scope: async (args, ctx) => ownScope(ctx, "metadata", args.action !== "list"),
+  scope: async (args, ctx) => ownChatClaim(ctx, "metadata", args.action !== "list"),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run(args, { api, caller }) {
-    threadCaller(caller, "device_forward_port");
+    chatCaller(caller, "device_forward_port");
     if (args.action !== "list" && args.device_port === undefined) throw new ToolError("INVALID_ARGUMENT", `${args.action} needs device_port.`);
     const result = unwrap(
       await method(api, "deviceForward")({
@@ -495,12 +480,12 @@ const deviceInstall = defineTool({
   toolset: "devices",
   tier: "act",
   scope: async (args, ctx) => {
-    const claim = ownScope(ctx, "content", true);
+    const claim = ownChatClaim(ctx, "content", true);
     return ctx.caller.kind === "thread" ? { ...claim, paths: [hostPath(ctx.caller, args.path)] } : claim;
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run(args, { api, caller, signal }) {
-    const thread = threadCaller(caller, "device_install");
+    const thread = chatCaller(caller, "device_install");
     const installed = unwrap(
       await method(api, "deviceInstall")({ ...(args.device !== undefined ? { device: args.device } : {}), path: hostPath(thread, args.path) }, { signal })
     );
@@ -521,10 +506,10 @@ const closeDevice = defineTool({
   tier: "act",
   // Releasing frees a host (and its spend) and is never refused while planning.
   planSafe: true,
-  scope: async (_args, ctx) => ownScope(ctx, "none", true),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "none", true),
   annotations: { ...DESTRUCTIVE, openWorldHint: false },
   async run(args, { api, caller }) {
-    threadCaller(caller, "close_device");
+    chatCaller(caller, "close_device");
     const { lease } = unwrap(
       await method(api, "deviceClose")({ ...(args.device !== undefined ? { device: args.device } : {}), ...(args.shutdown !== undefined ? { shutdown: args.shutdown } : {}) })
     );

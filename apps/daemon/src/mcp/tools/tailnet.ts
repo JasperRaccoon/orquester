@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { tailnetRoutes, type TailnetPreviewShareResponse, type TailnetPreviewSharesResponse } from "@orquester/api";
 
-import { defineTool, MUTATING, MUTATING_IDEMPOTENT, type AnyOrquesterTool, type ScopeClaim, type ToolCaller } from "../catalog/contract.ts";
+import { chatCaller, defineTool, MUTATING, MUTATING_IDEMPOTENT, ownChatClaim, type AnyOrquesterTool, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
 import type { DaemonResponse } from "../daemon-api.ts";
 import { daemonError, ToolError } from "../errors.ts";
 
@@ -25,9 +25,9 @@ function refusal(res: DaemonResponse): ToolError {
   return typeof problem?.fix === "string" ? new ToolError(error.code, `${error.message} Fix: ${problem.fix}`, error.detail) : error;
 }
 
-function ownChat(caller: ToolCaller, name: string): Promise<ScopeClaim> {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${name} is a chat tool.`);
-  return Promise.resolve({ projects: [], sessions: [caller.threadId], self: "allow", reads: "none", writes: true, causesTurnIn: [] });
+async function ownChat(ctx: ScopeContext, name: string): Promise<ScopeClaim> {
+  chatCaller(ctx.caller, name);
+  return ownChatClaim(ctx, "none", true);
 }
 
 const sharePreview = defineTool({
@@ -40,7 +40,7 @@ const sharePreview = defineTool({
   audiences: ["chat"],
   toolset: "tailnet",
   tier: "act",
-  scope: (_args, ctx) => ownChat(ctx.caller, "share_preview"),
+  scope: (_args, ctx) => ownChat(ctx, "share_preview"),
   annotations: { ...MUTATING_IDEMPOTENT, openWorldHint: true },
   async run(args, { api }) {
     const res = await api.request("POST", tailnetRoutes.previews, { body: { port: args.port } });
@@ -58,7 +58,7 @@ const unsharePreview = defineTool({
   audiences: ["chat"],
   toolset: "tailnet",
   tier: "act",
-  scope: (_args, ctx) => ownChat(ctx.caller, "unshare_preview"),
+  scope: (_args, ctx) => ownChat(ctx, "unshare_preview"),
   annotations: MUTATING,
   async run(args, { api }) {
     const res = await api.request("DELETE", tailnetRoutes.preview(args.port));

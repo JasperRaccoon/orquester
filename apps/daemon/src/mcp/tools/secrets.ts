@@ -27,7 +27,7 @@ import {
   type SecretRequestRecord
 } from "@orquester/api/agent-chat";
 
-import { defineTool, type AnyOrquesterTool } from "../catalog/contract.ts";
+import { chatCaller, defineTool, ownChatClaim, type AnyOrquesterTool } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
 
 /** "10 minutes": the wait, in the words the agent reads. */
@@ -74,19 +74,11 @@ export const secretsFamily: readonly AnyOrquesterTool[] = [
     // Asking for a credential is part of planning work that needs one.
     planSafe: true,
     // It changes nothing Orquester keeps: the card and the value live only as long as this call.
-    scope: async (_args, ctx) => ({
-      projects: [],
-      sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [],
-      self: "allow",
-      reads: "none",
-      writes: false,
-      causesTurnIn: []
-    }),
+    scope: async (_args, ctx) => ownChatClaim(ctx, "none", false),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     secretResultKeys: [SECRET_REQUEST_VALUE_KEY],
     run: async (args, ctx) => {
-      const caller = ctx.caller;
-      if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${SECRET_REQUEST_TOOL_NAME} is a chat tool.`);
+      const caller = chatCaller(ctx.caller, SECRET_REQUEST_TOOL_NAME);
       if (ctx.secretRequests === undefined) throw new ToolError("UNAVAILABLE", "Secret requests are not available here.");
       const purpose = args.purpose !== undefined && args.purpose.length > 0 ? args.purpose : undefined;
       const answer = await ctx.secretRequests.request(

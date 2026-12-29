@@ -42,8 +42,8 @@ use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonR
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
 use orq_mcp_1::mcp::result::{cap_text, clip_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolAnnotations, ToolCaller,
-    ToolSpec, closed_world, define_tool,
+    AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolAnnotations, ToolSpec,
+    chat_caller, closed_world, define_tool,
 };
 use rt::json::{self, Value};
 use rt::{Regex, Result, base64, buffer, date, num, promise, str16};
@@ -133,14 +133,6 @@ fn tool_error(code: &str, message: impl Into<String>) -> rt::Error {
     ToolError::new(code, message).into()
 }
 
-/// The calling chat: every knowledge route resolves visibility (and workers) from it.
-fn session_id_of(caller: &ToolCaller, tool: &str) -> Result<String> {
-    match caller.thread() {
-        Some(caller) => Ok(caller.thread_id.clone()),
-        None => Err(tool_error("TOOL_NOT_FOUND", format!("{tool} is a chat tool."))),
-    }
-}
-
 async fn call<T: DeserializeOwned>(api: &dyn DaemonApi, method: DaemonMethod, path: &str, opts: DaemonRequestOptions) -> Result<T> {
     expect_ok(api.request(method, path, opts).await?)
 }
@@ -216,13 +208,9 @@ async fn collection_names(api: &Rc<dyn DaemonApi>) -> Names {
     lists.into_iter().flatten().collect()
 }
 
-fn one_line(value: &str) -> String {
-    str16::trim(&rt::re!(r"\s+", "g").replace(value, " ")).to_owned()
-}
-
-/// `one_line` in at most `max` characters.
+/// [`str16::one_line`] in at most `max` characters.
 fn clipped(value: &str, max: i64) -> String {
-    clip_text(&one_line(value), max)
+    clip_text(&str16::one_line(value), max)
 }
 
 /// A graph name on one line, clipped: concept, type, edge and attribute names come from myKG unbounded.
@@ -256,7 +244,7 @@ fn more_than(total: usize, shown: usize, lead: &str) -> String {
 /// A note on one line in at most `max` code points; a longer one is cut after its last sentence that ends
 /// past half of that, else at its last word, and ends in "…".
 fn note_text(note: &str, max: i64) -> String {
-    let text = one_line(note);
+    let text = str16::one_line(note);
     let head = cap_text(&text, max - 1);
     if !head.truncated {
         return text;
@@ -275,8 +263,8 @@ fn note_text(note: &str, max: i64) -> String {
 
 /// "Om Patel (@om_patel5)", "@om_patel5", "Om Patel" or "".
 fn author_label(meta: &KnowledgeEntryMeta) -> String {
-    let author = json::non_empty(meta.author.as_deref()).map(one_line).unwrap_or_default();
-    let handle = json::non_empty(meta.handle.as_deref()).map(|handle| format!("@{}", without_at(&one_line(handle)))).unwrap_or_default();
+    let author = json::non_empty(meta.author.as_deref()).map(str16::one_line).unwrap_or_default();
+    let handle = json::non_empty(meta.handle.as_deref()).map(|handle| format!("@{}", without_at(&str16::one_line(handle)))).unwrap_or_default();
     match (author.is_empty(), handle.is_empty()) {
         (false, false) => format!("{author} ({handle})"),
         (false, true) => author,
@@ -297,7 +285,7 @@ fn in_collections(ids: &[String], names: &Names) -> String {
 
 /// An entry's head line: id · kind · author · date · collections (· linking state when not linked).
 fn entry_head(meta: &KnowledgeEntryMeta, names: &Names) -> String {
-    let kind = one_line(&meta.kind);
+    let kind = str16::one_line(&meta.kind);
     let mut parts = vec![meta.id.clone(), if kind.is_empty() { "note".to_owned() } else { kind }];
     let who = author_label(meta);
     if !who.is_empty() {
@@ -507,7 +495,7 @@ fn window_footer(start: usize, end: usize, length: usize, from: i64) -> Option<S
 /// Concept names as one list shows them: a name that repeats in it (compared without case) carries its type, so "TikTok, TikTok" reads
 /// "TikTok (Channel), TikTok (Organization)".
 fn concept_labels(concepts: &[KnowledgeConceptRef]) -> Vec<String> {
-    let key = |concept: &KnowledgeConceptRef| one_line(&concept.name).to_lowercase();
+    let key = |concept: &KnowledgeConceptRef| str16::one_line(&concept.name).to_lowercase();
     let mut counts: HashMap<String, usize> = HashMap::new();
     for concept in concepts {
         *counts.entry(key(concept)).or_default() += 1;
@@ -674,7 +662,7 @@ fn novelty_line(novelty: &KnowledgeNovelty) -> String {
 fn entry_lines(detail: &KnowledgeEntryDetail, names: &Names, from: i64, several: bool) -> Vec<String> {
     let entry = &detail.entry;
     let mut lines =
-        vec![format!("cite: {}", detail.citation), format!("entry {}", entry_head(entry, names)), format!("Title: {}", one_line(&entry.title))];
+        vec![format!("cite: {}", detail.citation), format!("entry {}", entry_head(entry, names)), format!("Title: {}", str16::one_line(&entry.title))];
     if let Some(url) = json::non_empty(entry.url.as_deref()) {
         lines.push(format!("URL: {url}"));
     }
@@ -947,7 +935,7 @@ fn render_save(response: &KnowledgeSaveResponse, names: Names) -> String {
 /// The edit answer: what changed, the entry as it is now, its citation (relinking shows in the head).
 fn render_update(detail: &KnowledgeEntryDetail, changed: &[String], names: &Names) -> String {
     let entry = &detail.entry;
-    format!("Updated {}.\nentry {}\nTitle: {}\ncite: {}", changed.join(", "), entry_head(entry, names), one_line(&entry.title), detail.citation)
+    format!("Updated {}.\nentry {}\nTitle: {}\ncite: {}", changed.join(", "), entry_head(entry, names), str16::one_line(&entry.title), detail.citation)
 }
 
 /// One id of a delete call: deleted (with the title it had), or refused (with the daemon's words).
@@ -975,7 +963,7 @@ fn render_merge(response: &KnowledgeMergeResponse, names: &Names) -> String {
         count + 1,
         entry.id,
         entry_head(entry, names),
-        one_line(&entry.title),
+        str16::one_line(&entry.title),
         response.kept.citation
     )
 }
@@ -987,7 +975,7 @@ fn render_graph_collections(sections: &[(KnownGraph, KnowledgeCollectionsRespons
     for (graph, response) in sections {
         let save_only = if graph.searchable { "" } else { " (save only: this chat does not search it)" };
         lines.push(String::new());
-        lines.push(format!("Graph \"{}\"{save_only}{}", one_line(&graph.name), described(Some(&graph.description))));
+        lines.push(format!("Graph \"{}\"{save_only}{}", str16::one_line(&graph.name), described(Some(&graph.description))));
         lines.push(render_collections(response));
     }
     lines.join("\n")
@@ -998,7 +986,7 @@ fn render_collections(response: &KnowledgeCollectionsResponse) -> String {
     let count = response.collections.len();
     let mut lines = vec![format!("{count} collection{}, {} entries ({} unfiled).", s(count), response.total_entries, response.unfiled_count)];
     for collection in &response.collections {
-        lines.push(format!("- {} ({}){}", one_line(&collection.name), collection.entry_count, described(Some(&collection.description))));
+        lines.push(format!("- {} ({}){}", str16::one_line(&collection.name), collection.entry_count, described(Some(&collection.description))));
     }
     if count == 0 {
         lines.push("None yet: knowledge_save can create one (newCollections).".to_owned());
@@ -1025,7 +1013,7 @@ fn insights_section<T>(name: &str, gloss: &str, items: &[T], total: i64, render:
 
 /// How a contradiction's side is named: its author, else its handle, else its title (as a note names it).
 fn side_name(entry: &KnowledgeEntrySummary) -> String {
-    let author = one_line(entry.author.as_deref().unwrap_or_default());
+    let author = str16::one_line(entry.author.as_deref().unwrap_or_default());
     if !author.is_empty() {
         return label(&author);
     }
@@ -1369,7 +1357,7 @@ struct SearchArgs {
 }
 
 async fn run_search(args: SearchArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_search")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_search")?.thread_id.clone();
     let filters = search_filters(&args);
     let some = |values: Option<Vec<String>>| values.filter(|values| !values.is_empty()).map(unique);
     let (similar_to, unlike) = (some(args.similar_to), some(args.unlike));
@@ -1455,7 +1443,7 @@ struct GetArgs {
 }
 
 async fn run_get(args: GetArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_get")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_get")?.thread_id.clone();
     let ids = match (args.id, args.ids) {
         (Some(id), None) => vec![id],
         (None, Some(ids)) => unique(ids),
@@ -1515,7 +1503,7 @@ struct SaveArgs {
 }
 
 async fn run_save(args: SaveArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_save")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_save")?.thread_id.clone();
     let body = KnowledgeSaveRequest {
         entries: args.entries.into_iter().map(to_save_item).collect(),
         session_id: Some(session_id),
@@ -1558,7 +1546,7 @@ struct UpdateArgs {
 }
 
 async fn run_update(args: UpdateArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_update")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_update")?.thread_id.clone();
     let body = json::to_value(&to_update_request(args.fields));
     let changed: Vec<String> = body.as_object().into_iter().flat_map(json::keys).map(str::to_owned).collect();
     if changed.is_empty() {
@@ -1605,7 +1593,7 @@ struct DeleteArgs {
 }
 
 async fn run_delete(args: DeleteArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_delete")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_delete")?.thread_id.clone();
     let mut outcomes: Vec<KnowledgeDeleteOutcome> = vec![];
     let mut first_error = None;
     for id in unique(args.ids) {
@@ -1656,7 +1644,7 @@ struct MergeArgs {
 }
 
 async fn run_merge(args: MergeArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_merge")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_merge")?.thread_id.clone();
     let ids = unique(args.ids);
     if ids.len() < 2 {
         return Err(tool_error("INVALID_ARGUMENT", "Pass at least two different entry ids to merge."));
@@ -1693,7 +1681,7 @@ struct CollectionsArgs {
 }
 
 async fn run_collections(args: CollectionsArgs, ctx: CallContext) -> Result<String> {
-    session_id_of(&ctx.caller, "knowledge_collections")?;
+    chat_caller(&ctx.caller, "knowledge_collections")?;
     // No graph named: every graph the chat knows (this is how it learns it may save into one it does not search).
     let graphs = if args.graph.is_none() { known_graphs(&*ctx.api).await } else { vec![] };
     if graphs.len() > 1 {
@@ -1762,7 +1750,7 @@ struct InsightsArgs {
 }
 
 async fn run_insights(args: InsightsArgs, ctx: CallContext) -> Result<String> {
-    let session_id = session_id_of(&ctx.caller, "knowledge_insights")?;
+    let session_id = chat_caller(&ctx.caller, "knowledge_insights")?.thread_id.clone();
     let refs = unique(args.collections.unwrap_or_default());
     let limit = args.limit.unwrap_or(KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT);
     let mut query = IndexMap::from([("sessionId".to_owned(), session_id), ("limit".to_owned(), limit.to_string())]);
@@ -1814,7 +1802,7 @@ struct WorkerNextArgs {
 }
 
 async fn run_worker_next(args: WorkerNextArgs, ctx: CallContext) -> Result<String> {
-    let session_id = Some(session_id_of(&ctx.caller, "knowledge_worker_next_task")?);
+    let session_id = Some(chat_caller(&ctx.caller, "knowledge_worker_next_task")?.thread_id.clone());
     if args.task_id.is_none() && args.part.is_some() {
         return Err(tool_error("INVALID_ARGUMENT", "A part needs the taskId of the task it belongs to."));
     }
@@ -1853,7 +1841,7 @@ struct WorkerSubmitArgs {
 }
 
 async fn run_worker_submit(args: WorkerSubmitArgs, ctx: CallContext) -> Result<String> {
-    let session_id = Some(session_id_of(&ctx.caller, "knowledge_worker_submit")?);
+    let session_id = Some(chat_caller(&ctx.caller, "knowledge_worker_submit")?.thread_id.clone());
     let body = KnowledgeWorkerSubmitRequest { session_id, task_id: args.task_id, answer: args.answer };
     match call(&*ctx.api, DaemonMethod::Post, knowledge_routes::WORKER_SUBMIT, with_body(&body)).await? {
         KnowledgeWorkerSubmitResponse::Accepted { next } => Ok(format!("Accepted.\n{}", render_worker_next(&next))),

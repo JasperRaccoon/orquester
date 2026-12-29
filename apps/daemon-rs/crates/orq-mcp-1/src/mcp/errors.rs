@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/errors.ts
-use orq_contracts_1::mcp::daemon_api_contract::DaemonResponse;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonOutcome, DaemonResponse};
 use rt::{ErrorClass, json, str16};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -123,6 +123,11 @@ pub fn expect_ok<T: DeserializeOwned>(res: DaemonResponse) -> rt::Result<T> {
         return Err(daemon_error(&res, None).into());
     }
     json::from_value(res.body)
+}
+
+/// The value of a daemon operation's outcome, or its refusal as a [`ToolError`] (the daemon's message is written for the agent).
+pub fn unwrap<T>(outcome: DaemonOutcome<T>) -> rt::Result<T> {
+    outcome.map_err(|refusal| ToolError::new(refusal.code, refusal.message).into())
 }
 
 #[cfg(test)]

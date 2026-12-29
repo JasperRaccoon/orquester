@@ -23,9 +23,9 @@
 import { z } from "zod";
 import { machineRoutes, MACHINE_OS_LABELS, type ApprovalPreviewSection, type MachineResponse, type MachinesResponse, type MachineSummary, type WakeMachineResponse } from "@orquester/api";
 
-import { defineTool, MUTATING, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview, type ScopeClaim, type ScopeContext } from "../catalog/contract.ts";
+import { chatCaller, defineTool, MUTATING, ownChatClaim, READ_ONLY, type AnyOrquesterTool, type ApprovalPreview } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
-import { expectOk, ToolError } from "../errors.ts";
+import { expectOk, ToolError, unwrap } from "../errors.ts";
 import { UNATTENDED_WARNING } from "./boxes.ts";
 
 /** One machine as `list_machines` shows it. */
@@ -55,10 +55,10 @@ const listMachines = defineTool({
   audiences: ["chat"],
   toolset: "machines",
   tier: "read",
-  scope: async (_args, ctx) => ({ projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads: "metadata", writes: false, causesTurnIn: [] }),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "metadata", false),
   annotations: READ_ONLY,
   async run(_args, { api, caller }) {
-    if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "list_machines is a chat tool.");
+    chatCaller(caller, "list_machines");
     const machines = expectOk<MachinesResponse>(await api.request("GET", machineRoutes.list)).machines.map(machineView);
     return machines.length > 0 ? { machines } : { machines, note: "None of the owner's machines is available to agents right now." };
   }
@@ -91,10 +91,6 @@ function wakeCard(machine: MachineSummary, unattended: boolean): ApprovalPreview
   return { title: `Wake ${machine.name}`, scopeLabel: "Your own machine", sections, pins: { machineId: machine.id }, ungrantable: true };
 }
 
-function wakeScope(ctx: ScopeContext): ScopeClaim {
-  return { projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads: "metadata", writes: true, causesTurnIn: [] };
-}
-
 const wakeMachine = defineTool({
   name: "wake_machine",
   title: "Wake one of the owner's machines",
@@ -109,7 +105,7 @@ const wakeMachine = defineTool({
   // A card unless `scope` found a Free-use machine.
   spendFamily: (_args, scope) => (scope.resolved && scope.resolved.spendFamily === undefined ? undefined : "machines"),
   async scope(args, ctx) {
-    const claim = wakeScope(ctx);
+    const claim = ownChatClaim(ctx, "metadata", true);
     if (ctx.caller.kind !== "thread") return claim;
     try {
       const machine = await visibleMachine(ctx.api, args.machine_id);
@@ -120,13 +116,13 @@ const wakeMachine = defineTool({
     }
   },
   async approval(args, ctx) {
-    if (ctx.caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "wake_machine is a chat tool.");
+    const caller = chatCaller(ctx.caller, "wake_machine");
     const machine = await visibleMachine(ctx.api, args.machine_id);
-    return wakeCard(machine, ctx.caller.workflowOwned || ctx.caller.exchange !== null);
+    return wakeCard(machine, caller.workflowOwned || caller.exchange !== null);
   },
   annotations: { ...MUTATING, openWorldHint: true },
   async run(args, { api, caller, approval }) {
-    if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "wake_machine is a chat tool.");
+    chatCaller(caller, "wake_machine");
     const machine = await visibleMachine(api, args.machine_id);
     const approved = approval?.pins?.machineId === machine.id;
     // Fail closed: without the approved card only a machine that is Free use now.
@@ -138,9 +134,7 @@ const wakeMachine = defineTool({
     if (approved) {
       // After the card: the daemon-internal wake (the route wakes only Free-use machines for an agent).
       if (!api.machineWakeApproved) throw new ToolError("MACHINES_UNAVAILABLE", "Waking machines is not available here.");
-      const outcome = await api.machineWakeApproved(machine.id);
-      if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-      result = outcome.value;
+      result = unwrap(await api.machineWakeApproved(machine.id));
     } else {
       result = expectOk<WakeMachineResponse>(await api.request("POST", machineRoutes.wake(machine.id)));
     }

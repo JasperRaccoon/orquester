@@ -1,4 +1,4 @@
-import type { DaemonResponse } from "./daemon-api.ts";
+import type { DaemonOutcome, DaemonResponse } from "./daemon-api.ts";
 
 /** Every tool failure. `code` is a daemon code passed through or an MCP-level one. */
 export class ToolError extends Error {
@@ -64,4 +64,10 @@ export function daemonError(res: DaemonResponse, fallback?: { code: string; mess
 export function expectOk<T = unknown>(res: DaemonResponse): T {
   if (res.status >= 400) throw daemonError(res);
   return res.body as T;
+}
+
+/** The value of a daemon operation's outcome, or its refusal as a ToolError (the daemon's message is written for the agent). */
+export function unwrap<T>(outcome: DaemonOutcome<T>): T {
+  if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
+  return outcome.value;
 }

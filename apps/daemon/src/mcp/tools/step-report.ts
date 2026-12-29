@@ -7,8 +7,7 @@
 // workflow-owned chat has no Admin tier at all.
 import { z } from "zod";
 import { WORKFLOW_LIMITS, workflowRoutes, type ReportWorkflowStepResponse } from "@orquester/api";
-import { defineTool, MUTATING, type AnyOrquesterTool } from "../catalog/contract.ts";
-import { ToolError } from "../errors.ts";
+import { chatCaller, defineTool, MUTATING, type AnyOrquesterTool } from "../catalog/contract.ts";
 import { expectWorkflowOk } from "./workflow-preview.ts";
 
 /** What the agent reads back on success: the tool does not end the turn itself. */
@@ -32,7 +31,7 @@ const reportStepResult = defineTool({
   scope: async () => ({ projects: [], sessions: [], reads: "none", writes: true, causesTurnIn: [] }),
   annotations: { ...MUTATING, idempotentHint: true, openWorldHint: false },
   async run(args, { api, caller }) {
-    if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", "report_step_result is a chat tool.");
+    chatCaller(caller, "report_step_result");
     const body = {
       ...(args.outcome !== undefined ? { outcome: args.outcome } : {}),
       summary: args.summary,

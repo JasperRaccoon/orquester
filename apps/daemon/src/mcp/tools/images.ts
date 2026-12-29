@@ -24,26 +24,16 @@ import {
   type ImageToolReference
 } from "@orquester/api/agent-chat";
 
-import { defineTool, type AnyOrquesterTool, type ScopeClaim, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
+import { chatCaller, defineTool, ownChatClaim, type AnyOrquesterTool } from "../catalog/contract.ts";
 import { resolveChatImages, storeChatImage, type ChatImageInput } from "../chat-images.ts";
-import type { DaemonApi, DaemonOutcome } from "../daemon-api.ts";
-import { ToolError } from "../errors.ts";
+import type { DaemonApi } from "../daemon-api.ts";
+import { ToolError, unwrap } from "../errors.ts";
 import { imageResult } from "../../session-tools/results.ts";
 
 const DISABLED = "GPT Image is off. Ask the owner to turn it on in Settings → Plugins.";
 
 /** Past this many bytes the image is not inlined (base64 stays under the providers' ~5 MB image cap). */
 const INLINE_IMAGE_MAX_BYTES = 3_700_000;
-
-function threadCaller(caller: ToolCaller): ThreadCaller {
-  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${GENERATE_IMAGE_TOOL_NAME} is a chat tool.`);
-  return caller;
-}
-
-function unwrap<T>(outcome: DaemonOutcome<T>): T {
-  if (!outcome.ok) throw new ToolError(outcome.code, outcome.message);
-  return outcome.value;
-}
 
 /** One `images` entry as the chat-images module takes it: a chat source (`recent:N`, `attachment:<id>`) or a path. */
 function imageInput(entry: string): ChatImageInput {
@@ -85,17 +75,10 @@ const generateImage = defineTool({
   // are not claimed as paths: an image anywhere the chat-images module allows is used without an approval card
   // (owner's call, 2026-11-10). `save_as` is written only inside the caller's own project (`gpt-image/storage.ts`
   // refuses anything else before generating).
-  scope: async (_args, ctx): Promise<ScopeClaim> => ({
-    projects: [],
-    sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [],
-    self: "allow",
-    reads: "content",
-    writes: true,
-    causesTurnIn: []
-  }),
+  scope: async (_args, ctx) => ownChatClaim(ctx, "content", true),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async run(args, ctx) {
-    const caller = threadCaller(ctx.caller);
+    const caller = chatCaller(ctx.caller, GENERATE_IMAGE_TOOL_NAME);
     const api: DaemonApi = ctx.api;
     if (typeof api.generateImage !== "function") throw new ToolError("GPT_IMAGE_DISABLED", DISABLED);
     const references = args.images ?? [];

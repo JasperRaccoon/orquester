@@ -4,7 +4,7 @@
  * server and the in-chat `orquester` server alike.
  *
  * Types and pure helpers only. This module is reachable from `catalog/index.ts`, which the
- * agent host loads statically: it imports types alone (never a daemon service).
+ * agent host loads statically: it never imports a daemon service.
  */
 
 import type { z } from "zod";
@@ -14,6 +14,7 @@ import type { AgentAdapterId, CausedBy, InteractionMode, RuntimeMode, ThreadMess
 import type { AgentToolGrantQuery, AgentToolGrantRecord } from "@orquester/config";
 
 import type { DaemonApi } from "../daemon-api.ts";
+import { ToolError } from "../errors.ts";
 import type { SessionSecretRequests } from "../../session-tools/contract.ts";
 
 export type { AdminFamily, ApprovalFamily, ApprovalKind, SpendFamily, ToolsetId };
@@ -73,6 +74,12 @@ export type ToolCaller =
 
 export type ThreadCaller = Extract<ToolCaller, { kind: "thread" }>;
 
+/** The calling chat of a chat tool: the executor never serves one to an external caller (defence in depth). */
+export function chatCaller(caller: ToolCaller, tool: string): ThreadCaller {
+  if (caller.kind !== "thread") throw new ToolError("TOOL_NOT_FOUND", `${tool} is a chat tool.`);
+  return caller;
+}
+
 // ---------------------------------------------------------------------------
 // Scope
 // ---------------------------------------------------------------------------
@@ -126,6 +133,11 @@ export interface ScopeClaim {
 
 /** What `scope` and `approval` may use: the call context before any approval exists. */
 export type ScopeContext = Pick<CallContext, "api" | "signal" | "now" | "caller">;
+
+/** What a tool working on the calling chat alone claims: that chat, itself allowed. */
+export function ownChatClaim(ctx: ScopeContext, reads: ScopeClaim["reads"], writes: boolean): ScopeClaim {
+  return { projects: [], sessions: ctx.caller.kind === "thread" ? [ctx.caller.threadId] : [], self: "allow", reads, writes, causesTurnIn: [] };
+}
 
 // ---------------------------------------------------------------------------
 // Approvals — the port is implemented in `agent-tools/approval-port.ts`
