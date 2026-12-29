@@ -55,8 +55,6 @@ pub(super) type WorkflowRunTails = Rc<RefCell<IndexMap<String, Rc<WorkflowAgentT
 pub(super) struct PendingApproval {
     pub request_id: String,
     pub request_type: CanonicalRequestType,
-    pub tool_name: String,
-    pub tool_input: Value,
     pub tool_use_id: Option<String>,
     pub suggestions: Option<Vec<PermissionUpdate>>,
     /// The decision, and with a decline the redirect or the user's own words for the subagent that asked. Every delivery of the request awaits it.
@@ -67,7 +65,6 @@ pub(super) struct PendingApproval {
 #[derive(Clone)]
 pub(super) struct PendingUserInput {
     pub request_id: String,
-    pub tool_input: Value,
     pub tool_use_id: Option<String>,
     pub answered: Deferred<Option<Map<String, Value>>>,
 }

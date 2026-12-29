@@ -240,10 +240,8 @@ impl ClaudeSession {
                     reason: format!("Claude did not finish starting: {}", error.message()),
                     status: ProviderSessionStatus::Error,
                     exit_kind: RuntimeSessionExitKind::Error,
-                    recoverable: true,
                     turn_state: None,
                     turn_error: None,
-                    emit_exit: None,
                 })
                 .await;
                 return Err(error);

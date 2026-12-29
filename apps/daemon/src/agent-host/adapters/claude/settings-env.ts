@@ -20,8 +20,6 @@
  * Box chats read the project's files in the box (`projectFs`). The ownership and home checks of the
  * local file's root are the CLI's own process facts, which only this machine can answer; in a box
  * the root is kept when it has a `.git`.
- *
- * Static imports only (AGENTS.md: no dynamic `import()` under `agent-host`).
  */
 
 import { lstat, realpath, stat } from "node:fs/promises";

@@ -52,6 +52,7 @@ import type {
   SessionCatalog
 } from "../../adapter.ts";
 import { parseInitializationCommands, withSynthesisedCommands } from "./probe.ts";
+import { describeFailure } from "../../orchestration/events.ts";
 import { AGENT_HOST_DEADLINES, TURN_LIVENESS_WINDOWS, withDeadline } from "../../support/deadline.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
 import { StderrCapture } from "../../support/stderr.ts";
@@ -257,22 +258,31 @@ function responseFields(response: ApprovalResponseOptions | undefined): { redire
 interface PendingApproval {
   requestId: string;
   requestType: CanonicalRequestType;
-  toolName: string;
-  toolInput: Record<string, unknown>;
   toolUseId?: string;
   suggestions?: readonly PermissionUpdate[];
   /**
-   * `response`: a decline the user's message redirects, or — a subagent's
-   * request — the user's own words for it (`permissionResultForDecision`).
+   * Every delivery of the request awaits it. `response`: a decline the user's
+   * message redirects, or — a subagent's request — the user's own words for it
+   * (`permissionResultForDecision`).
    */
-  settle: (decision: ApprovalDecision, response?: ApprovalResponseOptions) => void;
+  decided: Deferred<{ decision: ApprovalDecision; response?: ApprovalResponseOptions }>;
 }
 
 interface PendingUserInput {
   requestId: string;
-  toolInput: Record<string, unknown>;
   toolUseId?: string;
-  settle: (answers: Record<string, unknown> | null) => void;
+  /** Every delivery of the request awaits it; `null` cancels it. */
+  answered: Deferred<Record<string, unknown> | null>;
+}
+
+interface ClaudeTeardownInput {
+  reason: string;
+  status: "stopped" | "error";
+  exitKind: "graceful" | "error";
+  /** How an open turn ends; `interrupted` when absent. */
+  turnState?: "interrupted" | "failed";
+  /** `reason` when absent. */
+  turnError?: string;
 }
 
 interface ClaudeSessionOptions {
@@ -606,7 +616,7 @@ export class ClaudeSession {
         toolsLaunch?.release();
         this.profileFiles = profileFiles;
         await this.removeProfileFiles();
-        throw new Error(`Could not write the Agent Profile's launch files: ${errorMessage(error)}`);
+        throw new Error(`Could not write the Agent Profile's launch files: ${describeFailure(error)}`);
       }
       this.profileFiles = profileFiles;
     }
@@ -640,17 +650,17 @@ export class ClaudeSession {
       this.record = {
         ...this.record,
         status: "error",
-        lastError: errorMessage(error),
+        lastError: describeFailure(error),
         updatedAt: this.options.context.clock.nowIso()
       };
       this.closed = true;
       this.emit([
         this.normalizer.error(
-          `Could not start the Claude CLI: ${errorMessage(error)}`,
+          `Could not start the Claude CLI: ${describeFailure(error)}`,
           "provider_error"
         ),
         this.normalizer.sessionExited({
-          reason: errorMessage(error),
+          reason: describeFailure(error),
           recoverable: false,
           exitKind: "error"
         })
@@ -658,7 +668,7 @@ export class ClaudeSession {
       this.options.onClosed(this);
       await this.removeProfileFiles();
       await this.options.box?.launch.close();
-      throw error instanceof Error ? error : new Error(errorMessage(error));
+      throw error instanceof Error ? error : new Error(describeFailure(error));
     }
 
     // The message loop starts before the handshake so the frames the CLI emits
@@ -690,12 +700,11 @@ export class ClaudeSession {
       this.initCommands = parseInitializationCommands((init as { commands?: unknown }).commands);
     } catch (error) {
       await this.teardown({
-        reason: `Claude did not finish starting: ${errorMessage(error)}`,
+        reason: `Claude did not finish starting: ${describeFailure(error)}`,
         status: "error",
         exitKind: "error",
-        recoverable: true
       });
-      throw error instanceof Error ? error : new Error(errorMessage(error));
+      throw error instanceof Error ? error : new Error(describeFailure(error));
     }
 
     this.record = {
@@ -767,7 +776,7 @@ export class ClaudeSession {
         this.contextUsageUnavailableLogged = true;
         this.options.context.logger.debug(
           "claude: the context-usage control request is unavailable on this CLI",
-          { threadId: this.threadId, error: errorMessage(error) }
+          { threadId: this.threadId, error: describeFailure(error) }
         );
       }
       return;
@@ -849,7 +858,7 @@ export class ClaudeSession {
         } catch (error) {
           this.emit([
             this.normalizer.error(
-              `Failed to process a Claude frame: ${errorMessage(error)}`,
+              `Failed to process a Claude frame: ${describeFailure(error)}`,
               "unknown",
               message
             )
@@ -881,7 +890,7 @@ export class ClaudeSession {
     }
     if (failure !== undefined && !isInterruptLikeError(failure)) {
       const excerpt = this.stderr.excerpt();
-      const message = `Claude runtime stream failed: ${errorMessage(failure)}`;
+      const message = `Claude runtime stream failed: ${describeFailure(failure)}`;
       this.emit([
         this.normalizer.error(
           excerpt.length > 0 ? `${message}\n${excerpt}` : message,
@@ -893,7 +902,6 @@ export class ClaudeSession {
         reason: message,
         status: "error",
         exitKind: "error",
-        recoverable: true,
         turnState: "failed",
         turnError: message
       });
@@ -903,7 +911,6 @@ export class ClaudeSession {
       reason: "Claude runtime stream ended.",
       status: this.hostInitiatedStop ? "stopped" : "error",
       exitKind: this.hostInitiatedStop ? "graceful" : "error",
-      recoverable: true,
       turnState: "interrupted",
       turnError: "Claude runtime stream ended."
     });
@@ -1002,7 +1009,7 @@ export class ClaudeSession {
       });
     } catch (error) {
       this.options.context.logger.warn(
-        `claude: reading a background shell's output timed out: ${errorMessage(error)}`
+        `claude: reading a background shell's output timed out: ${describeFailure(error)}`
       );
       return true;
     }
@@ -1161,7 +1168,7 @@ export class ClaudeSession {
         return undefined;
       }
       this.options.context.logger.warn(
-        `claude: not tailing a workflow transcript it cannot resolve: ${path}: ${errorMessage(error)}`
+        `claude: not tailing a workflow transcript it cannot resolve: ${path}: ${describeFailure(error)}`
       );
     }
     return false;
@@ -1226,7 +1233,7 @@ export class ClaudeSession {
     };
     const timedOut = (error: unknown): void =>
       this.options.context.logger.warn(
-        `claude: reading a workflow transcript timed out: ${errorMessage(error)}`
+        `claude: reading a workflow transcript timed out: ${describeFailure(error)}`
       );
     if (!entry.inside) {
       try {
@@ -1545,7 +1552,7 @@ export class ClaudeSession {
         } catch (error) {
           this.options.context.logger.debug(
             `claude: the goal transcript ${work.label} for thread ${this.threadId} failed`,
-            { error: errorMessage(error) }
+            { error: describeFailure(error) }
           );
           return;
         }
@@ -1643,23 +1650,12 @@ export class ClaudeSession {
    * then every live task is closed `stopped`, then the turn is
    * settled, and `session.exited` is the very last event.
    *
-   * ONE teardown per session, and every caller waits for all of it: a second
-   * call joins the first. Teardown awaits the goal reads in flight,
-   * so between `closed` and `session.exited` there is time — and a
-   * replacement session started in that gap had the old `session.exited`
-   * land after its own events (the host unbound a live thread on it) and the
-   * old `onClosed` overwrite the new start record. {@link untilClosed} is how
-   * the adapter waits the gap out before it starts anything.
+   * ONE teardown per session; a second call joins the first. It awaits the goal
+   * reads in flight, so a replacement started before it ends would get this
+   * session's `session.exited` and `onClosed` after its own events: wait on
+   * {@link untilClosed} first.
    */
-  teardown(input: {
-    reason: string;
-    status: "stopped" | "error";
-    exitKind: "graceful" | "error";
-    recoverable: boolean;
-    turnState?: "interrupted" | "failed";
-    turnError?: string;
-    emitExit?: boolean;
-  }): Promise<void> {
+  teardown(input: ClaudeTeardownInput): Promise<void> {
     if (this.teardownDone !== undefined) {
       return this.teardownDone;
     }
@@ -1688,15 +1684,7 @@ export class ClaudeSession {
     return this.teardownDone ?? Promise.resolve();
   }
 
-  private async runTeardown(input: {
-    reason: string;
-    status: "stopped" | "error";
-    exitKind: "graceful" | "error";
-    recoverable: boolean;
-    turnState?: "interrupted" | "failed";
-    turnError?: string;
-    emitExit?: boolean;
-  }): Promise<void> {
+  private async runTeardown(input: ClaudeTeardownInput): Promise<void> {
     // Synchronous up to the first await: `closed` is set before `teardown`
     // returns its promise.
     this.closed = true;
@@ -1776,17 +1764,15 @@ export class ClaudeSession {
       // boxes: its MCP bridge registrations and its token tracking go too.
       await this.options.box?.launch.close();
 
-      step("session.exited", () => {
-        if (input.emitExit !== false) {
-          this.emit([
-            this.normalizer.sessionExited({
-              reason: input.reason,
-              recoverable: input.recoverable,
-              exitKind: input.exitKind
-            })
-          ]);
-        }
-      });
+      step("session.exited", () =>
+        this.emit([
+          this.normalizer.sessionExited({
+            reason: input.reason,
+            recoverable: true,
+            exitKind: input.exitKind
+          })
+        ])
+      );
     } finally {
       this.goalOutputOpen = false;
       step("onClosed", () => this.options.onClosed(this));
@@ -1802,7 +1788,7 @@ export class ClaudeSession {
     const events: RuntimeEvent[] = [];
     for (const pending of [...this.pendingApprovals.values()]) {
       this.pendingApprovals.delete(pending.requestId);
-      pending.settle("cancel");
+      pending.decided.resolve({ decision: "cancel" });
       events.push(
         this.normalizer.requestResolved({
           requestId: pending.requestId,
@@ -1815,7 +1801,7 @@ export class ClaudeSession {
     }
     for (const pending of [...this.pendingUserInputs.values()]) {
       this.pendingUserInputs.delete(pending.requestId);
-      pending.settle(null);
+      pending.answered.resolve(null);
       events.push(
         this.normalizer.userInputResolved({
           requestId: pending.requestId,
@@ -1882,27 +1868,30 @@ export class ClaudeSession {
     const requestId = claudeRequestKey(callbackOptions.requestId, () =>
       this.options.context.ids.uuid()
     );
-    const existing = this.pendingApprovals.get(requestId);
-    if (existing) {
-      // Idempotent per request id: the first card stays, and this delivery
-      // waits on the same decision.
-      return new Promise<PermissionResult>((resolve) => {
-        const previous = existing.settle;
-        existing.settle = (decision, response) => {
-          previous(decision, response);
-          resolve(
-            permissionResultForDecision({
-              decision,
-              toolName,
-              toolInput,
-              ...(existing.suggestions !== undefined ? { suggestions: existing.suggestions } : {}),
-              ...responseFields(response)
-            })
-          );
-        };
-      });
-    }
+    // Idempotent per request id: the first card stays, and a redelivery waits on
+    // the same decision.
+    const pending =
+      this.pendingApprovals.get(requestId) ??
+      this.openApproval(requestId, toolName, toolInput, callbackOptions);
 
+    const { decision, response } = await pending.decided.promise;
+    this.noteActivity();
+    return permissionResultForDecision({
+      decision,
+      toolName,
+      toolInput,
+      ...(pending.suggestions !== undefined ? { suggestions: pending.suggestions } : {}),
+      ...responseFields(response)
+    });
+  };
+
+  /** Show an approval card; the answer settles its `decided`. */
+  private openApproval(
+    requestId: string,
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    callbackOptions: Parameters<CanUseTool>[2]
+  ): PendingApproval {
     const requestType = classifyRequestType(toolName);
     // The provider's own one-line summary beats anything reconstructed here.
     const detail =
@@ -1919,18 +1908,14 @@ export class ClaudeSession {
         ? this.normalizer.toolUseOwner(callbackOptions.toolUseID)
         : undefined) ?? trimmedString(callbackOptions.agentID);
 
-    const decided = createDeferred<{ decision: ApprovalDecision; response?: ApprovalResponseOptions }>();
     const pending: PendingApproval = {
       requestId,
       requestType,
-      toolName,
-      toolInput,
       ...(callbackOptions.toolUseID !== undefined ? { toolUseId: callbackOptions.toolUseID } : {}),
       ...(callbackOptions.suggestions !== undefined
         ? { suggestions: callbackOptions.suggestions }
         : {}),
-      settle: (decision, response) =>
-        decided.resolve({ decision, ...(response !== undefined ? { response } : {}) })
+      decided: createDeferred()
     };
     this.pendingApprovals.set(requestId, pending);
 
@@ -1961,7 +1946,7 @@ export class ClaudeSession {
         return;
       }
       this.pendingApprovals.delete(requestId);
-      open.settle("cancel");
+      open.decided.resolve({ decision: "cancel" });
       // The CLI withdrew it: nobody answered.
       this.emit([
         this.normalizer.requestResolved({
@@ -1981,16 +1966,8 @@ export class ClaudeSession {
       onAbort();
     }
 
-    const { decision, response } = await decided.promise;
-    this.noteActivity();
-    return permissionResultForDecision({
-      decision,
-      toolName,
-      toolInput,
-      ...(pending.suggestions !== undefined ? { suggestions: pending.suggestions } : {}),
-      ...responseFields(response)
-    });
-  };
+    return pending;
+  }
 
   private async handleAskUserQuestion(
     toolInput: Record<string, unknown>,
@@ -2015,38 +1992,40 @@ export class ClaudeSession {
     const requestId = claudeRequestKey(callbackOptions.requestId, () =>
       this.options.context.ids.uuid()
     );
-    const open = this.pendingUserInputs.get(requestId);
-    if (open !== undefined) {
-      // Idempotent per request id, like the approval path: the SDK redelivers a
-      // request whose response was lost in a transport gap, and overwriting the
-      // map entry would park the first control request forever (nothing could
-      // reach its deferred any more) and open a second question card.
-      return new Promise<PermissionResult>((resolve) => {
-        const previous = open.settle;
-        open.settle = (answers) => {
-          previous(answers);
-          resolve(
-            answers === null
-              ? { behavior: "deny", message: "User cancelled tool execution." }
-              : { behavior: "allow", updatedInput: buildAskUserQuestionReply(toolInput, answers) }
-          );
-        };
-      });
-    }
+    // Idempotent per request id, like the approval path: the SDK redelivers a
+    // request whose response was lost in a transport gap, and overwriting the
+    // map entry would park the first control request forever (nothing could
+    // reach its deferred any more) and open a second question card.
+    const pending =
+      this.pendingUserInputs.get(requestId) ??
+      this.openUserInput(requestId, parsed.questions, toolInput, callbackOptions);
 
-    const answered = createDeferred<Record<string, unknown> | null>();
+    const answers = await pending.answered.promise;
+    this.noteActivity();
+    if (answers === null) {
+      return { behavior: "deny", message: "User cancelled tool execution." };
+    }
+    return { behavior: "allow", updatedInput: buildAskUserQuestionReply(toolInput, answers) };
+  }
+
+  /** Show a question card; the answer settles its `answered`. */
+  private openUserInput(
+    requestId: string,
+    questions: ReturnType<typeof parseAskUserQuestionInput>["questions"],
+    toolInput: Record<string, unknown>,
+    callbackOptions: { signal: AbortSignal; toolUseID?: string }
+  ): PendingUserInput {
     const pending: PendingUserInput = {
       requestId,
-      toolInput,
       ...(callbackOptions.toolUseID !== undefined ? { toolUseId: callbackOptions.toolUseID } : {}),
-      settle: (answers) => answered.resolve(answers)
+      answered: createDeferred()
     };
     this.pendingUserInputs.set(requestId, pending);
 
     this.emit([
       this.normalizer.userInputRequested({
         requestId,
-        questions: parsed.questions,
+        questions,
         toolInput,
         ...(callbackOptions.toolUseID !== undefined ? { toolUseId: callbackOptions.toolUseID } : {})
       })
@@ -2059,7 +2038,7 @@ export class ClaudeSession {
         return;
       }
       this.pendingUserInputs.delete(requestId);
-      open.settle(null);
+      open.answered.resolve(null);
       // The CLI withdrew it: nobody answered.
       this.emit([
         this.normalizer.userInputResolved({
@@ -2077,12 +2056,7 @@ export class ClaudeSession {
       onAbort();
     }
 
-    const answers = await answered.promise;
-    this.noteActivity();
-    if (answers === null) {
-      return { behavior: "deny", message: "User cancelled tool execution." };
-    }
-    return { behavior: "allow", updatedInput: buildAskUserQuestionReply(toolInput, answers) };
+    return pending;
   }
 
   /**
@@ -2179,7 +2153,7 @@ export class ClaudeSession {
       throw new Error(`Unknown pending approval request: ${requestId}`);
     }
     this.pendingApprovals.delete(requestId);
-    pending.settle(decision, options);
+    pending.decided.resolve({ decision, ...(options !== undefined ? { response: options } : {}) });
     this.emit([
       this.normalizer.requestResolved({
         requestId,
@@ -2196,7 +2170,7 @@ export class ClaudeSession {
       throw new Error(`Unknown pending user-input request: ${requestId}`);
     }
     this.pendingUserInputs.delete(requestId);
-    pending.settle(answers);
+    pending.answered.resolve(answers);
     this.emit([
       this.normalizer.userInputResolved({
         requestId,
@@ -2307,24 +2281,6 @@ export class ClaudeSession {
   }
 
   /**
-   * Interrupt has **two** scopes.
-   *
-   * turn-scoped: an interrupt that NAMES a turn is a no-op when that turn
-   * is no longer the active one, so a Stop that races a settling turn cannot
-   * kill the next one.
-   *
-   * session-scoped: *"`/interrupt` is also the only way to stop
-   * background work, and it stops all of it. It is addressed to the session,
-   * not to a turn, so it is **valid with no turn running**"*. The client omits
-   * `turnId` whenever the session is not `running`, and this must then kill
-   * every live subagent, background shell and watch loop. Returning early here
-   * left the fleet running and the client's "Stopping…" latch set forever,
-   * because `backgroundLiveness` never dropped to `null`.
-   *
-   * T3 does the same by construction: its `interruptTurn` **is**
-   * `stopSessionInternal` (`ClaudeAdapter.ts:5289-5297`), i.e. unconditional.
-   */
-  /**
    * The user's Ctrl+B: move the running foreground call(s) to the background.
    * The CLI answers each blocked tool call with a "running in the background"
    * result and the turn continues; the task then shows up in
@@ -2367,6 +2323,12 @@ export class ClaudeSession {
     });
   }
 
+  /**
+   * Two scopes. A named turn that is no longer active: no-op, so a late Stop
+   * cannot kill the next turn. No turn named: also stops all background work,
+   * even with no turn running; otherwise the client's "Stopping…" latch never
+   * clears.
+   */
   async interruptTurn(turnId?: string): Promise<void> {
     if (this.closed) {
       return;
@@ -2441,26 +2403,15 @@ export class ClaudeSession {
       reason,
       status: "stopped",
       exitKind: "graceful",
-      recoverable: true,
       turnState: "interrupted",
       turnError: reason
     });
     // The stream loop ends once the query is closed; wait so a caller that
-    // stops and immediately restarts cannot race two loops on one thread. The
-    // timer is CLEARED when the loop wins — `support/deadline.ts` deliberately
-    // does not unref, so a leaked one per stop would hold the event loop open
-    // and delay the drain-restart the shutdown design depends on.
-    let timer: NodeJS.Timeout | undefined;
-    const guard = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, AGENT_HOST_DEADLINES.cancelMs);
-    });
-    try {
-      await Promise.race([this.streamDone ?? Promise.resolve(), guard]);
-    } finally {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
-    }
+    // stops and immediately restarts cannot race two loops on one thread.
+    await withDeadline(this.streamDone ?? Promise.resolve(), {
+      label: "claude/stop",
+      timeoutMs: AGENT_HOST_DEADLINES.cancelMs
+    }).catch(() => undefined);
   }
 
   /**
@@ -2642,7 +2593,7 @@ export class ClaudeSession {
         this.record = { ...this.record, model: slug };
       } catch (error) {
         this.emit([
-          this.normalizer.warning(`Could not switch the Claude model: ${errorMessage(error)}`)
+          this.normalizer.warning(`Could not switch the Claude model: ${describeFailure(error)}`)
         ]);
       }
     }
@@ -2657,7 +2608,7 @@ export class ClaudeSession {
         this.currentEffort = effort;
       } catch (error) {
         this.emit([
-          this.normalizer.warning(`Could not apply the Claude effort level: ${errorMessage(error)}`)
+          this.normalizer.warning(`Could not apply the Claude effort level: ${describeFailure(error)}`)
         ]);
       }
     } else if (
@@ -2687,7 +2638,7 @@ export class ClaudeSession {
       await this.query.setPermissionMode(target);
     } catch (error) {
       this.emit([
-        this.normalizer.warning(`Could not set the Claude permission mode: ${errorMessage(error)}`)
+        this.normalizer.warning(`Could not set the Claude permission mode: ${describeFailure(error)}`)
       ]);
     }
   }
@@ -2900,13 +2851,6 @@ export class ClaudeSession {
       this.record = { ...this.record, activeTurnId: undefined };
     }
   }
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return typeof error === "string" ? error : JSON.stringify(error);
 }
 
 /**

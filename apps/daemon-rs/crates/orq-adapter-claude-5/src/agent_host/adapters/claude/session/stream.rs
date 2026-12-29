@@ -93,10 +93,8 @@ impl ClaudeSession {
                 reason: message.clone(),
                 status: ProviderSessionStatus::Error,
                 exit_kind: RuntimeSessionExitKind::Error,
-                recoverable: true,
                 turn_state: Some(RuntimeTurnState::Failed),
                 turn_error: Some(message),
-                emit_exit: None,
             })
             .await;
             return;
@@ -106,10 +104,8 @@ impl ClaudeSession {
             reason: "Claude runtime stream ended.".to_owned(),
             status: if stopped { ProviderSessionStatus::Stopped } else { ProviderSessionStatus::Error },
             exit_kind: if stopped { RuntimeSessionExitKind::Graceful } else { RuntimeSessionExitKind::Error },
-            recoverable: true,
             turn_state: Some(RuntimeTurnState::Interrupted),
             turn_error: Some("Claude runtime stream ended.".to_owned()),
-            emit_exit: None,
         })
         .await;
     }

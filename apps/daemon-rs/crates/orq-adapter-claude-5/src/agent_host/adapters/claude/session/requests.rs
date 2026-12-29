@@ -150,8 +150,6 @@ impl ClaudeSession {
         let pending = PendingApproval {
             request_id: request_id.clone(),
             request_type,
-            tool_name: tool_name.to_owned(),
-            tool_input: tool_input.clone(),
             tool_use_id: tool_use_id.clone(),
             suggestions: options.suggestions.clone(),
             decided: Deferred::new(),
@@ -260,7 +258,6 @@ impl ClaudeSession {
             let answered = Deferred::new();
             let pending = PendingUserInput {
                 request_id: request_id.clone(),
-                tool_input: Value::Object(tool_input.clone()),
                 tool_use_id: tool_use_id.clone(),
                 answered: answered.clone(),
             };

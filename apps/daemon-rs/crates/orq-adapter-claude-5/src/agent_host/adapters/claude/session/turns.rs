@@ -102,17 +102,8 @@ impl ClaudeSession {
         })
     }
 
-    /// Interrupt has **two** scopes. Never fails.
-    ///
-    /// turn-scoped: an interrupt that NAMES a turn is a no-op when that turn is no longer the active one, so a Stop that races a settling
-    /// turn cannot kill the next one.
-    ///
-    /// session-scoped: *"`/interrupt` is also the only way to stop background work, and it stops all of it. It is addressed to the session,
-    /// not to a turn, so it is **valid with no turn running**"*. The client omits `turnId` whenever the session is not `running`, and this must
-    /// then kill every live subagent, background shell and watch loop. Returning early here left the fleet running and the client's "Stopping…"
-    /// latch set forever, because `backgroundLiveness` never dropped to `null`.
-    ///
-    /// T3 does the same by construction: its `interruptTurn` **is** `stopSessionInternal` (`ClaudeAdapter.ts:5289-5297`), i.e. unconditional.
+    /// Two scopes; never fails. A named turn that is no longer active: no-op, so a late Stop cannot kill the next turn. No turn named: also
+    /// stops all background work, even with no turn running; otherwise the client's "Stopping…" latch never clears.
     pub fn interrupt_turn(self: &Rc<Self>, turn_id: Option<&str>) -> Promise<()> {
         let (this, turn_id) = (self.clone(), turn_id.map(str::to_owned));
         rt::spawn(async move {
