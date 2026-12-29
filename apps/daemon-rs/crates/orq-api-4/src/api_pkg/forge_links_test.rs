@@ -1,7 +1,7 @@
 //! Port of packages/api/src/forge-links.test.ts
 use super::{
-    ForgeLink, ForgeLinkLabelContext, GitHubLinkTarget, GitHubPreviewTarget, forge_link_description, forge_link_label, github_preview_key,
-    github_preview_target, parse_change_request_link, parse_forge_link, parse_git_hub_link,
+    ForgeLink, ForgeLinkLabelContext, GitHubLinkTarget, GitHubPreviewTarget, forge_link_label, github_preview_key, github_preview_target,
+    parse_change_request_link, parse_forge_link, parse_git_hub_link,
 };
 use serde_json::{Value, json};
 
@@ -156,6 +156,10 @@ fn reads_releases_and_actions_runs() {
         target("https://github.com/acme/app/actions/runs/1234567/job/89"),
         json!({ "kind": "actions-run", "runId": 1234567, "jobId": 89 })
     );
+    assert_eq!(
+        target("https://github.com/acme/app/actions/runs/17500000000/job/49700000000"),
+        json!({ "kind": "actions-run", "runId": 17_500_000_000_i64, "jobId": 49_700_000_000_i64 })
+    );
     assert_eq!(target("https://github.com/acme/app/actions"), Value::Null);
     assert_eq!(target("https://github.com/acme/app/actions/runs/x"), Value::Null);
 }
@@ -196,6 +200,7 @@ fn rejects_github_s_own_pages_and_invalid_names() {
         "https://github.com/acme",
         "https://github.com/settings/tokens",
         "https://github.com/orgs/acme/people",
+        "https://github.com/enterprises/acme",
         "https://github.com/marketplace/actions/checkout",
         "https://github.com/notifications/beta",
         "https://github.com/pulls/assigned",
@@ -301,9 +306,6 @@ fn names_files_folders_releases_and_runs_under_the_repo_name() {
 fn names_gitlab_mrs_with_and_bitbucket_prs_with() {
     assert_eq!(label("https://gitlab.com/g/p/-/merge_requests/42"), "g/p!42");
     assert_eq!(label("https://bitbucket.org/team/repo/pull-requests/8"), "team/repo#8");
-    let described = |href: &str| forge_link_description(&parse_forge_link(href).expect(href));
-    assert_eq!(described("https://gitlab.com/g/p/-/merge_requests/42"), "GitLab merge request g/p!42");
-    assert_eq!(described("https://bitbucket.org/team/repo/pull-requests/8"), "Bitbucket pull request team/repo#8");
 }
 
 /// fetches PRs, issues and commits only

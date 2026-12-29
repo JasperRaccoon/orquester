@@ -133,6 +133,11 @@ describe("parseGitHubLink", () => {
     assert.deepEqual(target("https://github.com/acme/app/actions/runs/1234567"), { kind: "actions-run", runId: 1234567 });
     assert.deepEqual(target("https://github.com/acme/app/actions/runs/1234567/attempts/2"), { kind: "actions-run", runId: 1234567 });
     assert.deepEqual(target("https://github.com/acme/app/actions/runs/1234567/job/89"), { kind: "actions-run", runId: 1234567, jobId: 89 });
+    assert.deepEqual(target("https://github.com/acme/app/actions/runs/17500000000/job/49700000000"), {
+      kind: "actions-run",
+      runId: 17_500_000_000,
+      jobId: 49_700_000_000
+    });
     assert.equal(target("https://github.com/acme/app/actions"), null);
     assert.equal(target("https://github.com/acme/app/actions/runs/x"), null);
   });
@@ -169,6 +174,7 @@ describe("parseGitHubLink", () => {
       "https://github.com/acme",
       "https://github.com/settings/tokens",
       "https://github.com/orgs/acme/people",
+      "https://github.com/enterprises/acme",
       "https://github.com/marketplace/actions/checkout",
       "https://github.com/notifications/beta",
       "https://github.com/pulls/assigned",

@@ -168,6 +168,7 @@ const RESERVED_OWNERS: &[&str] = &[
     "dashboard",
     "discussions",
     "enterprise",
+    "enterprises",
     "events",
     "explore",
     "features",
@@ -230,6 +231,12 @@ fn anchor_of(url: &Url) -> String {
 
 fn parse_number(value: Option<&str>) -> Option<i64> {
     let value = value.filter(|value| re!(r"^[1-9]\d{0,9}$").test(value))?;
+    value.parse().ok()
+}
+
+/// Actions run and job ids count over all of GitHub: 11 digits and growing. Every 15-digit number is a safe integer in the clients.
+fn parse_actions_id(value: Option<&str>) -> Option<i64> {
+    let value = value.filter(|value| re!(r"^[1-9]\d{0,14}$").test(value))?;
     value.parse().ok()
 }
 
@@ -338,19 +345,14 @@ pub fn parse_git_hub_link(href: &str) -> Option<GitHubLink> {
             if part(0) != Some("runs") {
                 return None;
             }
-            let run_id = parse_number(part(1))?;
+            let run_id = parse_actions_id(part(1))?;
             // `/attempts/N` and `/workflow` stay on the same run.
-            let job_id = if part(2) == Some("job") { Some(parse_number(part(3))?) } else { None };
+            let job_id = if part(2) == Some("job") { Some(parse_actions_id(part(3))?) } else { None };
             GitHubLinkTarget::ActionsRun { run_id, job_id }
         }
         Some(_) => return None,
     };
     Some(GitHubLink { url: url.href().to_owned(), owner: owner.clone(), repo, target })
-}
-
-fn host_has_label(hostname: &str, apex: &str, label: &str) -> bool {
-    let host = bare_host(hostname);
-    host == apex || host.split('.').any(|part| part == label)
 }
 
 /// A GitLab MR (gitlab.com or a host with a `gitlab` label) or a Bitbucket Cloud PR.
@@ -360,7 +362,7 @@ pub fn parse_change_request_link(href: &str) -> Option<ChangeRequestLink> {
     let segments = path_segments(&url)?;
     let part = |index: usize| segments.get(index).map(String::as_str);
 
-    if host_has_label(&host, "gitlab.com", "gitlab") {
+    if host.split('.').any(|part| part == "gitlab") {
         let marker = segments.iter().position(|segment| segment == "-").filter(|marker| *marker >= 2)?;
         if part(marker + 1) != Some("merge_requests") {
             return None;
@@ -482,40 +484,6 @@ pub fn forge_link_label(link: &ForgeLink, context: Option<&ForgeLinkLabelContext
         }
         GitHubLinkTarget::ActionsRun { run_id, job_id } => {
             format!("{scoped}run {run_id}{}", job_id.map_or_else(String::new, |job_id| format!(" › job {job_id}")))
-        }
-    }
-}
-
-/// A longer description for the pill's `title`/accessible name: what the link is and where.
-pub fn forge_link_description(link: &ForgeLink) -> String {
-    let link = match link {
-        ForgeLink::GitHub(link) => link,
-        ForgeLink::ChangeRequest(request) => {
-            let what = if request.forge == ChangeRequestForge::Gitlab { "GitLab merge request" } else { "Bitbucket pull request" };
-            return format!("{what} {}", forge_link_label(link, None));
-        }
-    };
-    let full = format!("{}/{}", link.owner, link.repo);
-    match &link.target {
-        GitHubLinkTarget::Pull { number, .. } => format!("Pull request {full}#{number}"),
-        GitHubLinkTarget::Issue { number, .. } => format!("Issue {full}#{number}"),
-        GitHubLinkTarget::Discussion { number, .. } => format!("Discussion {full}#{number}"),
-        GitHubLinkTarget::Commit { sha, pull_number } => {
-            let pull = pull_number.map_or_else(String::new, |number| format!(" (pull request #{number})"));
-            format!("Commit {} in {full}{pull}", short_sha(sha))
-        }
-        GitHubLinkTarget::Repo => format!("Repository {full}"),
-        GitHubLinkTarget::Blob { r#ref, path, lines } => format!("File {path}{} at {ref} in {full}", lines_label(lines.as_ref())),
-        GitHubLinkTarget::Tree { r#ref, path } => {
-            format!("Folder {} at {ref} in {full}", if path.is_empty() { "/" } else { path })
-        }
-        GitHubLinkTarget::Release { tag, latest } => match rt::json::non_empty(tag.as_deref()) {
-            Some(tag) => format!("Release {tag} of {full}"),
-            None if *latest => format!("Latest release of {full}"),
-            None => format!("Releases of {full}"),
-        },
-        GitHubLinkTarget::ActionsRun { run_id, job_id } => {
-            format!("Actions run {run_id}{} in {full}", job_id.map_or_else(String::new, |job_id| format!(", job {job_id}")))
         }
     }
 }

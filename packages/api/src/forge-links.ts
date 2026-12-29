@@ -95,6 +95,8 @@ export type ForgeLink = GitHubLink | ChangeRequestLink;
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const NUMBER_PATTERN = /^[1-9]\d{0,9}$/;
+/** Actions run and job ids count over all of GitHub: 11 digits and growing. Every 15-digit number is a safe integer. */
+const ACTIONS_ID_PATTERN = /^[1-9]\d{0,14}$/;
 const SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 const LINE_ANCHOR_PATTERN = /^L(\d{1,7})(?:C\d{1,5})?(?:-L(\d{1,7})(?:C\d{1,5})?)?$/;
 /** Anchors that point at one comment or review thread of an issue, PR or discussion. */
@@ -115,6 +117,7 @@ const RESERVED_OWNERS = new Set([
   "dashboard",
   "discussions",
   "enterprise",
+  "enterprises",
   "events",
   "explore",
   "features",
@@ -184,10 +187,9 @@ function anchorOf(url: URL): string {
   }
 }
 
-function parseNumber(value: string | undefined): number | null {
-  if (value === undefined || !NUMBER_PATTERN.test(value)) return null;
-  const number = Number(value);
-  return Number.isSafeInteger(number) ? number : null;
+function parseNumber(value: string | undefined, pattern = NUMBER_PATTERN): number | null {
+  if (value === undefined || !pattern.test(value)) return null;
+  return Number(value);
 }
 
 function parseLines(anchor: string): GitHubLineRange | undefined {
@@ -267,10 +269,10 @@ export function parseGitHubLink(href: string): GitHubLink | null {
     }
     case "actions": {
       if (rest[0] !== "runs") return null;
-      const runId = parseNumber(rest[1]);
+      const runId = parseNumber(rest[1], ACTIONS_ID_PATTERN);
       if (runId === null) return null;
       if (rest[2] === "job") {
-        const jobId = parseNumber(rest[3]);
+        const jobId = parseNumber(rest[3], ACTIONS_ID_PATTERN);
         return jobId === null ? null : { ...base, kind: "actions-run", runId, jobId };
       }
       // `/attempts/N` and `/workflow` stay on the same run.
@@ -281,11 +283,6 @@ export function parseGitHubLink(href: string): GitHubLink | null {
   }
 }
 
-function hostHasLabel(hostname: string, apex: string, label: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
-  return host === apex || host.split(".").includes(label);
-}
-
 /** A GitLab MR (gitlab.com or a host with a `gitlab` label) or a Bitbucket Cloud PR. */
 export function parseChangeRequestLink(href: string): ChangeRequestLink | null {
   const url = parseHttpUrl(href);
@@ -294,7 +291,7 @@ export function parseChangeRequestLink(href: string): ChangeRequestLink | null {
   const segments = pathSegments(url);
   if (!segments) return null;
 
-  if (hostHasLabel(host, "gitlab.com", "gitlab")) {
+  if (host.split(".").includes("gitlab")) {
     const marker = segments.indexOf("-");
     if (marker >= 2 && segments[marker + 1] === "merge_requests") {
       const number = parseNumber(segments[marker + 2]);
