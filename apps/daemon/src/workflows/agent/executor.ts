@@ -100,7 +100,7 @@ import { chooseLoopSession, loopTemplate, newChatNote, type LoopTurnMode } from 
 import { protectSecrets, revealSecrets, secretExpressionMarker } from "./secret-text.ts";
 import { noReportMessage, reminderMessage, reportHandle, reportOutputFields, withStepProtocol } from "./step-report.ts";
 import { describeSkips } from "./select.ts";
-import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent } from "./watch.ts";
+import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent, type GoalResumeWait } from "./watch.ts";
 
 // ---------------------------------------------------------------------------
 // Public surface
@@ -196,6 +196,8 @@ export interface AgentBlockState {
   commandBody?: Record<string, unknown>;
   baseline?: AgentBaseline;
   answered: string[];
+  /** The goal a busy account switch paused, while the block waits for it to go on. */
+  goalResume?: GoalResumeWait;
   plansImplemented: number;
   memory: FailoverMemory;
   hops: AgentHop[];
@@ -496,9 +498,14 @@ class AgentBlockRun {
       chain = [{ agent, model, options, accounts: DEFAULT_POLICY }, ...chain];
       chainIndex = 0;
     }
+    return { current: this.candidateOn({ chainIndex, agent, model, options }, accountId), chain };
+  }
+
+  /** The candidate that runs this entry's agent and model on `accountId`. */
+  private candidateOn({ chainIndex, agent, model, options }: Pick<AgentCandidate, "chainIndex" | "agent" | "model" | "options">, accountId: string): AgentCandidate {
     const label = this.deps.accounts.list().accounts.find((a) => a.id === accountId)?.label;
     const subject = cooldownSubject(agent, model, accountId);
-    const current: AgentCandidate = {
+    return {
       chainIndex,
       agent,
       model,
@@ -508,7 +515,6 @@ class AgentBlockRun {
       family: subject.family,
       cooldownAccount: subject.account
     };
-    return { current, chain };
   }
 
   /** A follow-up turn into an existing chat (`continue` from an upstream block, or a loop's previous pass). */
@@ -592,6 +598,7 @@ class AgentBlockRun {
     const obs = await this.readSession(sessionId);
     if (!obs) return this.fail("agent_error", "The agent's session was closed.");
     this.st.baseline = takeBaseline(obs.summary, obs.snapshot, this.now());
+    this.st.goalResume = undefined;
     const kept = this.protect(input);
     this.st.pendingInput = kept;
     this.mintCommand("turn", { input: kept, interactionMode: "default" });
@@ -617,6 +624,7 @@ class AgentBlockRun {
 
   private async watching(): Promise<NodeResult | null> {
     const sessionId = this.st.sessionId!;
+    const current = this.st.current;
     const outcome = await watchAgent({
       api: this.api,
       sessionId,
@@ -626,12 +634,23 @@ class AgentBlockRun {
       deadlineAt: new Date(this.st.deadlineAt),
       whenOnlyWatchLoopsRemain: this.config.whenOnlyWatchLoopsRemain,
       handled: new Set(this.st.answered),
+      ...(current && isAccountful(current) ? { accountId: current.accountId } : {}),
+      ...(this.st.goalResume ? { goalResume: this.st.goalResume } : {}),
       onActivity: (activity) => this.ctx.update({ activity }),
       logger: this.ctx.log
     });
     switch (outcome.kind) {
       case "done":
         return this.enter("output");
+      case "account":
+        // A user moved the chat: what happens from here on is the new account's.
+        this.st.current = this.candidateOn(current!, outcome.accountId);
+        this.pushHop(this.st.current, sessionId, "switched");
+        this.ctx.update({ hops: this.hopsCopy() });
+        return this.enter("watching");
+      case "goal-resume":
+        this.st.goalResume = outcome.wait ?? undefined;
+        return this.enter("watching");
       case "failure":
         return this.onAccountFailure(outcome.failure);
       case "question":

@@ -33,7 +33,7 @@ import type { AgentBaseline } from "../../workflows/agent/classify.ts";
 import { AgentCatalog, createSession, profileRefusalMessage } from "../../workflows/agent/create.ts";
 import { candidateKey, coolDown, pickCandidate, type AgentCandidate, type CandidateCheck, type FailoverDeps, type FailoverMemory } from "../../workflows/agent/failover.ts";
 import { cooldownSubject } from "../../workflows/agent/families.ts";
-import { autonomousAnswers, autonomousDecision, waitForIdle, watchAgent } from "../../workflows/agent/watch.ts";
+import { autonomousAnswers, autonomousDecision, waitForIdle, watchAgent, type GoalResumeWait } from "../../workflows/agent/watch.ts";
 import { KNOWLEDGE_WORKER_PROMPT } from "./indexer-profile.ts";
 import { WorkerStartError, type WorkerCandidate, type WorkerOutcome, type WorkerPick, type WorkerSessionPort } from "./workers.ts";
 
@@ -165,10 +165,16 @@ export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): Work
 
     async watch(sessionId: string, signal: AbortSignal): Promise<WorkerOutcome> {
       const handled = new Set<string>();
+      let goalResume: GoalResumeWait | undefined;
       const deadlineAt = new Date(deps.clock.now().getTime() + WATCH_DEADLINE_MS);
       for (;;) {
-        const outcome = await watchAgent({ api: deps.api, sessionId, baseline: FROM_THE_BEGINNING, clock: deps.clock, signal, deadlineAt, whenOnlyWatchLoopsRemain: "finish", handled });
+        const outcome = await watchAgent({ api: deps.api, sessionId, baseline: FROM_THE_BEGINNING, clock: deps.clock, signal, deadlineAt, whenOnlyWatchLoopsRemain: "finish", handled, ...(goalResume ? { goalResume } : {}) });
         switch (outcome.kind) {
+          case "goal-resume":
+            goalResume = outcome.wait ?? undefined;
+            continue;
+          case "account": // Only answered to a caller that names the account it expects.
+            continue;
           case "done":
           case "plan":
             return { kind: "done" };

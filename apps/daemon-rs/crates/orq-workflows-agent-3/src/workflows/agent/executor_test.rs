@@ -1,10 +1,10 @@
 //! Port of apps/daemon/src/workflows/agent/executor.test.ts
 use super::*;
-use crate::workflows::agent::testing::fake_context::{FakePromptsOptions, account, agent_node, fake_prompts, test_workflow};
+use crate::workflows::agent::testing::fake_context::{CrashAt, FakePromptsOptions, SimulatedCrash, account, agent_node, fake_prompts, test_workflow};
 use crate::workflows::agent::testing::scenario::{RunOptions, Scenario, ScenarioOptions, ScenarioRun, error_of, output_of, run_one};
 use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, AgentAccountAgent::Claude, AgentAccountsResponse, BackgroundLiveness};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ThreadMessageKind, TurnState, UserInputResponseMode};
-use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRefusal, DaemonRequestOptions};
 use orq_workflows_1::workflows::contracts::SavedPromptBody;
 use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{BackgroundStep, FakeChatHost, FakeTurnInfo, ProviderStep};
 
@@ -302,6 +302,59 @@ async fn a_quiet_window_catches_a_wake() {
     });
     let out = output_of(&run_one(&sc, Value::Null, RunOptions::default()).await.result);
     assert_eq!(out.text, "woken");
+}
+
+/// What the user posts to the block's chat.
+async fn user_posts(host: Rc<FakeChatHost>, name: &str, mut body: Value) {
+    let id = host.sessions_owned_by("n1")[0].borrow().id.clone();
+    body["commandId"] = json!(format!("user-{name}"));
+    let opts = DaemonRequestOptions { body: Some(body), ..Default::default() };
+    let res = host.request(DaemonMethod::Post, &format!("/api/sessions/{id}/{name}"), opts).await.unwrap();
+    assert_eq!(res.status, 200, "{}", res.body);
+}
+
+/// a limit is put on the account it hit: after a user switched the chat's account the new one, before it the old one
+#[rt::test]
+async fn a_limit_is_put_on_the_account_it_hit() {
+    let hops = |out: &AgentBlockOutput| out.hops.iter().map(|h| (h.account_id.clone(), h.via, h.reason)).collect::<Vec<_>>();
+    let cooled = |sc: &Scenario| sc.cooldowns.entries.borrow().keys().cloned().collect::<Vec<_>>();
+    let limit_on = |limited: &'static str| {
+        scenario(move |turn| {
+            let limit = turn.account_id == limited;
+            vec![if limit { ProviderStep::limit() } else { ProviderStep::say(format!("from {}", turn.account_id)) }]
+        })
+    };
+    let wf = test_workflow(vec![agent_node("n1", Value::Null, None)], Value::Null);
+    let limited = Some(AgentFailureReason::UsageLimit);
+
+    let after = limit_on("a2");
+    // The turn is over and the block's quiet window runs when the user moves the chat and writes on.
+    let host = after.host.clone();
+    let moves = move || {
+        rt::spawn(async move {
+            user_posts(host.clone(), "account", json!({ "accountId": "a2" })).await;
+            user_posts(host, "turn", json!({ "input": "go on" })).await;
+        });
+    };
+    after.clock.set_timeout(Box::new(moves), 2_000);
+    let moved = output_of(&after.run(&wf, "n1", RunOptions::default()).await.unwrap().result);
+    assert_eq!(cooled(&after), ["claude:a2"], "a1 hit nothing");
+    let expected = [("a1", AgentHopVia::Initial, None), ("a2", AgentHopVia::Switched, limited), ("a1", AgentHopVia::Switched, None)];
+    assert_eq!(hops(&moved), expected.map(|(id, via, reason)| (id.to_owned(), via, reason)));
+
+    // The limit and the switch both came before the block looked again.
+    let before = limit_on("a1");
+    let first = before.context(&wf, "n1", RunOptions { crash_at: Some(CrashAt::phase("watching")), ..Default::default() });
+    let (executor, ctx) = (before.executor(), first.ctx.clone());
+    let error = before.clock.drive(async move { executor.execute(ctx).await }).await.unwrap_err();
+    assert!(error.downcast_ref::<SimulatedCrash>().is_some(), "{}", error.message());
+    user_posts(before.host.clone(), "account", json!({ "accountId": "a2" })).await;
+    let resume_from = first.persisted.borrow().last().unwrap().clone();
+    let resumed = output_of(&before.run(&wf, "n1", RunOptions { resume_from, ..Default::default() }).await.unwrap().result);
+    assert_eq!(resumed.account_id, "a2");
+    assert_eq!(cooled(&before), ["claude:a1"]);
+    let expected = [("a1", AgentHopVia::Initial, limited), ("a2", AgentHopVia::Switched, None)];
+    assert_eq!(hops(&resumed), expected.map(|(id, via, reason)| (id.to_owned(), via, reason)));
 }
 
 /// maxMinutes interrupts the agent and fails the block with timeout

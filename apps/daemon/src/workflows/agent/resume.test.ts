@@ -139,6 +139,30 @@ test("the deadline is wall-clock: a resumed block does not get its maxMinutes ag
   assert.equal(sc.clock.now().getTime() - start, 30 * 60_000);
 });
 
+test("a restart while a switched chat's paused goal is to go on keeps waiting for it", async () => {
+  const sc = new Scenario({ accounts: CLAUDE, behaviour: (t) => (t.turnNumber === 1 ? [{ kind: "hang" }] : [{ kind: "say", text: "goal reached" }]) });
+  const session = () => sc.host.sessionsOwnedBy("n1")[0]!;
+  const post = (name: string, body: Record<string, unknown>) => sc.host.request("POST", `/api/sessions/${session().id}/${name}`, { body: { commandId: `switch-${name}`, ...body } });
+  const paused = { objective: "ship", status: "paused", continuing: false } as const;
+  sc.clock.setTimeout(() => {
+    session().accountSwitch = { commandId: "sw-1", fromAccountId: "a1", toAccountId: "a2", startedAt: sc.clock.now().toISOString(), step: "settling", goal: "continuing" };
+    session().goal = paused;
+    void post("interrupt", {}).then(() => post("account", { accountId: "a2" }));
+  }, 1_000);
+  sc.clock.setTimeout(() => { session().accountSwitch = null; }, 5_000);
+  sc.clock.setTimeout(() => {
+    session().goal = null;
+    void post("turn", { input: "go on" });
+  }, 40_000);
+  // The switch is over (its last wait is the third time the block persists that it watches), the goal still paused.
+  const run = await sc.runWithRestart(testWorkflow([agentNode("n1")]), "n1", { phase: "watching", occurrence: 3 });
+  assert.equal(run.crashed, true);
+  assert.equal(session().accountSwitch, null);
+  const out = outputOf(run.result);
+  assert.equal(out.text, "goal reached");
+  assert.equal(out.accountId, "a2");
+});
+
 // Secrets: the state the block persists (WaitingOn → run.json, unredacted) never holds a
 // secret's value — only its marker; the POSTed body carries the real value, a resumed send too.
 const SECRET = "tok-9f8e7d6c5b4a";

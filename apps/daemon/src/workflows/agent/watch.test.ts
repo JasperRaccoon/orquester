@@ -8,7 +8,7 @@ import type { DaemonApi, DaemonMethod, DaemonResponse } from "../../mcp/daemon-a
 import { flush } from "../testing/fakes.ts";
 import { takeBaseline } from "./classify.ts";
 import { FakeClock } from "./testing/fake-clock.ts";
-import { waitForIdle, watchAgent } from "./watch.ts";
+import { waitForIdle, watchAgent, type GoalResumeWait } from "./watch.ts";
 
 const T0 = Date.parse("2026-11-14T06:00:00.000Z");
 
@@ -74,16 +74,22 @@ test("a busy account switch does not end a watch: the turn it stops is no failur
     const clock = new FakeClock(T0);
     const chat: Parameters<typeof fakeApi>[0] = { summary: { ...IDLE, latestTurn: turn("t2", "interrupted"), accountSwitch: { ...SWITCH, goal } } };
     const outcome: { value?: Awaited<ReturnType<typeof watchAgent>> } = {};
-    void watchAgent({
-      api: fakeApi(chat),
-      sessionId: "s1",
-      baseline: takeBaseline(IDLE, null, new Date(T0)),
-      clock,
-      signal: new AbortController().signal,
-      deadlineAt: new Date(T0 + 3_600_000),
-      whenOnlyWatchLoopsRemain: "finish",
-      handled: new Set()
-    }).then((value) => { outcome.value = value; });
+    const watchOn = async (goalResume?: GoalResumeWait): Promise<void> => {
+      const value = await watchAgent({
+        api: fakeApi(chat),
+        sessionId: "s1",
+        baseline: takeBaseline(IDLE, null, new Date(T0)),
+        clock,
+        signal: new AbortController().signal,
+        deadlineAt: new Date(T0 + 3_600_000),
+        whenOnlyWatchLoopsRemain: "finish",
+        handled: new Set(),
+        ...(goalResume ? { goalResume } : {})
+      });
+      if (value.kind === "goal-resume") return watchOn(value.wait ?? undefined);
+      outcome.value = value;
+    };
+    void watchOn();
     return { clock, chat, outcome };
   };
 

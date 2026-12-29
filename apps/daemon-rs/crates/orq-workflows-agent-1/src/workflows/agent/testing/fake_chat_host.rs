@@ -29,7 +29,7 @@ use orq_api_5::api_pkg::{
     SYSTEM_ACCOUNT_ID, SessionActivity, SessionActivityState, SessionOwner, SessionStatus, SessionSummary,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHomeKind, AgentAdapterId, LatestTurnSummary, ModelSelection, PendingApproval, PendingRequests, PendingUserInput,
+    AccountHomeKind, AgentAdapterId, AgentChatGoalSummary, ChatBusySwitchState, IDENTITY_CHANGED_ACTIVITY_KIND, LatestTurnSummary, ModelSelection, PendingApproval, PendingRequests, PendingUserInput,
     ProviderOptionSelection, ProviderRequestKind, RuntimeMode, ThreadActivityItem, ThreadActivityTone, ThreadHead, ThreadItem,
     ThreadMessageItem, ThreadMessageKind, ThreadMessageRole, ThreadSessionState, ThreadSessionStatus, ThreadSnapshotPayload, Turn, TurnState,
     UserInputQuestion, UserInputResponseMode, is_plan_implementation_message,
@@ -299,6 +299,9 @@ pub struct FakeSessionState {
     pub user_inputs: Vec<PendingUserInput>,
     pub background_liveness: Option<BackgroundLiveness>,
     pub background_count: i64,
+    /// A busy account switch in flight, and the chat's goal: a test sets them.
+    pub account_switch: Option<ChatBusySwitchState>,
+    pub goal: Option<AgentChatGoalSummary>,
     pub receipts: IndexMap<String, FakeReceipt>,
     pub seq: i64,
     /// Bumped by every interrupt: running step loops of an older epoch stop.
@@ -599,6 +602,8 @@ impl FakeChatHost {
             user_inputs: Vec::new(),
             background_liveness: None,
             background_count: 0,
+            account_switch: None,
+            goal: None,
             receipts: IndexMap::new(),
             seq: 0,
             epoch: 0,
@@ -733,9 +738,12 @@ impl FakeChatHost {
                 if account_id == s.borrow().account_id {
                     return done();
                 }
-                s.borrow_mut().account_id = account_id.clone();
-                let payload = json!({ "accountId": account_id });
-                self.push_activity(s, "thread.identity-changed", "Account switched", payload, None, ThreadActivityTone::Info, None);
+                let previous = std::mem::replace(&mut s.borrow_mut().account_id, account_id.clone());
+                let mut payload = json!({ "accountId": account_id });
+                if previous != SYSTEM_ACCOUNT_ID {
+                    payload["previousAccountId"] = json!(previous);
+                }
+                self.push_activity(s, IDENTITY_CHANGED_ACTIVITY_KIND, "Switched account", payload, None, ThreadActivityTone::Info, None);
                 done()
             }
             _ => fail(404, "NOT_FOUND", name),
@@ -1118,9 +1126,10 @@ impl FakeChatHost {
                     origin: rt::Origin::new(),
                 })),
                 chat_session_status: Some(s.status),
-                goal: Some(None),
+                goal: Some(s.goal.clone()),
                 ..Default::default()
             },
+            account_switch: Some(s.account_switch.clone()),
             ..Default::default()
         }
     }

@@ -7,7 +7,11 @@ use crate::workflows::agent::testing::fake_context::{CrashAt, FakeContext, Simul
 use crate::workflows::agent::testing::scenario::{PickResume, RestartOptions, RestartedRun, RunOptions, Scenario, ScenarioOptions, error_of, output_of};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{AgentAccount, AgentAccountAgent, Workflow};
-use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{AccountSteps, FakeBehaviour, FakeCommand, ProviderStep, by_account};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AgentChatGoalSummary, AgentGoalStatus, ChatBusySwitchGoal, ChatBusySwitchState, ChatBusySwitchStep,
+};
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonRequestOptions};
+use orq_workflows_agent_1::workflows::agent::testing::fake_chat_host::{AccountSteps, FakeBehaviour, FakeChatHost, FakeCommand, ProviderStep, by_account};
 use std::cell::Cell;
 
 const HOUR: i64 = 60 * 60_000;
@@ -238,6 +242,53 @@ async fn the_deadline_is_wall_clock() {
     let resumed = sc.context(&wf, "n1", RunOptions { resume_from, ..Default::default() });
     assert_eq!(error_of(&execute(&sc, &resumed).await.unwrap()).kind, WorkflowBlockErrorKind::Timeout);
     assert_eq!(sc.clock.now().get_time() - start, 30.0 * 60_000.0);
+}
+
+/// a restart while a switched chat's paused goal is to go on keeps waiting for it
+#[rt::test]
+async fn a_restart_while_a_switched_chats_goal_is_to_go_on() {
+    let behaviour: FakeBehaviour =
+        Rc::new(|turn| vec![if turn.turn_number == 1 { ProviderStep::Hang } else { ProviderStep::say("goal reached") }]);
+    let sc = scenario(claude(), behaviour);
+    let post = |host: Rc<FakeChatHost>, name: &'static str, mut body: Value| async move {
+        let id = host.sessions_owned_by("n1")[0].borrow().id.clone();
+        body["commandId"] = json!(format!("switch-{name}"));
+        let opts = DaemonRequestOptions { body: Some(body), ..Default::default() };
+        host.request(DaemonMethod::Post, &format!("/api/sessions/{id}/{name}"), opts).await.unwrap();
+    };
+    let host = sc.host.clone();
+    let switches = move || {
+        let session = host.sessions_owned_by("n1")[0].clone();
+        session.borrow_mut().account_switch = Some(ChatBusySwitchState {
+            command_id: "sw-1".into(),
+            from_account_id: "a1".into(),
+            to_account_id: "a2".into(),
+            started_at: "2026-09-28T12:00:01.000Z".into(),
+            step: ChatBusySwitchStep::Settling,
+            goal: Some(ChatBusySwitchGoal::Continuing),
+        });
+        session.borrow_mut().goal = Some(AgentChatGoalSummary { objective: "ship".into(), status: AgentGoalStatus::Paused, continuing: false });
+        rt::spawn(async move {
+            post(host.clone(), "interrupt", json!({})).await;
+            post(host, "account", json!({ "accountId": "a2" })).await;
+        });
+    };
+    sc.clock.set_timeout(Box::new(switches), 1_000);
+    let host = sc.host.clone();
+    sc.clock.set_timeout(Box::new(move || host.sessions_owned_by("n1")[0].borrow_mut().account_switch = None), 5_000);
+    let host = sc.host.clone();
+    let goes_on = move || {
+        host.sessions_owned_by("n1")[0].borrow_mut().goal = None;
+        rt::spawn(post(host, "turn", json!({ "input": "go on" })));
+    };
+    sc.clock.set_timeout(Box::new(goes_on), 40_000);
+    // The switch is over (its last wait is the third time the block persists that it watches), the goal still paused.
+    let crash_at = CrashAt::Phase { phase: "watching".into(), occurrence: 3 };
+    let run = sc.run_with_restart(&one(Value::Null), "n1", crash_at, RestartOptions::default()).await.unwrap();
+    assert!(run.crashed);
+    assert_eq!(sc.host.sessions_owned_by("n1")[0].borrow().account_switch, None);
+    let out = output_of(&run.result);
+    assert_eq!((out.text.as_str(), out.account_id.as_str()), ("goal reached", "a2"));
 }
 
 // Secrets: the state the block persists (WaitingOn → run.json, unredacted) never holds a secret's value — only its marker; the POSTed body

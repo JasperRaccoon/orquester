@@ -8,9 +8,11 @@
 //!
 //! While a busy account switch is in flight on the chat (`summary.account_switch`) it decides nothing: the daemon stops the turn itself,
 //! refuses answers meanwhile, and continues the work on the other account. A goal it paused has a minute to go on before the stopped turn
-//! counts.
+//! counts; that wait is handed out ([`WatchOutcome::GoalResume`]) for the caller to persist and pass back, so a new watch after a restart
+//! keeps it.
 //!
 //! What it decides, in order, on every other observation (only rows / turns after the block's baseline):
+//!   0. the chat runs on another account than the caller knows → [`WatchOutcome::Account`], before anything is put on it;
 //!   1. an account failure (usage limit / auth, `failure_reason_of_activity`) → the failover loop;
 //!   2. an open question → answer it (never /dismiss), message-mode ones too;
 //!   3. an open approval (should not happen under full access) → accept;
@@ -33,10 +35,11 @@ use super::classify::{
     AgentBaseline, activity_line, agent_error_message, failure_after_baseline, is_new_turn, is_settled, items_after_baseline,
 };
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::SessionSummary;
+use orq_api_5::api_pkg::{SYSTEM_ACCOUNT_ID, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ActivityFailureReason, AgentGoalStatus, ApprovalDecision, ChatBusySwitchGoal, ChatBusySwitchState, PendingApproval, PendingUserInput,
-    ThreadItem, ThreadMessageRole, ThreadSessionStatus, ThreadSnapshotPayload, TurnState, agent_chat_routes, is_plan_implementation_message,
+    ActivityFailureReason, AgentGoalStatus, ApprovalDecision, ChatBusySwitchGoal, ChatBusySwitchState, IDENTITY_CHANGED_ACTIVITY_KIND,
+    PendingApproval, PendingUserInput, ThreadItem, ThreadMessageRole, ThreadSessionStatus, ThreadSnapshotPayload, TurnState,
+    agent_chat_routes, failure_reason_of_activity, is_plan_implementation_message,
 };
 use orq_chat_client_1::chat_client::{ChatActivityRung, DaemonApi, expect_ok, list_sessions, read_thread, resolve_chat_activity};
 use orq_config_3::config_pkg::AgentWatchLoopsPolicy;
@@ -47,6 +50,7 @@ use rt::abort::AbortSignal;
 use rt::date::{self, Date};
 use rt::events::Subscription;
 use rt::{Deferred, Error, Result, json, num, str16};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -64,10 +68,24 @@ const REREAD_MS: f64 = 10_000.0;
 /// At most one `activity` update per this long.
 const ACTIVITY_THROTTLE_MS: f64 = 2_000.0;
 
+/// The goal a busy account switch paused and sets going again after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalResumeWait {
+    /// ISO time: past it the stopped turn counts.
+    pub until: String,
+    /// The thread's last turn meanwhile.
+    pub turn_id: Option<String>,
+}
+
 /// What [`watch_agent`] ends on: what the executor does next.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WatchOutcome {
     Done,
+    /// The chat's account is not `input.account_id`: a user switched it. Watch on with this one.
+    Account { account_id: String },
+    /// `input.goal_resume` changed: persist it and watch on with this one (`None`: over).
+    GoalResume { wait: Option<GoalResumeWait> },
     Failure { failure: ActivityFailureReason },
     Question { request: PendingUserInput },
     Approval { request: PendingApproval },
@@ -93,6 +111,10 @@ pub struct WatchInput {
     pub when_only_watch_loops_remain: AgentWatchLoopsPolicy,
     /// Request ids this block already answered (a snapshot may list one for a moment longer).
     pub handled: IndexSet<String>,
+    /// The account the caller believes the chat runs on ("system" for the CLI's own login). `None`: not checked.
+    pub account_id: Option<String>,
+    /// The wait the last [`WatchOutcome::GoalResume`] handed out.
+    pub goal_resume: Option<GoalResumeWait>,
     pub on_activity: Option<Rc<dyn Fn(&str)>>,
     pub logger: Option<Rc<dyn WorkflowLogger>>,
 }
@@ -331,15 +353,25 @@ fn switch_in_flight(s: &SessionSummary) -> Option<&ChatBusySwitchState> {
     s.account_switch.as_ref()?.as_ref()
 }
 
-/// The goal a busy account switch paused and sets going again after it.
-struct GoalResume {
-    until: f64,
-    /// The thread's last turn meanwhile.
-    turn_id: Option<Option<String>>,
+fn last_turn_id(snap: &ThreadSnapshotPayload) -> Option<&str> {
+    snap.turns.last()?.turn_id.as_deref()
 }
 
-fn last_turn_id(snap: &ThreadSnapshotPayload) -> Option<Option<String>> {
-    snap.turns.last().map(|turn| turn.turn_id.clone())
+/// The account the thread's news is about: the one its newest failure row after the baseline was written under (a switch row after it
+/// names the account it left), else the one the chat runs on.
+fn reported_account(snap: &ThreadSnapshotPayload, baseline: &AgentBaseline) -> String {
+    let named = |account_id: &str| json::non_empty(Some(account_id)).unwrap_or(SYSTEM_ACCOUNT_ID).to_owned();
+    let after = items_after_baseline(&snap.items, baseline);
+    let mut account_id = snap.head.account_id.as_str();
+    for item in after.iter().rev().filter_map(ThreadItem::as_activity) {
+        if failure_reason_of_activity(item).is_some() {
+            return named(account_id);
+        }
+        if item.activity_kind == IDENTITY_CHANGED_ACTIVITY_KIND {
+            account_id = json::get_str(&item.payload, &["previousAccountId"]).unwrap_or_default();
+        }
+    }
+    named(&snap.head.account_id)
 }
 
 /// Watches a session until something needs doing, the work is done, the deadline passes or the run is cancelled.
@@ -354,7 +386,9 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
     // Background work this watch saw running, and when it was first seen gone (`background_ended_at`).
     let mut saw_background = false;
     let mut background_gone_at: Option<f64> = None;
-    let mut goal_resume: Option<GoalResume> = None;
+    // What the caller persisted; a difference from it is handed out.
+    let held_goal = &input.goal_resume;
+    let mut goal_resume = held_goal.clone();
     let mut last_activity: Option<String> = None;
     let mut last_activity_at = f64::NEG_INFINITY;
     loop {
@@ -377,12 +411,23 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
             done_since = None;
             done_key = None;
             monitor_since = None;
-            goal_resume = (switch.goal == Some(ChatBusySwitchGoal::Continuing)).then(|| GoalResume {
-                until: clock.now().get_time() + GOAL_RESUME_MS,
-                turn_id: obs.as_ref().and_then(|obs| last_turn_id(obs.snapshot.as_ref()?)),
+            goal_resume = (switch.goal == Some(ChatBusySwitchGoal::Continuing)).then(|| GoalResumeWait {
+                until: Date::new(clock.now().get_time() + GOAL_RESUME_MS).to_iso_string().unwrap_or_default(),
+                turn_id: obs.as_ref().and_then(|obs| last_turn_id(obs.snapshot.as_ref()?)).map(str::to_owned),
             });
+            // Its end moves with the switch: handed out again only once the switch is over.
+            if goal_resume.as_ref().map(|wait| &wait.turn_id) != held_goal.as_ref().map(|wait| &wait.turn_id) {
+                return WatchOutcome::GoalResume { wait: goal_resume };
+            }
         } else if let Some(Observation { summary: Some(s), snapshot: Some(snap), .. }) = &obs {
             let at = clock.now().get_time();
+
+            if let Some(expected) = &input.account_id {
+                let account_id = reported_account(snap, baseline);
+                if account_id != *expected {
+                    return WatchOutcome::Account { account_id };
+                }
+            }
 
             if let Some(failure) = failure_after_baseline(snap, baseline) {
                 return WatchOutcome::Failure { failure };
@@ -415,7 +460,11 @@ pub async fn watch_agent(input: WatchInput) -> WatchOutcome {
 
             let goal_paused =
                 s.chat.goal.as_ref().and_then(Option::as_ref).is_some_and(|goal| goal.status == AgentGoalStatus::Paused && !goal.continuing);
-            goal_resume = goal_resume.filter(|resume| at < resume.until && goal_paused && last_turn_id(snap) == resume.turn_id);
+            goal_resume =
+                goal_resume.filter(|wait| at < date::parse(&wait.until) && goal_paused && last_turn_id(snap) == wait.turn_id.as_deref());
+            if goal_resume != *held_goal {
+                return WatchOutcome::GoalResume { wait: goal_resume };
+            }
 
             if rung == ChatActivityRung::PlanReady
                 && new_turn

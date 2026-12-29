@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { AgentBlockOutput } from "./executor.ts";
 import { byAccount } from "./testing/fake-chat-host.ts";
-import { account, agentNode, fakePrompts, testWorkflow } from "./testing/fake-context.ts";
+import { account, agentNode, fakePrompts, SimulatedCrash, testWorkflow } from "./testing/fake-context.ts";
 import { errorOf, outputOf, Scenario } from "./testing/scenario.ts";
 
 const CLAUDE = [account("claude", "a1", "alpha"), account("claude", "a2", "beta"), account("claude", "a3", "gamma")];
@@ -211,6 +212,32 @@ test("a quiet window catches a wake that comes right after the turn settles", as
   });
   const out = outputOf((await sc.run(testWorkflow([agentNode("n1")]), "n1")).result);
   assert.equal(out.text, "woken");
+});
+
+test("a limit is put on the account it hit: after a user switched the chat's account the new one, before it the old one", async () => {
+  const user = async (sc: Scenario, name: "account" | "turn", body: Record<string, unknown>) => {
+    const session = sc.host.sessionsOwnedBy("n1")[0]!;
+    assert.equal((await sc.host.request("POST", `/api/sessions/${session.id}/${name}`, { body: { commandId: `user-${name}`, ...body } })).status, 200);
+  };
+  const hops = (out: AgentBlockOutput) => out.hops.map((h) => [h.accountId, h.via, h.reason]);
+  const wf = testWorkflow([agentNode("n1")]);
+
+  const after = new Scenario({ accounts: CLAUDE, behaviour: byAccount({ a1: [{ kind: "say", text: "from a1" }], a2: [{ kind: "limit" }] }) });
+  // The turn is over and the block's quiet window runs when the user moves the chat and writes on.
+  after.clock.setTimeout(() => void user(after, "account", { accountId: "a2" }).then(() => user(after, "turn", { input: "go on" })), 2_000);
+  const moved = outputOf((await after.run(wf, "n1")).result);
+  assert.deepEqual(Object.keys(after.cooldowns.entries), ["claude:a2"], "a1 hit nothing");
+  assert.deepEqual(hops(moved), [["a1", "initial", undefined], ["a2", "switched", "usage_limit"], ["a1", "switched", undefined]]);
+
+  // The limit and the switch both came before the block looked again.
+  const before = new Scenario({ accounts: CLAUDE, behaviour: byAccount({ a1: [{ kind: "limit" }], a2: [{ kind: "say", text: "from a2" }] }) });
+  const first = before.context(wf, "n1", { crashAt: { phase: "watching" } });
+  await assert.rejects(before.clock.drive(before.executor().execute(first.ctx)), SimulatedCrash);
+  await user(before, "account", { accountId: "a2" });
+  const resumed = outputOf((await before.run(wf, "n1", { resumeFrom: first.persisted.at(-1)! })).result);
+  assert.equal(resumed.accountId, "a2");
+  assert.deepEqual(Object.keys(before.cooldowns.entries), ["claude:a1"]);
+  assert.deepEqual(hops(resumed), [["a1", "initial", "usage_limit"], ["a2", "switched", undefined]]);
 });
 
 test("maxMinutes interrupts the agent and fails the block with timeout", async () => {

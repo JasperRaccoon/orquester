@@ -251,12 +251,20 @@ impl WorkerSessionPort for DaemonWorkerSessions {
             deadline_at: Date::new(self.deps.clock.now().get_time() + WATCH_DEADLINE_MS),
             when_only_watch_loops_remain: AgentWatchLoopsPolicy::Finish,
             handled: IndexSet::new(),
+            account_id: None,
+            goal_resume: None,
             on_activity: None,
             logger: None,
         };
         loop {
             let (command, request_id, body) = match watch_agent(input.clone()).await {
                 WatchOutcome::Done | WatchOutcome::Plan { .. } => return Ok(WorkerOutcome::Done),
+                WatchOutcome::GoalResume { wait } => {
+                    input.goal_resume = wait;
+                    continue;
+                }
+                // Only answered to a caller that names the account it expects.
+                WatchOutcome::Account { .. } => continue,
                 WatchOutcome::Failure { failure } => {
                     return Ok(WorkerOutcome::Limit(WorkerLimit {
                         reason: match failure.reason {

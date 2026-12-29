@@ -7,9 +7,11 @@
 //
 // While a busy account switch is in flight on the chat (`summary.accountSwitch`) it decides nothing:
 // the daemon stops the turn itself, refuses answers meanwhile, and continues the work on the other account.
-// A goal it paused has a minute to go on before the stopped turn counts.
+// A goal it paused has a minute to go on before the stopped turn counts; that wait is handed out
+// (`goal-resume`) for the caller to persist and pass back, so a new watch after a restart keeps it.
 //
 // What it decides, in order, on every other observation (only rows / turns after the block's baseline):
+//   0. the chat runs on another account than the caller knows → `account`, before anything is put on it;
 //   1. an account failure (usage limit / auth, `failureReasonOfActivity`) → the failover loop;
 //   2. an open question → answer it (never /dismiss) — message-mode ones too;
 //   3. an open approval (should not happen under full access) → accept;
@@ -33,9 +35,11 @@
 // The watcher itself performs NO side effect: it returns what to do, and the executor persists its
 // `WaitingOn` before doing it.
 
-import type { SessionSummary } from "@orquester/api";
+import { SYSTEM_ACCOUNT_ID, type SessionSummary } from "@orquester/api";
 import {
   agentChatRoutes,
+  failureReasonOfActivity,
+  IDENTITY_CHANGED_ACTIVITY_KIND,
   isPlanImplementationMessage,
   type ActivityFailureReason,
   type LatestTurnSummary,
@@ -64,8 +68,20 @@ const DEFAULT_WATCH_TIMINGS = {
   activityThrottleMs: 2_000
 };
 
+/** The goal a busy account switch paused and sets going again after it. */
+export interface GoalResumeWait {
+  /** ISO time: past it the stopped turn counts. */
+  until: string;
+  /** The thread's last turn meanwhile. */
+  turnId: string | null;
+}
+
 type WatchOutcome =
   | { kind: "done" }
+  /** The chat's account is not `input.accountId`: a user switched it. Watch on with this one. */
+  | { kind: "account"; accountId: string }
+  /** `input.goalResume` changed: persist it and watch on with this one (null: over). */
+  | { kind: "goal-resume"; wait: GoalResumeWait | null }
   | { kind: "failure"; failure: ActivityFailureReason }
   | { kind: "question"; request: PendingUserInput }
   | { kind: "approval"; request: PendingApproval }
@@ -86,6 +102,10 @@ interface WatchInput {
   whenOnlyWatchLoopsRemain: "finish" | "wait";
   /** Request ids this block already answered (a snapshot may list one for a moment longer). */
   handled: ReadonlySet<string>;
+  /** The account the caller believes the chat runs on ("system" for the CLI's own login). Absent: not checked. */
+  accountId?: string;
+  /** The wait the last `goal-resume` handed out. */
+  goalResume?: GoalResumeWait;
   onActivity?: (line: string) => void;
   logger?: WorkflowLogger;
 }
@@ -233,6 +253,24 @@ export function autonomousDecision(request: PendingApproval): string {
   return offered.find((d) => d === "acceptForSession") ?? offered[0]!;
 }
 
+/**
+ * The account the thread's news is about: the one its newest failure row after the baseline was
+ * written under — a switch row after it names the account it left — else the one the chat runs on.
+ */
+function reportedAccount(snap: ThreadSnapshotPayload, baseline: AgentBaseline): string {
+  let accountId = snap.head.accountId;
+  const after = itemsAfterBaseline(snap.items, baseline);
+  for (let i = after.length - 1; i >= 0; i -= 1) {
+    const item = after[i]!;
+    if (item.kind !== "activity") continue;
+    if (failureReasonOfActivity(item)) return accountId || SYSTEM_ACCOUNT_ID;
+    if (item.activityKind !== IDENTITY_CHANGED_ACTIVITY_KIND) continue;
+    const previous = (item.payload as { previousAccountId?: unknown } | null)?.previousAccountId;
+    accountId = typeof previous === "string" ? previous : "";
+  }
+  return snap.head.accountId || SYSTEM_ACCOUNT_ID;
+}
+
 const turnFailed = (turn: LatestTurnSummary | null): boolean => isSettled(turn) && turn!.state !== "completed";
 
 /** Watch a session until something needs doing, the work is done, the deadline passes or the run is cancelled. */
@@ -245,8 +283,9 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
   // Background work this watch saw running, and when it was first seen gone (`backgroundEndedAt`).
   let sawBackground = false;
   let backgroundGoneAt: number | null = null;
-  // The goal a busy account switch paused and sets going again after it: until when, and the thread's last turn meanwhile.
-  let goalResume: { until: number; turnId: string | null | undefined } | null = null;
+  // What the caller persisted; a difference from it is handed out.
+  const heldGoal = input.goalResume ?? null;
+  let goalResume = heldGoal;
   let lastActivity: string | undefined;
   let lastActivityAt = Number.NEGATIVE_INFINITY;
   try {
@@ -264,12 +303,19 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
         monitorSince = null;
         goalResume =
           obs.summary.accountSwitch.goal === "continuing"
-            ? { until: clock.now().getTime() + DEFAULT_WATCH_TIMINGS.goalResumeMs, turnId: obs.snapshot?.turns.at(-1)?.turnId }
+            ? { until: new Date(clock.now().getTime() + DEFAULT_WATCH_TIMINGS.goalResumeMs).toISOString(), turnId: obs.snapshot?.turns.at(-1)?.turnId ?? null }
             : null;
+        // Its end moves with the switch: handed out again only once the switch is over.
+        if ((goalResume === null) !== (heldGoal === null) || goalResume?.turnId !== heldGoal?.turnId) return { kind: "goal-resume", wait: goalResume };
       } else if (obs?.summary && obs.snapshot) {
         const s = obs.summary;
         const snap = obs.snapshot;
         const at = clock.now().getTime();
+
+        if (input.accountId !== undefined) {
+          const accountId = reportedAccount(snap, baseline);
+          if (accountId !== input.accountId) return { kind: "account", accountId };
+        }
 
         const failure = failureAfterBaseline(snap, baseline);
         if (failure) return { kind: "failure", failure };
@@ -298,7 +344,8 @@ export async function watchAgent(input: WatchInput): Promise<WatchOutcome> {
           isSettled(snapLast) &&
           snapLast.turnId === latest?.turnId;
 
-        if (goalResume && (at >= goalResume.until || s.goal?.status !== "paused" || s.goal.continuing || snapLast?.turnId !== goalResume.turnId)) goalResume = null;
+        if (goalResume && !(at < Date.parse(goalResume.until) && s.goal?.status === "paused" && !s.goal.continuing && (snapLast?.turnId ?? null) === goalResume.turnId)) goalResume = null;
+        if (goalResume?.until !== heldGoal?.until || goalResume?.turnId !== heldGoal?.turnId) return { kind: "goal-resume", wait: goalResume };
 
         if (rung === "plan-ready" && newTurn && snapQuiet) {
           const markdown = await actionablePlanMarkdown(api, sessionId, snap, baseline);

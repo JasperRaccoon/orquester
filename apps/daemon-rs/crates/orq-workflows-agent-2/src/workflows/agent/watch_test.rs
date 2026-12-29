@@ -91,7 +91,7 @@ async fn a_busy_account_switch_does_not_end_a_watch() {
         let stopped = with_latest_turn(idle(), latest_turn("t2", TurnState::Interrupted));
         api.summary.replace(Some(SessionSummary { account_switch: Some(Some(ChatBusySwitchState { goal, ..switching() })), ..stopped.clone() }));
         api.turns.replace(turns(&[("t2", TurnState::Interrupted)]));
-        let outcome = rt::spawn(watch_agent(WatchInput {
+        let mut input = WatchInput {
             api: api.clone(),
             session_id: "s1".into(),
             baseline: take_baseline(Some(&idle()), None, Date::parse(T0)),
@@ -100,9 +100,19 @@ async fn a_busy_account_switch_does_not_end_a_watch() {
             deadline_at: Date::new(clock.now().get_time() + 3_600_000.0),
             when_only_watch_loops_remain: AgentWatchLoopsPolicy::Finish,
             handled: IndexSet::new(),
+            account_id: None,
+            goal_resume: None,
             on_activity: None,
             logger: None,
-        }));
+        };
+        let outcome = rt::spawn(async move {
+            loop {
+                match watch_agent(input.clone()).await {
+                    WatchOutcome::GoalResume { wait } => input.goal_resume = wait,
+                    outcome => return outcome,
+                }
+            }
+        });
         (api, clock, stopped, outcome)
     };
 

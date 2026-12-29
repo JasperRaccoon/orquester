@@ -50,7 +50,7 @@ use orq_workflows_agent_1::workflows::agent::prompt::{
 use orq_workflows_agent_1::workflows::agent::select::describe_skips;
 use orq_workflows_agent_2::workflows::agent::classify::{AgentBaseline, parse_baseline, take_baseline};
 use orq_workflows_agent_2::workflows::agent::watch::{
-    IdleWaitResult, WaitForIdleInput, WatchInput, WatchOutcome, autonomous_answers, autonomous_decision, observe, wait_for_idle, watch_agent,
+    GoalResumeWait, IdleWaitResult, WaitForIdleInput, WatchInput, WatchOutcome, autonomous_answers, autonomous_decision, observe, wait_for_idle, watch_agent,
 };
 use rt::date::{self, Date};
 use rt::serde_ext::{lenient, lenient_vec};
@@ -204,6 +204,9 @@ pub struct AgentBlockState {
     pub baseline: Option<AgentBaseline>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub answered: Vec<String>,
+    /// The goal a busy account switch paused, while the block waits for it to go on.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub goal_resume: Option<GoalResumeWait>,
     #[serde(default, deserialize_with = "lenient")]
     pub plans_implemented: i64,
     #[serde(default = "empty_memory", deserialize_with = "memory")]
@@ -351,6 +354,7 @@ fn initial_state(config: &AgentBlockConfig, now: Date) -> Result<AgentBlockState
         command_body: None,
         baseline: None,
         answered: Vec::new(),
+        goal_resume: None,
         plans_implemented: 0,
         memory: empty_memory(),
         hops: Vec::new(),
@@ -674,21 +678,26 @@ impl AgentBlockRun {
             chain.insert(0, entry);
             0
         });
+        let entry = AgentCandidate { chain_index, agent: agent.clone(), model: selection.model.clone(), options, ..Default::default() };
+        (self.candidate_on(entry, account_id), chain)
+    }
+
+    /// The candidate that runs `entry`'s agent and model on `account_id`.
+    fn candidate_on(&self, entry: AgentCandidate, account_id: String) -> AgentCandidate {
         let label = self.deps.accounts.list().accounts.into_iter().find(|a| a.id == account_id).map(|a| a.label);
         let system = || (account_id == SYSTEM_ACCOUNT_ID).then(|| "System".to_owned());
-        let subject = cooldown_subject(agent, &selection.model, &account_id);
-        let current = AgentCandidate {
-            chain_index,
-            agent: agent.clone(),
-            model: selection.model.clone(),
-            options,
+        let subject = cooldown_subject(&entry.agent, &entry.model, &account_id);
+        AgentCandidate {
+            chain_index: entry.chain_index,
+            agent: entry.agent,
+            model: entry.model,
+            options: entry.options,
             account_label: label.filter(|label| !label.is_empty()).or_else(system),
             account_id,
             family: subject.family,
             cooldown_account: Some(subject.account),
             ..Default::default()
-        };
-        (current, chain)
+        }
     }
 
     /// A follow-up turn into an existing chat (`continue` from an upstream block, or a loop's previous pass).
@@ -820,6 +829,7 @@ impl AgentBlockRun {
             return self.fail(WorkflowBlockErrorKind::AgentError, "The agent's session was closed.", None).await;
         };
         self.st.baseline = Some(take_baseline(Some(&summary), Some(&snapshot), self.now()));
+        self.st.goal_resume = None;
         let kept = self.protect(input);
         self.st.pending_input = Some(kept.clone());
         self.mint_command(AgentWaitCommand::Turn, json!({ "input": kept, "interactionMode": "default" }));
@@ -858,6 +868,8 @@ impl AgentBlockRun {
             deadline_at: Date::parse(&self.st.deadline_at),
             when_only_watch_loops_remain: self.config.when_only_watch_loops_remain,
             handled: self.st.answered.iter().cloned().collect(),
+            account_id: self.st.current.as_ref().filter(|current| is_accountful(current)).map(|current| current.account_id.clone()),
+            goal_resume: self.st.goal_resume.clone(),
             on_activity: Some(Rc::new(move |activity| {
                 live.update(NodeRunPatch { activity: Some(activity.to_owned()), ..Default::default() });
             })),
@@ -865,6 +877,18 @@ impl AgentBlockRun {
         });
         match outcome.await {
             WatchOutcome::Done => self.enter(AgentPhase::Output).await,
+            WatchOutcome::Account { account_id } => {
+                // A user moved the chat: what happens from here on is the new account's.
+                let current = self.candidate_on(self.current()?, account_id);
+                self.push_hop(&current, &self.session_id(), AgentHopVia::Switched)?;
+                self.st.current = Some(current);
+                self.ctx.update(NodeRunPatch { hops: Some(self.st.hops.clone()), ..Default::default() });
+                self.enter(AgentPhase::Watching).await
+            }
+            WatchOutcome::GoalResume { wait } => {
+                self.st.goal_resume = wait;
+                self.enter(AgentPhase::Watching).await
+            }
             WatchOutcome::Failure { failure } => self.on_account_failure(failure).await,
             WatchOutcome::Question { request } => {
                 let answers = autonomous_answers(&request);

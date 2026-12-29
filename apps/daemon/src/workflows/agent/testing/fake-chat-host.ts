@@ -21,6 +21,7 @@
 
 import type { AgentAccount, AgentAccountsResponse, EventMessage, SessionSummary } from "@orquester/api";
 import {
+  IDENTITY_CHANGED_ACTIVITY_KIND,
   isPlanImplementationMessage,
   type AgentAdapterId,
   type PendingApproval,
@@ -164,6 +165,9 @@ export interface FakeSessionState {
   userInputs: PendingUserInput[];
   backgroundLiveness: "working" | "monitoring" | null;
   backgroundCount: number;
+  /** A busy account switch in flight, and the chat's goal: a test sets them. */
+  accountSwitch: SessionSummary["accountSwitch"];
+  goal: SessionSummary["goal"];
   receipts: Map<string, { seq: number }>;
   seq: number;
   /** Bumped by every interrupt: running step loops of an older epoch stop. */
@@ -361,6 +365,8 @@ export class FakeChatHost implements DaemonApi {
       userInputs: [],
       backgroundLiveness: null,
       backgroundCount: 0,
+      accountSwitch: null,
+      goal: null,
       receipts: new Map(),
       seq: 0,
       epoch: 0,
@@ -457,8 +463,9 @@ export class FakeChatHost implements DaemonApi {
         const refusal = this.switchRefusal(s);
         if (refusal) return fail(409, "COMMAND_REJECTED", refusal);
         if (accountId === s.accountId) return ok({});
+        const previous = s.accountId;
         s.accountId = accountId;
-        this.pushActivity(s, "thread.identity-changed", "Account switched", { accountId }, null);
+        this.pushActivity(s, IDENTITY_CHANGED_ACTIVITY_KIND, "Switched account", { accountId, ...(previous !== "system" ? { previousAccountId: previous } : {}) }, null);
         return ok({});
       }
       default:
@@ -746,7 +753,8 @@ export class FakeChatHost implements DaemonApi {
       backgroundLiveness: s.backgroundLiveness,
       latestTurn: last ? { turnId: last.turnId, state: last.state, startedAt: last.startedAt, completedAt: last.completedAt } : null,
       chatSessionStatus: s.status,
-      goal: null
+      goal: s.goal,
+      accountSwitch: s.accountSwitch
     };
   }
 
