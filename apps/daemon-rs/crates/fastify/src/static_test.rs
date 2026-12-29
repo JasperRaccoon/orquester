@@ -35,6 +35,7 @@ struct Setup {
     allowed: Option<bool>,
     headers: Option<bool>,
     page: Option<bool>,
+    vanishes: Option<bool>,
     wire: Vec<Wire>,
 }
 #[derive(Deserialize)]
@@ -80,7 +81,11 @@ async fn run(name: &str) {
         pre_compressed: setup.pre_compressed.unwrap_or(false),
         allowed_path: setup.allowed.map(|_| Rc::new(move |path: &str, r: &str, _: &Request| Some(r) != second.as_deref() || path.starts_with("/assets/")) as _),
         set_headers: setup.headers.map(|_| {
-            Rc::new(|res: &Reply, path: &str, _: &rt::fs::Stats| {
+            let gone = setup.vanishes.map(|_| format!("{root}/live/"));
+            Rc::new(move |res: &Reply, path: &str, _: &rt::fs::Stats| {
+                if gone.as_ref().is_some_and(|live| path.starts_with(live)) {
+                    fs::unlink(path).unwrap();
+                }
                 if path.contains("/assets/") {
                     res.header("cache-control", "immutable");
                 }
@@ -117,6 +122,11 @@ async fn files_ranges_and_conditions() {
 #[rt::test]
 async fn a_second_root_and_a_page_for_the_rest() {
     run("fallback").await;
+}
+/// Removed after it was looked at and before it is opened.
+#[rt::test]
+async fn a_file_that_goes_away_is_looked_for_in_the_second_root() {
+    run("vanishing").await;
 }
 #[rt::test]
 async fn a_prefix_redirects_and_dotfiles() {

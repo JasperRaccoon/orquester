@@ -1,5 +1,5 @@
 // What @fastify/static answers, for a tree of files and options both written in the golden file: node static.mjs
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,7 +18,9 @@ const setups = {
   options: { roots: ["live"], prefix: "/files", redirect: true, maxAge: 86_400_500, immutable: true, dotfiles: "deny", extensions: ["html", "txt"], index: ["page.html"] },
   off: { roots: ["live"], acceptRanges: false, cacheControl: false, etag: false, lastModified: false, dotfiles: "ignore" },
   compressed: { roots: ["live", "fallback"], preCompressed: true },
-  listed: { roots: ["live"], wildcard: false, redirect: true, prefix: "/s/" }
+  listed: { roots: ["live"], wildcard: false, redirect: true, prefix: "/s/" },
+  // The last: `setHeaders`, between the look at a file and its opening, removes it from the first root.
+  vanishing: { roots: ["live", "fallback"], headers: true, vanishes: true }
 };
 const paths = {
   plain: ["/", "/index.html", "/assets/app.js", "/assets/style.css", "/data.json", "/map.js.map", "/noext", "/pic.PNG", "/a%20b/%C3%B1.txt", "/100%25.txt", "/100%.txt", "/empty.txt", "/.hidden/file.txt", "/.env", "/docs", "/docs/", "/bare", "/bare/", "/none", "/none/", "/noext/x", "/../outside.txt", "/%2e%2e/outside.txt", "/..%2foutside.txt", "/a/..%5c..%5coutside.txt", "/%00", "/font.woff2", "/site.webmanifest", "/x.mjs", "//index.html", "/./index.html", "/assets/../index.html", "/index.html?q=1", `/${"n".repeat(300)}`, "/link.txt"],
@@ -26,7 +28,8 @@ const paths = {
   options: ["/files", "/files/", "/files/docs", "/files/docs/", "/files/page", "/files/noext", "/files/.env", "/files/.hidden/file.txt", "/files/long", "/files//docs", "/files/bare?x=1", "/index.html"],
   off: ["/long.txt", "/.env", "/data.json"],
   compressed: ["/assets/app.js", "/assets/old.js", "/docs", "/docs/", "/assets/style.css", "/none", "/", "/bare"],
-  listed: ["/s/", "/s", "/s/index.html", "/s/docs", "/s/docs/", "/s/assets/app.js", "/s/.env", "/s/later.txt", "/s/bare", "/s/a%20b/%C3%B1.txt"]
+  listed: ["/s/", "/s", "/s/index.html", "/s/docs", "/s/docs/", "/s/assets/app.js", "/s/.env", "/s/later.txt", "/s/bare", "/s/a%20b/%C3%B1.txt"],
+  vanishing: ["/assets/app.js", "/data.json"]
 };
 const more = {
   plain: ["Range: bytes=0-9", "Range: bytes=290-", "Range: bytes=-5", "Range: bytes=-500", "Range: bytes=300-", "Range: bytes=5-2", "Range: bytes=0-0,2-3", "Range: bytes=0-4,5-9", "Range: bytes=a-b", "Range: lines=0-1", "Range: bytes=0-1000", "Range:  bytes=1-1", "Range: bytes=1", "Range: bytes= 1 - 2 ", "Range: bytes=,", "Range: bytes=1-2,x", "Range: bytes=9999-,0-1",
@@ -63,7 +66,7 @@ for (const [name, setup] of Object.entries(setups)) {
     ...Object.fromEntries(Object.entries({ acceptRanges, cacheControl, etag, lastModified, dotfiles, prefix, redirect, maxAge, immutable, extensions, index, preCompressed, wildcard }).filter(([, v]) => v !== undefined)),
     root: roots.length === 1 ? roots[0] : roots,
     ...(setup.allowed ? { allowedPath: (pathname, r) => r !== roots[1] || pathname.startsWith("/assets/") } : {}),
-    ...(setup.headers ? { setHeaders: (res, path) => { if (path.includes("/assets/")) res.setHeader("cache-control", "immutable"); } } : {})
+    ...(setup.headers ? { setHeaders: (res, path) => { if (setup.vanishes && path.startsWith(roots[0])) unlinkSync(path); if (path.includes("/assets/")) res.setHeader("cache-control", "immutable"); } } : {})
   });
   if (setup.page) {
     app.setNotFoundHandler((request, reply) => {

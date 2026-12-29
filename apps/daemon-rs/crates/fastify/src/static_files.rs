@@ -250,6 +250,7 @@ fn check_roots(app: &Fastify, roots: &[String]) -> Result<()> {
 }
 
 /// `pumpSendToReply(request, reply, pathname, rootPath, …)`.
+#[derive(Clone)]
 struct Pump {
     reply: Reply,
     o: Rc<StaticOptions>,
@@ -297,7 +298,7 @@ impl Pump {
                     }
                 }
             }
-            let reads = Reads { pump: self, send, encoding: encoding.map(|e| (e, content_type(&pathname))) };
+            let reads = Reads { pump: self, asked: &pathname, offset, send, encoding: encoding.map(|e| (e, content_type(&pathname))) };
             match reads.pipe(&file, &root).await {
                 Sent::Done => {}
                 Sent::Directory if o.redirect => {
@@ -353,6 +354,9 @@ fn stat_error(error: Error) -> Error {
 /// `SendStream`.
 struct Reads<'a> {
     pump: &'a Pump,
+    /// The path of the URL, and the root it is looked for in.
+    asked: &'a str,
+    offset: usize,
     send: &'a SendOptions,
     /// Of a compressed file: its encoding, and the type of the file it stands for.
     encoding: Option<(&'static str, String)>,
@@ -477,9 +481,13 @@ impl Reads<'_> {
                 f.destroy();
             }
         });
-        let reply = reply.clone();
+        let (pump, asked, offset, reply) = (self.pump.clone(), self.asked.to_string(), self.offset, reply.clone());
         file.once_error(move |e| {
-            // The file went away since it was looked at.
+            // The file went away since it was looked at: the next root may have it.
+            if e.code() == Some("ENOENT") && offset + 1 < pump.roots.len() {
+                let (pump, asked) = (pump.clone(), asked.clone());
+                return spawn(async move { pump.run(asked, offset + 1, vec![], false).await }).detach();
+            }
             let missing = matches!(e.code(), Some("ENAMETOOLONG" | "ENOTDIR" | "ENOENT"));
             crate::reply::report(if missing { reply.call_not_found() } else { reply.send(stat_error(e.clone())) }.map(|_| ()));
         });

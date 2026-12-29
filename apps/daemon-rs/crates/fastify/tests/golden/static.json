@@ -1529,6 +1529,36 @@
      "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 75\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route POST:/s/ not found\",\"error\":\"Not Found\",\"statusCode\":404}"
     }
    ]
+  },
+  "vanishing": {
+   "roots": [
+    "live",
+    "fallback"
+   ],
+   "headers": true,
+   "vanishes": true,
+   "wire": [
+    {
+     "send": "GET /assets/app.js HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+     "got": "HTTP/1.1 200 OK\r\ncache-control: immutable\r\naccept-ranges: bytes\r\nlast-modified: Tue, 14 Nov 2023 22:13:20 GMT\r\netag: W/\"12-18bcfe569f4\"\r\ncontent-type: application/javascript; charset=UTF-8\r\ncontent-length: 8\r\nDate: now\r\nConnection: close\r\n\r\nshadowed"
+    },
+    {
+     "send": "HEAD /assets/app.js HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+     "got": "HTTP/1.1 200 OK\r\ncache-control: immutable\r\naccept-ranges: bytes\r\nlast-modified: Tue, 14 Nov 2023 22:13:20 GMT\r\netag: W/\"8-18bcfe569f4\"\r\ncontent-type: application/javascript; charset=UTF-8\r\ncontent-length: 8\r\nDate: now\r\nConnection: close\r\n\r\n"
+    },
+    {
+     "send": "GET /data.json HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+     "got": "HTTP/1.1 404 Not Found\r\naccept-ranges: bytes\r\ncache-control: public, max-age=0\r\nlast-modified: Tue, 14 Nov 2023 22:13:20 GMT\r\netag: W/\"7-18bcfe569f4\"\r\ncontent-type: application/json; charset=UTF-8\r\ncontent-length: 81\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route GET:/data.json not found\",\"error\":\"Not Found\",\"statusCode\":404}"
+    },
+    {
+     "send": "HEAD /data.json HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 82\r\nDate: now\r\nConnection: close\r\n\r\n"
+    },
+    {
+     "send": "POST /assets/app.js HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+     "got": "HTTP/1.1 404 Not Found\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 86\r\nDate: now\r\nConnection: close\r\n\r\n{\"message\":\"Route POST:/assets/app.js not found\",\"error\":\"Not Found\",\"statusCode\":404}"
+    }
+   ]
   }
  }
 }
