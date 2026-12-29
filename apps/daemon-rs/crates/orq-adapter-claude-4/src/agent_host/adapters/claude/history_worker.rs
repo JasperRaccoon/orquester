@@ -236,7 +236,7 @@ async fn fork_history(session_id: &str, options: &Value, request: Option<&Claude
         return Ok(json::stringify(&fork_session(session_id, options).await?));
     };
     let transcripts = Rc::new(Transcripts::default());
-    let import = ImportSessionToStoreOptions { dir: dir.clone(), include_subagents: Some(false), batch_size: None };
+    let import = ImportSessionToStoreOptions { dir: dir.clone() };
     import_session_to_store(session_id, transcripts.clone(), import).await?;
     let history = SnapshotHistory { session_id, dir, transcripts };
     let (forked, answer) = match request {

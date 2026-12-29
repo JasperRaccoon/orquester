@@ -111,7 +111,7 @@ async fn names_a_project_as_the_cli_does() {
         get_session_messages(S, GetSessionMessagesOptions { dir: text(&json!({ "d": case[0] }), "d"), session_store: Some(store.clone()), ..Default::default() }).await.unwrap();
         assert_eq!(store.log.borrow()[0][1], case[1], "{}", case[0]);
     }
-    assert_eq!(project_key("/a/é_b"), "-a---b");
+    assert_eq!(disk::sanitize("/a/é_b"), "-a---b");
 }
 
 struct Scene {
@@ -122,7 +122,7 @@ impl Scene {
     fn real(&self, text: &str) -> String {
         let text = text.replace("$DASHED", &self.root.replace('/', "-")).replace("$ROOT", &self.root);
         rt::re!(r"\$KEY(\d*)\(([^)]*)\)", "g").replace_with(&text, |m| {
-            let key = project_key(m.str(2));
+            let key = disk::sanitize(m.str(2));
             m.str(1).parse::<usize>().map_or(key.clone(), |n| key[..n].to_string())
         })
     }
@@ -183,7 +183,7 @@ async fn finds_reads_forks_and_imports_from_the_disk_as_the_original_does() {
                 }),
                 _ => {
                     let store = store(&Value::Null);
-                    let o = ImportSessionToStoreOptions { dir: text(&options, "dir"), include_subagents: options["includeSubagents"].as_bool(), batch_size: options["batchSize"].as_f64().map(|n| n.ceil() as i64) };
+                    let o = ImportSessionToStoreOptions { dir: text(&options, "dir") };
                     let done = import_session_to_store(id, store.clone(), o).await;
                     let shown = |b: &Value| json!([b[1], if kind == "sizes" { json!(list(&b[2]).len()) } else { b[2].clone() }]);
                     done.map(|()| store.log.borrow().iter().map(shown).collect())

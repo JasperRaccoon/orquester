@@ -15,16 +15,14 @@ use rt::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
-/// Which transcript of a store: a session's own, or a subagent's when there is a `subpath`.
+/// Which transcript of a store.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionKey {
-    /// The project's directory name (see [`project_key`]).
+    /// The name of the project's directory under `projects`: its path with every character but letters and digits as a dash,
+    /// cut at 200 with a hash after them.
     pub project_key: String,
     pub session_id: String,
-    /// `subagents/agent-<id>`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subpath: Option<String>,
 }
 /// One line of a transcript, as it is.
 pub type SessionStoreEntry = Value;
@@ -92,7 +90,7 @@ pub async fn get_session_messages(session_id: &str, options: GetSessionMessagesO
     }
     let entries = match &options.session_store {
         Some(store) => {
-            let key = SessionKey { project_key: disk::key_of(options.dir.as_deref()).await, session_id: session_id.into(), subpath: None };
+            let key = SessionKey { project_key: disk::key_of(options.dir.as_deref()).await, session_id: session_id.into() };
             store.load(&key).await?.unwrap_or_default()
         }
         None => match disk::read(session_id, options.dir.as_deref()).await {
@@ -120,15 +118,12 @@ fn slice<T>(list: Vec<T>, start: i64, end: i64) -> Vec<T> {
 pub struct ImportSessionToStoreOptions {
     /// As in [`GetSessionMessagesOptions`]. Names the project in the store too; the working directory does without it.
     pub dir: Option<String>,
-    /// The subagents' transcripts too; true when `None`.
-    pub include_subagents: Option<bool>,
-    /// Entries at most in each `append`; 500 when `None`.
-    pub batch_size: Option<i64>,
 }
 const BATCH_ENTRIES: usize = 500;
 const BATCH_UNITS: usize = 1 << 20;
 
-/// Appends a session of the disk to a store, in order, in batches of at most a megabyte. Lines that are no JSON are left out.
+/// Appends a session of the disk to a store, without its subagents' transcripts, in order, in batches of at most 500 entries
+/// and about a megabyte. Lines that are no JSON are left out.
 pub async fn import_session_to_store(session_id: &str, store: Rc<dyn SessionStore>, options: ImportSessionToStoreOptions) -> Result<()> {
     if !is_uuid(session_id) {
         return Err(telemetry_safe(format!("Invalid sessionId: {session_id}"), "importSessionToStore: invalid sessionId (must be a UUID)"));
@@ -136,34 +131,17 @@ pub async fn import_session_to_store(session_id: &str, store: Rc<dyn SessionStor
     let Some(found) = disk::find(session_id, options.dir.as_deref()).await else {
         return Err(Error::new(format!("Session {session_id} not found")));
     };
-    let batch = options.batch_size.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0).unwrap_or(BATCH_ENTRIES);
-    let key = SessionKey { project_key: disk::key_of(options.dir.as_deref()).await, session_id: session_id.into(), subpath: None };
-    append_file(&found.path(), &key, &*store, batch).await?;
-    if options.include_subagents == Some(false) {
-        return Ok(());
-    }
-    let base = rt::path::join(&[&found.dir, session_id]);
-    for path in disk::transcripts_under(&rt::path::join(&[&base, "subagents"])).await {
-        let name = path.strip_suffix(".jsonl").unwrap_or(&path).to_string();
-        let key = SessionKey { subpath: Some(rt::path::relative(&base, &name)), ..key.clone() };
-        append_file(&path, &key, &*store, batch).await?;
-        let Ok(text) = rt::fs::read_file_to_string(&format!("{name}.meta.json")).await else { continue };
-        if let Ok(Value::Object(meta)) = json::parse(&text) {
-            let mut entry = json::Map::from_iter([("type".to_string(), Value::from("agent_metadata"))]);
-            entry.extend(meta);
-            store.append(&key, vec![entry.into()]).await?;
-        }
-    }
-    Ok(())
+    let key = SessionKey { project_key: disk::key_of(options.dir.as_deref()).await, session_id: session_id.into() };
+    append_file(&found.path(), &key, &*store).await
 }
-async fn append_file(path: &str, key: &SessionKey, store: &dyn SessionStore, most: usize) -> Result<()> {
+async fn append_file(path: &str, key: &SessionKey, store: &dyn SessionStore) -> Result<()> {
     let text = rt::fs::read_file_to_string(path).await?;
     let (mut batch, mut units) = (vec![], 0);
     for line in crate::lines::split(&text) {
         let Ok(entry) = json::parse(line) else { continue };
         batch.push(entry);
         units += rt::str16::len(line);
-        if batch.len() >= most || units >= BATCH_UNITS {
+        if batch.len() >= BATCH_ENTRIES || units >= BATCH_UNITS {
             store.append(key, std::mem::take(&mut batch)).await?;
             units = 0;
         }
@@ -172,12 +150,6 @@ async fn append_file(path: &str, key: &SessionKey, store: &dyn SessionStore, mos
         true => Ok(()),
         false => store.append(key, batch).await,
     }
-}
-
-/// The name of a project's directory under `projects`, and its `projectKey` in a store: `path` with every character but
-/// letters and digits as a dash, cut at 200 with a hash after them.
-pub fn project_key(path: &str) -> String {
-    disk::sanitize(path)
 }
 
 fn is_uuid(id: &str) -> bool {

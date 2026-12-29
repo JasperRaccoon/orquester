@@ -36,7 +36,7 @@ pub async fn fork_session(session_id: &str, options: ForkSessionOptions) -> Resu
         if !is_uuid(session_id) {
             return Err(telemetry_safe(format!("Invalid sessionId: {session_id}"), "forkSession: invalid sessionId (must be a UUID)"));
         }
-        let key = SessionKey { project_key: disk::key_of(options.dir.as_deref()).await, session_id: session_id.into(), subpath: None };
+        let key = SessionKey { project_key: disk::key_of(options.dir.as_deref()).await, session_id: session_id.into() };
         let entries = store.load(&key).await?.unwrap_or_default();
         if entries.is_empty() {
             return not_found();
