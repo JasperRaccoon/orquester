@@ -33,6 +33,7 @@ import { isAgentChatCommandError } from "./errors.ts";
 import {
   createScriptedAdapter,
   createTestHost,
+  sessionSet,
   type ScriptedAdapter,
   type TestHost,
   type TestHostOptions
@@ -196,19 +197,7 @@ async function pushGoal(host: TestHost, payload: GoalUpdatedPayload, threadId = 
 
 /** The provider finished its turn; the child stays live. */
 async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  eventSeq += 1;
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `hold-turn-end-${eventSeq}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
+  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
   await host.settle();
 }
 
@@ -305,6 +294,63 @@ async function until(done: () => boolean): Promise<void> {
   assert.ok(done(), "the condition never held");
 }
 
+/** Hold `startSession` open until released; `reached()` once a start waits. */
+function gateStart(host: TestHost): { release: () => void; reached: () => boolean } {
+  let release: () => void = () => undefined;
+  let waiting = false;
+  const gate = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const start = host.adapter.startSession.bind(host.adapter);
+  host.adapter.startSession = async (input) => {
+    waiting = true;
+    await gate;
+    return start(input);
+  };
+  return { release, reached: () => waiting };
+}
+
+/** The same for `threadId`'s `sendTurn`; the other threads send as usual. */
+function gateSend(host: TestHost, threadId: string): { release: () => void; reached: () => boolean } {
+  let release: () => void = () => undefined;
+  let waiting = false;
+  const gate = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const sendTurn = host.adapter.sendTurn.bind(host.adapter);
+  host.adapter.sendTurn = async (input) => {
+    if (input.threadId === threadId) {
+      waiting = true;
+      await gate;
+    }
+    return sendTurn(input);
+  };
+  return { release, reached: () => waiting };
+}
+
+/** A subagent task of the thread starting or completing, as the adapter reports it. */
+const subagentTask = (
+  host: TestHost,
+  threadId: string,
+  taskId: string,
+  type: "task.started" | "task.completed"
+): RuntimeEvent =>
+  ({
+    eventId: `task-${(eventSeq += 1)}`,
+    threadId,
+    createdAt: host.clock.nowIso(),
+    type,
+    payload: { taskId, taskType: "subagent", ...(type === "task.completed" ? { status: "completed" } : {}) }
+  }) as unknown as RuntimeEvent;
+
+/** The refusal `code` in exactly these words: one code covers what a held and a continuing goal are told. */
+const refusedWith = (code: string, message: string) => (error: unknown): boolean =>
+  isAgentChatCommandError(error) && error.code === code && error.message === message;
+
+const HELD_SWITCH_REFUSAL =
+  "The goal is paused for an Orquester update and resumes by itself once the agent host has restarted. Send /goal pause to keep it paused, then switch accounts.";
+const CONTINUING_SWITCH_REFUSAL = "Pause the goal before switching accounts.";
+
 const toAcc2 = { accountId: "acc2", home: "account" as const, homePath: "/homes/acc2" };
 
 // ---------------------------------------------------------------------------
@@ -350,7 +396,7 @@ describe("holding a continuing goal for a deploy", () => {
     assert.equal(continuing(host, threadId), true);
     await assert.rejects(
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 }),
-      (error: unknown) => isAgentChatCommandError(error) && error.code === "COMMAND_REJECTED"
+      refusedWith("COMMAND_REJECTED", HELD_SWITCH_REFUSAL)
     );
     await host.stop();
   });
@@ -401,21 +447,13 @@ describe("holding a continuing goal for a deploy", () => {
     const goalThread = await continuingGoal(host, { threadId: "thread-goal", running: false });
     const fleetThread = await host.createThread({ threadId: "thread-fleet", refId: "claude" });
     const consumed = host.orchestrator.consume(claude);
-    const task = (type: "task.started" | "task.completed", status?: string): RuntimeEvent =>
-      ({
-        eventId: `fleet-${(eventSeq += 1)}`,
-        threadId: fleetThread,
-        createdAt: host.clock.nowIso(),
-        type,
-        payload: { taskId: "agent-1", taskType: "subagent", ...(status ? { status } : {}) }
-      }) as unknown as RuntimeEvent;
 
-    claude.emit(task("task.started"));
+    claude.emit(subagentTask(host, fleetThread, "agent-1", "task.started"));
     await until(() => host.orchestrator.backgroundWorkThreadIds().includes(fleetThread));
     assert.deepEqual(await host.orchestrator.holdContinuingGoals(), []);
     assert.deepEqual(goalCalls(codex), [], "a subagent fleet would leave the goal idle for as long as it runs");
 
-    claude.emit(task("task.completed", "completed"));
+    claude.emit(subagentTask(host, fleetThread, "agent-1", "task.completed"));
     await until(() => host.orchestrator.backgroundWorkThreadIds().length === 0);
     assert.deepEqual(await host.orchestrator.holdContinuingGoals(), [goalThread]);
     await host.stop();
@@ -679,23 +717,13 @@ describe("the lease runs out with the host still up", () => {
     const threadId = await continuingGoal(host, { running: false });
     await host.orchestrator.holdContinuingGoals();
     await host.adapter.stopSession(threadId);
-    let release: () => void = () => undefined;
-    let starting = false;
-    const gate = new Promise<void>((resolve) => {
-      release = () => resolve();
-    });
-    const start = host.adapter.startSession.bind(host.adapter);
-    host.adapter.startSession = async (input) => {
-      starting = true;
-      await gate;
-      return start(input);
-    };
+    const start = gateStart(host);
     host.clock.advance(120_000);
     mock.timers.tick(120_000);
-    await until(() => starting);
+    await until(start.reached);
     // The handover begins while the provider child is starting.
     const marking = host.orchestrator.markThreadsForContinuation();
-    release();
+    start.release();
     await marking;
     await host.settle();
     assert.equal(host.adapter.hasSession(threadId), false, "no child outlives the stop");
@@ -765,26 +793,16 @@ describe("the lease runs out with the host still up", () => {
     await host.orchestrator.holdContinuingGoals();
     // The thread's effect queue is busy — the user's next message is being
     // sent — when the lease runs out, so the release waits behind it.
-    let sent: () => void = () => undefined;
-    let sending = false;
-    const sendGate = new Promise<void>((resolve) => {
-      sent = () => resolve();
-    });
-    const sendTurn = host.adapter.sendTurn.bind(host.adapter);
-    host.adapter.sendTurn = async (input) => {
-      sending = true;
-      await sendGate;
-      return sendTurn(input);
-    };
+    const send = gateSend(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "one more thing" });
-    await until(() => sending);
+    await until(send.reached);
     host.clock.advance(120_000);
     mock.timers.tick(120_000);
     // …and the handover begins before it gets its turn — with the Codex child
     // already gone, so a release that ran anyway would start a new one.
     await host.orchestrator.markThreadsForContinuation();
     await host.adapter.stopSession(threadId);
-    sent();
+    send.release();
     await host.settle();
     assert.deepEqual(goalCalls(host.adapter), ["pause"], "the next host owes the resume");
     assert.equal(callsOf(host, "startSession").length, 1, "no child is started while the host stops");
@@ -932,13 +950,6 @@ describe("the user's own action takes a hold back", () => {
 // ---------------------------------------------------------------------------
 
 describe("a held goal's refusals never ask for the pause it has had", () => {
-  const refusedAsHeld = (error: unknown): boolean =>
-    isAgentChatCommandError(error) &&
-    error.code === "COMMAND_REJECTED";
-
-  const compactionRefused = (error: unknown): boolean =>
-    isAgentChatCommandError(error) && error.code === "COMPACTION_UNAVAILABLE";
-
   it("/compact while its final turn runs gets the plain refusal: a held goal starts no next turn", async () => {
     const { host } = codexHost();
     const threadId = await continuingGoal(host);
@@ -950,7 +961,7 @@ describe("a held goal's refusals never ask for the pause it has had", () => {
     ]) {
       await assert.rejects(
         attempt,
-        compactionRefused
+        refusedWith("COMPACTION_UNAVAILABLE", "Context compaction is unavailable while a provider turn is running.")
       );
     }
 
@@ -970,7 +981,7 @@ describe("a held goal's refusals never ask for the pause it has had", () => {
     assert.deepEqual(await host.orchestrator.holdContinuingGoals(), [threadId]);
     await assert.rejects(
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 }),
-      refusedAsHeld
+      refusedWith("COMMAND_REJECTED", HELD_SWITCH_REFUSAL)
     );
 
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "/goal pause" });
@@ -1006,7 +1017,7 @@ describe("a held goal's refusals never ask for the pause it has had", () => {
     assert.equal(continuing(host, threadId), true);
     await assert.rejects(
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2 }),
-      (error: unknown) => isAgentChatCommandError(error) && error.code === "COMMAND_REJECTED"
+      refusedWith("COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL)
     );
     await host.stop();
   });
@@ -1020,8 +1031,7 @@ describe("a busy account switch of a held goal", () => {
     // Its final turn still runs: the busy switch lifts the goal refusals only.
     await assert.rejects(
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2, busySwitch: true }),
-      (error: unknown) =>
-        isAgentChatCommandError(error) && error.message === "Wait for the agent to finish the current turn before switching accounts."
+      refusedWith("COMMAND_REJECTED", "Wait for the agent to finish the current turn before switching accounts.")
     );
     await completeTurn(host, threadId);
     await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2, busySwitch: true });
@@ -1062,7 +1072,7 @@ describe("a busy account switch of a held goal", () => {
     const threadId = await continuingGoal(host, { running: false });
     await assert.rejects(
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2, busySwitch: true }),
-      (error: unknown) => isAgentChatCommandError(error) && error.message === "Pause the goal before switching accounts."
+      refusedWith("COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL)
     );
     await host.orchestrator.holdContinuingGoals();
     // The lease runs out and the host sets the goal going again; Codex's own update trails.
@@ -1072,7 +1082,7 @@ describe("a busy account switch of a held goal", () => {
     assert.equal(continuing(host, threadId), true);
     await assert.rejects(
       () => host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...toAcc2, busySwitch: true }),
-      (error: unknown) => isAgentChatCommandError(error) && error.message === "Pause the goal before switching accounts."
+      refusedWith("COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL)
     );
     assert.equal(host.store.heads.get(threadId)?.accountId, "acc1");
     await host.stop();
@@ -1188,22 +1198,6 @@ describe("the handover, and the next host", () => {
       await next.stop();
     }
   });
-
-  /** Hold `startSession` open until released; `reached()` once a start waits. */
-  function gateStart(host: TestHost): { release: () => void; reached: () => boolean } {
-    let release: () => void = () => undefined;
-    let waiting = false;
-    const gate = new Promise<void>((resolve) => {
-      release = () => resolve();
-    });
-    const start = host.adapter.startSession.bind(host.adapter);
-    host.adapter.startSession = async (input) => {
-      waiting = true;
-      await gate;
-      return start(input);
-    };
-    return { release, reached: () => waiting };
-  }
 
   it("keeps the mark when its own stop cuts the session resume short", async () => {
     const { first, threadId } = await heldThenHandedOver();
@@ -1428,7 +1422,7 @@ describe("the handover, and the next host", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Review round — the bounds and races of a hold
+// The bounds and races of a hold
 // ---------------------------------------------------------------------------
 
 describe("a held goal idle behind other work is let go of", () => {
@@ -1523,30 +1517,18 @@ describe("a held goal idle behind other work is let go of", () => {
     const { host } = codexHost();
     const threadId = await continuingGoal(host, { running: false });
     const consumed = host.orchestrator.consume(host.adapter);
-    const task = (taskId: string, type: "task.started" | "task.completed"): RuntimeEvent =>
-      ({
-        eventId: `own-bg-${(eventSeq += 1)}`,
-        threadId,
-        createdAt: host.clock.nowIso(),
-        type,
-        payload: {
-          taskId,
-          taskType: "subagent",
-          ...(type === "task.completed" ? { status: "completed" } : {})
-        }
-      }) as unknown as RuntimeEvent;
 
     // Holdable, but its own background work runs on: a hold would not end it.
-    host.adapter.emit(task("agent-1", "task.started"));
+    host.adapter.emit(subagentTask(host, threadId, "agent-1", "task.started"));
     await until(() => host.orchestrator.backgroundWorkThreadIds().includes(threadId));
     assert.deepEqual(await host.orchestrator.holdContinuingGoals(), []);
     assert.deepEqual(goalCalls(host.adapter), []);
-    host.adapter.emit(task("agent-1", "task.completed"));
+    host.adapter.emit(subagentTask(host, threadId, "agent-1", "task.completed"));
     await until(() => host.orchestrator.backgroundWorkThreadIds().length === 0);
     assert.deepEqual(await host.orchestrator.holdContinuingGoals(), [threadId]);
 
     // Held, then its own background work starts: the goal idles behind it.
-    host.adapter.emit(task("agent-2", "task.started"));
+    host.adapter.emit(subagentTask(host, threadId, "agent-2", "task.started"));
     await until(() => host.orchestrator.backgroundWorkThreadIds().includes(threadId));
     const start = host.clock.now().getTime();
     assert.deepEqual(await host.orchestrator.holdContinuingGoals(), [threadId]);
@@ -1570,41 +1552,17 @@ describe("races between the user and a hold", () => {
     // The goal thread's effect queue is busy — the user's next message is
     // being sent — when the user pauses the goal; Codex's own `paused` update
     // will trail the reply.
-    let sent: () => void = () => undefined;
-    let sending = false;
-    const sendGate = new Promise<void>((resolve) => {
-      sent = () => resolve();
-    });
-    const sendTurn = host.adapter.sendTurn.bind(host.adapter);
-    host.adapter.sendTurn = async (input) => {
-      if (input.threadId === threadId) {
-        sending = true;
-        await sendGate;
-      }
-      return sendTurn(input);
-    };
+    const send = gateSend(host, threadId);
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "one more thing" });
-    await until(() => sending);
+    await until(send.reached);
     codex.trailing.add("pause");
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "/goal pause" });
 
     // The other turn settles, and the next renewal decides on a fold that
     // still reads `active`: a hold is queued BEHIND the user's pause.
-    eventSeq += 1;
-    await host.orchestrator.ingestionSink(other, [
-      {
-        eventId: `race-turn-end-${eventSeq}`,
-        threadId: other,
-        type: "thread.session-set",
-        payload: { session: { status: "ready", activeTurnId: null } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "ready", activeTurnId: null }, other);
     const holding = host.orchestrator.holdContinuingGoals();
-    sent();
+    send.release();
     assert.deepEqual(await holding, []);
     await host.settle();
 

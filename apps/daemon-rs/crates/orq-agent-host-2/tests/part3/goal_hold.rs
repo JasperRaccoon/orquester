@@ -234,6 +234,16 @@ async fn no_background_work(host: &TestHost) {
     until(|| host.orchestrator.background_work_thread_ids().is_empty()).await;
 }
 
+const HELD_SWITCH_REFUSAL: &str = "The goal is paused for an Orquester update and resumes by itself once the agent host has restarted. Send /goal pause to keep it paused, then switch accounts.";
+const CONTINUING_SWITCH_REFUSAL: &str = "Pause the goal before switching accounts.";
+
+/// Refused with this code in these words: one code covers what a held and a continuing goal are told.
+#[track_caller]
+fn assert_refused<T: std::fmt::Debug>(result: Result<T>, code: &str, words: &str) {
+    let refusal = refusal(result);
+    assert_eq!((refusal.code.as_str(), refusal.message.as_str()), (code, words));
+}
+
 // Holding a continuing goal for a deploy
 
 /// "pauses a goal whose turn is running, marks it at once, says why in one row, and answers its id"
@@ -268,7 +278,7 @@ async fn the_held_goals_settled_turn_reads_continuing() {
     // Past the grace too: it waits for a host, not for a continuation.
     host.clock.advance(60_000 + 1);
     assert_eq!(continuing(&host, THREAD), Some(true));
-    assert_eq!(refused(set_identity(&host, THREAD, to_acc2()).await), "COMMAND_REJECTED");
+    assert_refused(set_identity(&host, THREAD, to_acc2()).await, "COMMAND_REJECTED", HELD_SWITCH_REFUSAL);
     host.stop().await.unwrap();
 }
 
@@ -825,8 +835,9 @@ async fn compact_while_its_final_turn_runs_gets_the_plain_refusal() {
     let (host, _) = continuing_goal(RUNNING).await;
     assert_eq!(hold(&host).await, [THREAD]);
     assert_eq!(continuing(&host, THREAD), Some(true));
-    assert_eq!(refused(command(&host, THREAD, "compact", json!({})).await), "COMPACTION_UNAVAILABLE");
-    assert_eq!(refused(command(&host, THREAD, "turn", json!({ "input": "/compact" })).await), "COMPACTION_UNAVAILABLE");
+    let words = "Context compaction is unavailable while a provider turn is running.";
+    assert_refused(command(&host, THREAD, "compact", json!({})).await, "COMPACTION_UNAVAILABLE", words);
+    assert_refused(command(&host, THREAD, "turn", json!({ "input": "/compact" })).await, "COMPACTION_UNAVAILABLE", words);
 
     // Waiting was the right advice: the turn ends, none follows it, and the compaction goes ahead, the goal still held for the next host.
     complete_turn(&host, THREAD).await;
@@ -840,7 +851,7 @@ async fn compact_while_its_final_turn_runs_gets_the_plain_refusal() {
 #[rt::test(paused)]
 async fn taken_back_with_goal_pause_the_goal_stays_paused_and_the_switch_applies() {
     let (host, _) = held_goal().await;
-    assert_eq!(refused(set_identity(&host, THREAD, to_acc2()).await), "COMMAND_REJECTED");
+    assert_refused(set_identity(&host, THREAD, to_acc2()).await, "COMMAND_REJECTED", HELD_SWITCH_REFUSAL);
     say(&host, THREAD, "/goal pause").await;
     assert!(!held(&host), "the pause is the user's own now: nothing resumes it");
     assert_eq!(goal_of(&host, THREAD), ship_it("paused", false));
@@ -861,7 +872,7 @@ async fn taken_back_with_goal_pause_the_goal_stays_paused_and_the_switch_applies
 async fn a_held_goal_the_host_has_set_going_again_is_no_longer_held() {
     let host = resumed_with_update_trailing().await;
     assert_eq!(continuing(&host, THREAD), Some(true));
-    assert_eq!(refused(set_identity(&host, THREAD, to_acc2()).await), "COMMAND_REJECTED");
+    assert_refused(set_identity(&host, THREAD, to_acc2()).await, "COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL);
     host.stop().await.unwrap();
 }
 
@@ -913,15 +924,14 @@ async fn the_head_read_tells_the_daemon_what_the_summary_cannot() {
 #[rt::test(paused)]
 async fn a_goal_still_going_on_is_refused_even_for_a_busy_switch() {
     let (host, codex) = continuing_goal(BETWEEN_TURNS).await;
-    let words = "Pause the goal before switching accounts.";
-    assert_eq!(refusal(busy_switch(&host).await).message, words);
+    assert_refused(busy_switch(&host).await, "COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL);
     hold(&host).await;
     // The lease runs out and the host sets the goal going again; Codex's own update trails.
     codex.trail("resume");
     clock_from(&host).at(120_000).await;
     assert!(!held(&host));
     assert_eq!(continuing(&host, THREAD), Some(true));
-    assert_eq!(refusal(busy_switch(&host).await).message, words);
+    assert_refused(busy_switch(&host).await, "COMMAND_REJECTED", CONTINUING_SWITCH_REFUSAL);
     assert_eq!(head(&host, THREAD).account_id, "acc1");
     host.stop().await.unwrap();
 }
@@ -1229,7 +1239,7 @@ async fn a_crash_after_the_mark_but_before_the_pause_leaves_a_mark_the_next_host
     next.stop().await.unwrap();
 }
 
-// Review round: a held goal idle behind other work is let go of
+// A held goal idle behind other work is let go of
 
 /// A goal held between its turns while goals were the last thing in the way; then another thread's own turn starts, and the daemon keeps renewing.
 struct BehindOtherWork {

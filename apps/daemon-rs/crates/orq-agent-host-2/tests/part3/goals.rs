@@ -410,7 +410,7 @@ async fn a_continuing_goal_is_never_background_work_and_never_an_active_turn() {
     host.stop().await.unwrap();
 }
 
-// review findings on the host paths
+// Watching a goal's turns, compaction and errors
 
 /// A runtime event as the adapter's stream delivers it. `fields` over the envelope.
 fn emitted(host: &TestHost, r#type: &str, fields: Value) -> RuntimeEvent {
@@ -439,7 +439,7 @@ fn interrupts(host: &TestHost) -> Vec<Value> {
     calls(host, ScriptedCallKind::InterruptTurn)
 }
 
-/// "finding 2: a turn Codex starts by itself for a host /goal is watched, and cancelled on silence"
+/// "a turn Codex starts by itself for a host /goal is watched, and cancelled on silence"
 ///
 /// No `/turn` ever ran here, so nothing armed the watchdog explicitly: the provider-initiated turn itself must.
 #[rt::test(paused)]
@@ -463,7 +463,7 @@ async fn a_turn_codex_starts_by_itself_for_a_host_goal_is_watched_and_cancelled_
     host.stop().await.unwrap();
 }
 
-/// "finding 2: a replayed turn.started never arms one"
+/// "a replayed turn.started never arms one"
 #[rt::test(paused)]
 async fn a_replayed_turn_started_never_arms_one() {
     let host = codex_host();
@@ -481,7 +481,7 @@ async fn a_replayed_turn_started_never_arms_one() {
     host.stop().await.unwrap();
 }
 
-/// "finding 3: a goal that ends mid-turn gives the silence the normal window, not the hour"
+/// "a goal that ends mid-turn gives the silence the normal window, not the hour"
 ///
 /// The goal row is folded AFTER the watchdog observed its event, so the timer that event armed read the goal as still active.
 #[rt::test(paused)]
@@ -506,7 +506,7 @@ async fn a_goal_that_ends_mid_turn_gives_the_silence_the_normal_window() {
     host.stop().await.unwrap();
 }
 
-/// "finding 5: a goal command waits for a compaction — refused before anything is committed"
+/// "a goal command waits for a compaction — refused before anything is committed"
 #[rt::test(paused)]
 async fn a_goal_command_waits_for_a_compaction() {
     let host = codex_host();
@@ -543,7 +543,7 @@ async fn a_goal_command_waits_for_a_compaction() {
     host.stop().await.unwrap();
 }
 
-/// "finding 8: a live session whose head says error is not continuing"
+/// "a live session whose head says error is not continuing"
 #[rt::test(paused)]
 async fn a_live_session_whose_head_says_error_is_not_continuing() {
     let host = codex_host();
@@ -557,7 +557,7 @@ async fn a_live_session_whose_head_says_error_is_not_continuing() {
     host.stop().await.unwrap();
 }
 
-// Finding 9: Stop on a continuing goal pauses it before any card is cancelled
+// Stop on a continuing goal pauses it before any card is cancelled
 
 async fn running_goal_with_a_card(goal_command: Option<ScriptedGoalCommand>) -> TestHost {
     let host = codex_with(goal_command, TestHostOptions::default());
@@ -860,8 +860,8 @@ async fn ready(host: &TestHost) {
 async fn interrupt(host: &TestHost, turn_id: &str) {
     run(host, THREAD, "interrupt", json!({ "turnId": turn_id })).await;
 }
-/// The user's own turn ended, the goal continues: the Stop the client aimed at that turn arrives after it, so the staleness guard used to drop it, and
-/// Codex's next goal turn kept running.
+/// The user's own turn ended and the goal continues: a Stop the client aimed at that turn arrives late, but must still stop the goal and the turn Codex
+/// started for it.
 async fn continuing_after_user_turn(status: &str, change: &str) -> TestHost {
     let host = codex_host();
     host.create_thread(on("codex")).await.unwrap();
@@ -935,7 +935,7 @@ async fn marked_handover(mid_turn: bool) -> TestHost {
     next_on(&first, Default::default())
 }
 
-/// "item 2: a stop that lands while the resume is starting keeps the mark and stops the new child"
+/// "a stop that lands while the resume is starting keeps the mark and stops the new child"
 #[rt::test(paused)]
 async fn a_stop_that_lands_while_the_resume_is_starting_keeps_the_mark_and_stops_the_new_child() {
     let next = marked_handover(false).await;
@@ -950,7 +950,7 @@ async fn a_stop_that_lands_while_the_resume_is_starting_keeps_the_mark_and_stops
     assert!(marked(&next), "the mark is kept for the host after this one");
 }
 
-/// "item 2: a handover that begins before the resume reaches the provider starts nothing, and keeps the mark"
+/// "a handover that begins before the resume reaches the provider starts nothing, and keeps the mark"
 #[rt::test(paused)]
 async fn a_handover_that_begins_before_the_resume_reaches_the_provider_starts_nothing() {
     let next = marked_handover(false).await;
@@ -964,7 +964,7 @@ async fn a_handover_that_begins_before_the_resume_reaches_the_provider_starts_no
     assert!(marked(&next), "and still after the stop");
 }
 
-/// "item 2: a handover that begins while the resume is still loading the thread starts nothing"
+/// "a handover that begins while the resume is still loading the thread starts nothing"
 #[rt::test(paused)]
 async fn a_handover_that_begins_while_the_resume_is_still_loading_the_thread_starts_nothing() {
     let next = marked_handover(false).await;
@@ -988,7 +988,7 @@ async fn a_handover_that_begins_while_the_resume_is_still_loading_the_thread_sta
     next.stop().await.unwrap();
 }
 
-/// "item 2: a start the stop tears down is not a failed resume — the mark is kept"
+/// "a start the stop tears down is not a failed resume — the mark is kept"
 #[rt::test(paused)]
 async fn a_start_the_stop_tears_down_is_not_a_failed_resume() {
     let next = marked_handover(false).await;
@@ -1009,7 +1009,7 @@ async fn a_start_the_stop_tears_down_is_not_a_failed_resume() {
     assert!(marked(&next));
 }
 
-/// "item 3: a thread that cannot be loaded has its disk mark cleared without starting a session"
+/// "a thread that cannot be loaded has its disk mark cleared without starting a session"
 #[rt::test(paused)]
 async fn a_thread_that_cannot_be_loaded_has_its_disk_mark_cleared() {
     let next = marked_handover(false).await;
@@ -1021,7 +1021,7 @@ async fn a_thread_that_cannot_be_loaded_has_its_disk_mark_cleared() {
     next.stop().await.unwrap();
 }
 
-/// "item 4: a goal turn killed mid-flight keeps `continuing` through the error settle until the resume"
+/// "a goal turn killed mid-flight keeps `continuing` through the error settle until the resume"
 ///
 /// A manual stop mid-turn, no continuation opt-in: the reconcile settles the orphaned turn as an error, but the goal's resume is still owed.
 #[rt::test(paused)]
@@ -1043,7 +1043,7 @@ async fn a_goal_turn_killed_mid_flight_keeps_continuing_until_the_resume() {
     next.stop().await.unwrap();
 }
 
-/// "item 4: once the resume has failed, an error is an error again"
+/// "once the resume has failed, an error is an error again"
 #[rt::test(paused)]
 async fn once_the_resume_has_failed_an_error_is_an_error_again() {
     let next = marked_handover(true).await;
@@ -1057,7 +1057,7 @@ async fn once_the_resume_has_failed_an_error_is_an_error_again() {
 
 // `continuing`, the switch, Stop at a boundary, the model, /compact
 
-/// "item 2: `continuing` lasts the grace past the last turn settling, and flips on read with no event"
+/// "`continuing` lasts the grace past the last turn settling, and flips on read with no event"
 #[rt::test(paused)]
 async fn continuing_lasts_the_grace_past_the_last_turn_settling_and_flips_on_read() {
     let host = continuing_goal_thread(Default::default()).await;
@@ -1081,7 +1081,7 @@ async fn continuing_lasts_the_grace_past_the_last_turn_settling_and_flips_on_rea
     host.stop().await.unwrap();
 }
 
-/// "item 2: a freshly started session is the goal's idle point too"
+/// "a freshly started session is the goal's idle point too"
 ///
 /// Codex continues an active goal right after a resume, so a session the host just (re)started opens the grace; the last turn's end may be long past.
 #[rt::test(paused)]
@@ -1098,7 +1098,7 @@ async fn a_freshly_started_session_is_the_goals_idle_point_too() {
     host.stop().await.unwrap();
 }
 
-/// "item 2: a pending resume mark keeps the goal continuing whatever the clock says"
+/// "a pending resume mark keeps the goal continuing whatever the clock says"
 #[rt::test(paused)]
 async fn a_pending_resume_mark_keeps_the_goal_continuing_whatever_the_clock_says() {
     let next = handover(Default::default()).await;
@@ -1108,7 +1108,7 @@ async fn a_pending_resume_mark_keeps_the_goal_continuing_whatever_the_clock_says
     next.stop().await.unwrap();
 }
 
-/// "item 1: the switch is refused only while the goal is continuing — a stale grace lets it through"
+/// "the switch is refused only while the goal is continuing — a stale grace lets it through"
 #[rt::test(paused)]
 async fn the_switch_is_refused_only_while_the_goal_is_continuing() {
     let host = continuing_goal_thread(Default::default()).await;
@@ -1142,7 +1142,7 @@ async fn goal_moving_during_its_pause(next_turn: Option<&'static str>) -> TestHo
     host
 }
 
-/// "item 3: a Stop whose turn ends during the pause interrupts the provider's next turn instead"
+/// "a Stop whose turn ends during the pause interrupts the provider's next turn instead"
 ///
 /// The fold still names the user's turn when the Stop is decided; while the pause is asked, the provider ends it and starts its next goal turn.
 #[rt::test(paused)]
@@ -1155,7 +1155,7 @@ async fn a_stop_whose_turn_ends_during_the_pause_interrupts_the_providers_next_t
     host.stop().await.unwrap();
 }
 
-/// "item 3: a Stop whose turn ends during the pause, with nothing after it, interrupts nothing"
+/// "a Stop whose turn ends during the pause, with nothing after it, interrupts nothing"
 #[rt::test(paused)]
 async fn a_stop_whose_turn_ends_during_the_pause_with_nothing_after_it_interrupts_nothing() {
     let host = goal_moving_during_its_pause(None).await;
@@ -1170,7 +1170,7 @@ fn goal_models(host: &TestHost) -> Vec<Value> {
     host.adapter.goal_command_options.borrow().iter().map(|options| to_value(&options.model_selection)).collect()
 }
 
-/// "item 4: the model picked with a goal command reaches the provider, only when it changed"
+/// "the model picked with a goal command reaches the provider, only when it changed"
 #[rt::test(paused)]
 async fn the_model_picked_with_a_goal_command_reaches_the_provider_only_when_it_changed() {
     let host = continuing_goal_thread(Default::default()).await;
@@ -1205,7 +1205,7 @@ async fn the_hosts_own_pause_never_carries_a_model() {
     host.stop().await.unwrap();
 }
 
-/// "item 5: /compact under a continuing goal says to pause the goal"
+/// "/compact under a continuing goal says to pause the goal"
 #[rt::test(paused)]
 async fn compact_under_a_continuing_goal_says_to_pause_the_goal() {
     let host = continuing_goal_thread(Default::default()).await;

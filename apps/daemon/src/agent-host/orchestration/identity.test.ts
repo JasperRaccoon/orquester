@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 import {
   identitySwitchRefusal,
   type IdentitySwitchState
@@ -33,18 +33,7 @@ const activityKinds = (host: TestHost, threadId = "thread-1"): string[] =>
  * provider child stays live, which is the state a switch has to handle.
  */
 async function completeTurn(host: TestHost, threadId = "thread-1"): Promise<void> {
-  await host.orchestrator.ingestionSink(threadId, [
-    {
-      eventId: `turn-end-${threadId}`,
-      threadId,
-      type: "thread.session-set",
-      payload: { session: { status: "ready", activeTurnId: null } },
-      occurredAt: host.clock.nowIso(),
-      commandId: null,
-      causationEventId: null,
-      metadata: {}
-    }
-  ]);
+  await sessionSet(host, { status: "ready", activeTurnId: null }, threadId);
   await host.settle();
 }
 
@@ -274,20 +263,7 @@ describe("switching a thread's account", () => {
     // switch starts nothing, so carve-out covers it the way `/session/stop` and
     // `/revert` are covered.
     const { host, threadId } = await idleThreadWithACursor();
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: "ingest-error",
-        threadId,
-        type: "thread.session-set",
-        payload: {
-          session: { status: "error", activeTurnId: null, lastError: "session expired" }
-        },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+    await sessionSet(host, { status: "error", activeTurnId: null, lastError: "session expired" }, threadId);
     await host.settle();
 
     await host.orchestrator.setIdentity(threadId, { commandId: cmd(), ...switchToAcc2 });

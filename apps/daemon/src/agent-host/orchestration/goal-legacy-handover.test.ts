@@ -19,7 +19,7 @@ import type { AdapterGoalSupport } from "@orquester/api/agent-chat";
 
 import { legacyGoalTurnOf } from "../../agent-chat/supervisor.ts";
 import type { GoalCommandResult } from "../adapter.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 
 /** Codex's capability. */
 const HOST_GOALS: AdapterGoalSupport = {
@@ -120,24 +120,11 @@ describe("the next host resumes the goal sessions a legacy handover stopped", ()
 });
 
 describe("the daemon's reading of a legacy host's snapshot, against a real one", () => {
-  let eventSeq = 0;
   /** The provider moved the thread's session — a turn started by itself, or one settling. */
-  async function sessionSet(host: TestHost, threadId: string, activeTurnId: string | null): Promise<void> {
-    eventSeq += 1;
-    await host.orchestrator.ingestionSink(threadId, [
-      {
-        eventId: `legacy-session-${eventSeq}`,
-        threadId,
-        type: "thread.session-set",
-        payload: { session: { status: activeTurnId === null ? "ready" : "running", activeTurnId } },
-        occurredAt: host.clock.nowIso(),
-        commandId: null,
-        causationEventId: null,
-        metadata: {}
-      }
-    ]);
+  const activeTurn = async (host: TestHost, threadId: string, activeTurnId: string | null): Promise<void> => {
+    await sessionSet(host, { status: activeTurnId === null ? "ready" : "running", activeTurnId }, threadId);
     await host.settle();
-  }
+  };
 
   it("the legacy goal reader accepts the host's actual readThread response and turn identity", async () => {
     // The snapshot's envelope and turn rows are the same on the host the
@@ -147,15 +134,15 @@ describe("the daemon's reading of a legacy host's snapshot, against a real one",
     const threadId = await host.createThread({ refId: "codex" });
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "set yourself a goal" });
     await host.settle();
-    await sessionSet(host, threadId, null);
+    await activeTurn(host, threadId, null);
 
     // Codex continues by itself: two turns, each starting as the last one ends.
     host.clock.advance(40);
-    await sessionSet(host, threadId, "goal-2");
+    await activeTurn(host, threadId, "goal-2");
     host.clock.advance(60_000);
-    await sessionSet(host, threadId, null);
+    await activeTurn(host, threadId, null);
     host.clock.advance(40);
-    await sessionSet(host, threadId, "goal-3");
+    await activeTurn(host, threadId, "goal-3");
     const loop = legacyGoalTurnOf(await host.orchestrator.readThread(threadId));
     assert.equal(loop?.goalLoop, true, "a goal loop");
     assert.equal(loop?.turnId, "goal-3");
