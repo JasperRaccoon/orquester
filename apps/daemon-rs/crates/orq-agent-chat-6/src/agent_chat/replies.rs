@@ -58,7 +58,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     STOP_CASCADED_ACTIVITY_KIND, THREAD_HEAD_LOOKUP_MAX, THREAD_HISTORY_MAX_TURNS, THREAD_MESSAGE_OVERHEAD_CHARS, ThreadHeadQuery,
     ThreadItem, ThreadLineageRelation, ThreadMessageOrigin, TurnState, agent_chat_routes,
     assistant_text_for_turn, build_thread_message, delegate_attention_context, delegate_attention_notice_text, exceeds_exchange_limit,
-    parse_caused_by, parse_interrupt_cause, reply_delivery_context, reply_notice_text, thread_head_query_params, thread_message_context,
+    parse_caused_by, parse_interrupt_cause, reply_delivery_context, reply_notice_text, thread_message_context,
 };
 use orq_config_3::config_pkg::{
     CausedByRecord, InteractionModeRecord, MergeOutboxContextRecord, MergeOutboxEntry, MergeOutboxEntryKind, MergeOutboxEntryState,
@@ -68,6 +68,7 @@ use orq_config_3::config_pkg::{
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_4::mcp::reads::{read_thread_head_value, read_thread_value};
 use rt::abort::AbortSignal;
 use rt::console::{Logger, inspect_fields};
 use rt::date::{self, Date};
@@ -1548,7 +1549,7 @@ impl ReplyRouter {
         if !matches!(running_bound_turns(&*api, &sub.to_thread_id, std::slice::from_ref(shared)).await?, Ahead::Undecided) {
             return nothing(true);
         }
-        let Ok(thread) = read_thread(&*api, &sub.to_thread_id).await else { return nothing(true) };
+        let Ok(thread) = read_thread_value(&*api, &sub.to_thread_id).await else { return nothing(true) };
         let snap = ThreadView::read(thread)?;
         if let Some(turn) = self.bound_turn(shared, &snap) {
             let result = turn.is_settled().then(|| turn_result(&snap.items, snap.last_error.as_deref(), turn, steer_of(&sub)));
@@ -1799,7 +1800,7 @@ impl ReplyRouter {
             }
             Ahead::Undecided => {}
         }
-        let Ok(thread) = read_thread(&*api, target_id).await else { return Ok(()) };
+        let Ok(thread) = read_thread_value(&*api, target_id).await else { return Ok(()) };
         let asking = asks_user(&thread)?;
         let snap = ThreadView::read(thread)?;
         let mut dirty = false;
@@ -2902,7 +2903,7 @@ async fn running_bound_turns(api: &dyn DaemonApi, target_id: &str, subs: &[Sub])
         turn_ids: Some(turn_ids.into_iter().collect()),
         message_ids: Some(message_ids.into_iter().collect()),
     };
-    let Ok(head) = read_thread_head(api, target_id, &query).await else { return Ok(Ahead::Unreadable) };
+    let Ok(head) = read_thread_head_value(api, target_id, &query).await else { return Ok(Ahead::Unreadable) };
     let Some(matched) = json::get_array(&head, &["matchedTurns"]) else { return Ok(Ahead::Undecided) };
     let matched: Vec<TurnView> = matched.iter().map(TurnView::read).collect();
     let mut turns = Vec::with_capacity(subs.len());
@@ -2932,7 +2933,7 @@ async fn open_requests_of(api: &dyn DaemonApi, child_id: &str) -> (Vec<OpenReque
     let mut running = None;
     let text = |value: &Value, key: &str| json::get_str(value, &[key]).unwrap_or_default().to_owned();
     // The head could not be read: the next pass looks again.
-    if let Ok(head) = read_thread_head(api, child_id, &ThreadHeadQuery::default()).await {
+    if let Ok(head) = read_thread_head_value(api, child_id, &ThreadHeadQuery::default()).await {
         let list = |key: &str| json::get_array(&head, &["pending", key]).map(Vec::as_slice).unwrap_or_default();
         for question in list("userInputs") {
             let asked = json::get_array(question, &["questions"]).map(Vec::as_slice).unwrap_or_default();
@@ -2977,25 +2978,6 @@ async fn cards(api: &dyn DaemonApi, path: &str, key: &str) -> Vec<Value> {
         Ok(res) if res.status < 400 => json::get_array(&res.body, &[key]).cloned().unwrap_or_default(),
         _ => Vec::new(),
     }
-}
-
-/// The thread's head (`thread_head_of`), with the turns `query` looks up.
-async fn read_thread_head(api: &dyn DaemonApi, session_id: &str, query: &ThreadHeadQuery) -> rt::Result<Value> {
-    let params = thread_head_query_params(query);
-    let opts = DaemonRequestOptions { query: (!params.is_empty()).then_some(params), ..Default::default() };
-    let res = api.request(DaemonMethod::Get, &agent_chat_routes::thread_head(session_id), opts).await?;
-    if res.status >= 400 || !json::truthy_opt(json::get(&res.body, &["head"])) {
-        return Err(rt::Error::new("thread head unreadable"));
-    }
-    Ok(res.body)
-}
-
-async fn read_thread(api: &dyn DaemonApi, session_id: &str) -> rt::Result<Value> {
-    let mut res = api.request(DaemonMethod::Get, &agent_chat_routes::thread(session_id), DaemonRequestOptions::default()).await?;
-    if res.status >= 400 || json::get_str(&res.body, &["kind"]) != Some("snapshot") {
-        return Err(rt::Error::new("thread unreadable"));
-    }
-    Ok(res.body.get_mut("thread").map(Value::take).unwrap_or_default())
 }
 
 // Pure helpers

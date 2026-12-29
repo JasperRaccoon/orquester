@@ -92,8 +92,6 @@ import {
   type ReplyWaitResponse,
   THREAD_HEAD_LOOKUP_MAX,
   THREAD_HISTORY_MAX_TURNS,
-  threadHeadQueryParams,
-  type ThreadHeadQuery,
   type ThreadHeadResponse,
   type ThreadHistoryPage,
   type ThreadReadResponse,
@@ -116,6 +114,7 @@ import {
 import { atomicWriteFile } from "../agent-host/store/files.ts";
 import type { DaemonApi } from "../mcp/daemon-api.ts";
 import { ToolError } from "../mcp/errors.ts";
+import { readThread, readThreadHead } from "../mcp/reads.ts";
 import { assistantTextForTurn } from "@orquester/api/agent-chat";
 import { LineageError, type DeliveryListener, type LineageSessions, type PostVeto } from "./lineage.ts";
 import { approvalPendingRequestId, secretPendingRequestId } from "./summary.ts";
@@ -1096,7 +1095,7 @@ export class ReplyRouter implements DeliveryListener {
     const requests: Array<{ requestId: string; kind: DelegateAttentionKind; quote: string }> = [];
     let head: ThreadHeadResponse | null = null;
     try {
-      head = await readThreadHead(api, childId, {});
+      head = await readThreadHead(api, childId);
       for (const question of head.pending.userInputs) {
         const quote = (question.questions ?? [])
           .map((entry) => (typeof entry.question === "string" ? entry.question.trim() : ""))
@@ -2332,20 +2331,4 @@ function waitResponseOf(result: ReplyResult): ReplyWaitResponse {
     ...(result.reply.length > 0 ? { reply: result.reply } : result.state === "completed" ? { emptyReply: true as const } : {}),
     ...(result.error ? { error: result.error } : {})
   };
-}
-
-/** The thread's head (`threadHeadOf`), with the turns `query` looks up. */
-async function readThreadHead(api: DaemonApi, sessionId: string, query: ThreadHeadQuery): Promise<ThreadHeadResponse> {
-  const params = threadHeadQueryParams(query);
-  const res = await api.request("GET", agentChatRoutes.threadHead(sessionId), Object.keys(params).length ? { query: params } : undefined);
-  const body = res.body as ThreadHeadResponse | null;
-  if (res.status >= 400 || body === null || typeof body !== "object" || !body.head) throw new Error("thread head unreadable");
-  return body;
-}
-
-async function readThread(api: DaemonApi, sessionId: string): Promise<ThreadSnapshotPayload> {
-  const res = await api.request("GET", agentChatRoutes.thread(sessionId));
-  const body = res.body as ThreadReadResponse | null;
-  if (res.status >= 400 || body?.kind !== "snapshot") throw new Error("thread unreadable");
-  return body.thread;
 }
