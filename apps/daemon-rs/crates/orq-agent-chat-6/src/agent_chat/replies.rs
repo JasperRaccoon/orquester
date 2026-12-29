@@ -803,15 +803,8 @@ impl ReplyRouter {
         };
         let released = flag(&sub.extra, "released");
         let done = sub.state == ReplySubscriptionState::Done;
-        // Asked before a stop of the requester: its reply is held for the user, never a message: said so, not `notify` (an agent acts on that
-        // answer).
-        if flag(&sub.extra, "stopHold")
-            && (sub.state == ReplySubscriptionState::Notify || (sub.state == ReplySubscriptionState::Waiting && released))
-        {
-            return Ok(failed_answer(sub.turn_id.clone(), self.notice_text(NoticeText::StopHeld, &sub)));
-        }
         if sub.state == ReplySubscriptionState::Notify {
-            return Ok(notify_answer(ReplyWaitNotifyReason::Timeout));
+            return Ok(self.message_answer(&shared));
         }
         if released {
             // Tombstoned: never attached, never taken back: the reply is (or will be) a message.
@@ -825,7 +818,7 @@ impl ReplyRouter {
             if done && sub.ended.is_some() && !ended(&sub, ReplySubscriptionEnding::Delivered) && !ended(&sub, ReplySubscriptionEnding::Waiter) {
                 return self.answer_for_ended(&shared).await;
             }
-            return Ok(notify_answer(ReplyWaitNotifyReason::Timeout));
+            return Ok(self.message_answer(&shared));
         }
         if done && sub.ended.is_some() && !ended(&sub, ReplySubscriptionEnding::Delivered) {
             return self.answer_for_ended(&shared).await;
@@ -837,7 +830,7 @@ impl ReplyRouter {
             // The turn settled before this waiter attached: the reply was queued for the requester, which is busy in this very tool call, so
             // it has not landed. Taken back, it is returned here.
             let taken = self.take_back(&shared).await?;
-            return Ok(taken.map_or_else(|| notify_answer(ReplyWaitNotifyReason::Timeout), |taken| wait_response_of(&taken)));
+            return Ok(taken.map_or_else(|| self.message_answer(&shared), |taken| wait_response_of(&taken)));
         }
         if sub.state == ReplySubscriptionState::ClaimedByWaiter || self.waiters.borrow().contains_key(&sub.id) {
             return Err(ReplyError::new("Another wait already holds this reply.", ReplyErrorCode::CommandRejected).into());
@@ -951,6 +944,21 @@ impl ReplyRouter {
         sub.updated_at = Some(self.stamp());
     }
 
+    /// What a wait answers when the reply is (or will be) a message: `notify`, or, when a stop of the requester holds that reply for the
+    /// user, that no message comes on its own (an agent acts on `willNotify`).
+    fn message_answer(&self, shared: &Sub) -> ReplyWaitResponse {
+        let sub = copy(shared);
+        let held = match self.delivery_of(shared) {
+            Some(delivery) => flag(&delivery.borrow().extra, "held") && undelivered(delivery.borrow().state),
+            None => flag(&sub.extra, "stopHold"),
+        };
+        if !held {
+            return notify_answer(ReplyWaitNotifyReason::Timeout);
+        }
+        let error = self.notice_text(NoticeText::StopHeld, &sub);
+        failed_answer(sub.turn_id, error)
+    }
+
     /// What a wait on a subscription that already ended answers, truthfully: the reply again when a wait already took it (it is never
     /// delivered as a message too); `closed`; or, for one that ended without a reply (dropped, refused, discarded), a `failed` answer saying
     /// no reply comes.
@@ -971,7 +979,7 @@ impl ReplyRouter {
             let sub = copy(shared);
             // Released while the reply was read (every holder gone): it is a message now.
             if flag(&sub.extra, "released") {
-                return Ok(notify_answer(ReplyWaitNotifyReason::Timeout));
+                return Ok(self.message_answer(shared));
             }
             // It replied and closed, and the reply is gone: said so, and nobody holds it now.
             if matches!(result, Some(ReplyResult::Closed { after_reply: true })) {

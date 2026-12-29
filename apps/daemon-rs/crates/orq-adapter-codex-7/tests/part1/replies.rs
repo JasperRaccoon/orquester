@@ -2049,6 +2049,9 @@ async fn a_reply_a_wait_had_already_taken_when_the_stop_landed_is_held() {
         assert_eq!(pending.len(), 1);
         assert_eq!((&pending[0]["state"], &pending[0]["held"]), (&json!("failed"), &json!(true)));
         contains(&pending[0]["preview"], "The fix is in.");
+        let again = answered(w.wait_as_req(5)).await;
+        assert_eq!(again["state"], "failed", "no message is promised for a held reply");
+        contains(&again["error"], "held for the user to deliver or discard");
         w.w.stop().await;
     }
 }

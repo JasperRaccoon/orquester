@@ -2228,6 +2228,9 @@ describe("a stopped chat is not woken by the delegates its stop interrupted", ()
       const pending = w.queue.pendingFor("req");
       assert.deepEqual(pending.map((entry) => [entry.state, entry.held]), [["failed", true]]);
       assert.match(pending[0]!.preview, /The fix is in\./);
+      const again = (await w.router.wait("tgt", w.res.subscriptionId, { timeoutSeconds: 5 })) as { state?: string; error?: string };
+      assert.equal(again.state, "failed", "no message is promised for a held reply");
+      assert.match(again.error ?? "", /held for the user to deliver or discard/);
       await w.cleanup();
     }
   });

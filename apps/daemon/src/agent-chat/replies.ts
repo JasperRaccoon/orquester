@@ -662,19 +662,14 @@ export class ReplyRouter implements DeliveryListener {
     if (typeof timeoutSeconds !== "number" || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_WAIT_SECONDS) {
       throw new ReplyError(`timeoutSeconds must be a whole number from 1 to ${MAX_WAIT_SECONDS}.`, "INVALID_COMMAND");
     }
-    // Asked before a stop of the requester: its reply is held for the user, never a message — said
-    // so, not `notify` (an agent acts on that answer).
-    if (sub.stopHold && (sub.state === "notify" || (sub.state === "waiting" && sub.released))) {
-      return { outcome: "replied", turnId: sub.turnId ?? null, state: "failed", error: this.noticeText("stop-held", sub) };
-    }
-    if (sub.state === "notify") return { outcome: "notify", reason: "timeout", willNotify: true };
+    if (sub.state === "notify") return this.messageAnswer(sub);
     if (sub.released) {
       // Tombstoned: never attached, never taken back — the reply is (or will be) a message.
       if (sub.unreadable) {
         return { outcome: "replied", turnId: sub.turnId ?? null, state: "failed", error: `The reply could not be read again after the call that took it went away; no message will follow. Read it with read_transcript {sessionId: "${sub.toThreadId}"}.` };
       }
       if (sub.state === "done" && sub.ended !== "delivered" && sub.ended !== "waiter" && sub.ended !== undefined) return this.answerForEnded(sub);
-      return { outcome: "notify", reason: "timeout", willNotify: true };
+      return this.messageAnswer(sub);
     }
     if (sub.state === "done" && sub.ended !== "delivered" && sub.ended !== undefined) {
       return this.answerForEnded(sub);
@@ -685,7 +680,7 @@ export class ReplyRouter implements DeliveryListener {
       // which is busy in this very tool call, so it has not landed. Taken back, it is returned here.
       const taken = await this.takeBack(sub);
       if (taken) return waitResponseOf(taken);
-      return { outcome: "notify", reason: "timeout", willNotify: true };
+      return this.messageAnswer(sub);
     }
     if (sub.state === "claimed-by-waiter" || this.waiters.has(sub.id)) {
       throw new ReplyError("Another wait already holds this reply.", "COMMAND_REJECTED");
@@ -741,6 +736,18 @@ export class ReplyRouter implements DeliveryListener {
   }
 
   /**
+   * What a wait answers when the reply is (or will be) a message: `notify` — or, when a stop of the
+   * requester holds that reply for the user, that no message comes on its own (an agent acts on
+   * `willNotify`).
+   */
+  private messageAnswer(sub: Sub): ReplyWaitResponse {
+    const delivery = (this.outbox.deliveries as Delivery[]).find((d) => d.subscriptionId === sub.id);
+    const held = delivery ? delivery.held && (delivery.state === "pending" || delivery.state === "queued") : sub.stopHold;
+    if (!held) return { outcome: "notify", reason: "timeout", willNotify: true };
+    return { outcome: "replied", turnId: sub.turnId ?? null, state: "failed", error: this.noticeText("stop-held", sub) };
+  }
+
+  /**
    * What a wait on a subscription that already ended answers, truthfully: the reply again when a
    * wait already took it (it is never delivered as a message too); `closed`; or, for one that
    * ended without a reply (dropped, refused, discarded), a `failed` answer saying no reply comes.
@@ -754,7 +761,7 @@ export class ReplyRouter implements DeliveryListener {
     if (sub.ended === "waiter") {
       const { result } = await this.readHandedOut(sub);
       // Released while the reply was read (every holder gone): it is a message now.
-      if (sub.released) return { outcome: "notify", reason: "timeout", willNotify: true };
+      if (sub.released) return this.messageAnswer(sub);
       // It replied and closed, and the reply is gone: said so, and nobody holds it now.
       if (result?.kind === "closed" && result.afterReply) {
         return { outcome: "replied", turnId: sub.turnId ?? null, state: "failed", error: this.closedAfterReplyText(sub) };
