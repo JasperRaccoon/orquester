@@ -535,7 +535,6 @@ fn a_huge_command_is_cut_to_fit() {
 /// "a running turn whose newest row is a 60-file patch: that row stays, its file list capped to a head and a count of the rest"
 #[test]
 fn a_sixty_file_patch_keeps_a_head_and_a_count() {
-    // It came back as an 80-byte result with no entries: only strings could be cut.
     let paths: Vec<String> = (0..60).map(|i| format!("packages/ui/src/components/agent-chat/timeline/row-{i}.tsx")).collect();
     let patch = json!({ "itemType": "file_change", "toolUseId": "patch", "title": "Edit 60 files", "status": "inProgress", "changedFiles": paths });
     let r = transcript_entries(&of_items(vec![user("Rename the timeline rows.", "t1"), tool("tool.started", patch, "t1").into()]), within(2_000));
@@ -550,7 +549,6 @@ fn a_sixty_file_patch_keeps_a_head_and_a_count() {
 /// "a turn whose newest row is a 1 500-file checkpoint: that row stays, its files capped, the rest counted with their line totals"
 #[test]
 fn a_huge_checkpoint_keeps_a_head_and_line_totals() {
-    // It came back with no entries and 16 181 of 19 680 bytes unused.
     let file = |i: i64| CheckpointFile { path: format!("src/generated/schema/table_{i}.ts"), additions: (i % 7) + 1, deletions: i % 3, origin: rt::Origin::new() };
     let files: Vec<CheckpointFile> = (0..1_500).map(file).collect();
     let done = json!({ "itemType": "command_execution", "toolUseId": "gen", "title": "Generate", "command": "pnpm codegen", "status": "completed", "detail": "done" });
@@ -573,7 +571,6 @@ fn a_huge_checkpoint_keeps_a_head_and_line_totals() {
 /// "dropping an oversized prompt leaves room for all live agents and the newest settled agents"
 #[test]
 fn dropping_an_oversized_prompt_leaves_room_for_the_roster() {
-    // The reviewer's case: the 30 KB prompt went, the reply stayed, and 29 614 of 39 680 bytes sat unused.
     let live = |i: &i64| i % 4 == 0;
     let title = |i: i64| format!("Agent {i}: {}", "reviewing the migration plan ".repeat(3));
     let roster = (0..400).map(|i| agent(i, &title(i), if live(&i) { Status::Running } else { Status::Completed })).collect();
