@@ -9,8 +9,8 @@
 //! - a `task.completed {status: "stopped"}` folds to `interrupted`;
 //! - when the session is not live, every still-**active** row becomes `interrupted`, while an `idle` row is left alone (a
 //!   resumable child stays resumable);
-//! - the roster is capped at [`ROSTER_LIMIT`], evicting live rows last and newest-settled
-//!   first, and updates must **never reshuffle rows that remain visible**.
+//! - the roster is capped at [`ROSTER_LIMIT`], evicting the oldest-settled rows first and live
+//!   rows last, and updates must **never reshuffle rows that remain visible**.
 //!
 //! Differs from T3 in one deliberate way: T3 drops background rows, this fold keeps them and stamps
 //! [`RuntimeSubagent::agent_kind`].
@@ -46,7 +46,8 @@ fn bounded(value: &str) -> String {
     if str16::len(value) <= SUMMARY_CHAR_LIMIT {
         value.to_owned()
     } else {
-        format!("{}…", str16::slice(value, 0, SUMMARY_CHAR_LIMIT as i64 - 1))
+        // Never half a character before the ellipsis.
+        format!("{}…", &value[..str16::byte_index(value, SUMMARY_CHAR_LIMIT - 1)])
     }
 }
 

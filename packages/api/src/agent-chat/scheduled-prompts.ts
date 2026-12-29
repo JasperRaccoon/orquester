@@ -94,7 +94,7 @@ export function scheduledPromptView(prompt: ScheduledPrompt): ScheduledPromptVie
     createdAt: prompt.createdAt,
     sendAt: prompt.sendAt,
     state: prompt.state,
-    preview: prompt.input.slice(0, SCHEDULED_PROMPT_PREVIEW_CHARS),
+    preview: prompt.input.slice(0, SCHEDULED_PROMPT_PREVIEW_CHARS).replace(/[\uD800-\uDBFF]$/, ""),
     attachmentCount: prompt.attachments?.length ?? 0,
     ...(prompt.error !== undefined ? { error: prompt.error } : {})
   };

@@ -22,7 +22,7 @@ test("a non-record payload passes through", () => {
 });
 
 test("wire command output keeps the first meaningful line, elided at 84", () => {
-  for (const [output, expected] of [["   \n\n  first line  \nsecond", "first line"], ["x".repeat(200), `${"x".repeat(83)}…`]]) {
+  for (const [output, expected] of [["   \n\n  first line  \nsecond", "first line"], ["x".repeat(200), `${"x".repeat(83)}…`], [`${"x".repeat(82)}🙂 more text`, `${"x".repeat(82)}…`]]) {
     const slim = record(slimActivityPayload({ data: { rawOutput: output } }));
     assert.deepEqual(record(slim.data).rawOutput, { content: expected });
   }

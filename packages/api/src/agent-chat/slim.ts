@@ -40,7 +40,7 @@
  * Only `payload.data` is rebuilt; every other top-level field survives
  * untouched (bar the string cap). That is load-bearing: the roster fold
  * and the presentation resolver read the task linkage bundle
- * and {@link ThreadActivityPayloadFields} straight off the top level of a
+ * and the row's other fields straight off the top level of a
  * SLIMMED payload, so stripping there would empty the roster on the wire.
  * The same holds for a `goal.updated` row's `goal`, `change` and `previous`:
  * the client folds the thread's goal off the slimmed row,
@@ -52,15 +52,14 @@ import { mcpAppReferenceOfActivityPayload } from "./mcp-app.ts";
 import { projectSessionToolData } from "./session-tools.ts";
 
 /**
- * Any string in an activity payload is capped at this many UTF-8 **bytes** on
- * the wire. Measured with a byte count, not `String.length`: the latter counts
- * UTF-16 code units, so a 16 384-character CJK or emoji string was ~64 KB on
- * the wire — four times the stated cap. The fold must stay Node-free,
- * so the measurement is `TextEncoder`, not `Buffer.byteLength`.
+ * Wire cap for any string of an activity payload, in UTF-8 bytes: a UTF-16
+ * `length` undercounts CJK and emoji text. Measured with `TextEncoder` because
+ * the fold must stay Node-free.
  */
 export const SLIM_MAX_STRING_BYTES = 16 * 1024;
 
 const utf8 = new TextEncoder();
+const capBuffer = new Uint8Array(SLIM_MAX_STRING_BYTES);
 
 /**
  * Cap the prefix at {@link SLIM_MAX_STRING_BYTES} UTF-8 bytes, then append an
@@ -73,28 +72,9 @@ function capUtf8(value: string): string | null {
   if (value.length * 3 <= SLIM_MAX_STRING_BYTES) {
     return null;
   }
-  const encoded = utf8.encode(value);
-  if (encoded.length <= SLIM_MAX_STRING_BYTES) {
-    return null;
-  }
-  // Binary search on code-unit length for the longest prefix that fits.
-  let low = 0;
-  let high = value.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (utf8.encode(value.slice(0, mid)).length <= SLIM_MAX_STRING_BYTES) {
-      low = mid;
-    } else {
-      high = mid - 1;
-    }
-  }
-  let end = low;
-  // Never end on a lone high surrogate.
-  const lastCode = value.charCodeAt(end - 1);
-  if (end > 0 && lastCode >= 0xd800 && lastCode <= 0xdbff) {
-    end -= 1;
-  }
-  return `${value.slice(0, end)}…`;
+  // `encodeInto` stops before the first character that does not fit whole.
+  const { read } = utf8.encodeInto(value, capBuffer);
+  return read === value.length ? null : `${value.slice(0, read)}…`;
 }
 /** Tool text output is elided at this many characters. */
 const SLIM_SUMMARY_ELIDE_CHARS = 84;
@@ -133,8 +113,8 @@ function asTrimmedString(value: unknown): string | null {
 
 /**
  * Summarise tool text output to its first meaningful line, elided at
- * {@link SLIM_SUMMARY_ELIDE_CHARS}, or `"N lines"` when no single line is
- * renderable.
+ * {@link SLIM_SUMMARY_ELIDE_CHARS} without splitting a surrogate pair, or
+ * `"N lines"` when no single line is renderable.
  *
  * *T3: `ActivityPayloadProjection.ts:164-188`.*
  */
@@ -152,7 +132,7 @@ function summarizeToolTextOutput(value: string): string | null {
         const summary =
           line.length <= SLIM_SUMMARY_ELIDE_CHARS
             ? line
-            : `${line.slice(0, SLIM_SUMMARY_ELIDE_CHARS - 1).trimEnd()}…`;
+            : `${line.slice(0, SLIM_SUMMARY_ELIDE_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
         // V8 can retain the full tool output behind a short sliced string.
         // Join a tiny character array so the returned preview owns its bytes.
         return Array.from(summary).join("");

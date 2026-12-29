@@ -88,3 +88,10 @@ fn classify_task_agent_kind_is_a_denylist_and_nesting_flips_it() {
     assert_eq!(classify(None, Some("a1")), TaskAgentKind::Background);
     assert_eq!(classify(None, None), TaskAgentKind::Agent);
 }
+
+/// a scheduled prompt's preview is cut before an emoji, never through it
+#[test]
+fn a_scheduled_prompts_preview_is_cut_before_an_emoji() {
+    let prompt: ScheduledPrompt = serde_json::from_value(json!({ "id": "p", "input": format!("{}🙂 more text", "x".repeat(279)) })).unwrap();
+    assert_eq!(scheduled_prompt_view(&prompt).preview, "x".repeat(279));
+}

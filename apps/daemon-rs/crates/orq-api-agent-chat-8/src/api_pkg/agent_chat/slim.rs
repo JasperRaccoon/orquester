@@ -78,8 +78,8 @@ fn keep(target: &mut Map<String, Value>, source: &Map<String, Value>, key: &str)
     }
 }
 
-/// Summarise tool text output to its first meaningful line, elided at [`SLIM_SUMMARY_ELIDE_CHARS`], or `"N lines"` when no
-/// single line is renderable.
+/// Summarise tool text output to its first meaningful line, elided at [`SLIM_SUMMARY_ELIDE_CHARS`] on a whole character, or
+/// `"N lines"` when no single line is renderable.
 fn summarize_tool_text_output(value: &str) -> Option<String> {
     let mut meaningful_line_count = 0;
     for line in value.split('\n') {
@@ -93,7 +93,7 @@ fn summarize_tool_text_output(value: &str) -> Option<String> {
             return Some(if rt::str16::len(line) <= SLIM_SUMMARY_ELIDE_CHARS {
                 line.to_owned()
             } else {
-                format!("{}…", rt::str16::trim_end(&rt::str16::slice(line, 0, SLIM_SUMMARY_ELIDE_CHARS as i64 - 1)))
+                format!("{}…", rt::str16::trim_end(&line[..rt::str16::byte_index(line, SLIM_SUMMARY_ELIDE_CHARS - 1)]))
             });
         }
     }

@@ -125,14 +125,26 @@ test("a shell's exit code folds as any integer", () => {
 
 test("duplicate terminal events are idempotent: timestamps do not slide", () => {
   resetActivityIds();
+  const started = activity("task.started", agentTask("t1"));
+  const first = activity("task.completed", agentTask("t1", { status: "completed", summary: "first" }));
   const agents = foldSubagentActivities([
-    activity("task.started", agentTask("t1")),
-    activity("task.completed", agentTask("t1", { status: "completed", summary: "first" })),
+    started,
+    first,
     activity("task.completed", agentTask("t1", { status: "failed", summary: "second" }))
   ]);
   const agent = byId(agents, "t1");
   assert.equal(agent.status, "completed");
   assert.equal(agent.result, "first", "duplicate completions keep the FIRST result");
+  assert.equal(agent.completedAt, first.createdAt);
+});
+
+test("a long result is cut before an emoji, never through it", () => {
+  resetActivityIds();
+  const agents = foldSubagentActivities([
+    activity("task.started", agentTask("t1")),
+    activity("task.completed", agentTask("t1", { status: "completed", summary: `${"x".repeat(178)}🙂 more text` }))
+  ]);
+  assert.equal(byId(agents, "t1").result, `${"x".repeat(178)}…`);
 });
 
 test("a completion after a terminal task.updated still enriches result and usage", () => {
@@ -270,8 +282,10 @@ test("background rows join the roster, stamped agentKind background", () => {
 
 test("an unstamped row is background, and a later agent stamp promotes it", () => {
   resetActivityIds();
+  const unstamped = activity("task.started", { taskId: "t1" });
+  assert.equal(byId(foldSubagentActivities([unstamped]), "t1").agentKind, "background");
   const agents = foldSubagentActivities([
-    activity("task.started", { taskId: "t1" }),
+    unstamped,
     activity("task.progress", agentTask("t1", { summary: "now known to be an agent" }))
   ]);
   assert.equal(byId(agents, "t1").agentKind, "agent");
@@ -508,9 +522,6 @@ test("counts split waiting and idle out of running and settled", () => {
 });
 
 test("the cap evicts by rank but returns survivors in first-seen order", () => {
-  // the ranked array was returned as the roster, so crossing 100 rows
-  // reordered every surviving row (settled ones came back newest-first) —
-  // against "without reshuffling rows that stay visible".
   resetActivityIds();
   const rows = [];
   for (let i = 0; i < 120; i += 1) {
@@ -534,15 +545,10 @@ test("the cap evicts by rank but returns survivors in first-seen order", () => {
 });
 
 test("a resume reopens even when the NEW run's in-place progress row precedes the OLD run's terminal row", () => {
-  // Owner incident 2026-09-23: a deploy restarted the host under three running
-  // subagents; the resumed CLI reported each as `stopped` ("didn't finish
-  // before the previous session ended"), the agent relaunched them under the
-  // SAME task ids, and the roster kept every one `interrupted` for the rest of
-  // the thread's life. Progress rows carry STABLE ids (`task-progress:…`,
-  // `task-usage:…`) and are replaced in place, so in list order the relaunched
-  // run's progress row — already naming the NEW launching call — sits BEFORE
-  // the old run's `stopped` row. Reading the launching call off every task row
-  // therefore saw "no change" when the resume's start row arrived.
+  // Progress rows carry STABLE ids (`task-progress:…`, `task-usage:…`) and are
+  // replaced in place, so in list order the relaunched run's progress row —
+  // already naming the NEW launching call — sits BEFORE the old run's `stopped`
+  // row. The launching call is therefore read off start rows only.
   resetActivityIds();
   const agents = foldSubagentActivities([
     activity("task.started", agentTask("t1", { title: "Backend", toolUseId: "toolu_old" })),

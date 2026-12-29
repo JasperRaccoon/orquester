@@ -173,14 +173,28 @@ fn a_shells_exit_code_folds_as_any_integer() {
 #[test]
 fn duplicate_terminal_events_are_idempotent() {
     reset_activity_ids();
+    let started = activity("task.started", agent_task("t1", json!({})));
+    let first = activity("task.completed", agent_task("t1", json!({ "status": "completed", "summary": "first" })));
     let agents = fold(&[
-        activity("task.started", agent_task("t1", json!({}))),
-        activity("task.completed", agent_task("t1", json!({ "status": "completed", "summary": "first" }))),
+        started,
+        first.clone(),
         activity("task.completed", agent_task("t1", json!({ "status": "failed", "summary": "second" }))),
     ]);
     let agent = by_id(&agents, "t1");
     assert_eq!(agent.status, Status::Completed);
     assert_eq!(agent.result.as_deref(), Some("first"), "duplicate completions keep the FIRST result");
+    assert_eq!(agent.completed_at.as_ref(), Some(&first.created_at));
+}
+
+/// a long result is cut before an emoji, never through it
+#[test]
+fn a_long_result_is_cut_before_an_emoji() {
+    reset_activity_ids();
+    let agents = fold(&[
+        activity("task.started", agent_task("t1", json!({}))),
+        activity("task.completed", agent_task("t1", json!({ "status": "completed", "summary": format!("{}🙂 more text", "x".repeat(178)) }))),
+    ]);
+    assert_eq!(by_id(&agents, "t1").result, Some(format!("{}…", "x".repeat(178))));
 }
 
 /// a completion after a terminal task.updated still enriches result and usage
@@ -591,8 +605,8 @@ fn the_cap_evicts_by_rank_and_keeps_first_seen_order() {
 #[test]
 fn a_resume_reopens_past_an_in_place_progress_row() {
     // Progress rows carry STABLE ids (`task-progress:…`, `task-usage:…`) and are replaced in place, so in list order the
-    // relaunched run's progress row, already naming the NEW launching call, sits BEFORE the old run's `stopped` row. Reading the
-    // launching call off every task row therefore saw "no change" when the resume's start row arrived.
+    // relaunched run's progress row, already naming the NEW launching call, sits BEFORE the old run's `stopped` row. The
+    // launching call is therefore read off start rows only.
     reset_activity_ids();
     let agents = fold(&[
         activity("task.started", agent_task("t1", json!({ "title": "Backend", "toolUseId": "toolu_old" }))),

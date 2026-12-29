@@ -12,9 +12,9 @@
  * - when the session is not live, every still-**active** row becomes
  *   `interrupted`, while an `idle` row is left alone (a resumable child stays
  *   resumable);
- * - the roster is capped at {@link ROSTER_LIMIT}, evicting live rows last and
- *   newest-settled first, and updates must **never reshuffle rows that remain
- *   visible**.
+ * - the roster is capped at {@link ROSTER_LIMIT}, evicting the oldest-settled
+ *   rows first and live rows last, and updates must **never reshuffle rows that
+ *   remain visible**.
  *
  * **Differs from T3 in one deliberate way.** T3 drops background rows
  * from the roster entirely ("a 'Run 12s stall' shell is not a subagent") and
@@ -51,7 +51,9 @@ function isActive(status: RuntimeSubagentStatus): boolean {
 }
 
 function bounded(value: string): string {
-  return value.length <= SUMMARY_CHAR_LIMIT ? value : `${value.slice(0, SUMMARY_CHAR_LIMIT - 1)}…`;
+  if (value.length <= SUMMARY_CHAR_LIMIT) return value;
+  // Never half a surrogate pair before the ellipsis.
+  return `${value.slice(0, SUMMARY_CHAR_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
 /** Appends to the ring buffer, deduping consecutive identical summaries. */
@@ -82,6 +84,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** Every count of a {@link SubagentUsage} a provider may leave out. */
+const USAGE_PARTS = ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "toolUses", "durationMs"] as const;
+
 function asUsage(value: unknown): SubagentUsage | undefined {
   const record = asRecord(value);
   if (!record) {
@@ -92,18 +97,10 @@ function asUsage(value: unknown): SubagentUsage | undefined {
     return undefined;
   }
   const usage: SubagentUsage = { totalTokens };
-  const inputTokens = asCount(record.inputTokens);
-  if (inputTokens !== undefined) usage.inputTokens = inputTokens;
-  const cachedInputTokens = asCount(record.cachedInputTokens);
-  if (cachedInputTokens !== undefined) usage.cachedInputTokens = cachedInputTokens;
-  const outputTokens = asCount(record.outputTokens);
-  if (outputTokens !== undefined) usage.outputTokens = outputTokens;
-  const reasoningOutputTokens = asCount(record.reasoningOutputTokens);
-  if (reasoningOutputTokens !== undefined) usage.reasoningOutputTokens = reasoningOutputTokens;
-  const toolUses = asCount(record.toolUses);
-  if (toolUses !== undefined) usage.toolUses = toolUses;
-  const durationMs = asCount(record.durationMs);
-  if (durationMs !== undefined) usage.durationMs = durationMs;
+  for (const key of USAGE_PARTS) {
+    const value = asCount(record[key]);
+    if (value !== undefined) usage[key] = value;
+  }
   return usage;
 }
 
@@ -125,21 +122,10 @@ function mergeUsageMax(
   const merged: SubagentUsage = {
     totalTokens: Math.max(current.totalTokens, incoming.totalTokens)
   };
-  const inputTokens = pick(current.inputTokens, incoming.inputTokens);
-  if (inputTokens !== undefined) merged.inputTokens = inputTokens;
-  const cachedInputTokens = pick(current.cachedInputTokens, incoming.cachedInputTokens);
-  if (cachedInputTokens !== undefined) merged.cachedInputTokens = cachedInputTokens;
-  const outputTokens = pick(current.outputTokens, incoming.outputTokens);
-  if (outputTokens !== undefined) merged.outputTokens = outputTokens;
-  const reasoningOutputTokens = pick(
-    current.reasoningOutputTokens,
-    incoming.reasoningOutputTokens
-  );
-  if (reasoningOutputTokens !== undefined) merged.reasoningOutputTokens = reasoningOutputTokens;
-  const toolUses = pick(current.toolUses, incoming.toolUses);
-  if (toolUses !== undefined) merged.toolUses = toolUses;
-  const durationMs = pick(current.durationMs, incoming.durationMs);
-  if (durationMs !== undefined) merged.durationMs = durationMs;
+  for (const key of USAGE_PARTS) {
+    const value = pick(current[key], incoming[key]);
+    if (value !== undefined) merged[key] = value;
+  }
   return merged;
 }
 
@@ -306,7 +292,7 @@ function fillMetadata(agent: MutableAgent, payload: Record<string, unknown>): vo
       }
     }
     if (phases.length > 0) {
-      agent.phases = phases.slice().sort((a, b) => a.index - b.index);
+      agent.phases = phases.sort((a, b) => a.index - b.index);
     }
   }
   const runHandlesRecord = asRecord(payload.runHandles);
@@ -434,8 +420,7 @@ interface TaskCursor {
    * order a progress row of the relaunched run — already naming the NEW call
    * — sits BEFORE the killed run's terminal row; reading the call off it made
    * the resume's start row look unchanged, and the row stayed `interrupted`
-   * for as long as the agent worked (owner incident 2026-09-23: a host
-   * restart under three running subagents, all relaunched by the agent).
+   * for as long as the agent worked.
    */
   lastToolUseId: string | undefined;
   /**
@@ -486,21 +471,16 @@ function applyTaskRow(
       // task first seen via a terminal `task.updated` has zero activations
       // but is still settled.
       //
-      // EXCEPT a resume. Claude resumes a subagent under the SAME task id
-      // (owner incident 2026-09-22: two agents cut by a rate limit, resumed,
-      // one of them finished — and the roster read "failed" for both until
-      // the tab was closed, because the first terminal write had won). The
+      // EXCEPT a resume. Claude resumes a subagent under the SAME task id. The
       // resume's start row names a NEW launching tool call, a late delivery
       // of the old run names the old one, so a changed `toolUseId` reopens
       // the row as a new activation and an unchanged one does not.
-      //
       //
       // And a start row naming a call when the list holds NO start of the
       // task: the list began after the launch (a Claude session imported past
       // its compaction opens with the resumed CLI's `stopped` notice for an
       // agent launched before it), so there is no old run's start for this
-      // row to be a late delivery of. The roster read 4 of 5 revived agents
-      // as working and the fifth `interrupted` for as long as it ran.
+      // row to be a late delivery of.
       const toolUseId = asString(payload.toolUseId);
       const previousToolUseId = cursor.lastToolUseId;
       const resumed =
@@ -654,9 +634,7 @@ function applyTaskRow(
  *
  * It is a fresh {@link RosterEngine} read once, so the engine's invariant —
  * an engine's roster is this fold of the list it stands for — holds by
- * construction for a fresh engine, and the incremental paths are
- * property-tested against
- * it.
+ * construction for a fresh engine.
  */
 export function foldSubagentActivities(
   activities: readonly ThreadActivityItem[],
@@ -877,7 +855,6 @@ export function rosterEngineReplace(
   previous: ThreadActivityItem,
   next: ThreadActivityItem
 ): RosterEngine | null {
-  if (!isObject(previous) || !isObject(next)) return null;
   const taskId = rosterTaskId(previous);
   const nextTaskId = rosterTaskId(next);
   if (taskId === undefined && nextTaskId === undefined) return engine;
@@ -901,10 +878,6 @@ export function rosterEngineReplace(
   // because a wrong ordinal would reorder the roster silently.
   if ((cursor.agent === null) !== (task.agent === null)) return null;
   return withTaskFold(state, task, taskId, rows, cursor);
-}
-
-function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null;
 }
 
 /** A task's fold from scratch: its rows, in list order, through {@link applyTaskRow}. */
@@ -998,11 +971,8 @@ export function rosterFromEngine(
     for (let r = 0; r < ROSTER_LIMIT; r += 1) keep[ranked[r]] = 1;
   }
 
-  // The rank decides WHICH rows survive; the original insertion order decides
-  // the order they come back in. Returning the ranked array reordered every
-  // surviving row the moment a thread crossed 100 agents — settled rows came
-  // back newest-first — which is exactly the "never reshuffle rows that stay
-  // visible" rule.
+  // The rank decides WHICH rows survive; insertion order decides the order
+  // they come back in, so visible rows are never reshuffled.
   const roster: RuntimeSubagent[] = [];
   for (let i = 0; i < count; i += 1) {
     if (keep !== null && keep[i] === 0) continue;
@@ -1136,7 +1106,6 @@ export function deriveAgentPanelModel(input: {
 
   const workflows = source
     .filter((agent) => agent.kind === "workflow")
-    .slice()
     .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id));
   const workflowIds = new Set(workflows.map((workflow) => workflow.id));
   const members = new Map<string, RuntimeSubagent[]>();
@@ -1179,7 +1148,6 @@ export function deriveAgentPanelModel(input: {
     const phases = knownPhases.map((phase) => {
       const phaseMembers = workflowMembers
         .filter((member) => member.phaseIndex === phase.index)
-        .slice()
         .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
       // Idle members count as active for phase liveness: a resumable child has
       // not finished the phase.
@@ -1202,7 +1170,6 @@ export function deriveAgentPanelModel(input: {
     // because its phase row was lost.
     const unphasedMembers = workflowMembers
       .filter((member) => member.phaseIndex === null || !knownPhaseIndices.has(member.phaseIndex))
-      .slice()
       .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
 
     return { workflow, phases, unphasedMembers };
@@ -1234,9 +1201,7 @@ export function deriveAgentPanelModel(input: {
     workflows: workflowGroups,
     // Updates and the >100-agent retention ranking must never reshuffle rows
     // that remain visible, so the display order is first-seen, never status.
-    directAgents: direct
-      .slice()
-      .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id)),
+    directAgents: direct.sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id)),
     runningCount,
     waitingCount,
     idleCount,

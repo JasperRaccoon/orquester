@@ -20,7 +20,11 @@ fn a_non_record_payload_passes_through() {
 /// wire command output keeps the first meaningful line, elided at 84
 #[test]
 fn command_output_keeps_the_first_meaningful_line() {
-    for (output, expected) in [("   \n\n  first line  \nsecond".to_owned(), "first line".to_owned()), ("x".repeat(200), format!("{}…", "x".repeat(83)))] {
+    for (output, expected) in [
+        ("   \n\n  first line  \nsecond".to_owned(), "first line".to_owned()),
+        ("x".repeat(200), format!("{}…", "x".repeat(83))),
+        (format!("{}🙂 more text", "x".repeat(82)), format!("{}…", "x".repeat(82))),
+    ] {
         assert_eq!(slim(json!({ "data": { "rawOutput": output } }))["data"]["rawOutput"], json!({ "content": expected }));
     }
 }
