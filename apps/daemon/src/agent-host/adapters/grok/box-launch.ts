@@ -26,7 +26,6 @@
  */
 
 import { readFile } from "node:fs/promises";
-
 import { isAbsolute, join } from "node:path";
 
 import { boxToHostPath } from "@orquester/api";
