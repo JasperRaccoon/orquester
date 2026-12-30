@@ -182,6 +182,7 @@ import type { ActivityCause } from "./ansi-activity";
 import { TodoError, TodoListManager } from "./todos";
 import { RecentProjectsService, describeProjectPath } from "./recent-projects";
 import { SavedPromptsService, publishSavedPromptEvents, registerSavedPromptRoutes } from "./saved-prompts.ts";
+import { ComposerDraftsService, publishComposerDraftEvents, registerComposerDraftRoutes } from "./composer-drafts.ts";
 import { RepoIdentitiesService, publishRepoIdentityEvents } from "./repo-identities/service.ts";
 import { registerRepoIdentityRoutes } from "./repo-identities/routes.ts";
 import { GitHubLinkPreviewService } from "./github-links/service.ts";
@@ -341,6 +342,7 @@ import {
   repoIdentitiesPath,
   resolveDaemonPaths,
   savedPromptsPath,
+  composerDraftsPath,
   sessionsIndexPath,
   workflowRunsDir,
   workflowSecretsPath,
@@ -428,6 +430,8 @@ interface ResolvedPaths {
   recentProjectsFile: string;
   /** <appdir>/daemon/saved-prompts.json — the shared saved-prompt library. */
   savedPromptsFile: string;
+  /** <appdir>/daemon/composer-drafts.json — what each chat's composer holds unsent. */
+  composerDraftsFile: string;
   /** <appdir>/daemon/workflows.json — automated workflow definitions. */
   workflowsFile: string;
   /** <appdir>/daemon/workflow-state.json — schedule/git cursors, account cooldowns. */
@@ -582,6 +586,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     todosIndexFile: todosIndexPath(paths.baseDir),
     recentProjectsFile: recentProjectsPath(paths.baseDir),
     savedPromptsFile: savedPromptsPath(paths.baseDir),
+    composerDraftsFile: composerDraftsPath(paths.baseDir),
     workflowsFile: workflowsPath(paths.baseDir),
     workflowStateFile: workflowStatePath(paths.baseDir),
     workflowSecretsFile: workflowSecretsPath(paths.baseDir),
@@ -926,6 +931,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   await savedPrompts.load();
+  const composerDrafts = new ComposerDraftsService(resolved.composerDraftsFile);
+  await composerDrafts.load();
   // Repo identities (a label and icon per git repo). A file it cannot read
   // is moved aside, never written over; unreferenced icon files are swept.
   const repoIdentities = new RepoIdentitiesService({
@@ -1362,6 +1369,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   // Saved prompts → event bus (channel "saved-prompts"): every change, cascades
   // included, as `savedPrompt.upserted` (the whole prompt) / `savedPrompt.deleted`.
   publishSavedPromptEvents(savedPrompts, broadcaster);
+  publishComposerDraftEvents(composerDrafts, broadcaster);
   // Repo identities → event bus (channel "repo-identities"), `repoIdentity.changed`.
   publishRepoIdentityEvents(repoIdentities, broadcaster);
 
@@ -1795,7 +1803,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     authSessions,
     secondFactor,
     secretRequests,
-    registry, sessions, grokDeviceLink, codexDeviceLink, claudeOAuthLink, accounts, git, gitWatcher, todos, recentProjects, savedPrompts, repoIdentities, githubLinks, usage, usageTokens, chatThreadUsage, usagePricing, usageHistory, subagentCacheTtl, push, broadcaster, agentAccounts, browsers, urlWatcher, agentChat,
+    registry, sessions, grokDeviceLink, codexDeviceLink, claudeOAuthLink, accounts, git, gitWatcher, todos, recentProjects, savedPrompts, composerDrafts, repoIdentities, githubLinks, usage, usageTokens, chatThreadUsage, usagePricing, usageHistory, subagentCacheTtl, push, broadcaster, agentAccounts, browsers, urlWatcher, agentChat,
     plugins,
     secretFiles,
     secrets,
@@ -1847,6 +1855,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     });
   };
   onChatClosed((id) => agentToolsRuntime.threadClosed(id));
+  onChatClosed((id) => composerDrafts.delete(id));
   services.agentToolsRuntime = agentToolsRuntime;
   // The catalog executor (both transports) asks THIS port for cards and grants. Before this runs
   // no transport serves yet; after the disconnect at stop, cards are refused. Every chat tool is on
@@ -2149,6 +2158,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     clearTimeout(liveRecompute);
     await usageState.flush();
     await usageHistory.flush();
+    await composerDrafts.flush();
     // Workflows first: the engine stops its timers, triggers and sweepers (never a sandbox child —
     // those are detached and survive), then every workflow store's write chain is flushed.
     // Both are fast; the 3 s backstop in cli.ts bounds them regardless.
@@ -2297,6 +2307,7 @@ interface Services {
   recentProjects: RecentProjectsService;
   /** Daemon-owned saved-prompt library (the right rail), shared by every client. */
   savedPrompts: SavedPromptsService;
+  composerDrafts: ComposerDraftsService;
   /** Daemon-owned repo identities (a label and icon per git repo), shared by every client. */
   repoIdentities: RepoIdentitiesService;
   /** GitHub link previews for the chat's link pills. */
@@ -5148,6 +5159,7 @@ export function createServer(
     workspacesDir: () => resolved.workspacesDir
   });
   registerTodoToggleRoute(app, todos);
+  registerComposerDraftRoutes(app, { service: services.composerDrafts, isChatSession: (id) => services.agentChat.chat.has(id) });
 
   // Repo identities. Both transports; the bearer hook gates HTTP like every
   // /api route — no ?token= exemption (clients fetch icon bytes with auth).

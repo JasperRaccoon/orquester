@@ -113,6 +113,15 @@ export interface ComposerHandle {
    * empty or too long. Absent on a handle that takes no quotes.
    */
   addQuote?: (text: string) => ComposerQuoteResult;
+  /** For `draft-sync.ts`, which shares the draft between devices. */
+  sync?: {
+    /** An IME composition is open: the text must not change under it. */
+    composing: () => boolean;
+    /** Save what the live draft holds that the persisted one lacks, now. */
+    flush: () => void;
+    /** Show `draft`, just persisted, instead; uploads in flight and the caret stay. */
+    replace: (draft: ComposerDraft) => void;
+  };
 }
 
 /** What quoting into a composer did: added, or why not. */

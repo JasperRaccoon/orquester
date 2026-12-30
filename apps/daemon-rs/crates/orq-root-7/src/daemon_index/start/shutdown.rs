@@ -29,6 +29,7 @@ use orq_machines_1::machines::wiring::DaemonMachines;
 use orq_root_2::browsers::BrowserManager;
 use orq_root_2::usage_history::UsageHistory;
 use orq_root_3::broadcaster::{Broadcaster, Sink};
+use orq_root_3::composer_drafts::ComposerDraftsService;
 use orq_root_3::git::GitWatcher;
 use orq_root_3::speech::engine::SpeechEngine;
 use orq_root_4::agent_accounts::AgentAccountsService;
@@ -59,6 +60,7 @@ pub(super) struct Shutdown {
     pub live_recompute: Rc<RefCell<Option<Timer>>>,
     pub usage_state: Rc<UsageStateFile>,
     pub usage_history: Rc<UsageHistory>,
+    pub composer_drafts: Rc<ComposerDraftsService>,
     pub workflow_daemon: Rc<WorkflowDaemon>,
     pub workflows: Rc<WorkflowService>,
     pub workflow_secrets: Rc<WorkflowSecretsService>,
@@ -116,6 +118,7 @@ impl Shutdown {
         }
         self.usage_state.flush().await;
         self.usage_history.flush().await;
+        self.composer_drafts.flush().await;
         // Workflows first: the engine stops its timers, triggers and sweepers (never a sandbox child: those are detached and survive), then
         // every workflow store's write chain is flushed.
         if let Err(error) = self.workflow_daemon.stop().await {

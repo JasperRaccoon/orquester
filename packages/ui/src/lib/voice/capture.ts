@@ -1,4 +1,4 @@
-import { SPEECH_MAX_SECONDS, SPEECH_RATE } from "@orquester/api";
+import { SPEECH_RATE } from "@orquester/api";
 import type { VoicePreferences } from "./preferences";
 
 export function microphoneProblem() {
@@ -23,7 +23,7 @@ export interface CaptureEvents {
 export function captureVoice(
   { microphone, echoCancellation }: Pick<VoicePreferences, "microphone" | "echoCancellation">,
   events: CaptureEvents,
-  limitSeconds = SPEECH_MAX_SECONDS
+  limitSeconds: number
 ) {
   const context = new AudioContext();
   let stream: MediaStream | undefined;

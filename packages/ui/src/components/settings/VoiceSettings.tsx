@@ -18,6 +18,9 @@ const MODEL_NOTE: Partial<Record<string, string>> = { nemotron: "live", turbo: "
 const shortcutOptions = [
   { value: "auto", label: "Auto" }, { value: "hold", label: "Hold" }, { value: "toggle", label: "Toggle" }
 ] as const;
+const audioFileOptions = [
+  { value: "ask", label: "Ask" }, { value: "transcribe", label: "Transcribe" }, { value: "attach", label: "Attach" }
+] as const;
 const names = new Intl.DisplayNames(["en"], { type: "language" });
 
 export function VoiceSettings() {
@@ -45,7 +48,7 @@ export function VoiceSettings() {
           label="Dictate in chat"
           name="Microphone in chat"
           description="A microphone beside the message box. Stop to review the text, Send to send it, Esc to discard."
-          details={<p>Up to five minutes at a time. Your server transcribes the audio and then discards it.</p>}
+          details={<p>Up to half an hour at a time, and you can leave the chat meanwhile. Your server transcribes the audio and then discards it; this device keeps a copy only until the text arrives.</p>}
           checked={prefs.enabled}
           onChange={(enabled) => change({ enabled })}
         />
@@ -124,6 +127,18 @@ export function VoiceSettings() {
 
       {prefs.enabled && (
         <SettingsSection title="Transcript" scope="device">
+          <SettingRow
+            label="Audio files"
+            description="What happens to a voice note or another audio file you put in a message."
+          >
+            <Segmented
+              wrap
+              label="Audio files"
+              options={audioFileOptions}
+              value={prefs.audioFiles}
+              onChange={(audioFiles) => change({ audioFiles })}
+            />
+          </SettingRow>
           <SettingRow
             label="Dictionary"
             htmlFor="voice-dictionary"

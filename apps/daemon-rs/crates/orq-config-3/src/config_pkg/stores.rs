@@ -1,5 +1,5 @@
-//! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
-//! `saved-prompts.json` and `push.json`.
+//! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `composer-drafts.json`,
+//! `recent-projects.json`, `saved-prompts.json` and `push.json`.
 use orq_config_1::config_pkg::records::{iso_datetime, read_record_store, read_records, with_canonical_repo_keys};
 use indexmap::IndexMap;
 use rt::json::{self, Value};
@@ -413,6 +413,68 @@ pub fn parse_todos_config(raw: &Value) -> rt::Result<TodosFile> {
     let (todos, rejected, extra) =
         read_record_store(raw, "todos", "todos", &TODO_RECORD_SCHEMA, |record: &TodoRecord| ids.insert(record.id.clone()))?;
     Ok(TodosFile { version: 1, todos, rejected, extra })
+}
+
+// composer-drafts.json: what each chat's composer holds unsent, one record per chat.
+
+zod::schema! {
+    pub static COMPOSER_DRAFT_RECORD_SCHEMA = z::object([
+        ("sessionId", z::string().min(1)),
+        ("revision", z::number().int().positive()),
+        ("text", z::string()),
+        ("attachments", z::array(z::object([("type", z::string()), ("id", z::string()), ("name", z::string())]).passthrough()).default(json!([]))),
+        ("quotes", z::array(z::object([("id", z::string()), ("text", z::string())]).passthrough()).default(json!([]))),
+        ("updatedAt", z::string()),
+        ("clientId", z::string().default("")),
+    ])
+    .passthrough();
+}
+
+/// A passage quoted from the agent's replies.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct ComposerDraftQuote {
+    pub id: String,
+    pub text: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// One chat's draft.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredComposerDraft {
+    pub session_id: String,
+    #[serde(with = "rt::serde_ext::int")]
+    pub revision: i64,
+    pub text: String,
+    /// Each at least `{ type, id, name }`, as written.
+    pub attachments: Vec<Value>,
+    pub quotes: Vec<ComposerDraftQuote>,
+    pub updated_at: String,
+    pub client_id: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// A read `composer-drafts.json`: the drafts, plus what this build cannot use, kept verbatim so every rewrite puts it back.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ComposerDraftsFile {
+    /// Always 1.
+    pub version: i64,
+    pub drafts: Vec<StoredComposerDraft>,
+    pub rejected: Vec<Value>,
+    pub extra: Map,
+}
+
+/// Entry-wise tolerant, like [`parse_todos_config`].
+pub fn parse_composer_drafts_file(raw: &Value) -> rt::Result<ComposerDraftsFile> {
+    let mut ids = HashSet::new();
+    let (drafts, rejected, extra) = read_record_store(raw, "composer-drafts", "drafts", &COMPOSER_DRAFT_RECORD_SCHEMA, |record: &StoredComposerDraft| {
+        ids.insert(record.session_id.clone())
+    })?;
+    Ok(ComposerDraftsFile { version: 1, drafts, rejected, extra })
 }
 
 // recent-projects.json: the daemon-owned "recently interacted with" list. The filesystem stays the source of truth for which

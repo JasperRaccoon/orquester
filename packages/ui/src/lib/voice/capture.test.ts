@@ -24,7 +24,7 @@ test("dictation requests echo cancellation only when explicitly enabled", t => {
   for (const stored of [{ microphone: "usb" }, { echoCancellation: true }, { echoCancellation: "false" }]) {
     captureVoice(readVoicePreferences(stored), {
       started() {}, level() {}, frame() {}, stopped() {}, error: assert.fail
-    }).close();
+    }, 10).close();
   }
   assert.deepEqual(requests.map(audio => audio.echoCancellation), [false, true, false]);
   assert.deepEqual(requests[0].deviceId, { ideal: "usb" });

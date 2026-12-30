@@ -109,6 +109,7 @@ use orq_root_2::usage_chat_threads::{ChatThreadUsageScanner, ChatThreadUsageScan
 use orq_root_2::usage_history::{UsageHistory, UsageHistoryOptions};
 use orq_root_2::usage_tokens::{AccountHome, TranscriptAgent, UsageTokensScanner, UsageTokensScannerOptions};
 use orq_root_3::broadcaster::{Broadcaster, EventPublisher, sink};
+use orq_root_3::composer_drafts::{ComposerDraftsService, publish_composer_draft_events};
 use orq_root_3::git::{GitService, GitServiceOptions, GitWatcher};
 use orq_root_3::recent_projects::{RecentProjectsService, describe_project_path};
 use orq_root_3::saved_prompts::{SavedPromptsService, SavedPromptsServiceOptions, publish_saved_prompt_events};
@@ -247,6 +248,7 @@ fn resolved_paths(paths: &DaemonPaths, config: &DaemonConfig) -> ResolvedPaths {
         todos_index_file: config_pkg::todos_index_path(base),
         recent_projects_file: config_pkg::recent_projects_path(base),
         saved_prompts_file: config_pkg::saved_prompts_path(base),
+        composer_drafts_file: config_pkg::composer_drafts_path(base),
         workflows_file: config_pkg::workflows_path(base),
         workflow_state_file: config_pkg::workflow_state_path(base),
         workflow_secrets_file: config_pkg::workflow_secrets_path(base),
@@ -857,6 +859,8 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         logger: Some(logger.clone()),
     });
     saved_prompts.load().await;
+    let composer_drafts = ComposerDraftsService::new(resolved.composer_drafts_file.clone(), Some(logger.clone()));
+    composer_drafts.load().await;
     // Repo identities: a file it cannot read is moved aside, never written over; unreferenced icon files are swept.
     let repo_identities = RepoIdentitiesService::new(RepoIdentitiesServiceOptions {
         file: config_pkg::repo_identities_path(&base),
@@ -1129,6 +1133,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     // The whole list (short, capped at 30): a client just replaces its copy.
     forward(&recent_projects.lifecycle.changed, &broadcaster, "projects", "recentProjects.changed");
     publish_saved_prompt_events(&saved_prompts, publisher.clone());
+    publish_composer_draft_events(&composer_drafts, publisher.clone());
     publish_repo_identity_events(&repo_identities, publisher.clone());
 
     // Settings → Agent config: the manager of each agent CLI's own global config. Built here, after `registry.init()` (an adapter takes its
@@ -1730,6 +1735,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         todos: Some(todos),
         recent_projects: Some(recent_projects),
         saved_prompts: Some(saved_prompts),
+        composer_drafts: Some(composer_drafts.clone()),
         repo_identities: Some(repo_identities),
         github_links: Some(github_links),
         usage: Some(usage.clone()),
@@ -1822,6 +1828,8 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
     {
         let runtime = agent_tools_runtime.clone();
         on_chat_closed(Box::new(move |id| runtime.thread_closed(id)));
+        let drafts = composer_drafts.clone();
+        on_chat_closed(Box::new(move |id| drafts.delete(id)));
     }
     *services.agent_tools_runtime.borrow_mut() = Some(agent_tools_runtime.clone());
     // The catalog executor (both transports) asks THIS port for cards and grants. Before this runs no transport serves yet; after the
@@ -2157,6 +2165,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         live_recompute,
         usage_state,
         usage_history,
+        composer_drafts,
         workflow_daemon,
         workflows,
         workflow_secrets,

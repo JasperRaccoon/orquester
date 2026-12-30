@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn";
 import { useAppStore } from "../../store/app";
 import { AgentAuthErrorToast } from "./AgentAuthErrorToast";
 import { ConnectionStatusToast } from "./ConnectionStatusToast";
+import { DictationToasts } from "./DictationToasts";
 import { NoticeToast } from "./NoticeToast";
 import { ResumeErrorToast } from "./ResumeErrorToast";
 import { UpdateAvailableToast } from "./UpdateAvailableToast";
@@ -48,7 +49,8 @@ function usePaneBox(): PaneBox | null {
  *
  * Order is by urgency: transport trouble first (it explains why the others may
  * be failing), then a refused resume, then the agent-auth failure (every turn
- * on that thread will fail until it is fixed), then a finished workflow run,
+ * on that thread will fail until it is fixed), then a dictation whose chat is
+ * not on screen, then a finished workflow run,
  * then plain notices, then an out-of-date server.
  *
  * The column lives in the main pane's top corner, measured rather than guessed:
@@ -84,6 +86,7 @@ export const ToastStack: React.FC = () => {
       <ConnectionStatusToast />
       <ResumeErrorToast />
       <AgentAuthErrorToast />
+      <DictationToasts />
       <WorkflowRunToast />
       <NoticeToast />
       <UpdateAvailableToast />

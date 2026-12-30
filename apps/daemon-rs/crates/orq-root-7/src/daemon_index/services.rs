@@ -57,6 +57,7 @@ use orq_root_2::usage_history::UsageHistory;
 use orq_root_2::usage_records::UsageRecordSource;
 use orq_root_2::usage_tokens::UsageTokensScanner;
 use orq_root_3::broadcaster::{Broadcaster, Sink};
+use orq_root_3::composer_drafts::ComposerDraftsService;
 use orq_root_3::git::{GitService, GitWatcher};
 use orq_root_3::recent_projects::RecentProjectsService;
 use orq_root_3::saved_prompts::SavedPromptsService;
@@ -121,6 +122,7 @@ pub struct Services {
     pub todos: Option<Rc<dyn TodoLists>>,
     pub recent_projects: Option<Rc<RecentProjectsService>>,
     pub saved_prompts: Option<Rc<SavedPromptsService>>,
+    pub composer_drafts: Option<Rc<ComposerDraftsService>>,
     /// A label and icon per git repo.
     pub repo_identities: Option<Rc<RepoIdentitiesService>>,
     /// GitHub link previews for the chat's link pills.

@@ -2,6 +2,7 @@
 
 import type { AttachmentRef, ComposerContextRecord } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
+import { listenerSet } from "../listeners";
 
 // Drafts
 // ---------------------------------------------------------------------------
@@ -57,7 +58,7 @@ export const MAX_COMPOSER_QUOTE_CHARS = 50_000;
 
 export const EMPTY_DRAFT: ComposerDraft = { text: "", attachments: [] };
 
-function draftIsEmpty(draft: ComposerDraft): boolean {
+export function draftIsEmpty(draft: ComposerDraft): boolean {
   return (
     draft.text.trim().length === 0 &&
     draft.attachments.length === 0 &&
@@ -84,6 +85,9 @@ function normalisePersistedAttachment(ref: AttachmentRef): AttachmentRef {
   const { path: _dropped, ...rest } = ref;
   return rest;
 }
+
+/** Every write of a thread's draft on this device; `draft-sync.ts` carries it to the others. */
+export const draftWrites = listenerSet<[sessionId: string, draft: ComposerDraft]>();
 
 /** Where every thread's draft is stored (`localStorage`). */
 export const DRAFTS_KEY = "orquester:agent-chat-drafts";

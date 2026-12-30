@@ -60,6 +60,7 @@ import type {
   RememberedTimelinePosition
 } from "./contracts";
 import {
+  draftWrites,
   EMPTY_DRAFT,
   type ComposerDraft,
   readPersistedDrafts,
@@ -194,9 +195,10 @@ const delay = (ms: number): Promise<void> =>
 
 /** Store one thread's draft under its id, leaving every other thread's as it is. */
 function persistDraft(sessionId: string, draft: ComposerDraft): void {
-  const all = readPersistedDrafts();
-  all[sessionId] = draft;
-  writePersistedDrafts(all);
+  // Last in the list, which drops its oldest past the limit.
+  const { [sessionId]: _old, ...others } = readPersistedDrafts();
+  writePersistedDrafts({ ...others, [sessionId]: draft });
+  draftWrites.emit(sessionId, draft);
 }
 
 /** A thread that has never been scrolled is pinned to the end and follows. */

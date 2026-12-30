@@ -50,10 +50,11 @@ Coding agents are long-running, chatty processes that want your attention at unp
 
 ### 🎙️ Voice dictation
 
-- Click the microphone in an agent chat or press **Ctrl/Cmd+Shift+D**. Confirm the destination and model download once, then start dictating. Tap the shortcut to toggle or hold it to talk. Stop to insert at the cursor, **Esc** to discard, or **Send** to finish transcription and submit. Each recording lasts up to five minutes.
+- Click the microphone in an agent chat or press **Ctrl/Cmd+Shift+D**. Confirm the destination and model download once, then start dictating. Tap the shortcut to toggle or hold it to talk. Stop to insert at the cursor, **Esc** to discard, or **Send** to finish transcription and submit. Each recording lasts up to half an hour. You can change chat, tab or project while it records or transcribes: the text goes to the message of the chat it was started in, and a reload picks up what was cut short.
+- Drop, paste or pick an audio file (a WhatsApp voice note, an MP3) and choose **Transcribe** or **Attach as file**; **Settings → Voice** can make that choice for you.
 - **Settings → Voice** lets you test your microphone locally, pick a language or use automatic detection, add dictionary entries and choose a model. Nemotron Streaming 3.5 gives live previews. Whisper Large v3 Turbo favors accuracy and Whisper Small needs less disk space. All three support English and Spanish.
 - **Echo cancellation** is off by default. Some browsers cut out parts of your speech when music plays in another tab, even with headphones. Turn it on in **Settings → Voice** if your microphone picks up sound from your speakers.
-- The connected Orquester daemon downloads the selected model and Silero from Hugging Face and verifies their checksums. Audio travels over the authenticated connection and stays in memory. A failed transcription can be retried from the same chat until dismissed. The model unloads after five idle minutes. Web recording requires HTTPS or localhost and [microphone access through your proxy](deploy/README.md#voice-dictation).
+- The connected Orquester daemon downloads the selected model and Silero from Hugging Face and verifies their checksums. Audio travels over the authenticated connection and stays in the server's memory; the browser keeps its own copy of a recording only until the text arrives or you discard it. A failed transcription can be retried from the same chat until dismissed. The model unloads after five idle minutes. Web recording requires HTTPS or localhost and [microphone access through your proxy](deploy/README.md#voice-dictation).
 - The audio processing and voice capture code adapt [T3 Code](https://github.com/pingdotgg/t3code) under its [MIT license](LICENSE-T3Code).
 
 ### 🧩 Agent Profiles
@@ -91,6 +92,7 @@ Every skill, MCP server, plugin, hook and instruction an agent loads costs conte
 - Self-hosted Bitbucket is first class: custom CA bundle, context paths, `links.clone`-driven URLs, and a manual key-paste fallback when the instance won't accept key uploads over its API.
 
 ### 📱 Mobile & PWA
+- **Unsent messages follow you**: a chat's draft — text, quotes and uploaded files — is the same on every device connected to the server. Start it on the computer, finish it on the phone.
 - Installable PWA with offline app shell, visual-viewport-aware layout (nothing hides under the soft keyboard), and instant wake-from-sleep reconnect.
 - Mobile key bar (Esc / Tab / ⌃C / ⌃D / arrows / ↵), font sizing, file attach, and one-finger scroll that works inside full-screen agent TUIs.
 - Web Push (VAPID) when an agent needs input or finishes — debounced, per-session, with a test button.

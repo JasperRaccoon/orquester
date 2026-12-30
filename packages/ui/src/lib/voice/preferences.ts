@@ -5,6 +5,8 @@ export interface VoicePreferences extends SpeechOptions {
   enabled: boolean;
   removeFillers: boolean;
   streaming: boolean;
+  /** What becomes of an audio file put in a message. */
+  audioFiles: "ask" | "transcribe" | "attach";
   shortcut: "auto" | "hold" | "toggle";
   microphone: string;
   echoCancellation: boolean;
@@ -14,7 +16,7 @@ export interface VoicePreferences extends SpeechOptions {
 }
 
 export const DEFAULT_VOICE: VoicePreferences = {
-  enabled: true, removeFillers: false, streaming: true, model: "nemotron", language: "auto", filterSilence: true, cpuOnly: false,
+  enabled: true, removeFillers: false, streaming: true, audioFiles: "ask", model: "nemotron", language: "auto", filterSilence: true, cpuOnly: false,
   shortcut: "auto", microphone: "", echoCancellation: false, dictionary: "", destination: ""
 };
 
@@ -31,6 +33,7 @@ export function readVoicePreferences(value: unknown): VoicePreferences {
   if (typeof raw.model === "string" && Object.hasOwn(speechModels, raw.model)) out.model = raw.model as SpeechOptions["model"];
   out.language = speechLanguages.find(language => language === raw.language) ?? "auto";
   if (raw.shortcut === "hold" || raw.shortcut === "toggle") out.shortcut = raw.shortcut;
+  if (raw.audioFiles === "transcribe" || raw.audioFiles === "attach") out.audioFiles = raw.audioFiles;
   return out;
 }
 
@@ -65,4 +68,10 @@ export function insertTranscript(text: string, start: number, end: number, trans
   const right = after && !/^[\s.,;:!?)}\]]/u.test(after) ? " " : "";
   const prefix = before + left + transcript;
   return { text: prefix + right + after, cursor: prefix.length };
+}
+
+/** An audio file's text: a paragraph of its own, after what the draft says. */
+export function appendTranscript(text: string, transcript: string) {
+  const next = text.trim() ? `${text.trimEnd()}\n\n${transcript}` : transcript;
+  return { text: next, cursor: next.length };
 }

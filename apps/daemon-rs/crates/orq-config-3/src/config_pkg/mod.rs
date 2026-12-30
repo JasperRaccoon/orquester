@@ -2,8 +2,8 @@
 //!
 //! `index.ts` is split by concern: `paths` (the appdir layout), `app_config` (daemon.json, app.json, connections), `usage_files`,
 //! `accounts`, `plugins_config`, `sessions`, `agent_threads` (the agent host's records), `outboxes` and `stores` (browsers, desktops, todos,
-//! recent projects, saved prompts, push). Everything is re-exported here, with the modules of `orq-config-1` and `orq-config-2`: use
-//! `orq_config_3::config_pkg::name`. `fs` and `glob` are their own entry points in TS and stay modules.
+//! composer drafts, recent projects, saved prompts, push). Everything is re-exported here, with the modules of `orq-config-1` and
+//! `orq-config-2`: use `orq_config_3::config_pkg::name`. `fs` and `glob` are their own entry points in TS and stay modules.
 mod accounts;
 mod agent_threads;
 mod app_config;

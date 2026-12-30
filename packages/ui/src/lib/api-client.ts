@@ -1,4 +1,4 @@
-import { EVENTS_HELLO_EVENT, SPEECH_SOCKET } from "@orquester/api";
+import { composerDraftRoutes, EVENTS_HELLO_EVENT, SPEECH_SOCKET } from "@orquester/api";
 import type {
   AccountSummary,
   AccountTestResult,
@@ -35,6 +35,9 @@ import type {
   RepoIdentityResponse,
   SetRepoEmojiRequest,
   SetRepoLabelRequest,
+  ComposerDraftRecord,
+  ComposerDraftsResponse,
+  PutComposerDraftRequest,
   CreateTodoRequest,
   CreateWorkspaceRequest,
   DeviceLink,
@@ -1097,6 +1100,17 @@ export class ApiClient {
 
   deleteTodo(id: string): Promise<void> {
     return this.send("DELETE", `/api/todos/${encodeURIComponent(id)}`);
+  }
+
+  // --- Composer drafts (`lib/agent-chat/draft-sync.ts`) ---------------------
+
+  listComposerDrafts(): Promise<ComposerDraftsResponse> {
+    return this.send("GET", composerDraftRoutes.list);
+  }
+
+  /** A 409's `ApiError.body` is a `ComposerDraftConflict`. */
+  putComposerDraft(sessionId: string, request: PutComposerDraftRequest): Promise<ComposerDraftRecord> {
+    return this.send("PUT", composerDraftRoutes.draft(sessionId), { body: request });
   }
 
   // --- Secret files (the "Secret files" plugin; vault per repo per workspace) ---

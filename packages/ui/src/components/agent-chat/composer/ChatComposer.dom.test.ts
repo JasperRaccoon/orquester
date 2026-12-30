@@ -3,6 +3,7 @@ import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { installDom, layoutStubs } from "../../../testing/dom";
+import type { AttachmentRef } from "@orquester/api/agent-chat";
 import type { ApiClient } from "../../../lib/api-client";
 import { DEFAULT_VOICE } from "../../../lib/voice/preferences";
 import { NO_PENDING_REQUESTS } from "./composer-pending-send";
@@ -54,6 +55,7 @@ const dom = installDom({ pretendToBeVisual: true }, {
 });
 // jsdom lays nothing out; the composer reads its shell's boxes as "this tab is showing".
 dom.window.Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
+dom.window.HTMLCanvasElement.prototype.getContext = () => null;
 const tracks = () => [{ stop() {} }];
 const getUserMedia = async () => ({ getTracks: tracks, getAudioTracks: tracks });
 Object.assign(dom.window.navigator, { mediaDevices: { getUserMedia } });
@@ -112,7 +114,11 @@ before(async () => {
 });
 
 afterEach(async () => {
-  await act(async () => root.unmount());
+  const { resetDictations } = await import("../../../lib/voice/dictation");
+  await act(async () => {
+    root.unmount();
+    resetDictations();
+  });
 });
 
 /** Pastes into the composer; answers whether the composer took the paste over. */
@@ -161,13 +167,16 @@ it("paste-as-text holds for its own paste only, whatever that one carried", asyn
 it("a message sent from another surface leaves a running dictation alone", async () => {
   const page = await mount("dictation");
   const { composerHandle } = await import("./composer-bridge");
-  await act(async () => page.querySelector<HTMLElement>('[aria-label="Dictate message"]')!.click());
-  const discard = () => page.querySelector('[aria-label="Dismiss and discard dictation"]');
-  assert.ok(discard(), "dictating");
+  await act(async () => {
+    page.querySelector<HTMLElement>('[aria-label="Dictate message"]')!.click();
+    await recording;
+  });
+  const stop = () => page.querySelector('[aria-label="Stop dictation"]');
+  assert.ok(stop(), "dictating");
   await act(async () => {
     assert.equal(composerHandle("dictation")!.sendText("/goal pause"), true);
   });
-  assert.ok(discard(), "still dictating");
+  assert.ok(stop(), "still dictating");
 });
 
 it("a dictation sent during an upload says it waits for the file, however far the bytes got", async () => {
@@ -192,4 +201,59 @@ it("a dictation sent during an upload says it waits for the file, however far th
   await receive({ type: "result", text: "hola" });
   assert.equal(page.querySelector("textarea")!.value, "hola");
   assert.match(page.textContent ?? "", /Waiting for attachments/);
+});
+
+const uploaded = (name: string): AttachmentRef => ({ type: "file", id: name, name, mimeType: "application/zip", sizeBytes: 1, path: `/up/${name}` });
+const submit = (page: HTMLElement): Promise<void> =>
+  act(async () => void page.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+
+it("a file still uploading when its chat is left is in the message on the way back", async () => {
+  const uploads: ((ref: AttachmentRef) => void)[] = [];
+  const upload = () => new Promise<AttachmentRef>((resolve) => uploads.push(resolve));
+  const page = await mount("leave-upload", { upload });
+  const names = ["a.zip", "b.zip"];
+  await paste(page, { files: names.map((name) => new File(["x"], name, { type: "application/zip" })) });
+  await act(async () => root.unmount());
+  await act(async () => uploads[0]!(uploaded("a.zip")));
+
+  const back = await mount("leave-upload", { upload });
+  assert.equal(back.querySelector("textarea")!.value, "/up/a.zip");
+  assert.equal(back.querySelectorAll("[data-attachment-chip]").length, 2);
+  await act(async () => uploads[1]!(uploaded("b.zip")));
+  assert.match(back.querySelector("textarea")!.value, /b\.zip/);
+});
+
+it("a Send made while a file uploads goes out once it is up", async () => {
+  let finish!: (ref: AttachmentRef) => void;
+  const sent: string[] = [];
+  const page = await mount("send-upload", {
+    upload: () => new Promise<AttachmentRef>((resolve) => (finish = resolve)),
+    command: (_session: string, name: string, payload: { input?: string }) => {
+      sent.push(`${name}: ${payload.input}`);
+      return pending();
+    }
+  });
+  await paste(page, { files: [new File(["x"], "a.zip", { type: "application/zip" })] });
+  await submit(page);
+  assert.deepEqual(sent, []);
+  await act(async () => finish(uploaded("a.zip")));
+  assert.deepEqual(sent, ["turn: /up/a.zip"]);
+  assert.equal(page.querySelector("textarea")!.value, "");
+});
+
+it("an audio file asks whether to transcribe or attach it, and Attach attaches it", async () => {
+  const attached: string[] = [];
+  const page = await mount("audio", {
+    upload: (_session: string, _file: Blob, meta: { name: string }) => {
+      attached.push(meta.name);
+      return pending();
+    }
+  });
+  await paste(page, { files: [new File(["x"], "PTT-1.ogg", { type: "audio/ogg" }), new File(["x"], "a.zip", { type: "application/zip" })] });
+  assert.deepEqual(attached, ["a.zip"]);
+  const button = (label: string) => [...page.querySelectorAll("button")].find((entry) => entry.textContent === label);
+  assert.ok(button("Transcribe"));
+  await act(async () => button("Attach as file")!.click());
+  assert.deepEqual(attached, ["a.zip", "PTT-1.ogg"]);
+  assert.equal(button("Transcribe"), undefined);
 });

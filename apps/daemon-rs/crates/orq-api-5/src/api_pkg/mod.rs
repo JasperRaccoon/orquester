@@ -25,6 +25,7 @@ pub use self::speech::*;
 pub use orq_api_agent_chat_13::api_pkg::agent_chat::*;
 pub use orq_api_3::api_pkg::auth::*;
 pub use orq_api_3::api_pkg::saved_prompts::*;
+pub use orq_api_3::api_pkg::composer_drafts::*;
 pub use orq_api_3::api_pkg::repo_identities::*;
 pub use orq_api_4::api_pkg::forge_links::*;
 pub use self::stream_socket::*;
