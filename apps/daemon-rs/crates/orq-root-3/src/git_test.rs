@@ -48,6 +48,20 @@ async fn missing(path: &str) -> bool {
     stat(path).await.is_err_and(|error| error.code() == Some("ENOENT"))
 }
 
+/// a status leaves the index alone, so a git command someone runs meanwhile finds it unlocked
+#[rt::test]
+async fn a_status_leaves_the_index_alone_so_a_git_command_someone_runs_meanwhile_finds_it_unlocked() {
+    let dir = temp_repo().await;
+    // Same content under a new time: a plain `git status` locks the index to note it down.
+    let file = std::fs::File::options().write(true).open(dir.join("kept.txt")).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000)).unwrap();
+    let index = || std::fs::read(dir.join(".git/index")).unwrap();
+    let before = index();
+    let git = GitService::with_options(GitServiceOptions::default());
+    assert!(git.status(&dir).await.unwrap().files.is_empty());
+    assert!(index() == before);
+}
+
 /// Strips per-invocation safety options before matching native Git commands.
 fn without_safety_args(argv: Vec<String>) -> Vec<String> {
     let mut index = 0;

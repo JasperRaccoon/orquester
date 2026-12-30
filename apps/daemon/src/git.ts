@@ -153,6 +153,9 @@ export class GitService {
     const route = await this.routeFor(cwd);
     const env = {
       ...(route ? {} : { ...process.env, HOME: this.home }),
+      // `status` locks the index to note down what it learned: on the 2 s poll, a commit an agent
+      // or the user makes meanwhile would fail on that lock.
+      GIT_OPTIONAL_LOCKS: "0",
       // Remote ops must never block on an interactive credential/host prompt.
       ...(opts?.remote ? { GIT_TERMINAL_PROMPT: "0" } : {})
     };
@@ -1045,8 +1048,8 @@ function subcommandOf(args: readonly string[]): { command: string; first: string
  *   that `status`/`diff`/`add` run on every index refresh — on the 2 s git
  *   panel poll that would be code execution on this host for whoever could
  *   write `.git/config`.
- * - `core.hooksPath=/dev/null` for reads on this host: `status` writes the
- *   refreshed index, which fires `post-index-change`; `/dev/null/<hook>` never
+ * - `core.hooksPath=/dev/null` for reads on this host: one that writes a
+ *   refreshed index fires `post-index-change`; `/dev/null/<hook>` never
  *   exists, so no hook runs. Commands the user started (commit, push, …) keep
  *   the repo's hooks. A box repo's hooks run in its box, not here.
  */

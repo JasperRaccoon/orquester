@@ -253,6 +253,9 @@ impl GitService {
             env = rt::env::all();
             env.insert("HOME".to_owned(), self.home.clone());
         }
+        // `status` locks the index to note down what it learned: on the 2 s poll, a commit an agent or the user makes meanwhile would fail
+        // on that lock.
+        env.insert("GIT_OPTIONAL_LOCKS".to_owned(), "0".to_owned());
         // Remote ops must never block on an interactive credential/host prompt.
         if opts.remote {
             env.insert("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned());
@@ -975,7 +978,7 @@ fn subcommand_of(args: &[String]) -> (&str, Option<&str>) {
 ///
 /// - `core.fsmonitor=false`, always: a repo-configured fsmonitor is a command that `status`/`diff`/`add` run on every index refresh; on
 ///   the 2 s git panel poll that would be code execution on this host for whoever could write `.git/config`.
-/// - `core.hooksPath=/dev/null` for reads on this host: `status` writes the refreshed index, which fires `post-index-change`;
+/// - `core.hooksPath=/dev/null` for reads on this host: one that writes a refreshed index fires `post-index-change`;
 ///   `/dev/null/<hook>` never exists, so no hook runs. Commands the user started (commit, push, …) keep the repo's hooks. A box
 ///   repo's hooks run in its box, not here.
 fn git_safety_args(args: &[String], on_host: bool) -> Vec<String> {

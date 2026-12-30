@@ -36,6 +36,21 @@ const tempRepo = async ({ empty = false } = {}): Promise<string> => {
   return dir;
 };
 
+test("a status leaves the index alone, so a git command someone runs meanwhile finds it unlocked", async () => {
+  const dir = await tempRepo();
+  try {
+    // Same content under a new time: a plain `git status` locks the index to note it down.
+    await utimes(join(dir, "kept.txt"), new Date(1_000_000), new Date(1_000_000));
+    const index = () => readFile(join(dir, ".git", "index"));
+    const before = await index();
+    const git = new GitService();
+    assert.deepEqual((await git.status(dir)).files, []);
+    assert.deepEqual(await index(), before);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 /** Strip per-invocation safety options before matching native Git commands. */
 const withoutSafetyArgs = (argv: string[]): string[] => {
   let index = 0;
