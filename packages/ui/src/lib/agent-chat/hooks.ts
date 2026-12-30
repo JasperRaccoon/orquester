@@ -515,9 +515,12 @@ export function useAgentChatDrillIn(
 // Provider snapshots
 // ---------------------------------------------------------------------------
 
-/** `refId` is the registry id; the hook maps it to its adapter's snapshot. */
-export const useProviderSnapshot = (refId: string): ProviderSnapshot | null => {
-  const providers = useProviderSnapshots();
+/**
+ * `refId` is the registry id; the hook maps it to its adapter's snapshot. Its
+ * `workspaceSnapshots` hold a directory's overlay only when that is passed as `cwd`.
+ */
+export const useProviderSnapshot = (refId: string, cwd?: string | null): ProviderSnapshot | null => {
+  const providers = useProviderSnapshots(cwd);
 
   return useMemo<ProviderSnapshot | null>(
     () => (refId ? providerForRefId(providers, refId) : null),
@@ -526,13 +529,13 @@ export const useProviderSnapshot = (refId: string): ProviderSnapshot | null => {
 };
 
 /** Every adapter's snapshot, for surfaces that list providers rather than one. */
-export function useProviderSnapshots(): ProviderSnapshot[] {
+export function useProviderSnapshots(cwd?: string | null): ProviderSnapshot[] {
   const api = useApi();
   const transport = api.agentChat;
 
   useEffect(() => {
-    void loadProviders(transport);
-  }, [transport]);
+    void loadProviders(transport, { cwd });
+  }, [transport, cwd]);
 
   return useSyncExternalStore(
     providersStore.subscribe,

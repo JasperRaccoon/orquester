@@ -19,6 +19,7 @@ import {
 } from "@orquester/api";
 
 import { formatHourlyRate, formatUsd } from "../../../lib/boxes/format";
+import { configChangeOmitted } from "../../../lib/boxes/validate";
 
 export type BoxTone = "neutral" | "info" | "warn" | "danger";
 
@@ -655,14 +656,17 @@ const CHANGE_LABEL: Record<BoxConfigChangeFile["change"], string> = {
  * card's code does.
  */
 export function configChangeFileRow(file: BoxConfigChangeFile): ConfigChangeFileRow {
-  const diff = file.binary || file.diff.length === 0 ? null : escapeApprovalCodeText(file.diff);
-  const note = file.binary
-    ? "Binary file — no diff to show."
-    : file.truncated
-      ? "The diff is truncated; the rest is not shown."
-      : diff === null
-        ? "No textual changes."
-        : null;
+  const diff = file.binary || file.diffOmitted || file.diff.length === 0 ? null : escapeApprovalCodeText(file.diff);
+  // A diff still to be read: the card says so once, for all its files.
+  const note = file.diffOmitted
+    ? null
+    : file.binary
+      ? "Binary file — no diff to show."
+      : file.truncated
+        ? "The diff is truncated; the rest is not shown."
+        : diff === null
+          ? "No textual changes."
+          : null;
   return {
     path: sanitizeApprovalLabel(file.path, CONFIG_PATH_MAX_CHARS),
     changeLabel: CHANGE_LABEL[file.change],
@@ -679,8 +683,12 @@ export interface ConfigChangeCardModel {
   summary: string;
   rows: ConfigChangeFileRow[];
   executableCount: number;
-  /** Approve and Deny are offered (the set is pending and no answer is in flight). */
+  /** Diffs of the set are still to be read ({@link configChangeOmitted}). */
+  diffsMissing: boolean;
+  /** Deny is offered (the set is pending and no answer is in flight). */
   canDecide: boolean;
+  /** Approve is offered: as Deny, and only with every diff here to look at. */
+  canApprove: boolean;
   /** What the set ended as, once it is not pending. */
   outcome: string | null;
 }
@@ -694,13 +702,17 @@ const OUTCOME: Record<Exclude<BoxConfigChangeSet["state"], "pending">, string> =
 export function configChangeCard(change: BoxConfigChangeSet, submitting: boolean): ConfigChangeCardModel {
   const rows = change.files.map(configChangeFileRow);
   const executableCount = rows.filter((row) => row.executable).length;
+  const diffsMissing = configChangeOmitted(change);
+  const canDecide = change.state === "pending" && !submitting;
   const fileCount = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
   return {
     title: "The VM changed agent configuration",
     summary: executableCount > 0 ? `${fileCount} · ${executableCount} executable` : fileCount,
     rows,
     executableCount,
-    canDecide: change.state === "pending" && !submitting,
+    diffsMissing,
+    canDecide,
+    canApprove: canDecide && !diffsMissing,
     outcome: change.state === "pending" ? null : OUTCOME[change.state]
   };
 }

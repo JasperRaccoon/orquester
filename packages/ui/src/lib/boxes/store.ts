@@ -43,6 +43,7 @@ import {
   BOX_CONFIG_CHANGES_EVENT,
   BOX_PROVIDERS_CHANGED_EVENT,
   type BlacksmithSetupResponse,
+  type BoxConfigChangeResponse,
   type BoxConfigChangeSet,
   type BoxConfigChangesResponse,
   type BoxConnectionSettings,
@@ -66,6 +67,7 @@ import {
 } from "@orquester/api";
 
 import {
+  configChangeOmitted,
   sanitizeBlacksmithSetup,
   sanitizeBoxConfigChangeSet,
   sanitizeBoxConfigChangesResponse,
@@ -102,7 +104,8 @@ export interface BoxesApi {
   setBlacksmithSetup(req: SetBlacksmithSetupRequest): Promise<BlacksmithSetupResponse>;
   startBlacksmithTest(): Promise<unknown>;
   listBoxConfigChanges(signal?: AbortSignal): Promise<BoxConfigChangesResponse>;
-  decideBoxConfigChange(id: string, req: DecideBoxConfigChangeRequest): Promise<{ change: BoxConfigChangeSet }>;
+  getBoxConfigChange(id: string, signal?: AbortSignal): Promise<BoxConfigChangeResponse>;
+  decideBoxConfigChange(id: string, req: DecideBoxConfigChangeRequest): Promise<BoxConfigChangeResponse>;
   addByoMachine(req: AddByoMachineRequest): Promise<ByoPairingResponse>;
   updateByoMachine(id: string, req: UpdateByoMachineRequest): Promise<BoxResponse>;
   removeByoMachine(id: string): Promise<RemoveByoMachineResponse>;
@@ -115,7 +118,7 @@ export interface BoxesState {
   totals: BoxesTotals | null;
   providers: readonly BoxProviderInfo[] | null;
   kinds: readonly BoxKindAvailability[] | null;
-  /** Pending first, as the daemon sends them. */
+  /** Pending first, as the daemon sends them; a set's diffs only once read ({@link loadBoxConfigChange}). */
   configChanges: readonly BoxConfigChangeSet[] | null;
   connection: BoxConnectionSettings | null;
   blacksmith: BlacksmithSetupResponse | null;
@@ -259,11 +262,21 @@ function upsertProvider(provider: BoxProviderInfo): void {
   write("providers", { providers: next });
 }
 
-function applyConfigChanges(response: BoxConfigChangesResponse): void {
-  write("configChanges", { configChanges: response.changes });
+/** A set the daemon sent, with the files and diffs this client already read: a set's files never change, only its state. */
+function withHeldFiles(change: BoxConfigChangeSet): BoxConfigChangeSet {
+  if (!configChangeOmitted(change)) return change;
+  const held = boxesStore.getState().configChanges?.find((entry) => entry.id === change.id);
+  if (!held || (configChangeOmitted(held) && !change.filesOmitted)) return change;
+  const { filesOmitted: _omitted, ...row } = change;
+  return { ...row, files: held.files, ...(held.filesOmitted ? { filesOmitted: true as const } : {}) };
 }
 
-function upsertConfigChange(change: BoxConfigChangeSet): void {
+function applyConfigChanges(response: BoxConfigChangesResponse): void {
+  write("configChanges", { configChanges: response.changes.map(withHeldFiles) });
+}
+
+function upsertConfigChange(answer: BoxConfigChangeSet): void {
+  const change = withHeldFiles(answer);
   const list = boxesStore.getState().configChanges ?? [];
   const at = list.findIndex((entry) => entry.id === change.id);
   const next = at === -1 ? [change, ...list] : list.map((entry, index) => (index === at ? change : entry));
@@ -365,6 +378,29 @@ export function loadBoxConfigChanges(api: BoxesApi, signal?: AbortSignal): Promi
     applyConfigChanges,
     "config changes"
   );
+}
+
+/** Read the files and diffs the list left out of one change set. Rejects when the read fails or lacks them too. */
+export async function loadBoxConfigChange(api: BoxesApi, id: string, signal?: AbortSignal): Promise<void> {
+  bind(api);
+  const gen = generation;
+  const raw: unknown = await api.getBoxConfigChange(id, signal);
+  if (gen !== generation) return;
+  const read = isRecord(raw) ? sanitizeBoxConfigChangeSet(raw.change) : null;
+  if (read === null || read.id !== id || configChangeOmitted(read)) {
+    throw new Error("The daemon answered the config change in an unexpected shape.");
+  }
+  // Only what was left out, not the state, which an event may have moved since. So it is no newer
+  // list: the slot's revision stays, and a list read in flight still applies (over these files).
+  const { configChanges } = boxesStore.getState();
+  if (!configChanges) return;
+  boxesStore.setState({
+    configChanges: configChanges.map((entry) => {
+      if (entry.id !== id) return entry;
+      const { filesOmitted: _omitted, ...row } = entry;
+      return { ...row, files: read.files };
+    })
+  });
 }
 
 export function loadBoxConnection(api: BoxesApi, signal?: AbortSignal): Promise<void> {

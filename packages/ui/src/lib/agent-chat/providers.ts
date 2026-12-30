@@ -4,7 +4,9 @@
  * `GET /api/agent/providers` answers one snapshot per adapter plus the host's
  * instance id. Changes broadcast the **coarse** `agent.providers.changed` bus
  * event and the client re-reads — there is no provider stream (differs
- * from T3, which pushes provider changes on a config stream).
+ * from T3, which pushes provider changes on a config stream). A re-read is
+ * conditional: it names the revision held, and what did not change is not sent
+ * again.
  *
  * The cache is process-wide rather than per thread: every chat tab in the
  * window reads the same catalog, and the composer must not re-fetch it on each
@@ -15,10 +17,16 @@
 
 import { createStore, type StoreApi } from "zustand/vanilla";
 
-import { parseGoalSupport } from "@orquester/api/agent-chat";
+import {
+  parseGoalSupport,
+  PROVIDERS_CWDS_QUERY_PARAM,
+  PROVIDERS_REVISION_QUERY_PARAM
+} from "@orquester/api/agent-chat";
 import type {
   AdapterCapabilities,
   AgentAdapterId,
+  AgentProvidersResponse,
+  AgentProvidersUnchanged,
   ProviderAuth,
   ProviderSnapshot,
   ProviderUsageLimitsUpdate
@@ -132,11 +140,25 @@ function sanitizeProviderSnapshots(value: unknown): ProviderSnapshot[] {
 
 export const providersStore: ProvidersStore = createStore<ProvidersState>()(() => INITIAL);
 
-let inFlight: Promise<void> | null = null;
+interface CatalogRead {
+  /** The directories it asked for; null until it goes out, a microtask after it was called for. */
+  cwds: readonly string[] | null;
+  done: Promise<void>;
+  /** The one read that follows it, for whatever was asked after it went out. */
+  next: Promise<void> | null;
+}
+
 let boundTransport: AgentChatTransport | null = null;
-/** Reads are numbered as they go out; one that answers after a newer one's answer is stale. */
-let lastRead = 0;
-let landedRead = 0;
+/** The bound transport's only read out. One it replaced is another daemon's: its answer is dropped. */
+let current: CatalogRead | null = null;
+/** The content hash of the catalog held; null when unknown (an older daemon) or edited here since. */
+let heldRevision: string | null = null;
+/** The directories whose overlays the catalog held covers; null for all of them (an older daemon). */
+let heldCwds: readonly string[] | null = [];
+/** The directories chats were opened in, latest last. */
+const wantedCwds = new Set<string>();
+/** Bounds the request's URL. One dropped is asked for again by the next chat opened there. */
+const MAX_WANTED_CWDS = 32;
 
 /**
  * Where a snapshot's ambient facts go.
@@ -268,48 +290,89 @@ function publishAmbientFacts(providers: readonly ProviderSnapshot[]): void {
 
 /**
  * Read the catalog, coalescing concurrent callers. Safe to call from every
- * mounted composer: the second caller joins the first request.
+ * mounted composer: the second caller joins the first request. `force` reads
+ * again; however many ask while a read is out, one more follows it.
+ *
+ * `cwd` is the directory of the chat that asks: only the overlays of the
+ * directories asked for are sent, so one not covered yet is read.
  */
 export function loadProviders(
   transport: AgentChatTransport,
-  options?: { force?: boolean }
+  options?: { force?: boolean; cwd?: string | null }
 ): Promise<void> {
-  const state = providersStore.getState();
-  if (!options?.force && boundTransport === transport && state.loadedAt !== null) {
-    return Promise.resolve();
-  }
-  if (inFlight && boundTransport === transport && !options?.force) {
-    return inFlight;
+  const cwd = options?.cwd || null;
+  if (cwd !== null) {
+    wantedCwds.delete(cwd);
+    wantedCwds.add(cwd);
+    if (wantedCwds.size > MAX_WANTED_CWDS) {
+      wantedCwds.delete(wantedCwds.values().next().value!);
+    }
   }
   if (boundTransport !== transport) {
     // What is held is another connection's: shown until this one answers, never taken for its answer.
     boundTransport = transport;
     providersStore.setState({ loadedAt: null });
+    return startRead(transport);
   }
-  lastRead += 1;
-  const read = lastRead;
-  const request: Promise<void> = transport
-    .providers()
-    .then((response) => {
-      if (boundTransport !== transport || read < landedRead) {
+  const covered = (cwds: readonly string[] | null) => cwd === null || cwds === null || cwds.includes(cwd);
+  if (current !== null) {
+    const read = current;
+    if (read.cwds === null || (!options?.force && covered(read.cwds))) {
+      return read.done;
+    }
+    read.next ??= read.done.then(() =>
+      boundTransport === transport ? loadProviders(transport, { force: true }) : undefined
+    );
+    return read.next;
+  }
+  if (!options?.force && providersStore.getState().loadedAt !== null && covered(heldCwds)) {
+    return Promise.resolve();
+  }
+  return startRead(transport);
+}
+
+function startRead(transport: AgentChatTransport): Promise<void> {
+  const read: CatalogRead = { cwds: null, done: Promise.resolve(), next: null };
+  current = read;
+  // A microtask later, so the chats mounted in one commit name their directories in one read.
+  read.done = Promise.resolve()
+    .then(async () => {
+      if (current !== read) {
         return;
       }
-      landedRead = read;
-      // Every row is repaired before it reaches typed state.
-      const providers = sanitizeProviderSnapshots(response.providers);
-      providersStore.setState({ providers, loadedAt: new Date().toISOString() });
-      publishAmbientFacts(providers);
+      read.cwds = [...wantedCwds];
+      const answer = await transport.providers(undefined, {
+        [PROVIDERS_REVISION_QUERY_PARAM]: heldRevision ?? "",
+        [PROVIDERS_CWDS_QUERY_PARAM]: JSON.stringify(read.cwds)
+      });
+      if (current === read) {
+        land(answer, read.cwds);
+      }
     })
     .catch(() => {
       // A failed read keeps the last good catalog: it must not blank the composer's chips.
     })
     .finally(() => {
-      if (inFlight === request) {
-        inFlight = null;
+      if (current === read) {
+        current = null;
       }
     });
-  inFlight = request;
-  return inFlight;
+  return read.done;
+}
+
+function land(answer: AgentProvidersResponse | AgentProvidersUnchanged, cwds: readonly string[]): void {
+  const loadedAt = new Date().toISOString();
+  if ("unchanged" in answer) {
+    // The rows held stay the same objects, so nothing renders again.
+    heldCwds = cwds;
+    providersStore.setState({ loadedAt });
+  } else {
+    heldRevision = typeof answer.revision === "string" ? answer.revision : null;
+    heldCwds = heldRevision === null ? null : cwds;
+    // Every row is repaired before it reaches typed state.
+    providersStore.setState({ providers: sanitizeProviderSnapshots(answer.providers), loadedAt });
+  }
+  publishAmbientFacts(providersStore.getState().providers);
 }
 
 /**
@@ -342,6 +405,8 @@ export async function refreshProvider(
   if (!refreshed) {
     return;
   }
+  // The catalog held is no longer the one its revision names.
+  heldRevision = null;
   providersStore.setState((state) => ({
     // Append when the id is absent: an adapter that becomes available only
     // after the first load — the user installs an agent and hits Refresh —

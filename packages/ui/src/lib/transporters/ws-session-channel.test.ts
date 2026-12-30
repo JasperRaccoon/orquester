@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 
 import { WsSessionChannel } from "./ws-session-channel";
 
@@ -36,6 +36,7 @@ class FakeWebSocket {
 
 const realWebSocket = globalThis.WebSocket;
 before(() => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   (globalThis as { WebSocket: unknown }).WebSocket = FakeWebSocket;
 });
 after(() => {
@@ -80,8 +81,7 @@ test("a server reset clears that terminal only", () => {
   assert.deepEqual(calls, ["reset:b"]);
 });
 
-test("a dropped socket is redialled, and each terminal is reset before it is subscribed again", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a dropped socket is redialled, and each terminal is reset before it is subscribed again", () => {
   const { channel, socket, calls } = connect();
   channel.openOutput("s", {
     onData: () => {},
@@ -90,7 +90,7 @@ test("a dropped socket is redialled, and each terminal is reset before it is sub
   });
   socket.close();
   socket.onclose?.();
-  t.mock.timers.runAll();
+  mock.timers.tick(1_000);
   const redialled = FakeWebSocket.last!;
   assert.notEqual(redialled, socket);
   redialled.open();
@@ -98,15 +98,14 @@ test("a dropped socket is redialled, and each terminal is reset before it is sub
   assert.deepEqual(redialled.sent, [{ t: "sub", id: "s" }]);
 });
 
-test("a wake whose ping is not answered redials once", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a wake whose ping is not answered redials once", () => {
   const { channel, socket } = connect();
   channel.wake();
   assert.deepEqual(socket.sent, [{ t: "ping" }]);
-  t.mock.timers.tick(2500);
+  mock.timers.tick(4000);
   const redialled = FakeWebSocket.last!;
   assert.notEqual(redialled, socket);
   socket.onclose?.();
-  t.mock.timers.runAll();
+  mock.timers.tick(60_000);
   assert.equal(FakeWebSocket.last, redialled, "the replaced socket's own close dials nothing");
 });

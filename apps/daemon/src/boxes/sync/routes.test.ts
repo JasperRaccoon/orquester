@@ -28,6 +28,10 @@ function app(principal: CallerPrincipal | null) {
   registerBoxConfigChangeRoutes(server, {
     sync: {
       listChanges: async () => [SET],
+      getChange: async (id) => {
+        if (id === "gone") throw new BoxSyncError("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404);
+        return SET;
+      },
       decide: async (id, decision) => {
         decisions.push({ id, decision });
         if (id === "gone") throw new BoxSyncError("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404);
@@ -39,11 +43,15 @@ function app(principal: CallerPrincipal | null) {
   return { server, decisions };
 }
 
-test("list and decide as the user", async () => {
+test("list, read and decide as the user", async () => {
   const { server, decisions } = app(null);
   const listed = await server.inject({ method: "GET", url: boxRoutes.configChanges });
   assert.equal(listed.statusCode, 200);
   assert.deepEqual(listed.json(), { changes: [SET] });
+  const read = await server.inject({ method: "GET", url: boxRoutes.configChange("c1") });
+  assert.deepEqual([read.statusCode, read.json()], [200, { change: SET }]);
+  const unread = await server.inject({ method: "GET", url: boxRoutes.configChange("gone") });
+  assert.deepEqual([unread.statusCode, unread.json().code], [404, "BOX_CONFIG_CHANGE_NOT_FOUND"]);
   const decided = await server.inject({ method: "POST", url: boxRoutes.configChange("c1"), payload: { decision: "approve" } });
   assert.equal(decided.statusCode, 200);
   assert.equal(decided.json().change.state, "approved");

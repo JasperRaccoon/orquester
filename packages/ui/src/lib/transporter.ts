@@ -43,6 +43,8 @@ export interface TransportRequest {
   onDownloadProgress?: (received: number, total: number | null) => void;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Asks whether the server answers at all: a lost connection is the answer, never a reason to ask again. */
+  probe?: boolean;
 }
 
 export interface TransportResponse<T = unknown> {
@@ -112,6 +114,8 @@ export interface Transporter {
    * specific: web uses streaming fetch, desktop bridges over IPC.
    */
   openStream(path: string, handlers: StreamHandlers): StreamHandle;
+  /** Optional: connect what {@link openStream} will use, ahead of the first stream. */
+  warmStreams?(): void;
   /**
    * Optional multiplexed channel for session output/input/resize. When present
    * (web/HTTP), the ApiClient routes terminal I/O through it instead of opening

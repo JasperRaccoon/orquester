@@ -25,6 +25,12 @@ impl BoxConfigChanges for FakeSync {
     async fn list_changes(&self) -> Result<Vec<BoxConfigChangeSet>> {
         Ok(vec![set()])
     }
+    async fn get_change(&self, id: &str) -> Result<BoxConfigChangeSet> {
+        if id == "gone" {
+            return Err(BoxSyncError::new("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404).into());
+        }
+        Ok(set())
+    }
     async fn decide(&self, id: &str, decision: BoxConfigChangeDecision) -> Result<BoxConfigChangeSet> {
         self.0.borrow_mut().push((id.to_owned(), decision));
         if id == "gone" {
@@ -53,13 +59,17 @@ async fn decide(server: &Fastify, id: &str, decision: &str) -> InjectResponse {
     server.inject(Inject::post(box_routes::config_change(id)).json(&json!({ "decision": decision }))).await.unwrap()
 }
 
-/// list and decide as the user
+/// list, read and decide as the user
 #[rt::test]
-async fn list_and_decide_as_the_user() {
+async fn list_read_and_decide_as_the_user() {
     let (server, decisions) = app(None);
     let listed = server.inject(Inject::get(box_routes::CONFIG_CHANGES)).await.unwrap();
     assert_eq!(listed.status_code, 200);
     assert_eq!(listed.json().unwrap(), json!({ "changes": [set()] }));
+    let read = server.inject(Inject::get(box_routes::config_change("c1"))).await.unwrap();
+    assert_eq!((read.status_code, read.json().unwrap()), (200, json!({ "change": set() })));
+    let unread = server.inject(Inject::get(box_routes::config_change("gone"))).await.unwrap();
+    assert_eq!((unread.status_code, &unread.json().unwrap()["code"]), (404, &json!("BOX_CONFIG_CHANGE_NOT_FOUND")));
     let decided = decide(&server, "c1", "approve").await;
     assert_eq!(decided.status_code, 200);
     assert_eq!(decided.json().unwrap()["change"]["state"], "approved");

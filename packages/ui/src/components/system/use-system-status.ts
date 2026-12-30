@@ -15,6 +15,8 @@ import { useAppStore } from "../../store/app";
  * there is no background poller.
  */
 export const SYSTEM_POLL_MS = 3000;
+/** The same for two small meters in the corner of the page, which are always on screen. */
+export const SYSTEM_GLANCE_POLL_MS = 15_000;
 
 export interface SystemPoll<T> {
   /** Last good payload; kept across a failed tick so the panel doesn't flicker. */
@@ -62,7 +64,8 @@ function usePolledResource<T>(
   api: ApiClient,
   active: boolean,
   load: (signal: AbortSignal) => Promise<T>,
-  stopWhen: (value: T) => boolean
+  stopWhen: (value: T) => boolean,
+  intervalMs = SYSTEM_POLL_MS
 ): SystemPoll<T> {
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -142,7 +145,7 @@ function usePolledResource<T>(
     };
   }, [api, polling, run]);
 
-  usePollWhileActive(polling, run, SYSTEM_POLL_MS);
+  usePollWhileActive(polling, run, intervalMs);
 
   return { data, error, loading, unavailable, refresh: run };
 }
@@ -156,9 +159,9 @@ export function useSystemPollEnabled(surfaceVisible: boolean): boolean {
 /** Host gating is permanent for the life of a daemon: stop asking once refused. */
 const unsupported = (value: { supported: boolean }): boolean => !value.supported;
 
-export function useSystemResources(active: boolean): SystemPoll<SystemResourcesResponse> {
+export function useSystemResources(active: boolean, intervalMs?: number): SystemPoll<SystemResourcesResponse> {
   const api = useApi();
-  return usePolledResource(api, active, (signal) => api.systemResources(signal), unsupported);
+  return usePolledResource(api, active, (signal) => api.systemResources(signal), unsupported, intervalMs);
 }
 
 export function useSystemProcesses(active: boolean): SystemPoll<SystemProcessesResponse> {

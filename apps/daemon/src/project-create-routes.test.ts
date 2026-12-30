@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { AccountsService } from "./accounts.ts";
+import { Broadcaster } from "./broadcaster.ts";
 import { GitService } from "./git.ts";
 import { localServer } from "./server-testing.ts";
 
@@ -52,6 +53,31 @@ test("creating a project still succeeds on a fresh or existing EMPTY directory",
     payload: { source: "empty", name: "fresh" }
   });
   assert.equal(again.statusCode, 200);
+});
+
+test("a workspace or project that changes is announced to every client; a refused change is not", async (t) => {
+  const events: string[] = [];
+  let heard = () => {};
+  const broadcaster = new Broadcaster();
+  broadcaster.add({
+    send: (data) => {
+      const { channel, type, payload } = JSON.parse(data);
+      events.push(`${channel} ${type} ${payload.workspace}`);
+      heard();
+    }
+  });
+  const h = await localServer(t, { broadcaster });
+  const announced = async (method: "POST" | "PUT", url: string, payload: object) => {
+    const event = new Promise<void>((resolve) => (heard = resolve));
+    assert.equal((await h.app.inject({ method, url, payload })).statusCode, 200);
+    await event;
+  };
+  await announced("POST", "/api/workspaces", { name: "acme" });
+  assert.equal((await h.app.inject({ method: "POST", url: "/api/workspaces/acme/projects", payload: { name: ".." } })).statusCode, 400);
+  for (const method of ["GET", "HEAD"] as const) await h.app.inject({ method, url: "/api/workspaces" });
+  await announced("POST", "/api/workspaces/acme/projects", { name: "shop" });
+  await announced("PUT", "/api/workspaces/acme/projects/shop", { isArchived: true });
+  assert.deepEqual(events, Array(3).fill("projects workspaces.changed acme"));
 });
 
 test("a project name that is an existing FILE is refused, not a 500", async (t) => {

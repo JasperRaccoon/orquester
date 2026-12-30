@@ -474,7 +474,7 @@ async fn a_missing_embed_file_is_a_cross_origin_json_404_not_the_spa() {
     assert_eq!(asset.status_code, 200);
     assert_eq!(asset.header("access-control-allow-origin"), None);
     assert_eq!(asset.header("cross-origin-resource-policy"), None);
-    assert!(!asset.header("cache-control").unwrap_or("undefined").contains("immutable"));
+    assert_eq!(asset.header("cache-control"), Some("public, max-age=31536000, immutable"));
     for url in ["/workspace/project", "/embedded"] {
         let spa = call(&app, "GET", url).await;
         assert_eq!(spa.status_code, 200, "{url}");

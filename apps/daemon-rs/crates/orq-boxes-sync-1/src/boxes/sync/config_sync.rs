@@ -382,9 +382,28 @@ pub fn wire_change_set(set: &StoredBoxConfigChangeSet) -> Option<BoxConfigChange
                 diff: file.diff.clone().unwrap_or_default(),
                 truncated: file.truncated.unwrap_or(false),
                 binary: file.binary.unwrap_or(false),
+                diff_omitted: None,
             })
             .collect(),
+        files_omitted: None,
     })
+}
+
+/// A decided set stays listed this long: an app that was away shows how a card it had open ended.
+const LISTED_DECIDED_MS: i64 = 24 * 60 * 60 * 1000;
+/// In a left-out diff's place: an app from before `diffOmitted` shows it as the diff, never as "nothing changed".
+const OMITTED_DIFF_TEXT: &str = "(Not loaded: update or reload Orquester to read this diff.)";
+
+/// A set as the list, the event and a decision's answer carry it (`BoxConfigChangesResponse`).
+fn change_set_row(mut set: BoxConfigChangeSet) -> BoxConfigChangeSet {
+    if set.state != BoxConfigChangeState::Pending {
+        return BoxConfigChangeSet { files: Vec::new(), files_omitted: Some(true), ..set };
+    }
+    for file in set.files.iter_mut().filter(|file| !file.diff.is_empty()) {
+        file.diff = OMITTED_DIFF_TEXT.to_owned();
+        file.diff_omitted = Some(true);
+    }
+    set
 }
 
 /// The config sync of every box (module doc). Its [`BoxConfigSync`] methods are the trait's.
@@ -480,7 +499,14 @@ impl BoxConfigSyncService {
     /// Every change set, pending first, newest first within a state.
     pub async fn list_changes(&self) -> Result<Vec<BoxConfigChangeSet>> {
         self.store.load().await?;
-        let mut changes: Vec<BoxConfigChangeSet> = self.store.list().iter().filter_map(|set| wire_change_set(&set.borrow())).collect();
+        let cutoff = (self.now)().get_time() - LISTED_DECIDED_MS as f64;
+        let listed = |set: &StoredBoxConfigChangeSet| {
+            let decided_at = set.decided_at.as_ref().and_then(Option::as_ref).unwrap_or(&set.created_at);
+            set.state == "pending" || rt::date::parse(decided_at) >= cutoff
+        };
+        let sets = self.store.list();
+        let sets = sets.iter().map(|set| set.borrow()).filter(|set| listed(set));
+        let mut changes: Vec<BoxConfigChangeSet> = sets.filter_map(|set| wire_change_set(&set)).map(change_set_row).collect();
         rt::sort::sort_by_num(&mut changes, |a, b| {
             let a_pending = a.state == BoxConfigChangeState::Pending;
             if a_pending != (b.state == BoxConfigChangeState::Pending) {
@@ -490,7 +516,13 @@ impl BoxConfigSyncService {
         });
         Ok(changes)
     }
-    /// Approve or deny a pending set. Fails with a [`BoxSyncError`] (404 / 409, or 500 when a copy could not be read or the host write failed)
+    /// One change set with every file and diff. Fails with a [`BoxSyncError`] (404) when there is none.
+    pub async fn get_change(&self, id: &str) -> Result<BoxConfigChangeSet> {
+        self.store.load().await?;
+        let wire = self.store.get(id).and_then(|set| wire_change_set(&set.borrow()));
+        wire.ok_or_else(|| BoxSyncError::new("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404).into())
+    }
+    /// Approve or deny a pending set; answers its row. Fails with a [`BoxSyncError`] (404 / 409, or 500 when a copy could not be read or the host write failed)
     /// when it cannot be decided. A set whose host copy moved since is not a failure: it comes back `stale`.
     pub async fn decide(&self, id: &str, decision: BoxConfigChangeDecision) -> Result<BoxConfigChangeSet> {
         self.store.load().await?;
@@ -509,7 +541,7 @@ impl BoxConfigSyncService {
         let (me, queued, id) = (self.me(), runtime.clone(), id.to_owned());
         let decided = self.enqueue(&runtime, async move { me.decide_now(&queued, &connection, &id, decision).await }).await?;
         let wire = wire_change_set(&decided.borrow());
-        wire.ok_or_else(|| BoxSyncError::new("BOX_CONFIG_CHANGE_DECIDED", "This change has an unknown state.", 409).into())
+        wire.map(change_set_row).ok_or_else(|| BoxSyncError::new("BOX_CONFIG_CHANGE_DECIDED", "This change has an unknown state.", 409).into())
     }
     /// Forget a destroyed box: stop its watches, drop its baseline, mark its pending sets stale.
     pub async fn forget_box(&self, box_id: &str) -> Result<()> {

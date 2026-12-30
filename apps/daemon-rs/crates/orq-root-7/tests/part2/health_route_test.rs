@@ -6,15 +6,22 @@ use crate::support::{REMOTE, server};
 use fastify::{Fastify, Inject};
 use orq_api_5::api_pkg::{ORQUESTER_PROTOCOL_VERSION, ORQUESTER_SERVICE};
 use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
+use orq_root_3::broadcaster::Broadcaster;
 use orq_root_5::build_info::BuildInfo;
 use orq_root_7::daemon_index::{CreateServerOptions, Services};
 use rt::json::Value;
 use rt::testing::temp_dir;
 use serde_json::json;
+use std::rc::Rc;
 
 fn services(auth: &TestAuthSessions) -> Services {
     let build_info = BuildInfo { version: Some("1.2.3".into()), commit: Some("0123456789abcdef0123456789abcdef01234567".into()) };
-    Services { build_info: Some(build_info), auth_sessions: Some(auth.auth_sessions.clone()), ..Services::default() }
+    Services {
+        broadcaster: Some(Rc::new(Broadcaster::new())),
+        build_info: Some(build_info),
+        auth_sessions: Some(auth.auth_sessions.clone()),
+        ..Services::default()
+    }
 }
 
 async fn info(app: &Fastify, bearer: &str) -> Value {
@@ -39,6 +46,7 @@ async fn health_is_public_and_info_carries_the_build_to_signed_in_clients() {
     assert_eq!(body["protocol"], json!(ORQUESTER_PROTOCOL_VERSION));
     assert_eq!(body["build"], "0123456789ab");
     assert_eq!(body["version"], "1.2.3");
+    assert_eq!(body["events"]["seq"], 0);
     assert_eq!(body["commit"], "0123456789abcdef0123456789abcdef01234567");
     app.close().await.unwrap();
 }

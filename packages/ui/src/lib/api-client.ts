@@ -1,4 +1,4 @@
-import { SPEECH_SOCKET } from "@orquester/api";
+import { EVENTS_HELLO_EVENT, SPEECH_SOCKET } from "@orquester/api";
 import type {
   AccountSummary,
   AccountTestResult,
@@ -41,6 +41,7 @@ import type {
   DeviceLinkAgent,
   DeviceLinkStatus,
   EventMessage,
+  EventsHelloPayload,
   FsArchiveResponse,
   FsCapabilitiesResponse,
   FsFilesResponse,
@@ -115,6 +116,7 @@ import type {
 import type { ProfileReferencesResponse } from "@orquester/api";
 import type { AppConfig, DaemonConfig, RemoteConnectionConfig } from "@orquester/config";
 import type { UiConnection } from "../types";
+import { buildQueryString } from "./transporter";
 import type {
   BinaryBody,
   SessionChannel,
@@ -251,7 +253,7 @@ import {
 } from "@orquester/api";
 import type {
   BlacksmithSetupResponse,
-  BoxConfigChangeSet,
+  BoxConfigChangeResponse,
   BoxConfigChangesResponse,
   BoxConnectionSettings,
   BoxesResponse,
@@ -405,6 +407,7 @@ export interface ApiRequestOptions {
   /** Upload progress sink for a `binaryBody` request (see {@link TransportRequest.onUploadProgress}). */
   onUploadProgress?: TransportRequest["onUploadProgress"];
   signal?: AbortSignal;
+  probe?: TransportRequest["probe"];
 }
 
 function serverMessageFromBody(body: unknown): string | null {
@@ -505,7 +508,8 @@ export class ApiClient {
       body: options.body,
       binaryBody: options.binaryBody,
       onUploadProgress: options.onUploadProgress,
-      signal: options.signal
+      signal: options.signal,
+      probe: options.probe
     });
 
     if (!response.ok) {
@@ -553,14 +557,19 @@ export class ApiClient {
   openEvents(
     onEvent: (event: EventMessage) => void,
     onEnd?: () => void,
-    opts?: { project?: string }
+    opts?: {
+      project?: string;
+      /** Continue after this event: the daemon answers with `onHello`, then what was missed. */
+      after?: { epoch: string; seq: number };
+      onHello?: (hello: EventsHelloPayload) => void;
+    }
   ): () => void {
     const lines = new NdjsonLineBuffer();
     // `?project=` additionally subscribes this stream to that project's git
     // status: the daemon polls it only while such a stream is open, and sends
     // `project.git.changed` to these subscribers alone. Refcounted server-side
     // and released when the stream closes, so it is reconnect-safe.
-    const query = opts?.project ? `?project=${encodeURIComponent(opts.project)}` : "";
+    const query = buildQueryString({ project: opts?.project, after: opts?.after?.seq, epoch: opts?.after?.epoch });
     const handle = this.transporter.openStream(`/events${query}`, {
       onData: (chunk) => {
         for (const line of lines.push(chunk)) {
@@ -573,7 +582,8 @@ export class ApiClient {
           }
           // Caught here: a throw would end the stream, and with it the connection.
           try {
-            onEvent(event);
+            if (event.type === EVENTS_HELLO_EVENT) opts?.onHello?.(event.payload as EventsHelloPayload);
+            else onEvent(event);
           } catch (error) {
             console.error("[orquester] failed to apply a daemon event", error);
           }
@@ -584,10 +594,15 @@ export class ApiClient {
     return () => handle.close();
   }
 
+  /** Connect the event streams' channel now, where the transport has one, so opening them costs one trip. */
+  warmStreams(): void {
+    this.transporter.warmStreams?.();
+  }
+
   // Daemon meta
 
   health(signal?: AbortSignal): Promise<HealthResponse> {
-    return this.send("GET", "/health", { signal });
+    return this.send("GET", "/health", { signal, probe: true });
   }
 
   info(signal?: AbortSignal): Promise<ServerInfoResponse> {
@@ -1431,7 +1446,12 @@ export class ApiClient {
     return this.send("GET", boxRoutes.configChanges, { signal });
   }
 
-  decideBoxConfigChange(id: string, req: DecideBoxConfigChangeRequest): Promise<{ change: BoxConfigChangeSet }> {
+  /** One change set with its diffs, which the list leaves out. */
+  getBoxConfigChange(id: string, signal?: AbortSignal): Promise<BoxConfigChangeResponse> {
+    return this.send("GET", boxRoutes.configChange(id), { signal });
+  }
+
+  decideBoxConfigChange(id: string, req: DecideBoxConfigChangeRequest): Promise<BoxConfigChangeResponse> {
     return this.send("POST", boxRoutes.configChange(id), { body: req });
   }
 

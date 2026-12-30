@@ -498,7 +498,8 @@ function sanitizeChangeFile(value: unknown): BoxConfigChangeFile | null {
     executable: value.executable !== false,
     diff: stringOr(value.diff, ""),
     truncated: value.truncated === true,
-    binary: value.binary === true
+    binary: value.binary === true,
+    ...(value.diffOmitted === true ? { diffOmitted: true as const } : {})
   };
 }
 
@@ -513,8 +514,14 @@ export function sanitizeBoxConfigChangeSet(value: unknown): BoxConfigChangeSet |
     createdAt: stringOr(value.createdAt, ""),
     decidedAt: stringOrNull(value.decidedAt),
     state: value.state,
-    files: listOf(value.files, sanitizeChangeFile, (file) => file.path)
+    files: listOf(value.files, sanitizeChangeFile, (file) => file.path),
+    ...(value.filesOmitted === true ? { filesOmitted: true as const } : {})
   };
+}
+
+/** Whether the daemon left files or diffs out of this copy of a set (an older one never does). */
+export function configChangeOmitted(change: BoxConfigChangeSet): boolean {
+  return change.filesOmitted === true || change.files.some((file) => file.diffOmitted === true);
 }
 
 /** `GET boxRoutes.configChanges` / `BOX_CONFIG_CHANGES_EVENT`; null when the envelope is broken. */

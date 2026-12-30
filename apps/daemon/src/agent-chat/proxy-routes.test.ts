@@ -367,6 +367,60 @@ test("a thread read passes the cursor and the window it asks for on to the host"
   await h.close();
 });
 
+/** The same rows and revision are asserted of the Rust daemon (`proxy_routes_test.rs`). */
+const PROVIDERS_REVISION = "326698e34abc50c2";
+const providersBody = (over: { host?: string; checkedAt?: string; version?: string; reversed?: boolean } = {}) => {
+  const checkedAt = over.checkedAt ?? "2026-01-01T00:00:00.000Z";
+  const overlays = ["/work/a", "/work/b"].map((cwd) => ({ cwd, checkedAt, slashCommands: [], skills: [{ name: `é ${cwd}` }] }));
+  return {
+    providers: [
+      {
+        id: "claude", version: over.version ?? "1", checkedAt,
+        usageLimits: { checkedAt, windows: [{ id: "w1", usedPercent: 12.5 }, { id: "w2", usedPercent: 3 }] },
+        workspaceSnapshots: over.reversed ? overlays.reverse() : overlays
+      },
+      { id: "agy", version: null, checkedAt }
+    ],
+    hostInstanceId: over.host ?? "h1"
+  };
+};
+
+test("a providers read that names the revision it holds is answered in full only when the content moved", async () => {
+  const h = await makeHarness();
+  const read = async (query: string) => (await h.app.inject({ method: "GET", url: `${agentChatRoutes.providers}${query}` })).json();
+  answers(h.host, 200, providersBody());
+  assert.deepEqual(await read(""), providersBody(), "a client that does not opt in gets the host's body as it is");
+  assert.deepEqual(await read("?revision="), { ...providersBody(), revision: PROVIDERS_REVISION });
+  // Another host that probed again and lists the overlays in another order: the same content.
+  answers(h.host, 200, providersBody({ host: "h2", checkedAt: "2026-02-02T00:00:00.000Z", reversed: true }));
+  assert.deepEqual(await read(`?revision=${PROVIDERS_REVISION}`), { unchanged: true, revision: PROVIDERS_REVISION });
+  answers(h.host, 200, providersBody({ version: "2" }));
+  const moved = await read(`?revision=${PROVIDERS_REVISION}`);
+  assert.equal(moved.providers[0].version, "2");
+  assert.notEqual(moved.revision, PROVIDERS_REVISION);
+  assert.ok(h.host.requests.every((request) => request.url === "/providers"), "a host of any version gets the plain read");
+  await h.close();
+});
+
+test("a providers read that names directories gets their overlays, and its revision covers only those", async () => {
+  const h = await makeHarness();
+  const read = async (cwds: string, revision = "") =>
+    (await h.app.inject({ method: "GET", url: `${agentChatRoutes.providers}?${new URLSearchParams({ cwds, revision })}` })).json();
+  const cwdsOf = (body: { providers: Array<{ workspaceSnapshots?: Array<{ cwd: string }> }> }) =>
+    body.providers[0]!.workspaceSnapshots?.map((overlay) => overlay.cwd);
+  const both = providersBody();
+  const onlyA = providersBody();
+  onlyA.providers[0]!.workspaceSnapshots!.pop();
+  answers(h.host, 200, onlyA);
+  const held = await read('["/work/a"]');
+  answers(h.host, 200, both);
+  assert.deepEqual(await read('["/work/a"]', held.revision), { unchanged: true, revision: held.revision });
+  assert.deepEqual(cwdsOf(await read('["/work/b","/work/none"]', held.revision)), ["/work/b"]);
+  assert.equal(cwdsOf(await read("[]")), undefined);
+  assert.deepEqual(cwdsOf(await read("[1]")), ["/work/a", "/work/b"], "an unreadable list is no opt-in");
+  await h.close();
+});
+
 test("a refresh broadcasts agent.providers.changed ONLY when it changed something", async () => {
   const h = await makeHarness();
   answers(h.host, 200, { provider: { id: "codex" }, changed: false });

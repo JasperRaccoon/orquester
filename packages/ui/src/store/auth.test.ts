@@ -44,6 +44,7 @@ function fakeApi(password?: string): ApiClient {
   return {
     connection: { ...CONNECTION, ...(password !== undefined ? { password } : {}) },
     authInfo: async () => ({ authRequired: true, requiresUsername: true }),
+    warmStreams: () => undefined,
     info: async () => {
       infoCalls.push(password ?? "");
       throw new ApiError(401, "GET", "/api/info");
@@ -148,7 +149,7 @@ describe("establish on a bad link", () => {
     } as unknown as ApiClient;
     useAppStore.setState({ api });
     await assert.rejects(store().establish(api), TypeError, "the caller's backoff loop takes it");
-    assert.deepEqual(infoCalls, [], "no request went out without the stored token");
+    assert.deepEqual(infoCalls, [TOKEN], "no request went out without the stored token");
     assert.equal(storage.get(`orquester.session:${ENDPOINT}`), TOKEN, "the sign-in is kept");
   });
 

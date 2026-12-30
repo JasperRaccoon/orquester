@@ -23,6 +23,7 @@ import type {
   DeviceLink,
   DeviceLinkStatus,
   EventMessage,
+  EventsHelloPayload,
   FsCapabilitiesResponse,
   FsCreateRequest,
   FsEntry,
@@ -85,6 +86,7 @@ import type {
   UpdateProjectRequest,
   UpdateTodoRequest,
   UpdateWorkspaceRequest,
+  WorkspacesChangedPayload,
   UsageAccount,
   UsageResponse,
   UsageHistoryResponse,
@@ -107,6 +109,9 @@ import {
 import {
   DAEMON_EVENTS_CHANNEL,
   DAEMON_STOPPING_EVENT,
+  EVENTS_HELLO_EVENT,
+  STREAM_SOCKET,
+  WORKSPACES_CHANGED_EVENT,
   ORQUESTER_PROTOCOL_VERSION,
   ORQUESTER_SERVICE,
   TAILNET_CHANGED_EVENT,
@@ -140,6 +145,7 @@ import { resolveGduBinary } from "./storage/gdu.ts";
 import { listAgentConversations } from "./agent-conversations.ts";
 import { type ISessionManager, SessionError, createSessionManager, resumeLaunchArgs } from "./sessions";
 import { createSessionStream } from "./session-stream";
+import { serveStreamSocket } from "./stream-socket.ts";
 import { AgentChatService, ChatSessionError, type CreateAgentChatRequest } from "./agent-chat/service.ts";
 import { INVALID_OWNER, parseSessionOwner } from "./agent-chat/owner.ts";
 import { ChatAwareSessionManager } from "./agent-chat/session-router.ts";
@@ -388,6 +394,10 @@ const daemonId = randomUUID();
  * limit for binary preview.
  */
 const RAW_MAX_BYTES = 100 * 1024 * 1024;
+/** What an `/events` client may leave unread before its stream is closed. */
+const EVENTS_MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
+/** The WebSockets that negotiate compression: text frames, many alike. */
+const COMPRESSED_SOCKETS = new Set(["/ws", STREAM_SOCKET]);
 
 /** Filesystem locations resolved (variables expanded) for this run. */
 interface ResolvedPaths {
@@ -2441,11 +2451,16 @@ export function createServer(
       }
     }
   });
+  // The text channels are compressed; a frame of the others is a JPEG, RFB or audio already
+  // compressed or cheap, so their upgrades do not get to negotiate it.
+  app.server.prependListener("upgrade", (request) => {
+    if (!COMPRESSED_SOCKETS.has(request.url?.split("?")[0] ?? "")) delete request.headers["sec-websocket-extensions"];
+  });
   // @fastify/websocket first, before any child context exists (see the WebSocket routes below):
   // Fastify copies a hook added later onto every existing child, so its preClose hook ran once per
   // child — `wss.close(cb)` each time, a `close` listener each (MaxListenersExceededWarning at
   // shutdown past ten). `websocket-plugin.test.ts` holds it to one close.
-  void app.register(websocketPlugin);
+  void app.register(websocketPlugin, { options: { perMessageDeflate: true } });
 
   const throttle = new LoginThrottle();
   // Password guesses (login, verify) have their own count: a valid bearer's success on the same
@@ -2523,7 +2538,7 @@ export function createServer(
     // `/api/sessions`), so the gate is decided on the raw path, its decoded form AND the
     // matched route's own pattern — never on the raw request line alone.
     const routePath: string | undefined = request.routeOptions.url;
-    if (rawPath === "/ws" || routePath === "/ws") {
+    if (rawPath === "/ws" || routePath === "/ws" || rawPath === STREAM_SOCKET || routePath === STREAM_SOCKET) {
       return;
     }
     // An agent's page is framed by an iframe, which cannot send the bearer:
@@ -2644,6 +2659,7 @@ export function createServer(
     protocol: ORQUESTER_PROTOCOL_VERSION,
     build: services.buildInfo.commit?.slice(0, 12) ?? null,
     webBuild: options.serveWeb ? await readWebBuild(options.serveWeb) : null,
+    events: services.broadcaster.position(),
     capabilities: {
       terminals: true,
       sessions: true,
@@ -2856,6 +2872,14 @@ export function createServer(
   // Filesystem-backed workspaces & projects:
   //   (workspacesDir)/<workspace>           -> a workspace
   //   (workspacesDir)/<workspace>/<project> -> a project
+  // Every change below tells the other clients, whichever way its route answers.
+  app.addHook("onResponse", async (request, reply) => {
+    const { url } = request.routeOptions;
+    if (request.method === "GET" || request.method === "HEAD" || reply.statusCode >= 300 || !url?.startsWith("/api/workspaces")) return;
+    const workspace = (request.params as { workspace?: string }).workspace ?? (request.body as CreateWorkspaceRequest).name;
+    services.broadcaster.publish("projects", WORKSPACES_CHANGED_EVENT, { workspace } satisfies WorkspacesChangedPayload);
+  });
+
   app.get("/api/workspaces", async (): Promise<WorkspaceSummary[]> =>
     listWorkspaces(resolved.workspacesDir, resolved.workspacesMetaFile)
   );
@@ -5271,7 +5295,7 @@ export function createServer(
   registerPushNotifyRoute(app, push);
 
   // Daemon event bus (newline-delimited JSON): lifecycle broadcasts + heartbeat.
-  app.get<{ Querystring: { project?: string } }>("/events", async (request, reply) => {
+  app.get<{ Querystring: { project?: string; after?: string; epoch?: string } }>("/events", async (request, reply) => {
     // Optional per-project git subscription. While this stream is open the
     // daemon polls that project's status and pushes `project.git.changed` — and
     // ONLY to the clients that asked for that project, since a status blob is
@@ -5301,9 +5325,11 @@ export function createServer(
     reply.hijack();
     reply.raw.writeHead(200, {
       "content-type": "application/x-ndjson",
-      "cache-control": "no-cache",
+      "cache-control": "no-store",
       "x-accel-buffering": "no"
     });
+    // Or the client learns the stream is open only at its first event, up to a heartbeat later.
+    reply.raw.flushHeaders();
 
     const sink = {
       send: (data: string) => {
@@ -5311,9 +5337,28 @@ export function createServer(
         // else passes through. Decided by the event's real `type` — see
         // passesGitEventFilter (and its tests) for why the substring alone isn't.
         if (!passesGitEventFilter(data, watchedProject)) return;
+        // A client that stopped reading must not grow the daemon's memory: it reconnects and resumes.
+        if (reply.raw.writableLength > EVENTS_MAX_BUFFERED_BYTES) {
+          reply.raw.destroy();
+          return;
+        }
         reply.raw.write(`${data}\n`);
       }
     };
+    // A client that names a cursor is told whether it missed anything, and gets what it missed.
+    // Replay and subscription are one synchronous step: nothing is published in between.
+    if (request.query.after !== undefined) {
+      const { hello, missed } = services.broadcaster.resume(Number(request.query.after), request.query.epoch);
+      const event: EventMessage<EventsHelloPayload> = {
+        id: randomUUID(),
+        channel: "daemon",
+        type: EVENTS_HELLO_EVENT,
+        createdAt: new Date().toISOString(),
+        payload: hello
+      };
+      reply.raw.write(`${JSON.stringify(event)}\n`);
+      for (const data of missed) sink.send(data);
+    }
     services.broadcaster.add(sink);
     if (watchedProject) {
       services.gitWatcher.subscribe(watchedProject);
@@ -5373,6 +5418,22 @@ export function createServer(
       const stream = createSessionStream(socket, sessions);
       socket.on("message", (raw) => void stream.onMessage(raw.toString()));
       socket.on("close", () => stream.onClose());
+    });
+
+    // Read back over this listener's own port, so only where there is one: a unix-socket client streams over HTTP.
+    if (options.mode !== "remote") return;
+    instance.get(STREAM_SOCKET, { websocket: true }, (socket, request) => {
+      const token = tokenOf(request.query);
+      if (!authorizeSocket(token, socket)) {
+        socket.close(1008, "unauthorized");
+        return;
+      }
+      const { localAddress, localPort } = request.raw.socket;
+      serveStreamSocket(socket, {
+        host: localAddress ?? "127.0.0.1",
+        port: localPort ?? 0,
+        headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "x-forwarded-for": clientIp(request) }
+      });
     });
   });
 
@@ -5719,6 +5780,8 @@ export function createServer(
       setHeaders: (res, filePath) => {
         const root = fallbackRoot && filePath.startsWith(fallbackRoot + sep) ? fallbackRoot : liveRoot;
         const rel = relative(root, filePath).split(sep).join("/");
+        // Named by their content (Vite's build output): never revalidated.
+        if (rel.startsWith("assets/")) res.setHeader("cache-control", "public, max-age=31536000, immutable");
         if (!rel.startsWith("embed/")) return;
         const name = rel.slice("embed/".length);
         res.setHeader("cache-control", EMBED_UNHASHED_FILES.has(name) ? "no-cache" : "public, max-age=31536000, immutable");
@@ -5737,6 +5800,7 @@ export function createServer(
         url.startsWith("/devtools-frontend") ||
         url.startsWith("/ws-devtools") ||
         path === SPEECH_SOCKET ||
+        path === STREAM_SOCKET ||
         DESKTOP_WS_PREFIXES.some((prefix) => url.startsWith(prefix)) ||
         DEVICE_WS_PREFIXES.some((prefix) => url.startsWith(prefix));
       if (request.method !== "GET" || isApi) {

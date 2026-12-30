@@ -318,7 +318,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   // redirects the agent, one over a question answers it. A request
   // already answered — here, in another tab, over the MCP — is neither: its
   // resolution is on its way, and a second answer would answer it twice.
-  const provider = useProviderSnapshot(session.refId);
+  const provider = useProviderSnapshot(session.refId, session.cwd);
   const composerPendingRequests = React.useMemo<ComposerPendingRequests>(
     () =>
       composerPendingRequestsOf({

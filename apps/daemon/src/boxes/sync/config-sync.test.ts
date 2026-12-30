@@ -287,7 +287,7 @@ test("a box change becomes one pending set for its turn; approve writes through 
   await put(join(boxHome, "projects", "-w-proj", "s2.jsonl"), "{}\n");
   await sync.turnEnded("b1", "t1");
 
-  const set = pendingSet(f.published);
+  const set = await sync.getChange(pendingSet(f.published).id);
   assert.equal(set.threadId, "t1");
   assert.equal(set.boxId, "b1");
   const byPath = new Map(set.files.map((file) => [file.path.slice((file.path.startsWith(`${f.home}/`) ? f.home : f.system).length + 1), file]));
@@ -332,7 +332,7 @@ test("deny puts the host version back in the box and deletes what the box added"
   await put(join(boxHome, "commands", "extra.md"), "Extra.\n");
   await put(join(boxHome, "skills", "box-new", "SKILL.md"), "---\nname: box-new\n---\nNew.\n");
   await sync.turnEnded("b1", "t1");
-  const set = pendingSet(f.published);
+  const set = await sync.getChange(pendingSet(f.published).id);
   const settingsFile = set.files.find((file) => file.path.endsWith("settings.json"))!;
   assert.equal(settingsFile.executable, true, "a hook change is executable");
   assert.ok(!settingsFile.diff.includes("ghp_settingssecret"), "diffs show blanked secrets only");
@@ -346,6 +346,37 @@ test("deny puts the host version back in the box and deletes what the box added"
   assert.equal(JSON.parse(await readFile(join(f.system, "settings.json"), "utf8")).hooks.Stop.length, 0, "the host is untouched");
   await sync.turnEnded("b1", "t1");
   assert.equal((await sync.listChanges()).filter((change) => change.state === "pending").length, 0);
+  await sync.close();
+});
+
+test("the list and the event leave out diffs, and a decided set's files, for a day; one set reads whole", async (t) => {
+  const f = await fixture(t);
+  let now = Date.parse("2026-10-20T10:00:00.000Z");
+  const sync = f.make({ now: () => new Date(now) });
+  await sync.ensureSynced("b1", f.scope, signal());
+  const boxHome = f.box1.local(f.home);
+  await put(join(boxHome, "CLAUDE.md"), "# Global rules\nAdded in the box.\n");
+  await put(join(boxHome, "skills", "assets", "logo.bin"), "a\0b");
+  await sync.turnEnded("b1", "t1");
+
+  const row = pendingSet(f.published);
+  assert.deepEqual(await sync.listChanges(), [row], "the event is the list");
+  const text = row.files.find((file) => file.path.endsWith("CLAUDE.md"))!;
+  assert.deepEqual([text.change, text.diffOmitted], ["modified", true]);
+  // An app that does not know the flag must not show the file as unchanged.
+  assert.equal(text.diff, "(Not loaded: update or reload Orquester to read this diff.)");
+  const binary = row.files.find((file) => file.path.endsWith("logo.bin"))!;
+  assert.deepEqual([binary.binary, binary.diffOmitted, binary.diff], [true, undefined, ""], "nothing was left out");
+  const whole = await sync.getChange(row.id);
+  assert.match(whole.files.find((file) => file.path === text.path)!.diff, /\+Added in the box\./);
+
+  const denied = await sync.decide(row.id, "deny");
+  assert.deepEqual([denied.state, denied.files, denied.filesOmitted], ["denied", [], true]);
+  assert.deepEqual(f.published.at(-1)?.changes, [denied]);
+  assert.deepEqual((await sync.getChange(row.id)).files, whole.files);
+  now += 25 * 60 * 60 * 1000;
+  assert.deepEqual(await sync.listChanges(), []);
+  assert.deepEqual((await sync.getChange(row.id)).files, whole.files);
   await sync.close();
 });
 
@@ -772,7 +803,7 @@ test("a large box file is applied only with the exact bytes its card was made of
   // Honest: approved and written as it is.
   await put(join(boxHome, "skills", "assets", "honest.bin"), big.toString("latin1"));
   await sync.turnEnded("b1", "t1");
-  const honest = pendingSet(f.published);
+  const honest = await sync.getChange(pendingSet(f.published).id);
   assert.match(honest.files[0]!.diff, /too large/);
   await sync.decide(honest.id, "approve");
   assert.ok((await readFile(join(f.system, "skills", "assets", "honest.bin"))).equals(big));
@@ -1178,7 +1209,7 @@ test("the project trust Codex adds in a box makes no change set, is never sent b
   sync.turnStarted("b1", "t2");
   await put(boxConfig, `${pushed}\n[mcp_servers.fs]\ncommand = "fs-mcp"\n${trust.replace("box-proj", "box-proj-2")}`);
   await sync.turnEnded("b1", "t2");
-  const set = pendingSet(f.published);
+  const set = await sync.getChange(pendingSet(f.published).id);
   assert.equal(set.files.length, 1);
   assert.equal(set.files[0]!.executable, true, "an MCP server change runs code");
   assert.ok(set.files[0]!.diff.includes("fs-mcp"));

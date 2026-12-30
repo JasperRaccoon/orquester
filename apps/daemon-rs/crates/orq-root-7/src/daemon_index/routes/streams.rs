@@ -3,6 +3,7 @@ use super::{git_error, on};
 use crate::daemon_index::daemon_id;
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::{AgentChatRoutes, BrowserTabs, DesktopActions, present};
+use crate::stream_socket::{StreamSocketTarget, serve_stream_socket};
 use async_trait::async_trait;
 use fastify::{Payload, Reply};
 use indexmap::IndexMap;
@@ -10,8 +11,10 @@ use orq_agent_chat_2::agent_chat::profile_launch_route::{ThreadLaunchProfileRout
 use orq_api_5::api_pkg::speech::SPEECH_SOCKET;
 use orq_api_5::api_pkg::{
     BROWSER_FRAME_TYPE_JPEG, BrowserKeyKind, BrowserNavAction, BrowserPickPayload, BrowserPointerButton, BrowserPointerKind,
-    BrowserServerJsonMessage, BrowserStateMessage, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode, EventMessage, SessionSummary,
+    BrowserServerJsonMessage, BrowserStateMessage, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode, EVENTS_HELLO_EVENT, EventMessage,
+    STREAM_SOCKET, SessionSummary,
 };
+use orq_auth_1::auth::throttle::client_ip;
 use orq_auth_1::session_tools::route::{SessionToolRouteDeps, SessionToolThread, register_session_tools_route};
 use orq_auth_1::session_tools::session_tools_refresh::{SessionToolsManifestRouteDeps, register_session_tools_manifest_route};
 use orq_boxes_lends_1::boxes::wiring::DaemonBoxesRouteMode;
@@ -23,17 +26,18 @@ use orq_mcp_6::mcp::daemon_api::{InjectDaemonApi, InjectDaemonApiOptions};
 use orq_mcp_6::mcp::principal::external_credential_id;
 use orq_mcp_7::mcp::server::{McpDeps, register_mcp};
 use orq_root_2::browsers::BrowserSink;
-use orq_root_3::broadcaster::{Broadcaster, Sink};
+use orq_root_3::broadcaster::{Broadcaster, Resumed, Sink};
 use orq_root_3::git::passes_git_event_filter;
 use orq_root_3::speech::socket::serve_speech;
 use orq_root_6::session_stream::{SessionStreamLimits, SessionStreamSessions, create_session_stream};
 use orq_root_6::sessions::ISessionManager;
 use rt::abort::AbortSignal;
 use rt::events::Subscription;
+use rt::http::HttpHeaders;
 use rt::json::{Value, truthy};
 use rt::stream::Bytes;
 use rt::time::{set_interval, set_timeout};
-use rt::{Result, console, json};
+use rt::{Result, console, json, num};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -60,6 +64,9 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     }
 }
 
+/// What an `/events` client may leave unread before its stream is closed.
+const EVENTS_MAX_BUFFERED_BYTES: usize = 16 * 1024 * 1024;
+
 /// One client of `/events`.
 struct EventStream {
     reply: Reply,
@@ -69,9 +76,15 @@ struct EventStream {
 impl Sink for EventStream {
     fn send(&self, data: &str) -> Result<()> {
         // Status blobs go only to the streams watching that project; everything else passes through. Decided by the event's real `type`.
-        if passes_git_event_filter(data, self.watched_project.as_deref()) {
-            self.reply.raw().write(format!("{data}\n"));
+        if !passes_git_event_filter(data, self.watched_project.as_deref()) {
+            return Ok(());
         }
+        // A client that stopped reading must not grow the daemon's memory: it reconnects and resumes.
+        if self.reply.raw().writable_length() > EVENTS_MAX_BUFFERED_BYTES {
+            self.reply.raw().destroy();
+            return Ok(());
+        }
+        self.reply.raw().write(format!("{data}\n"));
         Ok(())
     }
 }
@@ -110,10 +123,32 @@ fn register_events(ctx: &Rc<ServerContext>) {
             reply.hijack();
             reply.raw().write_head(
                 200,
-                [("content-type", "application/x-ndjson"), ("cache-control", "no-cache"), ("x-accel-buffering", "no")],
+                [("content-type", "application/x-ndjson"), ("cache-control", "no-store"), ("x-accel-buffering", "no")],
             )?;
+            // Or the client learns the stream is open only at its first event, up to a heartbeat later.
+            reply.raw().flush_headers();
 
-            let sink: Rc<dyn Sink> = Rc::new(EventStream { reply, watched_project });
+            let sink: Rc<dyn Sink> = Rc::new(EventStream { reply: reply.clone(), watched_project });
+            // A client that names a cursor is told whether it missed anything, and gets what it missed. Replay and subscription are one
+            // synchronous step: nothing is published in between.
+            let query = request.query();
+            if let Some(after) = query.value("after") {
+                // Sent more than once, it is a list, which is no number.
+                let after = after.as_str().map_or(f64::NAN, num::number);
+                let Resumed { hello, missed } = broadcaster.clone().broadcaster().resume(after, query.get("epoch"));
+                let event = EventMessage {
+                    id: rt::crypto::random_uuid(),
+                    channel: "daemon".into(),
+                    r#type: EVENTS_HELLO_EVENT.into(),
+                    created_at: rt::date::now_iso(),
+                    payload: hello,
+                    seq: None,
+                };
+                reply.raw().write(format!("{}\n", json::stringify(&event)));
+                for data in &missed {
+                    let _ = sink.send(data);
+                }
+            }
             broadcaster.add(sink.clone());
             if let Some((watcher, path)) = &watch {
                 watcher.subscribe(path);
@@ -127,6 +162,7 @@ fn register_events(ctx: &Rc<ServerContext>) {
                     r#type: "daemon.heartbeat".into(),
                     created_at: rt::date::now_iso(),
                     payload: json!({ "daemonId": daemon_id() }),
+                    seq: None,
                 };
                 let _ = beat.send(&json::stringify(&event));
             });
@@ -170,8 +206,9 @@ impl SessionStreamSessions for StreamedSessions {
     }
 }
 
-/// The dictation socket, and the multiplexed session I/O: a web client opens ONE socket for ALL its terminals (output + input + resize)
-/// instead of one streaming HTTP connection each, which would hit the browser's ~6 connections per origin.
+/// The dictation socket, the multiplexed event streams, and the multiplexed session I/O: a web client opens ONE socket for ALL its
+/// terminals (output + input + resize) instead of one streaming HTTP connection each, which would hit the browser's ~6 connections per
+/// origin.
 ///
 /// The websocket plugin is registered ONCE, at the root right after the app is made. The routes stay in child contexts only so they are
 /// declared after the plugin has loaded. Every handler attaches its listeners before it returns: a message that arrives before a listener
@@ -190,6 +227,35 @@ fn register_session_socket(ctx: &Rc<ServerContext>) {
             };
             std::future::ready(serve())
         });
+
+        // Read back over this listener's own port, so only where there is one: a unix-socket client streams over HTTP.
+        if ctx.options.mode == ServerMode::Remote {
+            let streams = ctx.clone();
+            instance.get_ws(STREAM_SOCKET, move |socket, request| {
+                let serve = || {
+                    let token = request.query_str("token");
+                    if !streams.auth.authorize_socket(token.as_deref(), &socket) {
+                        return socket.close_with(1008, "unauthorized");
+                    }
+                    let mut headers = HttpHeaders::new();
+                    if let Some(token) = json::non_empty(token.as_deref()) {
+                        headers.set("authorization", format!("Bearer {token}"));
+                    }
+                    headers.set("x-forwarded-for", client_ip(&request));
+                    let listener = request.raw().socket();
+                    serve_stream_socket(
+                        &socket,
+                        StreamSocketTarget {
+                            host: listener.as_ref().and_then(|socket| socket.local_address()).unwrap_or_else(|| "127.0.0.1".to_owned()),
+                            port: listener.as_ref().and_then(|socket| socket.local_port()).unwrap_or(0),
+                            headers,
+                        },
+                    );
+                    Ok(())
+                };
+                std::future::ready(serve())
+            });
+        }
 
         instance.get_ws("/ws", move |socket, request| {
             let serve = || {

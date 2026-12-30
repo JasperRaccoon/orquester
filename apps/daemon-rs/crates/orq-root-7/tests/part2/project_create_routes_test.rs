@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use fastify::{Fastify, InjectResponse};
 use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest, RepoSummary, RepoVisibility};
 use orq_providers_1::providers::types::CreateRepoOpts;
+use orq_root_3::broadcaster::{Broadcaster, Sink};
 use orq_root_3::git::GitService;
 use orq_root_7::daemon_index::{GitAccounts, Services};
 use rt::fs::{MkdirOptions, sync};
@@ -63,6 +64,41 @@ async fn creating_a_project_still_succeeds_on_a_fresh_or_existing_empty_director
     // Re-creating over the empty shell it just made is the legit case (an abandoned project dir), and must not regress into a 409.
     let again = h.post(PROJECTS, json!({ "source": "empty", "name": "fresh" })).await;
     assert_eq!(again.status_code, 200);
+    h.app.close().await.unwrap();
+}
+
+/// Every event's channel, type and workspace, and the next one's arrival.
+#[derive(Default)]
+struct Heard(RefCell<(Vec<String>, rt::Deferred<()>)>);
+impl Sink for Heard {
+    fn send(&self, data: &str) -> rt::Result<()> {
+        let event = rt::json::parse(data)?;
+        let mut heard = self.0.borrow_mut();
+        heard.0.push(["/channel", "/type", "/payload/workspace"].map(|at| event.pointer(at).and_then(Value::as_str).unwrap_or("")).join(" "));
+        std::mem::take(&mut heard.1).resolve(());
+        Ok(())
+    }
+}
+
+/// a workspace or project that changes is announced to every client; a refused change is not
+#[rt::test]
+async fn a_workspace_or_project_that_changes_is_announced_to_every_client_a_refused_change_is_not() {
+    let (heard, broadcaster) = (Rc::new(Heard::default()), Rc::new(Broadcaster::new()));
+    broadcaster.add(heard.clone());
+    let h = Harness::with(Services { broadcaster: Some(broadcaster), ..Services::default() });
+    let announced = async |method: &'static str, url: &'static str, payload: Value| {
+        let event = heard.0.borrow().1.promise();
+        assert_eq!(send(&h.app, method, url, payload).await.status_code, 200);
+        event.await;
+    };
+    announced("POST", "/api/workspaces", json!({ "name": "acme" })).await;
+    assert_eq!(h.post(PROJECTS, json!({ "name": ".." })).await.status_code, 400);
+    for method in ["GET", "HEAD"] {
+        call(&h.app, method, "/api/workspaces").await;
+    }
+    announced("POST", PROJECTS, json!({ "name": "shop" })).await;
+    announced("PUT", "/api/workspaces/acme/projects/shop", json!({ "isArchived": true })).await;
+    assert_eq!(heard.0.borrow().0, ["projects workspaces.changed acme"; 3]);
     h.app.close().await.unwrap();
 }
 

@@ -1653,6 +1653,28 @@ pub struct AgentProvidersResponse {
     /// Changes on every host start.
     #[serde(default, deserialize_with = "lenient")]
     pub host_instance_id: String,
+    /// Only in the daemon's answer to a read that sent [`PROVIDERS_REVISION_QUERY_PARAM`].
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// The opt-in of a conditional `GET /api/agent/providers`: the [`AgentProvidersResponse::revision`] the client holds, empty for
+/// none. The daemon answers [`AgentProvidersUnchanged`] when that is still the content's, else in full with its revision. The
+/// revision is a content hash: the host's instance id and the `checkedAt` stamps do not move it. A daemon that predates it
+/// answers in full without one.
+pub const PROVIDERS_REVISION_QUERY_PARAM: &str = "revision";
+
+/// The opt-in to fewer overlays: a JSON array of directories. The daemon then sends only the `workspaceSnapshots` of those, and
+/// the revision covers only what it sends. Anything else than an array of strings is no opt-in.
+pub const PROVIDERS_CWDS_QUERY_PARAM: &str = "cwds";
+
+/// The whole answer when the revision sent is still the content's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentProvidersUnchanged {
+    /// Always true.
+    pub unchanged: bool,
+    pub revision: String,
 }
 
 /// `POST /api/agent/providers/:id/refresh`.

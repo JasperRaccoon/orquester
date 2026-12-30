@@ -1,7 +1,9 @@
 //! Port of apps/daemon/src/broadcaster.ts
-use orq_api_5::api_pkg::EventMessage;
+use orq_api_5::api_pkg::{EventMessage, EventsHelloPayload, EventsPosition};
 use rt::json::Value;
-use std::cell::RefCell;
+use rt::{num, str16};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// One `/events` client.
@@ -27,12 +29,39 @@ pub trait EventPublisher {
     fn publish(&self, channel: &str, r#type: &str, payload: Value);
 }
 
-/// Fan-out for daemon events to every connected `/events` client, so multiple clients (or reconnects) stay in sync on session
-/// lifecycle changes. Shared as `Rc<Broadcaster>`.
+/// What is kept for a client that reconnects: the latest events, up to this many and this much text (UTF-16 units).
+const REPLAY_MAX_EVENTS: usize = 2000;
+const REPLAY_MAX_CHARS: usize = 4 * 1024 * 1024;
+
+/// The latest events, consecutive, ending at the last one published.
 #[derive(Default)]
+struct Replay {
+    events: VecDeque<Rc<str>>,
+    chars: usize,
+}
+
+/// What [`Broadcaster::resume`] answers.
+pub struct Resumed {
+    pub hello: EventsHelloPayload,
+    pub missed: Vec<Rc<str>>,
+}
+
+/// Fan-out for daemon events to every connected `/events` client, so multiple clients (or reconnects) stay in sync on session
+/// lifecycle changes. Events are numbered, and the recent ones kept, so a client whose stream dropped for a moment gets what it missed
+/// instead of loading everything again ([`Broadcaster::resume`]). Shared as `Rc<Broadcaster>`.
 pub struct Broadcaster {
     /// A set by identity, in insertion order.
     sinks: RefCell<Vec<Rc<dyn Sink>>>,
+    /// Names this numbering: another daemon process starts over at 1.
+    epoch: String,
+    seq: Cell<i64>,
+    recent: RefCell<Replay>,
+}
+
+impl Default for Broadcaster {
+    fn default() -> Self {
+        Self { sinks: RefCell::default(), epoch: rt::crypto::random_uuid(), seq: Cell::new(0), recent: RefCell::default() }
+    }
 }
 
 impl Broadcaster {
@@ -54,16 +83,49 @@ impl Broadcaster {
         self.sinks.borrow_mut().retain(|known| !Rc::ptr_eq(known, sink));
     }
 
-    /// Sends an `EventMessage` (a new id, stamped now) to every client, in the order they were added.
+    /// The numbering and its last event.
+    pub fn position(&self) -> EventsPosition {
+        EventsPosition { epoch: self.epoch.clone(), seq: self.seq.get() }
+    }
+
+    /// What a client that last saw event `after` of `epoch` is told first, and the events it missed.
+    pub fn resume(&self, after: f64, epoch: Option<&str>) -> Resumed {
+        let recent = self.recent.borrow();
+        let kept = recent.events.len();
+        let count = num::safe_int(after).filter(|_| epoch == Some(self.epoch.as_str())).map(|after| self.seq.get() - after);
+        let first = count.and_then(|count| usize::try_from(count).ok()).and_then(|count| kept.checked_sub(count));
+        let EventsPosition { epoch, seq } = self.position();
+        Resumed {
+            hello: EventsHelloPayload { epoch, seq, resumed: first.is_some() },
+            missed: first.map(|first| recent.events.range(first..).cloned().collect()).unwrap_or_default(),
+        }
+    }
+
+    /// Keeps `data` for [`Self::resume`], and lets go of the oldest events past the limits.
+    fn keep(&self, data: Rc<str>) {
+        let mut recent = self.recent.borrow_mut();
+        recent.chars += str16::len(&data);
+        recent.events.push_back(data);
+        while recent.events.len() > REPLAY_MAX_EVENTS || recent.chars > REPLAY_MAX_CHARS {
+            let Some(oldest) = recent.events.pop_front() else { return };
+            recent.chars -= str16::len(&oldest);
+        }
+    }
+
+    /// Sends an `EventMessage` (a new id, the next number, stamped now) to every client, in the order they were added.
     pub fn publish(&self, channel: &str, r#type: &str, payload: Value) {
+        let seq = self.seq.get() + 1;
+        self.seq.set(seq);
         let event = EventMessage {
             id: rt::crypto::random_uuid(),
             channel: channel.to_owned(),
             r#type: r#type.to_owned(),
             created_at: rt::date::now_iso(),
             payload,
+            seq: Some(seq),
         };
-        let data = rt::json::stringify(&event);
+        let data: Rc<str> = rt::json::stringify(&event).into();
+        self.keep(data.clone());
         // As a JS Set iterates: a sink removed meanwhile is not called, one added meanwhile is.
         let mut called: Vec<Rc<dyn Sink>> = Vec::new();
         loop {

@@ -3,6 +3,7 @@ use super::auth_gate::{self, AuthGate};
 use super::routes;
 use super::services::{Services, present};
 use fastify::{Fastify, FastifyOptions, Level, LogStream, LoggerOptions, TrustProxy};
+use orq_api_5::api_pkg::STREAM_SOCKET;
 use orq_config_3::config_pkg::fs::assert_inside_fs_root;
 use orq_config_3::config_pkg::{ClientConfig, ConfigVars, DaemonConfig};
 use orq_root_2::devtools::redact_url_tokens;
@@ -11,6 +12,9 @@ use rt::{Result, fs, json};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The WebSockets that negotiate compression: text frames, many alike.
+const COMPRESSED_SOCKETS: [&str; 2] = ["/ws", STREAM_SOCKET];
 
 rt::string_enum! {
     /// Which transport an app serves: the trusted unix socket or remote HTTP.
@@ -194,7 +198,14 @@ pub fn create_server(
     });
     // The websocket plugin first, before any child context exists: a hook added later is copied onto every existing child, so its
     // preClose hook would run once per child.
-    let _ = app.register_websocket();
+    // The text channels are compressed; a frame of the others is a JPEG, RFB or audio already compressed or cheap, so their upgrades do not
+    // get to negotiate it. This listener is there before the plugin's.
+    app.server().on_upgrade(|request, _, _| {
+        if !COMPRESSED_SOCKETS.contains(&request.url().split('?').next().unwrap_or("")) {
+            request.edit_headers(|headers| headers.remove("sec-websocket-extensions"));
+        }
+    });
+    let _ = app.register_websocket_with(ws::ServerOptions { per_message_deflate: true.into(), ..ws::ServerOptions::default() });
 
     let auth = Rc::new(AuthGate::new(options.mode, &services));
     let ctx = Rc::new(ServerContext { app: app.clone(), config, resolved, client_config, services, options, auth });

@@ -36,6 +36,7 @@ mod saved_prompts_routes_test;
 mod secret_files {
     mod routes_test;
 }
+mod stream_socket_test;
 mod subagent_cache_ttl_route_test;
 mod tailnet {
     mod routes_test;

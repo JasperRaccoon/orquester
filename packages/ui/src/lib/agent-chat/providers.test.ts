@@ -126,6 +126,7 @@ describe("only the newest answer of the current daemon is kept", () => {
     const a = heldTransport();
     const b = heldTransport();
     const fromA = loadProviders(a.transport);
+    await Promise.resolve();
     const refreshedOnA = refreshProvider(a.transport, "claude");
     const fromB = loadProviders(b.transport);
     a.answers[0]!("a");
@@ -139,14 +140,18 @@ describe("only the newest answer of the current daemon is kept", () => {
     assert.deepEqual(shown(), ["b"]);
   });
 
-  it("drops an older answer that lands after a newer one", async () => {
+  it("follows the read that is out with one more, however many changes are told meanwhile", async () => {
     const { transport, answers } = heldTransport();
     const first = loadProviders(transport);
-    const second = loadProviders(transport, { force: true });
-    answers[1]!("new");
-    await second;
+    await Promise.resolve();
+    const told = [1, 2, 3].map(() => loadProviders(transport, { force: true }));
+    assert.equal(answers.length, 1, "nothing goes out beside the read that is out");
     answers[0]!("old");
     await first;
+    await Promise.resolve();
+    answers[1]!("new");
+    await Promise.all(told);
+    assert.equal(answers.length, 2);
     assert.deepEqual(shown(), ["new"]);
   });
 
@@ -168,6 +173,55 @@ describe("only the newest answer of the current daemon is kept", () => {
     await refreshProvider(b, "codex");
     await loadProviders(b);
     assert.deepEqual(shown(), ["b"]);
+  });
+});
+
+describe("a read names what the page holds", () => {
+  /** A daemon that answers conditional reads: `revision` is what its content hashes to. */
+  function daemon(revision: string | undefined) {
+    const queries: Array<{ revision?: string; cwds: string[] }> = [];
+    const transport = {
+      async providers(_signal: undefined, query: { revision: string; cwds: string }) {
+        queries.push({ revision: query.revision, cwds: JSON.parse(query.cwds) });
+        return revision !== undefined && query.revision === revision
+          ? { unchanged: true, revision }
+          : { providers: [provider()], hostInstanceId: "h1", ...(revision === undefined ? {} : { revision }) };
+      },
+      async refreshProvider() {
+        return { provider: provider({ version: "2" }), changed: true };
+      }
+    } as unknown as AgentChatTransport;
+    return { transport, queries };
+  }
+
+  it("keeps the rows it holds, across a reconnect, when the daemon says nothing changed", async () => {
+    await loadProviders(daemon("r1").transport);
+    const held = providersStore.getState().providers;
+    const again = daemon("r1");
+    await loadProviders(again.transport);
+    assert.equal(again.queries[0]!.revision, "r1");
+    assert.equal(providersStore.getState().providers, held);
+    assert.notEqual(providersStore.getState().loadedAt, null);
+    // A row refreshed on its own is not what `r1` names: the next read is a full one.
+    await refreshProvider(again.transport, "claude");
+    await loadProviders(again.transport, { force: true });
+    assert.equal(again.queries[1]!.revision, "");
+    assert.equal(providersStore.getState().providers[0]?.version, "1");
+  });
+
+  it("reads again for a chat opened in a directory it did not ask for, and only then", async () => {
+    const { transport, queries } = daemon("r1");
+    await Promise.all([loadProviders(transport), loadProviders(transport, { cwd: "/a" })]);
+    await loadProviders(transport, { cwd: "/a" });
+    assert.deepEqual(queries.map(({ cwds }) => cwds), [["/a"]]);
+    await loadProviders(transport, { cwd: "/b" });
+    assert.deepEqual(queries.at(-1)!.cwds, ["/a", "/b"]);
+    assert.equal(queries.length, 2);
+    // An older daemon sends every overlay, and no revision.
+    const older = daemon(undefined);
+    await loadProviders(older.transport);
+    await loadProviders(older.transport, { cwd: "/c" });
+    assert.equal(older.queries.length, 1);
   });
 });
 

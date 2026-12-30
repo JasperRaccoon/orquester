@@ -2,7 +2,8 @@
  * Ephemeral AI VMs — a box → host config change set waiting for the owner:
  * every file the box changed in the agent's configuration, which of them are
  * executable, an expandable diff per file, and Approve / Deny
- * (`POST boxRoutes.configChange`). Shown in the chat whose turn made the
+ * (`POST boxRoutes.configChange`). The daemon's list has no diffs: a card reads
+ * its set's own when it comes on screen, and Approve waits for them. Shown in the chat whose turn made the
  * changes, or — for changes no turn made — in a dialog opened from the
  * project row ({@link ConfigChangesDialog}).
  *
@@ -19,7 +20,7 @@ import { ApiError } from "../../../lib/api-client";
 import { cn } from "../../../lib/cn";
 import { diffLineTones, type DiffLineTone } from "../../agent-chat/banners/approval-detail";
 import { Badge, Button, Modal, ModalCloseButton } from "../../ui";
-import { decideConfigChange } from "./box-data";
+import { decideConfigChange, loadConfigChange } from "./box-data";
 import {
   configChangeCard,
   configChangeDecisionFailure,
@@ -47,6 +48,18 @@ export const ConfigChangeCard: React.FC<{
   // A double click must not send twice: this guard is synchronous.
   const inFlight = React.useRef(false);
   const model = configChangeCard(change, submitting);
+
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+  React.useEffect(() => {
+    if (!model.diffsMissing) return;
+    const controller = new AbortController();
+    setLoadFailed(false);
+    loadConfigChange(api, change.id, controller.signal).catch(() => {
+      if (!controller.signal.aborted) setLoadFailed(true);
+    });
+    return () => controller.abort();
+  }, [api, change.id, model.diffsMissing, attempt]);
 
   const decide = async (decision: "approve" | "deny"): Promise<void> => {
     if (inFlight.current) return;
@@ -150,6 +163,19 @@ export const ConfigChangeCard: React.FC<{
         })}
       </ul>
 
+      {model.diffsMissing ? (
+        <div className="mt-2 flex items-center gap-2 text-neutral-400">
+          <p className="min-w-0 flex-1" role="status">
+            {loadFailed ? "The diffs could not be loaded." : "Loading the diffs…"}
+          </p>
+          {loadFailed ? (
+            <Button size="sm" variant="ghost" onClick={() => setAttempt((count) => count + 1)}>
+              Try again
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {model.executableCount > 0 && change.state === "pending" ? (
         <p className="mt-2 flex items-start gap-1.5 text-warn">
           <ShieldAlert size={12} aria-hidden className="mt-0.5 shrink-0" />
@@ -179,7 +205,7 @@ export const ConfigChangeCard: React.FC<{
           <Button size="sm" variant="secondary" disabled={!model.canDecide} onClick={() => void decide("deny")}>
             Deny
           </Button>
-          <Button size="sm" disabled={!model.canDecide} onClick={() => void decide("approve")}>
+          <Button size="sm" disabled={!model.canApprove} onClick={() => void decide("approve")}>
             Approve
           </Button>
         </div>

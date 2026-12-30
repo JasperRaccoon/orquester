@@ -13,11 +13,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { ORQUESTER_PROTOCOL_VERSION, ORQUESTER_SERVICE } from "@orquester/api";
 import { testAuthSessions } from "./auth/testing.ts";
+import { Broadcaster } from "./broadcaster.ts";
 import { testServer } from "./server-testing.ts";
 
 /** The remote transport of a daemon whose directories are all `root`, serving the web app in `serveWeb`. */
 function server(root: string, authSessions: Awaited<ReturnType<typeof testAuthSessions>>["authSessions"], serveWeb?: string) {
-  return testServer(root, { buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions }, "remote", { serveWeb });
+  return testServer(root, { broadcaster: new Broadcaster(), buildInfo: { version: "1.2.3", commit: "0123456789abcdef0123456789abcdef01234567" }, authSessions }, "remote", { serveWeb });
 }
 
 test("health is public and identifies the service; info carries the build to signed-in clients", async (t) => {

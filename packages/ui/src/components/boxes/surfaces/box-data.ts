@@ -30,7 +30,7 @@ import { useAppStore, type AppState } from "../../../store/app";
 import { boxShellRefId, boxTerminalTitle, currentSetupStep, setupStepText } from "./box-surfaces.logic";
 
 export { useBoxConfigChanges, useBoxes };
-export { decideBoxConfigChange as decideConfigChange, destroyBox } from "../../../lib/boxes/store";
+export { decideBoxConfigChange as decideConfigChange, destroyBox, loadBoxConfigChange as loadConfigChange } from "../../../lib/boxes/store";
 
 // ---------------------------------------------------------------------------
 // Reads

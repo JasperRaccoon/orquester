@@ -309,6 +309,20 @@ export function wireChangeSet(set: StoredBoxConfigChangeSet): BoxConfigChangeSet
   };
 }
 
+/** A decided set stays listed this long: an app that was away shows how a card it had open ended. */
+const LISTED_DECIDED_MS = 24 * 60 * 60 * 1000;
+/** In a left-out diff's place: an app from before `diffOmitted` shows it as the diff, never as "nothing changed". */
+const OMITTED_DIFF_TEXT = "(Not loaded: update or reload Orquester to read this diff.)";
+
+/** A set as the list, the event and a decision's answer carry it (`BoxConfigChangesResponse`). */
+function changeSetRow(set: BoxConfigChangeSet): BoxConfigChangeSet {
+  if (set.state !== "pending") return { ...set, files: [], filesOmitted: true };
+  return {
+    ...set,
+    files: set.files.map((file) => (file.diff === "" ? file : { ...file, diff: OMITTED_DIFF_TEXT, diffOmitted: true }))
+  };
+}
+
 export class BoxConfigSyncService implements BoxConfigSync {
   private readonly runtimes = new Map<string, Runtime>();
   private readonly store: BoxConfigChangeStore;
@@ -445,20 +459,32 @@ export class BoxConfigSyncService implements BoxConfigSync {
   // Change sets (routes)
   // -------------------------------------------------------------------------
 
-  /** Every change set, pending first, newest first within a state. */
+  /** The change sets as rows: the pending ones first, then those decided within {@link LISTED_DECIDED_MS}, newest first within a state. */
   async listChanges(): Promise<BoxConfigChangeSet[]> {
     await this.store.load();
+    const cutoff = this.now().getTime() - LISTED_DECIDED_MS;
     return this.store
       .list()
+      .filter((set) => set.state === "pending" || Date.parse(set.decidedAt ?? set.createdAt) >= cutoff)
       .map(wireChangeSet)
       .filter((set): set is BoxConfigChangeSet => set !== null)
+      .map(changeSetRow)
       .sort((a, b) => {
         if ((a.state === "pending") !== (b.state === "pending")) return a.state === "pending" ? -1 : 1;
         return Date.parse(b.createdAt) - Date.parse(a.createdAt);
       });
   }
 
-  /** Approve or deny a pending set. Throws {@link BoxSyncError} (404 / 409, or 500 when a copy could not be read or the host write failed) when it cannot be decided. */
+  /** One change set with every file and diff. Throws {@link BoxSyncError} (404) when there is none. */
+  async getChange(id: string): Promise<BoxConfigChangeSet> {
+    await this.store.load();
+    const found = this.store.get(id);
+    const wire = found ? wireChangeSet(found) : null;
+    if (wire === null) throw new BoxSyncError("BOX_CONFIG_CHANGE_NOT_FOUND", "No such box config change.", 404);
+    return wire;
+  }
+
+  /** Approve or deny a pending set; answers its row. Throws {@link BoxSyncError} (404 / 409, or 500 when a copy could not be read or the host write failed) when it cannot be decided. */
   async decide(id: string, decision: "approve" | "deny"): Promise<BoxConfigChangeSet> {
     await this.store.load();
     const found = this.store.get(id);
@@ -472,7 +498,7 @@ export class BoxConfigSyncService implements BoxConfigSync {
     const decided = await this.enqueue(runtime, () => this.decideNow(runtime, connection, id, decision));
     const wire = wireChangeSet(decided);
     if (wire === null) throw new BoxSyncError("BOX_CONFIG_CHANGE_DECIDED", "This change has an unknown state.", 409);
-    return wire;
+    return changeSetRow(wire);
   }
 
   /** Forget a destroyed box: stop its watches, drop its baseline, mark its pending sets stale. */

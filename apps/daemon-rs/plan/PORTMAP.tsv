@@ -538,6 +538,7 @@ packages/api/src/prompt-variables.ts	orq-api-5	src/api_pkg/prompt_variables.rs
 packages/api/src/self-update.ts	orq-api-5	src/api_pkg/self_update.rs
 packages/api/src/session-profiles.ts	orq-api-5	src/api_pkg/session_profiles.rs
 packages/api/src/speech.ts	orq-api-5	src/api_pkg/speech.rs
+packages/api/src/stream-socket.ts	orq-api-5	src/api_pkg/stream_socket.rs
 packages/api/src/tailnet-address.ts	orq-api-5	src/api_pkg/tailnet_address.rs
 packages/api/src/tailnet.ts	orq-api-5	src/api_pkg/tailnet.rs
 packages/api/src/terminal-stream.ts	orq-api-5	src/api_pkg/terminal_stream.rs
@@ -1534,6 +1535,7 @@ apps/daemon/src/agent-host/adapters/codex/testing.ts	orq-adapter-codex-7	src/age
 apps/daemon/src/mcp/testing/scenario-world.ts	orq-adapter-codex-7	src/mcp/testing/scenario_world.rs
 apps/daemon/src/workflows/testing/daemon-harness.ts	orq-adapter-codex-7	src/workflows/testing/daemon_harness.rs
 apps/daemon/src/index.ts	orq-root-7	src/daemon_index/mod.rs
+apps/daemon/src/stream-socket.ts	orq-root-7	src/stream_socket.rs
 apps/daemon/src/cli.ts	orq-root-8	src/cli.rs
 packages/api/src/agent-chat/test-helpers.ts	orq-api-agent-chat-9	src/api_pkg/agent_chat/test_helpers.rs
 packages/api/src/workflows/testing.ts	orq-api-workflows-3	src/api_pkg/workflows/testing.rs

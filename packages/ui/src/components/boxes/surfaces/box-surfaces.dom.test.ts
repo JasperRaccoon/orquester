@@ -5,7 +5,8 @@
  * composer; a temporary box's card offers Watch and Destroy,
  * the owner's own machine Release;
  * a config change card expands a diff, flags executables,
- * posts Approve and then shows its outcome until dismissed.
+ * posts Approve and then shows its outcome until dismissed;
+ * one whose diffs the list left out reads them, and Approve waits.
  */
 
 import assert from "node:assert/strict";
@@ -110,6 +111,7 @@ describe("box surfaces", () => {
   let root: Root;
   let posts: { path: string; body: unknown }[];
   let destroyFailure: Error;
+  let readChange: () => Promise<unknown>;
 
   // The boxes store's client call: a decision answers with the decided set.
   const fakeApi = {
@@ -117,6 +119,7 @@ describe("box surfaces", () => {
       posts.push({ path: boxRoutes.configChange(id), body });
       return { change: { ...pendingChange, state: "approved", decidedAt: iso(0) } };
     },
+    getBoxConfigChange: () => readChange(),
     destroyBox: () => Promise.reject(destroyFailure)
   } as unknown as ApiClient;
 
@@ -189,6 +192,27 @@ describe("box surfaces", () => {
     assert.match(document.querySelector('[data-box-config-change="cc-1"]')?.textContent ?? "", /Approved/);
     await click(buttonNamed("Dismiss"));
     assert.equal(document.querySelector('[data-box-config-change="cc-1"]') === null, true);
+  });
+
+  it("reads the diffs the list left out, and offers Approve only once they are here", async () => {
+    const omitted = pendingChange.files.map((file) => ({ ...file, diff: "(left out)", diffOmitted: true }));
+    const row = (state: string) => boxesEvent(BOX_CONFIG_CHANGES_EVENT, { changes: [{ ...pendingChange, state, files: omitted }] });
+    const card = () => document.querySelector<HTMLElement>('[data-box-config-change="cc-1"]');
+    readChange = () => Promise.reject(new TypeError("Failed to fetch"));
+    await render(createElement(BoxChatPanel, { sessionId: "thread-1", view: null }));
+    await act(async () => store.applyBoxesEvent(row("pending")));
+    await settle();
+    assert.equal(buttonNamed("Approve")?.disabled, true);
+    assert.equal(buttonNamed("Deny")?.disabled, false);
+    assert.doesNotMatch(card()?.textContent ?? "", /left out|No textual changes/);
+
+    readChange = async () => ({ change: pendingChange });
+    await click(buttonNamed("Try again"));
+    await settle();
+    assert.equal(buttonNamed("Approve")?.disabled, false);
+    const openRow = [...(card()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.textContent?.includes("pre.sh"));
+    await act(async () => openRow?.click());
+    assert.match(card()?.querySelector("pre")?.textContent ?? "", /echo hi/);
   });
 
   it("gives the owner's own machine back instead of destroying it, and says so when that fails", async () => {

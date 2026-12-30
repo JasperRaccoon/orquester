@@ -26,7 +26,8 @@ export default {
     await send("a GET with a body", "{}", { "content-type": "application/json" }, "/api/workspaces", "GET");
 
     for (const path of ["/api/unknown", "/api/workspaces/", "/api//workspaces", "/API/workspaces", "/api/workspaces?x=1&x=2", "/api/workspaces/%zz/projects", "/api/workspaces/%E0%A4%A/projects", "/api/workspaces/a%2Fb/projects", "/api/workspaces/..%2f/projects", "/api/workspaces/%00/projects", "/api/workspaces/%F0%9F%99%82/projects", `/api/workspaces/${"w".repeat(300)}/projects`, `/api/sessions/${"s".repeat(2100)}/thread`, "/api/info#fragment", "/api/info?", "/api/info;a=b", "/health/", "/"]) await d.get(path, { step: `GET ${path.length > 80 ? `${path.slice(0, 40)}… (${path.length})` : path}` });
-    for (const method of ["HEAD", "OPTIONS", "PATCH", "PUT", "DELETE", "TRACE", "PROPFIND"]) await d.call(method, "/api/info", { step: `${method} /api/info` });
+    await d.call("HEAD", "/api/workspaces");
+    for (const method of ["OPTIONS", "PATCH", "PUT", "DELETE", "TRACE", "PROPFIND"]) await d.call(method, "/api/info", { step: `${method} /api/info` });
     await d.call("HEAD", "/health");
     await d.call("HEAD", "/api/workspaces");
     await d.get("/api/unknown", { via: "unix" });

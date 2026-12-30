@@ -466,6 +466,72 @@ async fn a_thread_read_passes_its_cursor_and_window_on_to_the_host() {
     h.close().await;
 }
 
+/// The same rows and revision are asserted of the TypeScript daemon (`proxy-routes.test.ts`).
+const PROVIDERS_REVISION: &str = "326698e34abc50c2";
+fn providers_body(host: &str, checked_at: &str, version: &str, cwds: &[&str]) -> Value {
+    let overlays: Vec<Value> =
+        cwds.iter().map(|cwd| json!({ "cwd": cwd, "checkedAt": checked_at, "slashCommands": [], "skills": [{ "name": format!("é {cwd}") }] })).collect();
+    json!({
+        "providers": [
+            {
+                "id": "claude", "version": version, "checkedAt": checked_at,
+                "usageLimits": { "checkedAt": checked_at, "windows": [{ "id": "w1", "usedPercent": 12.5 }, { "id": "w2", "usedPercent": 3 }] },
+                "workspaceSnapshots": overlays
+            },
+            { "id": "agy", "version": null, "checkedAt": checked_at }
+        ],
+        "hostInstanceId": host
+    })
+}
+const PROBED_AT: &str = "2026-01-01T00:00:00.000Z";
+
+/// a providers read that names the revision it holds is answered in full only when the content moved
+#[rt::test]
+async fn a_conditional_providers_read_is_answered_in_full_only_when_the_content_moved() {
+    let h = Harness::bare().await;
+    let read = async |query: &str| body(&h.get(format!("{}{query}", agent_chat_routes::PROVIDERS)).await);
+    let first = providers_body("h1", PROBED_AT, "1", &["/work/a", "/work/b"]);
+    h.host.answers(200, first.clone());
+    assert_eq!(read("").await, first, "a client that does not opt in gets the host's body as it is");
+    let mut full = first;
+    full["revision"] = PROVIDERS_REVISION.into();
+    assert_eq!(read("?revision=").await, full);
+    // Another host that probed again and lists the overlays in another order: the same content.
+    h.host.answers(200, providers_body("h2", "2026-02-02T00:00:00.000Z", "1", &["/work/b", "/work/a"]));
+    let held = format!("?revision={PROVIDERS_REVISION}");
+    assert_eq!(read(&held).await, json!({ "unchanged": true, "revision": PROVIDERS_REVISION }));
+    h.host.answers(200, providers_body("h1", PROBED_AT, "2", &["/work/a", "/work/b"]));
+    let moved = read(&held).await;
+    assert_eq!(moved["providers"][0]["version"], "2");
+    assert_ne!(moved["revision"], PROVIDERS_REVISION);
+    assert!(h.host.urls().iter().all(|url| url == "/providers"), "a host of any version gets the plain read");
+    h.close().await;
+}
+
+/// a providers read that names directories gets their overlays, and its revision covers only those
+#[rt::test]
+async fn a_providers_read_that_names_directories_gets_only_their_overlays() {
+    let h = Harness::bare().await;
+    let read = async |cwds: &str, revision: &str| {
+        let mut query = UrlSearchParams::new();
+        query.set("cwds", cwds);
+        query.set("revision", revision);
+        body(&h.get(format!("{}?{query}", agent_chat_routes::PROVIDERS)).await)
+    };
+    let cwds_of = |answer: &Value| -> Option<Vec<String>> {
+        let overlays = answer["providers"][0].get("workspaceSnapshots")?.as_array()?;
+        Some(overlays.iter().map(|overlay| overlay["cwd"].as_str().unwrap().to_owned()).collect())
+    };
+    h.host.answers(200, providers_body("h1", PROBED_AT, "1", &["/work/a"]));
+    let held = read(r#"["/work/a"]"#, "").await["revision"].as_str().unwrap().to_owned();
+    h.host.answers(200, providers_body("h1", PROBED_AT, "1", &["/work/a", "/work/b"]));
+    assert_eq!(read(r#"["/work/a"]"#, &held).await, json!({ "unchanged": true, "revision": held }));
+    assert_eq!(cwds_of(&read(r#"["/work/b","/work/none"]"#, &held).await), Some(vec!["/work/b".into()]));
+    assert_eq!(cwds_of(&read("[]", "").await), None);
+    assert_eq!(cwds_of(&read("[1]", "").await), Some(vec!["/work/a".into(), "/work/b".into()]), "an unreadable list is no opt-in");
+    h.close().await;
+}
+
 /// a refresh broadcasts agent.providers.changed ONLY when it changed something
 #[rt::test]
 async fn a_refresh_broadcasts_only_when_it_changed_something() {

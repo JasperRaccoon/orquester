@@ -126,7 +126,8 @@ async function triggers(d) {
       for (const [index, run] of rows.entries()) await d.get(`/api/workflow-runs/${run.id}`, { step: `run ${index + 1} of ${key}` });
     }
     await d.get("/api/workflows", { step: "the list after they fired" });
-    d.recordEvents("events", { drop: ["workflow.upserted", "workflowRun.updated"] });
+    // Workflows that start together end in any order.
+    d.recordEvents("events", { drop: ["workflow.upserted", "workflowRun.updated"], loose: ["workflowRun.finished"] });
     await d.stop();
     d.recordAppdir("appdir on disk", { skip: (path) => /workflow-runs?\/.*\.(log|ndjson)$/.test(path) });
     d.recordLogs();

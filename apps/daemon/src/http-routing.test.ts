@@ -356,7 +356,7 @@ test("a missing embed file is a cross-origin JSON 404, not the SPA; other web pa
     assert.equal(asset.statusCode, 200);
     assert.equal(asset.headers["access-control-allow-origin"], undefined);
     assert.equal(asset.headers["cross-origin-resource-policy"], undefined);
-    assert.doesNotMatch(String(asset.headers["cache-control"]), /immutable/);
+    assert.match(String(asset.headers["cache-control"]), /immutable/);
     for (const url of ["/workspace/project", "/embedded"]) {
       const spa = await app.inject({ method: "GET", url });
       assert.equal(spa.statusCode, 200, url);

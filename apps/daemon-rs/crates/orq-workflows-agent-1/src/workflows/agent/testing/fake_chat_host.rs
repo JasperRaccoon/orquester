@@ -1199,7 +1199,7 @@ impl FakeChatHost {
 
     fn emit(&self, r#type: &str, payload: Value) {
         let id = format!("e{}", bump(&self.next_event));
-        let event = EventMessage { id, channel: "sessions".into(), r#type: r#type.into(), created_at: self.now(), payload };
+        let event = EventMessage { id, channel: "sessions".into(), r#type: r#type.into(), created_at: self.now(), payload, seq: None };
         let listeners: Vec<DaemonEventListener> = self.listeners.borrow().values().cloned().collect();
         for listener in listeners {
             // The bus drops nothing for a listener that fails.

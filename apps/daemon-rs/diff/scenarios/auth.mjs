@@ -56,10 +56,21 @@ export default [
       // Revoking a session ends its open streams.
       const bus = await d.stream("/events", { headers: { authorization: `Bearer ${labelled.token}` } });
       const socket = await d.socket(`/ws?token=${labelled.token}`);
+      const streams = await d.socket(`/ws-streams?token=${labelled.token}`);
+      const sent = (frame) => streams.ws.send(JSON.stringify(frame));
+      sent({ t: "open", id: "refused", path: "/api/info" });
+      sent({ t: "open", id: "spaced", path: "/events?project=/a b" });
+      sent({ t: "open", id: "bus", path: "/events?after=0&epoch=another" });
+      const { text } = await streams.wait((item) => item.text.startsWith("bus\n"));
+      sent({ t: "ping" });
+      await streams.wait((item) => item.text === '{"t":"pong"}');
+      const { payload } = JSON.parse(text.split("\n")[1]);
+      d.record("event streams over one socket", { frames: streams.items.filter((item) => item.text.startsWith("{")), hello: { ...payload, seq: typeof payload.seq } });
       await d.delete(`/api/auth/sessions/${labelled.session.id}`);
       await bus.wait(() => false).catch((error) => d.record("the revoked session's event stream", /closed/.test(error.message)));
       await socket.wait(() => false).catch(() => d.record("the revoked session's socket", socket.closed));
       await d.get("/api/info", { auth: labelled.token, step: "info with a revoked token" });
+      await streams.wait(() => false).catch(() => d.record("the revoked session's streams socket", streams.closed));
       await d.delete("/api/auth/sessions/not-a-session");
       const refused = await d.socket("/ws?token=wrong");
       await refused.wait(() => false).catch(() => d.record("a socket with a wrong token", refused.closed));

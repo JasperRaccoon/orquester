@@ -31,6 +31,23 @@ function useOnline(): boolean {
   return online;
 }
 
+/** A reconnect that takes less than this is over before it can be read. */
+const RECONNECTING_AFTER_MS = 1_000;
+
+/** `value`, but true only once it has been for `delayMs`. */
+function useSettled(value: boolean, delayMs: number): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!value) return undefined;
+    const timer = setTimeout(() => setSettled(true), delayMs);
+    return () => {
+      clearTimeout(timer);
+      setSettled(false);
+    };
+  }, [value, delayMs]);
+  return value && settled;
+}
+
 const sameOrigin = (endpoint: string): boolean => {
   try {
     return typeof window !== "undefined" && new URL(endpoint).origin === window.location.origin;
@@ -92,7 +109,7 @@ export const ConnectionStatusToast: React.FC = () => {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
 
   const diagnosis = input ? presentConnectionDiagnosis(input) : null;
-  const reconnecting = input?.status === "connecting" && input.attempt > 0;
+  const reconnecting = useSettled(input?.status === "connecting" && input.attempt > 0, RECONNECTING_AFTER_MS);
   const errored = input?.status === "error";
   // What a dismissal hides: this warning on this server and, after an update, only that build's.
   const warningKey = diagnosis

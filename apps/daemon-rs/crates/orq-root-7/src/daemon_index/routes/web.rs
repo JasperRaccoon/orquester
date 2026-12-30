@@ -5,6 +5,7 @@ use crate::daemon_index::web_assets::{EMBED_UNHASHED_FILES, fallback_asset_allow
 use fastify::{Payload, StaticOptions};
 use orq_api_3::api_pkg::devices::DEVICE_WS_PREFIXES;
 use orq_api_4::api_pkg::desktops::DESKTOP_WS_PREFIXES;
+use orq_api_5::api_pkg::STREAM_SOCKET;
 use orq_api_5::api_pkg::speech::SPEECH_SOCKET;
 use rt::path::relative;
 use std::rc::Rc;
@@ -59,6 +60,10 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
         set_headers: Some(Rc::new(move |reply, file_path, _| {
             let from_fallback = headers_fallback.as_deref().filter(|fallback| file_path.starts_with(&format!("{fallback}/")));
             let rel = relative(from_fallback.unwrap_or(&live_root), file_path);
+            // Named by their content (Vite's build output): never revalidated.
+            if rel.starts_with("assets/") {
+                reply.header("cache-control", "public, max-age=31536000, immutable");
+            }
             let Some(name) = rel.strip_prefix("embed/") else { return };
             reply.header("cache-control", if EMBED_UNHASHED_FILES.contains(&name) { "no-cache" } else { "public, max-age=31536000, immutable" });
         })),
@@ -71,6 +76,7 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
             || path.starts_with("/assets/")
             || ["/api", "/health", "/events", "/mcp", "/devtools-frontend", "/ws-devtools"].iter().any(|prefix| url.starts_with(prefix))
             || path == SPEECH_SOCKET
+            || path == STREAM_SOCKET
             || DESKTOP_WS_PREFIXES.iter().chain(DEVICE_WS_PREFIXES).any(|prefix| url.starts_with(prefix));
         if request.method() != "GET" || is_api {
             return refuse(&reply, 404, "NOT_FOUND", "Route not found.");

@@ -4,6 +4,7 @@ import { ApiClient, ApiError, apiErrorText } from "../lib/api-client";
 import { createTransporter } from "../lib/transporters";
 import { wakeSessionChannels } from "../lib/transporters/ws-session-channel";
 import { wakeBrowserChannels } from "../lib/transporters/ws-browser-channel";
+import { wakeStreamChannels } from "../lib/transporters/ws-stream-channel";
 import { backoffDelayMs, scheduleRetry, wakeReconnects } from "../lib/connection/backoff";
 import { checkHealth, classifyConnectionError, deviceOnline } from "../lib/connection/failure";
 import {
@@ -129,7 +130,7 @@ import {
 } from "../lib/agent-auth-notice";
 import { ProjectSetupError } from "../lib/project-setup-error";
 import { subscribeProjectGit } from "../components/git/git-watch";
-import { invalidateProjectIndex } from "../lib/project-index";
+import { cachedProjectIndex, invalidateProjectIndex, refreshProjectIndex } from "../lib/project-index";
 import type { HttpClient } from "../lib/http-client";
 import type { Transporter } from "../lib/transporter";
 import { ForkRetryKeys } from "../lib/agent-chat/lineage.logic";
@@ -188,7 +189,9 @@ import {
   SECRETS_CHANNEL,
   SECRET_FILES_PLUGIN_ID,
   SESSION_PROFILES_CHANNEL,
-  WORKFLOWS_CHANNEL
+  WORKFLOWS_CHANNEL,
+  WORKSPACES_CHANGED_EVENT,
+  type WorkspacesChangedPayload
 } from "@orquester/api";
 import type { PluginInfo } from "@orquester/api";
 // boxes: the Ephemeral AI VMs plugin's module store (own channel, loaded while the plugin is on;
@@ -230,6 +233,22 @@ const wakeableDelay = (ms: number) => new Promise<boolean>((resolve) => schedule
 let lastEventAt = 0;
 /** /events heartbeats every 15s; three misses ⇒ the stream is dead. */
 const EVENTS_STALE_MS = 45_000;
+/** Past a missed heartbeat the stream may be dead: ask /health. Before it, the stream itself proves the link. */
+const EVENTS_QUIET_MS = 20_000;
+/** On a wake, a stream heard this recently needs no /health. */
+const EVENTS_FRESH_MS = 5_000;
+/** How often the age of the last event is looked at. */
+const EVENTS_CHECK_MS = 5_000;
+
+/**
+ * A drop shorter than this is not shown: the event stream is reopened where it
+ * left off and the app stays "connected".
+ */
+const QUIET_RESUME_MS = 2_000;
+/** How long one attempt to continue the event stream may take. */
+const RESUME_TIMEOUT_MS = 10_000;
+/** Between quiet attempts; the first is made at once. */
+const QUIET_BACKOFF = { baseMs: 250, maxMs: 1_000 };
 
 /**
  * How long a request of the connect flow (/health, the auth info, the
@@ -421,6 +440,12 @@ function applyRegistryEntry(registry: RegistryResponse, entry: RegistryEntry): R
 let eventsUnsubscribe: (() => void) | null = null;
 /** Generation guard so a stale events stream's onEnd doesn't trigger reconnect. */
 let eventsGen = 0;
+/**
+ * The last daemon event this client's state includes, once its snapshots are
+ * loaded: an event stream reopened from here brings what was missed, and nothing
+ * needs loading again. Null while there is none (connecting, an older daemon).
+ */
+let eventCursor: { epoch: string; seq: number } | null = null;
 /** Periodic health probe that detects a dropped/restarted transport. */
 let healthTimer: ReturnType<typeof setInterval> | null = null;
 /** Pending delayed reconnect (e.g. after a 429 lockout); cleared before re-arming. */
@@ -517,6 +542,7 @@ function stopReconnect(): void {
   clearReconnectTimer();
   reconnecting = false;
   reconnectGen += 1;
+  eventCursor = null;
 }
 
 /**
@@ -543,6 +569,7 @@ function scheduleLockedReconnect(
   clearReconnectTimer();
   reconnecting = false;
   reconnectGen += 1;
+  eventCursor = null;
 
   const cycle = lockedCycles;
   lockedCycles += 1;
@@ -591,6 +618,129 @@ function closeEvents(): void {
   eventsGen += 1;
   eventsUnsubscribe?.();
   eventsUnsubscribe = null;
+}
+
+/** Apply one event and move the cursor past it. */
+function applyLiveEvent(get: StoreApi<AppState>["getState"], event: EventMessage): void {
+  if (eventCursor && event.seq !== undefined) {
+    eventCursor = { ...eventCursor, seq: event.seq };
+  }
+  get().applyEvent(event);
+}
+
+/**
+ * Watch the open event stream. Its own traffic (a heartbeat every 15 s) proves
+ * the link; only a stream gone quiet costs a /health. A silently stalled stream
+ * (killed while the tab was frozen, no error ever delivered) counts as dropped
+ * too, also when /health succeeds.
+ */
+function startHealthProbe(get: StoreApi<AppState>["getState"]): void {
+  stopHealthProbe();
+  healthTimer = setInterval(() => {
+    const current = get().api;
+    const quietMs = Date.now() - lastEventAt;
+    if (!current || quietMs < EVENTS_QUIET_MS) {
+      return;
+    }
+    if (quietMs > EVENTS_STALE_MS) {
+      recordConnectionFailure({ kind: "stalled", detail: "No event or heartbeat for 45 s.", at: Date.now() });
+      get().handleDisconnect();
+      return;
+    }
+    probeHealth(get, current);
+  }, EVENTS_CHECK_MS);
+}
+
+/** One /health; a failure is a disconnect, unless the stream it doubted was heard or replaced meanwhile. */
+function probeHealth(get: StoreApi<AppState>["getState"], api: ApiClient): void {
+  const gen = eventsGen;
+  const askedAt = Date.now();
+  void api.health(connectTimeout()).catch((error: unknown) => {
+    if (get().api !== api || gen !== eventsGen || lastEventAt > askedAt) return;
+    recordFailure(error);
+    get().handleDisconnect();
+  });
+}
+
+/**
+ * Reopen the event stream from the cursor. `resumed`: it is live and nothing was
+ * missed. `lost`: the daemon cannot continue it (it restarted, or too much
+ * happened), so the state must be loaded again. `failed`: no answer.
+ */
+function resumeEvents(get: StoreApi<AppState>["getState"], api: ApiClient): Promise<"resumed" | "lost" | "failed"> {
+  const cursor = eventCursor;
+  if (!cursor) {
+    return Promise.resolve("lost");
+  }
+  closeEvents();
+  const gen = eventsGen;
+  return new Promise((resolve) => {
+    let live = false;
+    const settle = (outcome: "resumed" | "lost" | "failed"): void => {
+      clearTimeout(timer);
+      if (outcome === "resumed") {
+        live = true;
+        startHealthProbe(get);
+      } else if (gen === eventsGen) {
+        closeEvents();
+      }
+      resolve(outcome);
+    };
+    const timer = setTimeout(() => settle("failed"), RESUME_TIMEOUT_MS);
+    lastEventAt = Date.now();
+    const unsubscribe = api.openEvents(
+      (event) => {
+        if (gen !== eventsGen) return;
+        lastEventAt = Date.now();
+        applyLiveEvent(get, event);
+      },
+      () => {
+        if (gen !== eventsGen) {
+          settle("failed");
+        } else if (live) {
+          get().handleDisconnect();
+        } else {
+          settle("failed");
+        }
+      },
+      { after: cursor, onHello: (hello) => settle(hello.resumed && gen === eventsGen ? "resumed" : "lost") }
+    );
+    if (gen === eventsGen) eventsUnsubscribe = unsubscribe;
+    else unsubscribe();
+  });
+}
+
+/** The answers a connect needs, asked for at once: one trip instead of three on a long route. */
+interface Handshake {
+  auth: Promise<Awaited<ReturnType<ApiClient["authInfo"]>> | null>;
+  /** `/api/info` with the stored credential; null when there is none to try. */
+  info: Promise<Awaited<ReturnType<ApiClient["info"]>>> | null;
+  /** The client `info` was asked with. */
+  api: ApiClient;
+}
+
+/** The credential to try on this connection: the stored session, else one the connection carries. */
+function knownCredential(api: ApiClient): string | undefined {
+  return loadStoredToken(api.connection.endpoint) ?? asSessionToken(api.connection.password);
+}
+
+function startHandshake(api: ApiClient): Handshake {
+  const credential = knownCredential(api);
+  const active = credential && api.connection.password !== credential ? apiWithCredential(api, credential) : api;
+  // A daemon that answered without auth info (an older build's 404) needs no
+  // sign-in. A request that never got an answer is not that: proceeding
+  // without the stored token would make the pre-check 401 and drop the
+  // user's sign-in over a bad link — it goes to the backoff loop instead.
+  const auth = active.authInfo(connectTimeout()).catch((error: unknown) => {
+    if (error instanceof ApiError) return null;
+    throw error;
+  });
+  const info = credential ? active.info(connectTimeout()) : null;
+  // Awaited later, or never when /health fails first.
+  auth.catch(() => undefined);
+  info?.catch(() => undefined);
+  if (credential) active.warmStreams();
+  return { auth, info, api: active };
 }
 
 /** Host-provided connection wiring, set once via initConnections(). */
@@ -1316,7 +1466,7 @@ export interface AppState {
 
   connect: () => Promise<void>;
   /** Establish a connected session on an ApiClient (auth, load, subscribe, probe). */
-  establish: (api: ApiClient) => Promise<void>;
+  establish: (api: ApiClient, handshake?: Handshake) => Promise<void>;
   /** Called when the transport drops; runs the reconnect loop. */
   handleDisconnect: () => void;
   /**
@@ -1727,8 +1877,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ connectionStatus: "connecting", reconnectAttempt: 0, connectionError: null, lockedUntil: null });
 
     // The embedded daemon is spawned asynchronously: poll /health first.
+    let handshake: Handshake | undefined;
     for (let attempt = 0; attempt < 60; attempt += 1) {
       try {
+        handshake = startHandshake(initial);
         const health = await initial.health(connectTimeout());
         // A late answer of a daemon the app has since left starts nothing.
         if (gen !== reconnectGen) {
@@ -1753,7 +1905,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      await get().establish(initial);
+      await get().establish(initial, handshake);
     } catch (error) {
       // A network error during establish (after /health came back) is a
       // transient disconnect: hand off to the exponential-backoff reconnect.
@@ -1766,7 +1918,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  establish: async (api) => {
+  establish: async (api, handshake = startHandshake(api)) => {
     // Reconnect-generation guard (mirrors eventsGen): capture the current gen and
     // bail after every await if a newer flow (Retry/credentials/teardown) bumped
     // it. This is what lets connect()/stopReconnect()/scheduleLockedReconnect()
@@ -1776,14 +1928,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const reconnectGenAtStart = reconnectGen;
     // Auth gate: restore the session token (web) or prompt.
     let active = api;
-    // A daemon that answered without auth info (an older build's 404) needs no
-    // sign-in. A request that never got an answer is not that: proceeding
-    // without the stored token would make the pre-check below 401 and drop the
-    // user's sign-in over a bad link — it goes to the backoff loop instead.
-    const info = await active.authInfo(connectTimeout()).catch((error: unknown) => {
-      if (error instanceof ApiError) return null;
-      throw error;
-    });
+    const info = await handshake.auth;
     if (reconnectGenAtStart !== reconnectGen) {
       return;
     }
@@ -1794,8 +1939,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // sign-in just now, or a token configured for this remote). Anything
       // that cannot be a token — an older build's base64("<user>:<hash>") —
       // is never sent.
-      const endpoint = active.connection.endpoint;
-      const credential = loadStoredToken(endpoint) ?? asSessionToken(active.connection.password);
+      const credential = knownCredential(active);
       if (!credential) {
         stopReconnect();
         recordConnectionFailure({ kind: "unauthorized", detail: "This server needs a sign-in.", at: Date.now() });
@@ -1809,7 +1953,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
       if (active.connection.password !== credential) {
-        active = apiWithCredential(active, credential);
+        // The client the handshake already asked with, unless the token changed since.
+        active = handshake.api.connection.password === credential ? handshake.api : apiWithCredential(active, credential);
         set({ api: active });
       }
     }
@@ -1820,7 +1965,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // the reconnect loop on either. Only network errors fall through to retry.
     let serverInfo: Awaited<ReturnType<ApiClient["info"]>>;
     try {
-      serverInfo = await active.info(connectTimeout());
+      serverInfo = await (handshake.info && active === handshake.api ? handshake.info : active.info(connectTimeout()));
     } catch (error) {
       // A newer flow preempted us while the pre-check was in flight: don't act on
       // this stale response (no creds-clear, no reschedule, no rethrow-to-retry).
@@ -1878,14 +2023,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ connectionStatus: "connected", reconnectAttempt: 0, connectionError: null, lockedUntil: null, authPrompt: null, agentConversationsByProject: {} });
 
     // Live event sync — opened BEFORE the snapshot fan-out, buffering into a
-    // queue until the snapshots are installed. The broadcaster has no replay,
-    // so subscribing after the fan-out loses any transition emitted between
-    // "snapshot generated" and "subscription open" (e.g. a session flipping to
-    // waiting), leaving stale state until the next event. Events that arrive
-    // during the fan-out are same-age or newer than the snapshots, so a
-    // post-install replay converges. The stream ending unexpectedly is the
-    // primary disconnect signal.
+    // queue until the snapshots are installed. It continues from the position
+    // `/api/info` named, so whatever is published while the snapshots are being
+    // read is delivered however late the stream opens. (An older daemon names
+    // none: there the stream only carries what follows its opening.) Applying
+    // those events after the snapshots converges: the last one of each kind is
+    // same-age or newer. The stream ending unexpectedly is the primary
+    // disconnect signal.
     closeEvents();
+    eventCursor = null;
+    let position = serverInfo.events ?? null;
     const gen = eventsGen;
     lastEventAt = Date.now();
     let eventBuffer: EventMessage[] | null = [];
@@ -1895,45 +2042,36 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (eventBuffer) {
           eventBuffer.push(event);
         } else {
-          get().applyEvent(event);
+          applyLiveEvent(get, event);
         }
       },
       () => {
         if (gen === eventsGen) {
           get().handleDisconnect();
         }
-      }
+      },
+      position
+        ? {
+            after: position,
+            onHello: (hello) => {
+              if (hello.resumed) return;
+              // Not continued from there (the daemon restarted since): count from here.
+              position = { epoch: hello.epoch, seq: hello.seq };
+              if (!eventBuffer && gen === eventsGen) eventCursor = position;
+            }
+          }
+        : undefined
     );
     // Desktop action logs: the daemon keeps them in memory and the stream has no replay, so each
     // desktop view loads its log again (a restarted daemon's is empty).
     reloadDesktopActionLogs();
 
-    // Health probe: detect a dropped/restarted transport and auto-reconnect.
-    // A silently stalled /events stream (killed while the tab was frozen, no
-    // error ever delivered) counts as dropped too: /health can succeed while
-    // the stream is dead, so heartbeat staleness is checked first. Started
-    // BEFORE the fan-out below: a link that dies while one of its requests is
-    // in flight leaves that request hanging with no error, and the fan-out —
-    // and this connect — would wait on it for good with nothing watching. A
-    // disconnect it detects preempts the fan-out (`reconnectGen`), which then
-    // drops its buffer and bails.
-    stopHealthProbe();
-    healthTimer = setInterval(() => {
-      const current = get().api;
-      if (!current) {
-        return;
-      }
-      if (Date.now() - lastEventAt > EVENTS_STALE_MS) {
-        recordConnectionFailure({ kind: "stalled", detail: "No event or heartbeat for 45 s.", at: Date.now() });
-        get().handleDisconnect();
-        return;
-      }
-      void current.health(connectTimeout()).catch((error: unknown) => {
-        if (get().api !== current) return;
-        recordFailure(error);
-        get().handleDisconnect();
-      });
-    }, 4000);
+    // Started BEFORE the fan-out below: a link that dies while one of its
+    // requests is in flight leaves that request hanging with no error, and the
+    // fan-out — and this connect — would wait on it for good with nothing
+    // watching. A disconnect it detects preempts the fan-out (`reconnectGen`),
+    // which then drops its buffer and bails.
+    startHealthProbe(get);
 
     const secretFilesWasOn = secretFilesOn(get().plugins);
     // boxes: same rule as the secret files — a reconnect with the plugin on reloads.
@@ -2023,8 +2161,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     // switch the stream to direct delivery.
     const buffered = eventBuffer;
     eventBuffer = null;
+    eventCursor = position;
     for (const event of buffered) {
-      get().applyEvent(event);
+      applyLiveEvent(get, event);
     }
 
   },
@@ -2044,12 +2183,53 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     connectedAt = 0;
 
+    /** The event stream continued where it left off: everything on screen is current. */
+    const resumed = (): void => {
+      reconnecting = false;
+      connectedAt = Date.now();
+      // Whatever dropped with the stream redials now instead of waiting out its own backoff.
+      wakeReconnects();
+      if (get().connectionStatus !== "connected") {
+        noteConnected(connectedAt);
+        set({ connectionStatus: "connected", reconnectAttempt: 0, connectionError: null });
+      }
+    };
+
     const loop = async () => {
       // Own this reconnect generation (mirrors eventsGen). Any newer flow
       // (Retry/credentials/teardown/locked) bumps reconnectGen; after each await
       // we bail so a loop resumed from an untracked delay() can't run a SECOND
       // establish concurrently with the new flow.
       const gen = ++reconnectGen;
+      // Most drops are a connection that died on a working network: the event
+      // stream continues over a new one before anybody notices, and nothing is
+      // loaded again. Only a drop that lasts is shown.
+      if (eventCursor) {
+        const quietUntil = Date.now() + QUIET_RESUME_MS;
+        const show = setTimeout(() => {
+          if (gen === reconnectGen) set({ connectionStatus: "connecting", reconnectAttempt: 1, connectionError: null });
+        }, QUIET_RESUME_MS);
+        try {
+          for (let tries = 0; Date.now() < quietUntil; tries += 1) {
+            const current = get().api;
+            if (!current) break;
+            const outcome = await resumeEvents(get, current);
+            if (gen !== reconnectGen) return;
+            if (outcome === "resumed") {
+              resumed();
+              return;
+            }
+            if (outcome === "lost") {
+              eventCursor = null;
+              break;
+            }
+            await wakeableDelay(backoffDelayMs(tries, QUIET_BACKOFF));
+            if (gen !== reconnectGen) return;
+          }
+        } finally {
+          clearTimeout(show);
+        }
+      }
       for (let attempt = 1; ; attempt += 1) {
         const current = get().api;
         if (!current) {
@@ -2067,18 +2247,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         set({ connectionStatus: "connecting", reconnectAttempt: attempt, connectionError: null });
         try {
+          const handshake = eventCursor ? undefined : startHandshake(current);
           const health = await current.health(connectTimeout());
           if (gen !== reconnectGen) {
             return;
           }
           noteServerHealth(checkHealth(health));
+          if (eventCursor) {
+            const outcome = await resumeEvents(get, current);
+            if (gen !== reconnectGen) return;
+            if (outcome === "resumed") {
+              resumed();
+              return;
+            }
+            // Load everything again, also after no answer: /health just had one.
+            eventCursor = null;
+          }
           // Daemon is back: rebuild the client so terminals + event streams
           // re-subscribe to the (intact) sessions, then re-establish. establish()
           // runs its own auth pre-check — a 401 re-prompts and a 429 reschedules
           // its own backoff, so either way we stop looping here.
           const fresh = apiWithCredential(current, current.connection.password ?? "");
           set({ api: fresh });
-          await get().establish(fresh);
+          await get().establish(fresh, handshake && { ...handshake, api: fresh });
           break;
         } catch (error) {
           if (gen !== reconnectGen) {
@@ -2120,6 +2311,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     wakeSessionChannels();
     // Browser screencast WS: same redial/ping-probe on visibility regain.
     wakeBrowserChannels();
+    wakeStreamChannels();
     // Every other pending retry (this store's backoff loop, chat streams, git
     // watches, desktop streams) runs now instead of when its timer thaws.
     wakeReconnects();
@@ -2140,12 +2332,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (now - lastEventAt > EVENTS_STALE_MS) {
         recordConnectionFailure({ kind: "stalled", detail: "No event or heartbeat for 45 s.", at: now });
         get().handleDisconnect();
-      } else {
-        void api.health(connectTimeout()).catch((error: unknown) => {
-          if (get().api !== api) return;
-          recordFailure(error);
-          get().handleDisconnect();
-        });
+      } else if (now - lastEventAt > EVENTS_FRESH_MS) {
+        probeHealth(get, api);
       }
       return;
     }
@@ -4258,6 +4446,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else if (event.type === "todo.deleted") {
         set((state) => removeTodoEverywhere(state, rec.id)); // drop from cache + close the tab
       }
+      return;
+    }
+    if (event.channel === "projects" && event.type === WORKSPACES_CHANGED_EVENT) {
+      const known = get().workspaces.length;
+      void get()
+        .loadWorkspaces()
+        .then(() => {
+          const { api, workspaces } = get();
+          // A workspace more or less has the sidebar read the index again by itself.
+          if (api && workspaces.length === known && cachedProjectIndex() !== null) void refreshProjectIndex(api, workspaces);
+        });
+      const { workspace } = event.payload as WorkspacesChangedPayload;
+      if (workspace === get().currentWorkspace) void get().loadProjects();
       return;
     }
     if (event.channel === "projects" && event.type === "recentProjects.changed") {

@@ -1473,6 +1473,30 @@ export interface AgentProvidersResponse {
   providers: ProviderSnapshot[];
   /** Changes on every host start. */
   hostInstanceId: string;
+  /** Only in the daemon's answer to a read that sent {@link PROVIDERS_REVISION_QUERY_PARAM}. */
+  revision?: string;
+}
+
+/**
+ * The opt-in of a conditional `GET /api/agent/providers`: the {@link AgentProvidersResponse.revision}
+ * the client holds, empty for none. The daemon answers {@link AgentProvidersUnchanged} when that is
+ * still the content's, else in full with its revision. The revision is a content hash: the host's
+ * instance id and the `checkedAt` stamps do not move it. A daemon that predates it answers in full
+ * without one.
+ */
+export const PROVIDERS_REVISION_QUERY_PARAM = "revision";
+
+/**
+ * The opt-in to fewer overlays: a JSON array of directories. The daemon then sends only the
+ * `workspaceSnapshots` of those, and the revision covers only what it sends. Anything else than an
+ * array of strings is no opt-in.
+ */
+export const PROVIDERS_CWDS_QUERY_PARAM = "cwds";
+
+/** The whole answer when the revision sent is still the content's. */
+export interface AgentProvidersUnchanged {
+  unchanged: true;
+  revision: string;
 }
 
 /** `POST /api/agent/providers/:id/refresh`. */

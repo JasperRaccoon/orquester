@@ -53,6 +53,7 @@ pub(in crate::daemon_index) fn register_app_config(ctx: &Rc<ServerContext>) {
 
 async fn info(ctx: Rc<ServerContext>, _request: Request, _reply: Reply) -> Result<Payload> {
     let build = present(&ctx.services.build_info, "version")?;
+    let bus = present(&ctx.services.broadcaster, "position")?.broadcaster();
     let (data_dir, workspaces_dir) = (ctx.resolved.daemon_dir.clone(), ctx.resolved.workspaces_dir());
     let web_build = match json::non_empty(ctx.options.serve_web.as_deref()) {
         Some(dir) => read_web_build(dir).await,
@@ -67,6 +68,7 @@ async fn info(ctx: Rc<ServerContext>, _request: Request, _reply: Reply) -> Resul
         workspaces_dir,
         protocol: Some(ORQUESTER_PROTOCOL_VERSION),
         web_build: Some(web_build),
+        events: Some(bus.position()),
         capabilities: ServerCapabilities { terminals: true, sessions: true, agents: true, docker: false },
     })
 }

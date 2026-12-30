@@ -533,6 +533,7 @@ impl ServerState {
             let body = AgentProvidersResponse {
                 providers: orchestrator.providers().iter().map(|provider| (**provider).clone()).collect(),
                 host_instance_id: options.host_instance_id.clone(),
+                revision: None,
             };
             return send_json(response, 200, &body);
         }

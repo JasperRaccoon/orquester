@@ -25,6 +25,7 @@ export * from "./auth.ts";
 export * from "./saved-prompts.ts";
 export * from "./repo-identities.ts";
 export * from "./forge-links.ts";
+export * from "./stream-socket.ts";
 export * from "./terminal-stream.ts";
 export * from "./changed-file-kind.ts";
 export * from "./secret-files.ts";
@@ -84,6 +85,11 @@ export interface ServerInfoResponse {
    * Absent on older daemons.
    */
   webBuild?: string | null;
+  /**
+   * Where the daemon's event numbering stands: `/events` opened from here (`EventsHelloPayload`)
+   * carries every event published after this answer. Absent on older daemons.
+   */
+  events?: { epoch: string; seq: number };
   capabilities: {
     terminals: boolean;
     sessions: boolean;
@@ -744,6 +750,15 @@ export interface GitStashActionRequest {
    * daemon re-resolves `stash@{index}` and answers 409 unless it still is `sha`.
    */
   sha: string;
+}
+
+/**
+ * On channel "projects": a workspace or a project was created, changed or deleted over the API. A client
+ * reads its lists again.
+ */
+export const WORKSPACES_CHANGED_EVENT = "workspaces.changed";
+export interface WorkspacesChangedPayload {
+  workspace: string;
 }
 
 /**
@@ -1997,6 +2012,8 @@ export interface EventMessage<TPayload = unknown> {
   type: string;
   createdAt: string;
   payload: TPayload;
+  /** Its number within the daemon's `epoch` ({@link EventsHelloPayload}); absent on a line of one stream only (a heartbeat). */
+  seq?: number;
 }
 
 // System status — host observability for a headless VPS. Linux-only (everything

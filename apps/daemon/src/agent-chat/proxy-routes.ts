@@ -24,6 +24,8 @@ import {
   THREAD_SEARCH_MAX_QUERY_CHARS,
   agentChatCommandPath,
   AGENT_ROWS_QUERY_PARAM,
+  PROVIDERS_CWDS_QUERY_PARAM,
+  PROVIDERS_REVISION_QUERY_PARAM,
   agentChatRoutes,
   agentRowsModeOf,
   isHtmlRenderAttachmentId,
@@ -33,6 +35,7 @@ import {
   threadHeadQueryProblem,
   type AgentChatCommandName,
   type AgentHostStatusResponse,
+  type AgentProvidersUnchanged,
   type McpAppOperation,
   type Skill,
   type SlashCommand,
@@ -41,6 +44,7 @@ import {
   type ThreadSnapshotPayload
 } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
+import { contentHash, stableStringify } from "../agent-profile/infra/hash.ts";
 import { agentHostRoutes, type HostThreadCatalogResponse } from "../agent-host/host-protocol.ts";
 import { agentHostExtraRoutes } from "../agent-host/server/extra-routes.ts";
 import { HostUnavailableError, type HostClient, type HostJsonResponse, type HostStream } from "./host-client.ts";
@@ -577,13 +581,22 @@ export function registerAgentChatRoutes(app: FastifyInstance, deps: AgentChatRou
 
   // --- host-level -----------------------------------------------------
 
-  app.get(agentChatRoutes.providers, async (_request, reply) => {
+  // Both opt-ins are answered here and never cross to the host, which may be of any version.
+  app.get<{ Querystring: Record<string, unknown> }>(agentChatRoutes.providers, async (request, reply) => {
     if (!deps.isHostHealthy()) return reply.code(503).send(HOST_UNAVAILABLE);
     const value = await forwardJson(deps, reply, "GET", agentHostRoutes.providers);
-    if (isRecord(value) && Array.isArray(value.providers)) {
-      return { ...value, providers: value.providers.map((p) => overlayAuth(deps, p)) };
-    }
-    return value;
+    if (!isRecord(value) || !Array.isArray(value.providers)) return value;
+    const cwds = providerCwdsOf(request.query[PROVIDERS_CWDS_QUERY_PARAM]);
+    const answer = {
+      ...value,
+      providers: value.providers.map((p) => withWorkspacesOf(overlayAuth(deps, p), cwds))
+    };
+    const held = request.query[PROVIDERS_REVISION_QUERY_PARAM];
+    if (typeof held !== "string") return answer;
+    const revision = providersRevision(answer.providers);
+    return held === revision
+      ? ({ unchanged: true, revision } satisfies AgentProvidersUnchanged)
+      : { ...answer, revision };
   });
 
   // Full-text search across every thread the host has indexed.
@@ -825,6 +838,53 @@ function overlayAuth(deps: AgentChatRouteDeps, provider: unknown): unknown {
     accounts,
     defaults
   );
+}
+
+/** The directories a providers read names, or null when it names none and wants every overlay. */
+function providerCwdsOf(value: unknown): string[] | null {
+  if (typeof value !== "string") return null;
+  try {
+    const cwds: unknown = JSON.parse(value);
+    return Array.isArray(cwds) && cwds.every((cwd) => typeof cwd === "string") ? cwds : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The row with the overlays of `cwds` only; without the field when none is left, as an adapter that has none leaves it out. */
+function withWorkspacesOf(provider: unknown, cwds: readonly string[] | null): unknown {
+  if (cwds === null || !isRecord(provider) || !Array.isArray(provider.workspaceSnapshots)) return provider;
+  const { workspaceSnapshots, ...rest } = provider;
+  const kept = (workspaceSnapshots as unknown[]).filter(
+    (overlay) => isRecord(overlay) && typeof overlay.cwd === "string" && cwds.includes(overlay.cwd)
+  );
+  return kept.length > 0 ? { ...provider, workspaceSnapshots: kept } : rest;
+}
+
+/**
+ * The content hash of the rows as sent. When a probe ran (`checkedAt`) and the order of the overlays,
+ * which are looked up by directory, both move without the content doing so.
+ */
+function providersRevision(providers: readonly unknown[]): string {
+  return contentHash(
+    providers.map((provider) => {
+      if (!isRecord(provider)) return provider;
+      const row = withoutCheckedAt(provider) as Record<string, unknown>;
+      if (row.usageLimits !== undefined) row.usageLimits = withoutCheckedAt(row.usageLimits);
+      if (Array.isArray(row.workspaceSnapshots)) {
+        row.workspaceSnapshots = row.workspaceSnapshots
+          .map((overlay) => stableStringify(withoutCheckedAt(overlay)))
+          .sort();
+      }
+      return row;
+    })
+  );
+}
+
+function withoutCheckedAt(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const { checkedAt: _moves, ...rest } = value;
+  return rest;
 }
 
 /**

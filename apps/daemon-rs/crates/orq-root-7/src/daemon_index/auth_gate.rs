@@ -5,7 +5,7 @@ use super::web_assets::safe_decode_path;
 use fastify::{Payload, Reply, Request};
 use indexmap::IndexMap;
 use orq_agent_chat_3::agent_chat::proxy_routes::AGENT_VISUAL_ROUTE_PATTERN;
-use orq_api_5::api_pkg::{auth_routes, device_query_token_allowed, storage_routes};
+use orq_api_5::api_pkg::{STREAM_SOCKET, auth_routes, device_query_token_allowed, storage_routes};
 use orq_auth_1::auth::routes::{AuthCredentials, AuthRouteDeps, AuthRouteMode, NotifySignInAlert, register_auth_routes, set_auth_session};
 use orq_auth_1::auth::second_factor::{SecondFactorStore, SecondFactorStoreOptions};
 use orq_auth_1::auth::sessions::{AuthSessionStore, AuthSessionStoreOptions};
@@ -196,8 +196,8 @@ fn check_bearer(gate: &Rc<AuthGate>, request: &Request, reply: &Reply) -> Result
     // its decoded form AND the matched route's own pattern, never on the raw request line alone.
     let route_options = request.route_options();
     let route_path = route_options.url.as_deref();
-    // The multiplexed session WebSocket authenticates itself via a query token (browsers can't set WS headers).
-    if raw_path == "/ws" || route_path == Some("/ws") {
+    // The multiplexed WebSockets authenticate themselves via a query token (browsers can't set WS headers).
+    if ["/ws", STREAM_SOCKET].iter().any(|socket| raw_path == *socket || route_path == Some(socket)) {
         return Ok(Payload::Undefined);
     }
     if let Some(route_path) = route_path {

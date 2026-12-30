@@ -1,4 +1,5 @@
 import { backoffDelayMs } from "../connection/backoff";
+import { SocketLiveness } from "./socket-liveness";
 
 type ChannelFrame = { t: "sub"; id: string } | { t: "unsub"; id: string } | { t: "ping" };
 
@@ -12,8 +13,8 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
   protected readonly subs = new Map<string, Handlers>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
-  /** Pending ping deadline from {@link wake}; a pong (or reconnect) clears it. */
-  private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Watches the open socket; null while there is none. */
+  private liveness: SocketLiveness | null = null;
 
   constructor(
     protected readonly wsUrl: string,
@@ -64,7 +65,7 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
    * half-dead state: readyState still reads OPEN while frames go nowhere). So:
    * a pending backoff timer is short-circuited to redial NOW, a dead socket is
    * torn down and redialed, and an apparently-open socket must answer a ping
-   * within the deadline or it is force-reconnected. Safe to call aggressively:
+   * ({@link SocketLiveness}) or it is force-reconnected. Safe to call aggressively:
    * on re-subscribe the daemon sends the current state again.
    */
   wake(): void {
@@ -81,23 +82,13 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
       this.reconnect();
       return;
     }
-    if (ws.readyState === WebSocket.CONNECTING || this.pongTimer) {
-      // Handshake or a previous wake's probe already in flight — let it resolve.
-      return;
-    }
-    this.send({ t: "ping" });
-    this.pongTimer = setTimeout(() => {
-      this.pongTimer = null;
-      this.attempts = 0;
-      this.reconnect();
-    }, 2500);
+    // Null while the handshake is in flight: let it resolve.
+    this.liveness?.wake();
   }
 
-  private clearPongDeadline(): void {
-    if (this.pongTimer) {
-      clearTimeout(this.pongTimer);
-      this.pongTimer = null;
-    }
+  private stopLiveness(): void {
+    this.liveness?.stop();
+    this.liveness = null;
   }
 
   private connect(): void {
@@ -115,11 +106,20 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
 
     ws.onopen = () => {
       this.attempts = 0;
+      this.stopLiveness();
+      this.liveness = new SocketLiveness(
+        () => this.send({ t: "ping" }),
+        () => {
+          this.attempts = 0;
+          this.reconnect();
+        }
+      );
       this.opened();
       for (const id of this.subs.keys()) this.send({ t: "sub", id });
     };
 
     ws.onmessage = (event: MessageEvent) => {
+      if (this.ws === ws) this.liveness?.heard();
       if (typeof event.data !== "string") {
         this.deliverBinary(event.data);
         return;
@@ -130,10 +130,7 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
       } catch {
         return;
       }
-      if (frame.t === "pong") {
-        this.clearPongDeadline();
-        return;
-      }
+      if (frame.t === "pong") return;
       const handlers = this.subs.get(frame.id);
       if (handlers) this.deliver(handlers, frame);
     };
@@ -146,8 +143,7 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
       }
       this.ws = null;
       this.lost(typeof event?.code === "number" ? event.code : null);
-      // A wake-probe deadline racing this close would tear down the redial.
-      this.clearPongDeadline();
+      this.stopLiveness();
       this.scheduleReconnect();
     };
 
@@ -161,7 +157,7 @@ export abstract class ReconnectingWsChannel<Handlers, ClientFrame, ServerFrame e
   }
 
   private reconnect(): void {
-    this.clearPongDeadline();
+    this.stopLiveness();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

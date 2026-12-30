@@ -4,9 +4,10 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BASE, CHECKOUT, DIFF_DIR, TS_DAEMON_DIR } from "./paths.mjs";
+import { CHECKOUT, DIFF_DIR, TS_DAEMON_DIR } from "./paths.mjs";
 
-export const RS_TARGET = process.env.ORQ_RS_BIN_DIR ?? join(BASE, "bin");
+/** Where a deploy has it. It finds its assets, and `apps/box-agent` with any agent builds, from there: the same files as the TypeScript side's. */
+export const RS_TARGET = process.env.ORQ_RS_BIN_DIR ?? join(CHECKOUT, "apps", "daemon-rs", "bin");
 export const DEFAULT_RS_CMD = `${RS_TARGET}/orquester-daemon --appdir <dir>`;
 
 export function daemonSpec(name, { rsCmd = DEFAULT_RS_CMD } = {}) {

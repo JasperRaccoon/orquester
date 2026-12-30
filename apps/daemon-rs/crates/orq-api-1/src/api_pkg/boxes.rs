@@ -724,10 +724,14 @@ pub struct BoxConfigChangeFile {
     pub change: BoxConfigChangeKind,
     /// A hook, an MCP server command, a plugin or skill script, or a file with the executable bit.
     pub executable: bool,
-    /// Unified diff, truncated to [`BOX_CONFIG_DIFF_MAX_CHARS`]. Empty for binary files.
+    /// Unified diff, truncated to [`BOX_CONFIG_DIFF_MAX_CHARS`]. Empty for binary files. With `diff_omitted` it is no diff but a line
+    /// saying so, which an app that does not know the flag shows.
     pub diff: String,
     pub truncated: bool,
     pub binary: bool,
+    /// The file has a diff, left out here: `GET box_routes::config_change(id)` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_omitted: Option<bool>,
 }
 
 string_enum! {
@@ -745,15 +749,27 @@ pub struct BoxConfigChangeSet {
     pub decided_at: Option<String>,
     pub state: BoxConfigChangeState,
     pub files: Vec<BoxConfigChangeFile>,
+    /// A decided set's `files` are left out here (empty): `GET box_routes::config_change(id)` has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_omitted: Option<bool>,
 }
 
 /// UTF-16 units.
 pub const BOX_CONFIG_DIFF_MAX_CHARS: usize = 64 * 1024;
 
+/// The sets as rows (also the event's payload): every pending one, its diffs left out (`diff_omitted`), and those decided within the last
+/// day, their files left out (`files_omitted`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoxConfigChangesResponse {
     pub changes: Vec<BoxConfigChangeSet>,
+}
+
+/// One set: whole from `GET`, a row as in [`BoxConfigChangesResponse`] from `POST`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxConfigChangeResponse {
+    pub change: BoxConfigChangeSet,
 }
 
 string_enum! {
@@ -817,7 +833,7 @@ pub mod box_routes {
     pub const BLACKSMITH_TEST: &str = "/api/boxes/blacksmith/test";
     /// `GET` → `BoxConfigChangesResponse` (pending first).
     pub const CONFIG_CHANGES: &str = "/api/boxes/config-changes";
-    /// `POST` `DecideBoxConfigChangeRequest` → `{ change: BoxConfigChangeSet }`.
+    /// `GET` → `BoxConfigChangeResponse` with every file and diff; `POST` `DecideBoxConfigChangeRequest` → `BoxConfigChangeResponse`.
     pub fn config_change(id: &str) -> String {
         format!("/api/boxes/config-changes/{}", encode_uri_component(id))
     }

@@ -33,9 +33,7 @@ export class Machine {
     ws.on("message", (data, binary) => (binary ? this.bytes(data) : this.control(JSON.parse(data.toString("utf8")))));
     await new Promise((open, fail) => { ws.once("open", open); ws.once("error", fail); });
     this.send({ t: "hello", protocol: 1, agentVersion: this.version ?? "diff", auth, sys: this.sys, procs: this.procs(), capabilities: CAPABILITIES, sshHostKey: SSH_HOST_KEY, nics: NICS, ...hello });
-    const first = await Promise.race([answer, this.gone.then((end) => ({ t: "closed", ...end }))]);
-    if (first.credential) this.auth = { kind: "credential", boxId: first.boxId, credential: first.credential };
-    return first;
+    return Promise.race([answer, this.gone.then((end) => ({ t: "closed", ...end }))]);
   }
 
   /** A request of the machine's own to the daemon, and its answer. */
@@ -67,6 +65,8 @@ export class Machine {
 
   control(message) {
     this.d.uses.add(`ws /api/boxes/connect < ${message.t}`);
+    // Kept at once: what the daemon asks next, an update, may come in the same read.
+    if (message.credential) this.auth = { kind: "credential", boxId: message.boxId, credential: message.credential };
     if (message.t === "welcome" || message.t === "reject") { this.first(message); return; }
     if (message.t === "ping") { this.send({ t: "pong", id: message.id }); return; }
     if (message.t === "res") { this.waiting.get(message.id)?.(message); return; }

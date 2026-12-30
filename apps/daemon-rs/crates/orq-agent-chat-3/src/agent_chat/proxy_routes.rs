@@ -17,10 +17,11 @@ use orq_agent_chat_2::agent_chat::host_client::{HostClient, HostJsonInit, HostJs
 use orq_agent_chat_2::agent_chat::route_support::{chat_error_code, pattern, refuse_chat};
 use orq_agent_host_index_1::agent_host::server::extra_routes::agent_host_extra_routes;
 use orq_agent_host_support_1::agent_host::host_protocol::agent_host_routes;
+use orq_agent_profile_infra_2::agent_profile::infra::hash::{content_hash, stable_stringify};
 use orq_api_5::api_pkg::{AgentAccountsResponse, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AGENT_CHAT_COMMAND_NAMES, AGENT_CHAT_DAEMON_HEARTBEAT_MS, AGENT_ROWS_QUERY_PARAM, AccountCommandBody, AgentChatCommandName, AgentChatErrorCode, AgentChatErrorEnvelope,
-    AgentHostStatusResponse, CommandReceiptResponse, McpAppOperation, Skill, SlashCommand, THREAD_SEARCH_MAX_QUERY_CHARS, ThreadCatalogResponse,
+    AgentHostStatusResponse, AgentProvidersUnchanged, CommandReceiptResponse, McpAppOperation, PROVIDERS_CWDS_QUERY_PARAM, PROVIDERS_REVISION_QUERY_PARAM, Skill, SlashCommand, THREAD_SEARCH_MAX_QUERY_CHARS, ThreadCatalogResponse,
     ThreadCatalogSource, ThreadSearchResponse, ThreadSnapshotPayload, agent_chat_command_path, agent_chat_routes, agent_rows_mode_of,
     is_html_render_attachment_id, thread_head_of, thread_head_query_of, thread_head_query_params, thread_head_query_problem,
 };
@@ -28,6 +29,7 @@ use rt::abort::AbortController;
 use rt::console::Logger;
 use rt::fs::{self, ReadStreamOptions};
 use rt::http::HeaderValue;
+use rt::sort::sort;
 use rt::time::set_interval;
 use rt::url::UrlSearchParams;
 use rt::{Error, LocalBoxFuture, Result, json, num, str16};
@@ -330,9 +332,10 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
 
     // --- host-level ---
 
+    // Both opt-ins are answered here and never cross to the host, which may be of any version.
     app.get(
         agent_chat_routes::PROVIDERS,
-        on(deps, |deps, _request, reply| async move {
+        on(deps, |deps, request, reply| async move {
             if !(deps.is_host_healthy)() {
                 return host_unavailable(&reply);
             }
@@ -340,8 +343,19 @@ pub fn register_agent_chat_routes(app: &Fastify, deps: AgentChatRouteDeps) {
             if let Forwarded::Value(Value::Object(value)) = &mut answer
                 && let Some(Value::Array(providers)) = value.get_mut("providers")
             {
-                for provider in providers {
+                let cwds = provider_cwds_of(request.query_str(PROVIDERS_CWDS_QUERY_PARAM).as_deref());
+                for provider in providers.iter_mut() {
                     overlay_auth(&deps, provider);
+                    if let Some(cwds) = &cwds {
+                        keep_workspaces_of(provider, cwds);
+                    }
+                }
+                if let Some(held) = request.query_str(PROVIDERS_REVISION_QUERY_PARAM) {
+                    let revision = providers_revision(providers);
+                    if held == revision {
+                        return Ok(Payload::json(&AgentProvidersUnchanged { unchanged: true, revision }));
+                    }
+                    value.insert("revision".into(), revision.into());
                 }
             }
             Ok(answer.into())
@@ -815,6 +829,47 @@ fn overlay_auth(deps: &AgentChatRouteDeps, provider: &mut Value) {
         let AgentAccountsResponse { accounts, defaults } = managed_accounts();
         *provider = overlay_managed_account_auth(provider.take(), &accounts, Some(&defaults));
     }
+}
+
+/// The directories a providers read names, or `None` when it names none and wants every overlay.
+fn provider_cwds_of(value: Option<&str>) -> Option<Vec<String>> {
+    serde_json::from_value(json::parse(value?).ok()?).ok()
+}
+
+/// Leaves the row the overlays of `cwds` only; without the field when none is left, as an adapter that has none leaves it out.
+fn keep_workspaces_of(provider: &mut Value, cwds: &[String]) {
+    let Some(row) = provider.as_object_mut() else { return };
+    let Some(Value::Array(overlays)) = row.get_mut("workspaceSnapshots") else { return };
+    overlays.retain(|overlay| overlay.get("cwd").and_then(Value::as_str).is_some_and(|cwd| cwds.iter().any(|one| one == cwd)));
+    if overlays.is_empty() {
+        row.shift_remove("workspaceSnapshots");
+    }
+}
+
+/// The content hash of the rows as sent. When a probe ran (`checkedAt`) and the order of the overlays, which are looked up by directory, both
+/// move without the content doing so.
+fn providers_revision(providers: &[Value]) -> String {
+    let rows = providers.iter().map(|provider| {
+        let mut row = without_checked_at(provider);
+        if let Some(limits) = row.get_mut("usageLimits") {
+            *limits = without_checked_at(limits);
+        }
+        if let Some(Value::Array(overlays)) = row.get_mut("workspaceSnapshots") {
+            let mut texts: Vec<String> = overlays.iter().map(|overlay| stable_stringify(&without_checked_at(overlay))).collect();
+            sort(&mut texts);
+            *overlays = texts.into_iter().map(Value::String).collect();
+        }
+        row
+    });
+    content_hash(Value::Array(rows.collect()))
+}
+
+fn without_checked_at(value: &Value) -> Value {
+    let mut rest = value.clone();
+    if let Some(record) = rest.as_object_mut() {
+        record.shift_remove("checkedAt");
+    }
+    rest
 }
 
 /// What [`forward_json`] gives back: the host's value for the handler to return, or the answer it gave on the reply itself.

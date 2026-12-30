@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { ChevronRight, ExternalLink, Folder } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useIsDesktop } from "../../hooks";
@@ -8,7 +8,7 @@ import { AdaptiveMenu, DropdownContext, IconButton } from "../ui";
 import { useResourceHistory } from "./sparkline";
 import { levelTone, SystemResourcePanel } from "./SystemResources";
 import { barWidth, formatPercent } from "./system-format";
-import { SYSTEM_POLL_MS, useSystemPollEnabled, useSystemResources } from "./use-system-status";
+import { SYSTEM_GLANCE_POLL_MS, SYSTEM_POLL_MS, useSystemPollEnabled, useSystemResources } from "./use-system-status";
 
 /** Settings → Host status, closing the popover first so it does not float over the modal. */
 function useOpenHostStatus(): () => void {
@@ -20,7 +20,12 @@ function useOpenHostStatus(): () => void {
   };
 }
 
-const PopoverHeader: React.FC = () => {
+/** Mounted while the popover is open: says so, for the reads to come at its pace. */
+const PopoverHeader: React.FC<{ onShown: (shown: boolean) => void }> = ({ onShown }) => {
+  useEffect(() => {
+    onShown(true);
+    return () => onShown(false);
+  }, [onShown]);
   const openHostStatus = useOpenHostStatus();
   // On a phone the sheet has its own title.
   const isDesktop = useIsDesktop();
@@ -93,7 +98,12 @@ export const SystemStatusChip: React.FC = () => {
   const isDesktop = useIsDesktop();
   const drawerOpen = useAppStore((s) => s.sidebarDrawerOpen);
   const active = useSystemPollEnabled(isDesktop || drawerOpen);
-  const { data } = useSystemResources(active);
+  const [open, setOpen] = useState(false);
+  const { data, refresh } = useSystemResources(active, open ? SYSTEM_POLL_MS : SYSTEM_GLANCE_POLL_MS);
+  // The meters' last reading may be old by the time the popover opens.
+  useEffect(() => {
+    if (open) refresh();
+  }, [open, refresh]);
   // Collected by the chip, which stays mounted, so the popover opens onto the
   // history read so far instead of an empty chart.
   const history = useResourceHistory(data);
@@ -122,7 +132,7 @@ export const SystemStatusChip: React.FC = () => {
     // on its own.
     <AdaptiveMenu title="Host resources" trigger={trigger} align="left" width="w-[26rem] max-w-[calc(100vw-1rem)]">
       <div className="space-y-3.5 p-3">
-        <PopoverHeader />
+        <PopoverHeader onShown={setOpen} />
         <SystemResourcePanel resources={data} history={history} />
         <PopoverFooter path={data.workspacesDisk.path} />
       </div>

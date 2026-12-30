@@ -359,7 +359,10 @@ async fn creating_renaming_and_deleting_workspaces_leaves_an_enabled_plugin_on()
     assert!(preload.is_some());
     let plugin_events = || h.published.0.borrow().iter().filter(|event| event.channel == PLUGINS_CHANNEL).count();
     let before = plugin_events();
-    let last_enabled = || h.last()["plugins"][0]["enabled"].clone();
+    let last_enabled = || {
+        let published = h.published.0.borrow();
+        published.iter().rfind(|event| event.channel == PLUGINS_CHANNEL).unwrap().payload["plugins"][0]["enabled"].clone()
+    };
 
     assert_eq!(h.call("DELETE", "/api/workspaces/acme").await.status_code, 204);
     h.plugins.settled().await;

@@ -17,6 +17,8 @@ import {
   endAccountLends,
   loadBoxes,
   loadBoxesList,
+  loadBoxConfigChange,
+  loadBoxConfigChanges,
   loadBoxOffers,
   prepareBoxWindowsImage,
   projectBoxIn,
@@ -448,6 +450,23 @@ describe("the boxes store", () => {
 
     const bad = fakeApi({ setBoxConnection: async () => "nope" });
     await assert.rejects(saveBoxConnection(bad.api, {}), /unexpected shape/);
+  });
+
+  it("keeps the diffs it read of a set through the rows that leave them out, whatever its state becomes", async () => {
+    const row = change({ files: change().files.map((file) => ({ ...file, diff: "(left out)", diffOmitted: true })) });
+    const listed = deferred<unknown>();
+    const { api } = fakeApi({ getBoxConfigChange: async () => ({ change: change() }), listBoxConfigChanges: () => listed.promise });
+    applyBoxesEvent({ type: BOX_CONFIG_CHANGES_EVENT, payload: { changes: [row] } });
+    // A list read is in flight while the diffs land: it still counts, and does not take them away.
+    const listing = loadBoxConfigChanges(api);
+    await loadBoxConfigChange(api, "c1");
+    listed.resolve({ changes: [row, { ...row, id: "c2" }] });
+    await listing;
+    assert.deepEqual(boxesStore.getState().configChanges, [change(), { ...row, id: "c2" }]);
+
+    const decided = { state: "stale", decidedAt: "2026-10-20T11:00:00.000Z" } as const;
+    applyBoxesEvent({ type: BOX_CONFIG_CHANGES_EVENT, payload: { changes: [change({ ...decided, files: [], filesOmitted: true })] } });
+    assert.deepEqual(boxesStore.getState().configChanges, [change(decided)]);
   });
 
   it("drops a destroy's answer an event overtook, and re-reads the list instead", async () => {

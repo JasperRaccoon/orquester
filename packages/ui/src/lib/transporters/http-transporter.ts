@@ -11,6 +11,8 @@ import {
 import { FetchHttpClient, type HttpClient } from "../http-client";
 import { getSessionChannel } from "./ws-session-channel";
 import { getBrowserChannel, type WsBrowserChannel } from "./ws-browser-channel";
+import { getStreamChannel } from "./ws-stream-channel";
+import { isStreamSocketPath } from "@orquester/api";
 import { UnexpectedResponseError } from "../connection/failure";
 
 /** A response header, whatever case the client reported its name in. */
@@ -20,6 +22,9 @@ function headerValue(headers: Record<string, string> | undefined, name: string):
   }
   return null;
 }
+
+/** Before each repeat of a read whose connection broke. */
+const READ_RETRY_DELAYS_MS = [0, 750];
 
 export interface HttpTransporterOptions {
   baseUrl: string;
@@ -68,16 +73,29 @@ export class HttpTransporter implements Transporter {
       body = JSON.stringify(req.body);
     }
 
-    const response = await this.client.send({
-      url,
-      method: req.method,
-      headers,
-      body,
-      onUploadProgress: req.onUploadProgress,
-      signal: req.signal
-    });
-
-    const raw = await response.text();
+    const send = async () => {
+      const response = await this.client.send({
+        url,
+        method: req.method,
+        headers,
+        body,
+        onUploadProgress: req.onUploadProgress,
+        signal: req.signal
+      });
+      return { response, raw: await response.text() };
+    };
+    // A network change ends every request in flight, though the server is a new connection away.
+    // Only a read is repeated: a write may have been carried out.
+    const retries = req.method === "GET" && !req.probe ? READ_RETRY_DELAYS_MS : [];
+    let sending = send();
+    for (const delayMs of retries) {
+      sending = sending.catch(async (error: unknown) => {
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (req.signal?.aborted) throw error;
+        return send();
+      });
+    }
+    const { response, raw } = await sending;
     let data: T;
     try {
       data = raw ? (JSON.parse(raw) as T) : (undefined as T);
@@ -114,6 +132,22 @@ export class HttpTransporter implements Transporter {
   }
 
   openStream(path: string, handlers: StreamHandlers): StreamHandle {
+    if (this.streamsOverSocket() && isStreamSocketPath(path)) {
+      return getStreamChannel(this.baseUrl, this.credential).open(path, handlers, () => this.openHttpStream(path, handlers));
+    }
+    return this.openHttpStream(path, handlers);
+  }
+
+  warmStreams(): void {
+    if (this.streamsOverSocket()) getStreamChannel(this.baseUrl, this.credential).warm();
+  }
+
+  /** The desktop's Node client streams on its own connections; a page has the socket. */
+  private streamsOverSocket(): boolean {
+    return !this.client.stream && typeof WebSocket !== "undefined";
+  }
+
+  private openHttpStream(path: string, handlers: StreamHandlers): StreamHandle {
     const url = `${this.baseUrl}${path}`;
     const headers = this.authHeaders();
 

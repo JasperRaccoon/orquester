@@ -634,10 +634,15 @@ export interface BoxConfigChangeFile {
   change: "added" | "modified" | "deleted";
   /** A hook, an MCP server command, a plugin or skill script, or a file with the executable bit. */
   executable: boolean;
-  /** Unified diff, truncated to `BOX_CONFIG_DIFF_MAX_CHARS`. Empty for binary files. */
+  /**
+   * Unified diff, truncated to `BOX_CONFIG_DIFF_MAX_CHARS`. Empty for binary files. With
+   * `diffOmitted` it is no diff but a line saying so, which an app that does not know the flag shows.
+   */
   diff: string;
   truncated: boolean;
   binary: boolean;
+  /** The file has a diff, left out here: `GET boxRoutes.configChange(id)` has it. */
+  diffOmitted?: true;
 }
 
 export type BoxConfigChangeState = "pending" | "approved" | "denied" | "stale";
@@ -651,12 +656,23 @@ export interface BoxConfigChangeSet {
   decidedAt: string | null;
   state: BoxConfigChangeState;
   files: BoxConfigChangeFile[];
+  /** A decided set's `files` are left out here (empty): `GET boxRoutes.configChange(id)` has them. */
+  filesOmitted?: true;
 }
 
 export const BOX_CONFIG_DIFF_MAX_CHARS = 64 * 1024;
 
+/**
+ * The sets as rows (also the event's payload): every pending one, its diffs left out
+ * (`diffOmitted`), and those decided within the last day, their files left out (`filesOmitted`).
+ */
 export interface BoxConfigChangesResponse {
   changes: BoxConfigChangeSet[];
+}
+
+/** One set: whole from `GET`, a row as in {@link BoxConfigChangesResponse} from `POST`. */
+export interface BoxConfigChangeResponse {
+  change: BoxConfigChangeSet;
 }
 
 export interface DecideBoxConfigChangeRequest {
@@ -707,7 +723,7 @@ export const boxRoutes = {
   blacksmithTest: "/api/boxes/blacksmith/test",
   /** `GET` → `BoxConfigChangesResponse` (pending first). */
   configChanges: "/api/boxes/config-changes",
-  /** `POST` `DecideBoxConfigChangeRequest` → `{ change: BoxConfigChangeSet }`. */
+  /** `GET` → `BoxConfigChangeResponse` with every file and diff; `POST` `DecideBoxConfigChangeRequest` → `BoxConfigChangeResponse`. */
   configChange: (id: string): string => `/api/boxes/config-changes/${encodeURIComponent(id)}`,
   /**
    * "Run in box" for the agents' own (Global, Agent config) MCP servers: `GET` → `BoxMcpRunInBoxResponse`

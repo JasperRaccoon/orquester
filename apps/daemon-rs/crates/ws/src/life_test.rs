@@ -83,6 +83,35 @@ fn what_the_other_side_does_not_read_is_buffered() {
     });
 }
 
+/// A long message is compressed on another thread: what is sent meanwhile waits its turn, and counts as buffered.
+#[test]
+fn compressed_messages_keep_their_order() {
+    rt::runtime::run_test(false, async {
+        let (wss, url) = server(ServerOptions { per_message_deflate: true.into(), ..Default::default() }).await;
+        let sizes = [300_000, 3, 5000, 0, 1, 100_000, 4096, 4097, 7];
+        wss.on_connection(move |ws, _| {
+            for (i, size) in sizes.into_iter().enumerate() {
+                ws.send(i.to_string().repeat(size)).unwrap();
+            }
+            assert_eq!(ws.buffered_amount() - ws.socket().unwrap().writable_length(), sizes.iter().sum::<usize>());
+        });
+        let ws = WebSocket::new(&url, ClientOptions::default()).unwrap();
+        let (got, all) = (Rc::new(RefCell::new(Vec::new())), Deferred::new());
+        let (heard, done) = (got.clone(), all.clone());
+        ws.on_message(move |data, _| {
+            heard.borrow_mut().push(String::from_utf8(data.to_vec()).unwrap());
+            if heard.borrow().len() == sizes.len() {
+                done.resolve(());
+            }
+        });
+        all.promise().await;
+        assert_eq!(ws.extensions(), "permessage-deflate");
+        let sent: Vec<String> = sizes.into_iter().enumerate().map(|(i, size)| i.to_string().repeat(size)).collect();
+        assert!(*got.borrow() == sent);
+        ws.terminate();
+    });
+}
+
 #[test]
 fn an_error_nobody_listens_to_is_uncaught() {
     rt::runtime::run_test(false, async {

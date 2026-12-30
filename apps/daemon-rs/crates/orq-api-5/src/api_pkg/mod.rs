@@ -16,6 +16,7 @@ pub mod prompt_variables;
 pub mod self_update;
 pub mod session_profiles;
 pub mod speech;
+pub mod stream_socket;
 pub mod tailnet;
 pub mod tailnet_address;
 pub mod terminal_stream;
@@ -26,6 +27,7 @@ pub use orq_api_3::api_pkg::auth::*;
 pub use orq_api_3::api_pkg::saved_prompts::*;
 pub use orq_api_3::api_pkg::repo_identities::*;
 pub use orq_api_4::api_pkg::forge_links::*;
+pub use self::stream_socket::*;
 pub use self::terminal_stream::*;
 pub use self::changed_file_kind::*;
 pub use orq_api_3::api_pkg::secret_files::*;
@@ -109,6 +111,10 @@ pub struct ServerInfoResponse {
     /// (the unix socket) or the dist has no valid `build-id`. Absent on older daemons.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub web_build: Option<Option<String>>,
+    /// Where the daemon's event numbering stands: `/events` opened from here ([`EventsHelloPayload`]) carries every event published after
+    /// this answer. Absent on older daemons.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<EventsPosition>,
     pub capabilities: ServerCapabilities,
 }
 
@@ -986,6 +992,14 @@ pub struct GitStashActionRequest {
     /// stashing/dropping), and an index-only Drop would then destroy a different, unrecoverable stash. The daemon re-resolves
     /// `stash@{index}` and answers 409 unless it still is `sha`.
     pub sha: String,
+}
+
+/// On channel "projects": a workspace or a project was created, changed or deleted over the API. A client reads its lists again.
+pub const WORKSPACES_CHANGED_EVENT: &str = "workspaces.changed";
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkspacesChangedPayload {
+    pub workspace: String,
 }
 
 /// Payload of the "project.git.changed" event (channel "projects"), pushed by the daemon's scoped git watcher while at least
@@ -2736,6 +2750,9 @@ pub struct EventMessage<TPayload = Value> {
     pub r#type: String,
     pub created_at: String,
     pub payload: TPayload,
+    /// Its number within the daemon's `epoch` ([`EventsHelloPayload`]); absent on a line of one stream only (a heartbeat).
+    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    pub seq: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

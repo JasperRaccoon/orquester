@@ -819,6 +819,7 @@
    "packages/api/src/self-update.ts",
    "packages/api/src/session-profiles.ts",
    "packages/api/src/speech.ts",
+   "packages/api/src/stream-socket.ts",
    "packages/api/src/tailnet-address.ts",
    "packages/api/src/tailnet.ts",
    "packages/api/src/terminal-stream.ts"
@@ -3486,7 +3487,8 @@
  {
   "name": "orq-root-7",
   "files": [
-   "apps/daemon/src/index.ts"
+   "apps/daemon/src/index.ts",
+   "apps/daemon/src/stream-socket.ts"
   ],
   "tests": [
    "apps/daemon/src/agent-accounts-routes.test.ts",
@@ -3521,6 +3523,7 @@
    "apps/daemon/src/repo-identities/routes.test.ts",
    "apps/daemon/src/saved-prompts-routes.test.ts",
    "apps/daemon/src/secret-files/routes.test.ts",
+   "apps/daemon/src/stream-socket.test.ts",
    "apps/daemon/src/subagent-cache-ttl-route.test.ts",
    "apps/daemon/src/tailnet/routes.test.ts",
    "apps/daemon/src/usage-aggregate.test.ts",

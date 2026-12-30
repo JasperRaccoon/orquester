@@ -221,6 +221,8 @@ export class Side {
     if (answer.json !== undefined) {
       const text = answer.body.toString("utf8");
       out.json = (pick ?? this.pick ?? ((json) => json))(structuredClone(answer.json));
+      // Background work publishes too: how many events there were is timing.
+      if (typeof out.json?.events?.seq === "number") out.json.events.seq = "<events so far>";
       if (JSON.stringify(answer.json) !== text) out.serialisation = "not JSON.stringify's";
     } else Object.assign(out, describeBytes(answer.body, answer.headers["content-type"]));
     return out;
@@ -255,15 +257,16 @@ export class Side {
     return this.bus.wait((item) => item.type === type && match(item.payload), { what: `the event ${type}`, ...options });
   }
 
-  /** The bus events so far, by type, each type in its order; `drop` names types that are timing. */
-  recordEvents(step, { drop = [], collapse = [], from = 0 } = {}) {
+  /** The bus events so far, by type, each type in its order; `drop` names types that are timing, `loose` those whose order is. */
+  recordEvents(step, { drop = [], collapse = [], loose = [], from = 0 } = {}) {
     const byType = {};
     for (const item of this.bus.items.slice(from)) {
       if (BACKGROUND_EVENTS.has(item?.type) || drop.includes(item?.type) || foundVersion(item ?? {}) || this.dropEvent?.(item)) continue;
       const key = `${item?.channel} ${item?.type}`;
-      (byType[key] ??= []).push(item);
+      (byType[key] ??= []).push(typeof item?.seq === "number" ? { ...item, seq: "<events so far>" } : item);
     }
     for (const key of Object.keys(byType)) if (collapse.includes(key.split(" ")[1])) byType[key] = distinct(byType[key]);
+    for (const key of Object.keys(byType)) if (loose.includes(key.split(" ")[1])) byType[key] = unordered(byType[key]);
     this.record(step, Object.fromEntries(Object.keys(byType).sort().map((key) => [key, byType[key]])));
   }
 

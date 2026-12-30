@@ -70,6 +70,7 @@ const boxRows = [
   ["PUT", "/api/boxes/blacksmith", {}],
   ["POST", "/api/boxes/blacksmith/test"],
   ["GET", "/api/boxes/config-changes"],
+  ["GET", `/api/boxes/config-changes/${ID}`],
   ["POST", `/api/boxes/config-changes/${ID}`, { decision: "approve" }],
   ["POST", `/api/boxes/config-changes/${ID}`, {}],
   ["GET", "/api/boxes/mcp-run-in-box"],

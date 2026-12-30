@@ -1,9 +1,11 @@
 // An owner's machine paired with the daemon, driven by a stand-in for `orq-agent` on loopback
 // (lib/box.mjs), and the cards a chat's agent opens for what needs its owner.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Chat, forChats, providerReady } from "../lib/chat.mjs";
 import { Machine } from "../lib/box.mjs";
+import { BASE } from "../lib/paths.mjs";
 import { seedProject, writeFiles } from "../lib/seed.mjs";
 import { unordered, until } from "../lib/side.mjs";
 import { claudeLogin } from "./kits.mjs";
@@ -58,7 +60,12 @@ async function owner(d) {
   const at = `/api/machines/${encodeURIComponent(own.id)}`;
   await d.all([
     ["GET", "/api/boxes"], ["GET", `/api/boxes/${id}`], ["GET", `/api/boxes/${id}/stats`], ["GET", "/api/boxes/kinds"], ["GET", "/api/boxes/providers/byo/offers?kind=linux"], ["GET", "/api/boxes/providers/byo/offers?kind=windows"],
-    ["GET", at], ["PATCH", at, { visibility: "free", capabilities: { commands: true } }], ["PATCH", at, { visibility: "nobody" }], ["PATCH", at, { capabilities: { flying: true } }], ["PATCH", at, { ssh: { user: "me", port: 2222 } }], ["PATCH", at, { ssh: { port: 99999 } }], ["PATCH", at, { ssh: { user: null, port: null } }], ["PATCH", at, {}],
+    ["GET", at], ["PATCH", at, { visibility: "free", capabilities: { commands: true } }]
+  ]);
+  // Free to use, it gets an SSH alias of its own, with a key made in the background.
+  await until("the machine has its SSH alias", async () => (await d.get(at, { quiet: true })).json.machine.sshAlias);
+  await d.all([
+    ["PATCH", at, { visibility: "nobody" }], ["PATCH", at, { capabilities: { flying: true } }], ["PATCH", at, { ssh: { user: "me", port: 2222 } }], ["PATCH", at, { ssh: { port: 99999 } }], ["PATCH", at, { ssh: { user: null, port: null } }], ["PATCH", at, {}],
     ["POST", `${at}/wake`], ["POST", `${at}/restart`], ["POST", `${at}/pair-ssh`, {}], ["PATCH", `/api/boxes/byo/${id}`, { name: "Renamed" }], ["DELETE", `/api/boxes/${id}`]
   ]);
   machine.send({ t: "event", name: "sys.nics", data: { nics: [{ name: "eth1", mac: "02:00:00:00:00:02", ipv4: "192.0.2.77", prefixLength: 24, broadcast: "192.0.2.255", wired: true, wolEnabled: false }, { mac: "bad" }] } });
@@ -99,6 +106,31 @@ async function owner(d) {
   await d.get("/api/machines", { step: "the machines at the end" });
   d.record("what the machine was asked", askedOf(machine));
   d.recordEvents("events", { collapse: ["machines.changed", "boxes.changed"] });
+  await d.stop();
+  d.recordAppdir();
+  d.recordLogs();
+}
+
+/** The host's Go with the modules it already has: a build reaches nothing, and caches below the harness's own folder. */
+function toolchain() {
+  const [root, modules] = execFileSync("go", ["env", "GOROOT", "GOMODCACHE"], { encoding: "utf8" }).trim().split("\n");
+  return { GO: join(root, "bin", "go"), GOMODCACHE: modules, GOCACHE: join(BASE, "go-cache"), GOPROXY: "off", GOTOOLCHAIN: "local", GOTELEMETRY: "off" };
+}
+
+async function built(d) {
+  await d.start({ env: toolchain() });
+  await d.put(plugin, { enabled: true });
+  await d.put("/api/boxes/connection", { mode: "public-url", publicUrl: "https://daemon.example.invalid" });
+  const machine = new Machine(d);
+  await pair(d, machine, "Build server");
+  const box = { headers: { authorization: `Bearer ${machine.token}` }, auth: null, timeoutMs: 150_000 };
+  for (const platform of ["linux-x64", "win32-x64"]) await d.get(`/api/boxes/agent/${platform}`, { ...box, step: `the agent it built for ${platform}` });
+  // The machine runs another version: it is asked to fetch this one, and comes back as it.
+  d.record("the welcome of an outdated agent", await machine.connect({ kind: "bootstrap", token: machine.token }));
+  d.record("how its link ended", await machine.gone);
+  d.record("the welcome of the updated one", await machine.connect(machine.auth));
+  await state(d, machine.id, "ready");
+  d.record("its version", machine.version);
   await d.stop();
   d.recordAppdir();
   d.recordLogs();
@@ -172,5 +204,6 @@ async function lent(d) {
 
 export default [
   { name: "machine-owner", about: "an owner's machine: pairing, its link, refused hellos, settings, offline and back, removal", run: owner },
+  { name: "machine-agent", about: "the daemon builds the machine's agent with Go and updates an outdated one", run: built },
   { name: "machine-lent", about: "a chat borrows the machine: the cards its owner answers, commands, files, ports, jobs, a lent account", world: { fakes: ["grok"] }, run: lent }
 ];

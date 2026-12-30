@@ -293,7 +293,7 @@ test("creating, renaming and deleting workspaces leaves an enabled plugin on", a
   assert.equal(typeof preload, "string");
   const pluginEvents = () => h.published.filter((event) => event.channel === PLUGINS_CHANNEL).length;
   const before = pluginEvents();
-  const lastEnabled = () => (h.published.at(-1)?.payload as PluginsResponse).plugins[0]?.enabled;
+  const lastEnabled = () => (h.published.filter((event) => event.channel === PLUGINS_CHANNEL).at(-1)?.payload as PluginsResponse).plugins[0]?.enabled;
 
   assert.equal((await h.inject({ method: "DELETE", url: "/api/workspaces/acme" })).statusCode, 204);
   await h.plugins.settled();

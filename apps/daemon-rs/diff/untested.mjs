@@ -18,7 +18,7 @@ export const UNTESTED = [
   [/^bus events event (codex|grok)-link\.changed$/, SIGN_IN],
   [/^success POST \/api\/agent-host\/boxes\/sync$|^success POST \/api\/boxes\/internal\/token$/, "asked by the agent host of a chat inside a rented box"],
   [/^success (PUT \/api\/boxes\/providers\/:id|POST \/api\/boxes\/(blacksmith\/test|providers\/:id\/windows-image))$/, PROVIDER],
-  [/^(success POST \/api\/boxes\/config-changes\/:id|bus events event boxes\.configChanges)$/, "changes an agent makes to its own setup inside a rented box"],
+  [/^(success (GET|POST) \/api\/boxes\/config-changes\/:id|bus events event boxes\.configChanges)$/, "changes an agent makes to its own setup inside a rented box"],
   [/^success POST \/api\/boxes\/(temporary|:id\/account-lends)$/, "only a chat's agent may; done with its tools create_box and box_lend_accounts in machine-lent"],
   [/^success GET \/api\/boxes\/connect$/, "answers only as a WebSocket, which machine-owner and machine-lent open"],
   [/^success POST \/api\/machines\/:id\/pair-ssh$/, "logs in to another machine over SSH"],

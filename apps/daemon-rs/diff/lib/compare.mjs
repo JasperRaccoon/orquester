@@ -29,6 +29,8 @@ const TOKEN = new RegExp(
     `(?<pid>(?<=\\bpid )\\d+)`,
     // Ids of base64url after a prefix: a secret, its commands, its runs, a vault file's version.
     `(?<b64id>(?<![A-Za-z0-9_])(?:sec|cmd|srun|sa|run|v)_[A-Za-z0-9_-]{16,22}(?![A-Za-z0-9_-]))`,
+    // The appdir's installation id, alone or in a box's name: eight hex characters, now and then all digits or all letters.
+    `(?<install>(?<=(?<![A-Za-z0-9])orq-)[0-9a-f]{8}(?=-[0-9a-f]{12}(?![0-9a-f]))|^[0-9a-f]{8}$)`,
     // Prefixed random ids (`ke_`, `kg_`, `prt_`…): a digit or a capital after the prefix, so words_like_this stay text.
     `(?<id>(?<![A-Za-z0-9_])k[a-z]_[a-z0-9]{8,}|(?<![A-Za-z0-9_])[a-z]{1,12}[_-](?![0-9a-f]{8}-[0-9a-f]{4}-)(?=[A-Za-z0-9]*[0-9A-Z])[A-Za-z0-9]{8,})`,
     // `v1.<base64url>`-like and bare random tokens: 20 characters or more with a digit and both cases.
@@ -42,7 +44,7 @@ const TOKEN = new RegExp(
   ].join("|"),
   "g"
 );
-const ONE_TO_ONE = new Set(["uuid", "bcrypt", "bearer", "secret", "host", "id", "b64id", "token", "pairing", "hex", "short", "version", "shot", "pid", "port"]);
+const ONE_TO_ONE = new Set(["uuid", "bcrypt", "bearer", "secret", "host", "id", "b64id", "token", "pairing", "hex", "install", "short", "version", "shot", "pid", "port"]);
 
 const VARIABLE_LENGTH = new Set(["id", "host", "pid", "took"]);
 

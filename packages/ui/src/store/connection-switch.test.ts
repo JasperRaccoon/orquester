@@ -87,8 +87,9 @@ test("a connect the previous server answers late does not take the app back to i
   void store().connect();
   void store().selectConnection("next");
   pending.get("health")!.answer({ ok: true });
+  pending.get("authInfo")!.answer(null);
   await settle();
-  assert.equal(pending.has("authInfo"), false);
+  assert.equal(pending.has("info"), false);
   assert.equal(store().api?.connection.id, "next");
 });
 

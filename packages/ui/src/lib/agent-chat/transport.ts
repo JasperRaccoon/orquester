@@ -214,7 +214,7 @@ export interface AgentChatTransport {
     turnCount: number,
     options?: { ignoreWhitespace?: boolean; signal?: AbortSignal }
   ): Promise<TurnDiffResponse>;
-  providers(signal?: AbortSignal): Promise<AgentProvidersResponse>;
+  providers(signal?: AbortSignal, query?: Record<string, string>): Promise<AgentProvidersResponse>;
   refreshProvider(adapterId: string): Promise<RefreshProviderResponse>;
   /** The existing raw-binary upload route; returns the attachment reference. */
   upload(
@@ -403,8 +403,8 @@ export function createAgentChatTransport(transporter: Transporter): AgentChatTra
       });
     },
 
-    providers(signal) {
-      return send<AgentProvidersResponse>("GET", agentChatRoutes.providers, { signal });
+    providers(signal, query) {
+      return send<AgentProvidersResponse>("GET", agentChatRoutes.providers, { signal, query });
     },
 
     refreshProvider(adapterId) {
@@ -505,6 +505,9 @@ function isAttachmentRef(value: unknown): value is AttachmentRef {
 // The reconnecting reader
 // ---------------------------------------------------------------------------
 
+/** A connection live for this long before it dropped is worth replacing without a wait. */
+const SETTLED_CONNECTION_MS = 5_000;
+
 function openAgentChatStream(
   transporter: Transporter,
   sessionId: string,
@@ -527,6 +530,10 @@ function openAgentChatStream(
   /** The instance id this reader last connected under; a reconnect compares it with the one it observes. */
   let knownHostInstanceId: string | null = options.hostInstanceId ?? null;
   let inner: StreamHandle | null = null;
+  /** Names the current connection: what a replaced one still delivers is ignored. */
+  let connection = 0;
+  /** When the current connection went live; null before its `synchronized`. */
+  let liveSince: number | null = null;
   let retryTimer: PendingRetry | null = null;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   const lines = new NdjsonLineBuffer();
@@ -574,7 +581,12 @@ function openAgentChatStream(
       return;
     }
     clearStall();
-    const delayMs = reconnectDelayMs(attempt);
+    connection += 1;
+    // A connection that worked and dropped (a network change) is replaced at once; one that keeps
+    // dropping backs off.
+    const worked = liveSince !== null && Date.now() - liveSince >= SETTLED_CONNECTION_MS;
+    liveSince = null;
+    const delayMs = attempt === 0 && worked ? 0 : reconnectDelayMs(attempt);
     attempt = Math.min(attempt + 1, 32);
     handlers.onReconnect?.({ attempt, delayMs, reason });
     // A wake (back online, page visible again) retries at once and starts over.
@@ -606,13 +618,15 @@ function openAgentChatStream(
     if (options.agentRows !== undefined) params.set(AGENT_ROWS_QUERY_PARAM, options.agentRows);
     const query = `?${params.toString()}`;
     let opened = false;
+    const current = ++connection;
+    liveSince = null;
     liveness = { fastHeartbeat: false, synchronized: false };
     lastHeartbeatAt = null;
     lastByteAt = Date.now();
 
     inner = transporter.openStream(`${agentChatRoutes.events(sessionId)}${query}`, {
       onData: (chunk) => {
-        if (closed) {
+        if (closed || connection !== current) {
           return;
         }
         if (!opened) {
@@ -668,6 +682,7 @@ function openAgentChatStream(
             // A live stream is proof of health: reset the backoff only here,
             // so a host that accepts and immediately drops us still backs off.
             attempt = 0;
+            liveSince ??= now;
             liveness.synchronized = true;
           }
           frames.push(frame);
@@ -678,14 +693,14 @@ function openAgentChatStream(
         if (frames.length > 0) handlers.onFrames(frames);
       },
       onEnd: () => {
-        if (closed || gone) {
+        if (closed || gone || connection !== current) {
           return;
         }
         inner = null;
         scheduleReconnect("ended");
       },
       onError: (error) => {
-        if (closed || gone) {
+        if (closed || gone || connection !== current) {
           return;
         }
         if (errorStatus(error) === 401) {

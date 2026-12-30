@@ -395,7 +395,7 @@ async fn box_change_approved() {
     put(&join(&[&box_home, "projects", "-w-proj", "s2.jsonl"]), "{}\n");
     sync.turn_ended("b1", "t1").await.unwrap();
 
-    let set = f.pending_set();
+    let set = sync.get_change(&f.pending_set().id).await.unwrap();
     assert_eq!(set.thread_id.as_deref(), Some("t1"));
     assert_eq!(set.box_id, "b1");
     let short = |path: &str| path.strip_prefix(&f.home).or_else(|| path.strip_prefix(&f.system)).unwrap()[1..].to_owned();
@@ -445,7 +445,7 @@ async fn deny_reverts() {
     put(&join(&[&box_home, "commands", "extra.md"]), "Extra.\n");
     put(&join(&[&box_home, "skills", "box-new", "SKILL.md"]), "---\nname: box-new\n---\nNew.\n");
     sync.turn_ended("b1", "t1").await.unwrap();
-    let set = f.pending_set();
+    let set = sync.get_change(&f.pending_set().id).await.unwrap();
     let settings_file = set.files.iter().find(|file| file.path.ends_with("settings.json")).unwrap();
     assert!(settings_file.executable, "a hook change is executable");
     assert!(!settings_file.diff.contains("ghp_settingssecret"), "diffs show blanked secrets only");
@@ -459,6 +459,39 @@ async fn deny_reverts() {
     assert_eq!(read_json(&join(&[&f.system, "settings.json"]))["hooks"]["Stop"], json!([]), "the host is untouched");
     sync.turn_ended("b1", "t1").await.unwrap();
     assert_eq!(pending_count(&sync).await, 0);
+    sync.close().await.unwrap();
+}
+
+/// the list and the event leave out diffs, and a decided set's files, for a day; one set reads whole
+#[rt::test]
+async fn list_leaves_out_diffs() {
+    let f = fixture();
+    let now = Rc::new(Cell::new(rt::date::parse("2026-10-20T10:00:00.000Z")));
+    let clock = now.clone();
+    let sync = f.make_with(|options| options.now = Some(Rc::new(move || Date::new(clock.get()))));
+    ensure(&sync, "b1", &f.scope).await;
+    put(&f.on_box1(&[&f.home, "CLAUDE.md"]), "# Global rules\nAdded in the box.\n");
+    put(&f.on_box1(&[&f.home, "skills", "assets", "logo.bin"]), "a\0b");
+    sync.turn_ended("b1", "t1").await.unwrap();
+
+    let row = f.pending_set();
+    assert_eq!(sync.list_changes().await.unwrap(), [row.clone()], "the event is the list");
+    let text = row.files.iter().find(|file| file.path.ends_with("CLAUDE.md")).unwrap();
+    assert_eq!((text.change, text.diff_omitted), (BoxConfigChangeKind::Modified, Some(true)));
+    // The same text as the TypeScript daemon's; an app that does not know the flag must not show the file as unchanged.
+    assert_eq!(text.diff, "(Not loaded: update or reload Orquester to read this diff.)");
+    let binary = row.files.iter().find(|file| file.path.ends_with("logo.bin")).unwrap();
+    assert_eq!((binary.binary, binary.diff_omitted, binary.diff.as_str()), (true, None, ""), "nothing was left out");
+    let whole = sync.get_change(&row.id).await.unwrap();
+    assert!(whole.files.iter().find(|file| file.path == text.path).unwrap().diff.contains("+Added in the box."));
+
+    let denied = sync.decide(&row.id, BoxConfigChangeDecision::Deny).await.unwrap();
+    assert_eq!((denied.state, denied.files.len(), denied.files_omitted), (BoxConfigChangeState::Denied, 0, Some(true)));
+    assert_eq!(f.published.borrow().last().unwrap().changes, [denied]);
+    assert_eq!(sync.get_change(&row.id).await.unwrap().files, whole.files);
+    now.set(now.get() + 25.0 * 60.0 * 60.0 * 1000.0);
+    assert!(sync.list_changes().await.unwrap().is_empty());
+    assert_eq!(sync.get_change(&row.id).await.unwrap().files, whole.files);
     sync.close().await.unwrap();
 }
 
@@ -929,7 +962,7 @@ async fn large_file_exact_bytes() {
     // Honest: approved and written as it is.
     put(&join(&[&box_assets, "honest.bin"]), &big);
     sync.turn_ended("b1", "t1").await.unwrap();
-    let honest = f.pending_set();
+    let honest = sync.get_change(&f.pending_set().id).await.unwrap();
     assert!(honest.files[0].diff.contains("too large"));
     sync.decide(&honest.id, BoxConfigChangeDecision::Approve).await.unwrap();
     assert!(fs::read_file(&join(&[&assets, "honest.bin"])).unwrap() == big);
@@ -1362,7 +1395,7 @@ async fn codex_box_trust() {
     sync.turn_started("b1", "t2").unwrap();
     put(&box_config, format!("{pushed}\n[mcp_servers.fs]\ncommand = \"fs-mcp\"\n{}", trust.replace("box-proj", "box-proj-2")));
     sync.turn_ended("b1", "t2").await.unwrap();
-    let set = f.pending_set();
+    let set = sync.get_change(&f.pending_set().id).await.unwrap();
     assert_eq!(set.files.len(), 1);
     assert!(set.files[0].executable, "an MCP server change runs code");
     assert!(set.files[0].diff.contains("fs-mcp"));

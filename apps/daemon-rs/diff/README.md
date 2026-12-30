@@ -17,7 +17,9 @@ Exit code: 0 the same, 1 a difference, 2 it could not run. `--keep` leaves the w
 `recording.json` per side in `/var/lib/orquester/tmp/daemon-diff/runs/<run>/<nn><l|r>`; delete them when done.
 Every run also writes `last-<left>-<right>.json` there (differences, requests, refused connections).
 
-`ORQ_RS_BIN_DIR` names the folder of the Rust binary (default `/var/lib/orquester/tmp/daemon-diff/bin`).
+`ORQ_RS_BIN_DIR` names the folder of the Rust binary (default `apps/daemon-rs/bin` of the checkout below, as in a deploy).
+From another place the binary uses the assets, and any `apps/box-agent/dist`, of the tree it was built in, which the
+TypeScript side does not see: the `machine-*`, `boxes` and `tailnet` scenarios then differ.
 
 ## Setup
 
@@ -27,9 +29,10 @@ The TypeScript side never runs from this repository, only from its own checkout:
 base=/var/lib/orquester/tmp/daemon-diff
 git worktree add --detach $base/checkout "$(git merge-base HEAD main)"
 (cd $base/checkout && pnpm install --frozen-lockfile)
+mkdir -p $base/checkout/apps/daemon-rs/bin   # and copy the built `orquester-daemon` into it
 ```
 
-`gcc` is needed for the guard below. `DIFF_BASE` moves the whole tree; keep it short, a unix socket path has
+`gcc` is needed for the guard below, and Go with the modules of `apps/box-agent` (`go mod download` there) for `machine-agent`. `DIFF_BASE` moves the whole tree; keep it short, a unix socket path has
 at most 107 bytes.
 
 ## Safety

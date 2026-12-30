@@ -6,7 +6,9 @@ use crate::daemon_index::workspaces_meta::{
     is_symlink, list_projects, list_workspaces, mutate_workspaces_meta, prune_archived_project, read_workspaces_meta, resolve_within_workspaces,
 };
 use fastify::{Fields, Payload, Reply, Request};
-use orq_api_5::api_pkg::{ProjectCloneOutcome, ProjectCloneTransport, ProjectSummary, RepoVisibility, WorkspaceSummary};
+use orq_api_5::api_pkg::{
+    ProjectCloneOutcome, ProjectCloneTransport, ProjectSummary, RepoVisibility, WORKSPACES_CHANGED_EVENT, WorkspaceSummary, WorkspacesChangedPayload,
+};
 use orq_boxes_service_1::boxes::service::projects::{CreateBoxProjectInput, is_box_location};
 use orq_boxes_service_2::boxes::service::routes::send_box_error;
 use orq_config_3::config_pkg::{WorkspaceMeta, WorkspacesConfig, is_valid_name};
@@ -23,6 +25,9 @@ use std::rc::Rc;
 /// The workspace and project routes.
 pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     let app = &ctx.app;
+    // Every change below tells the other clients, whichever way its route answers.
+    let changed = ctx.clone();
+    app.on_response(move |request, reply| std::future::ready(announce_change(&changed, &request, &reply)));
     app.get("/api/workspaces", on(ctx, |ctx, _, _| async move { answer(&workspaces(&ctx).await?) }));
     app.post("/api/workspaces", on(ctx, create_workspace));
     app.put("/api/workspaces/:workspace", on(ctx, update_workspace));
@@ -38,6 +43,20 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     app.post("/api/workspaces/:workspace/projects", on(ctx, create_project));
     app.delete("/api/workspaces/:workspace/projects/:project", on(ctx, delete_project));
     app.delete("/api/workspaces/:workspace", on(ctx, delete_workspace));
+}
+
+fn announce_change(ctx: &ServerContext, request: &Request, reply: &Reply) -> Result<()> {
+    let route = request.route_options().url;
+    if ["GET", "HEAD"].contains(&request.method().as_str()) || reply.status_code() >= 300 || !route.is_some_and(|url| url.starts_with("/api/workspaces")) {
+        return Ok(());
+    }
+    let workspace = match request.param("workspace") {
+        "" => text(&body(request), "name").unwrap_or("").to_owned(),
+        workspace => workspace.to_owned(),
+    };
+    let payload = json::to_value(&WorkspacesChangedPayload { workspace });
+    present(&ctx.services.broadcaster, "publish")?.publish("projects", WORKSPACES_CHANGED_EVENT, payload);
+    Ok(())
 }
 
 async fn workspaces(ctx: &ServerContext) -> Result<Vec<WorkspaceSummary>> {

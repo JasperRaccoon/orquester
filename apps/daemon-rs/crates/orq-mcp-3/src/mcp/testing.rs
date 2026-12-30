@@ -335,6 +335,7 @@ pub fn bus_event_on(channel: &str, r#type: &str, payload: impl Serialize) -> Eve
         r#type: r#type.into(),
         created_at: date::now_iso(),
         payload: json::to_value(&payload),
+        seq: None,
     }
 }
 

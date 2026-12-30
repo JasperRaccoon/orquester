@@ -14,6 +14,7 @@ orq-agent-chat-1.workspace = true
 orq-agent-chat-2.workspace = true
 orq-agent-host-index-1.workspace = true
 orq-agent-host-support-1.workspace = true
+orq-agent-profile-infra-2.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-config-3.workspace = true
