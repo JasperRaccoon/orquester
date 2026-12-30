@@ -1,5 +1,6 @@
-//! orq-root-3: port of 22 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-root-3: port of 23 TypeScript modules (see plan/PORTMAP.tsv).
 pub mod broadcaster;
+pub mod composer_drafts;
 pub mod git;
 pub mod recent_projects;
 pub mod saved_prompts;

@@ -20,6 +20,7 @@ use orq_html_preview_1::plugins::routes::{PluginRoutesDeps, register_plugin_rout
 use orq_knowledge_1::knowledge::service::KnowledgeRoutesMode;
 use orq_mcp_7::session_profiles::routes::{SessionProfileRouteDeps, register_session_profile_routes};
 use orq_repo_identities_1::repo_identities::routes::{RepoIdentityRoutesDeps, register_repo_identity_routes};
+use orq_root_3::composer_drafts::{ComposerDraftRouteDeps, register_composer_draft_routes};
 use orq_root_3::recent_projects::describe_project_path;
 use orq_root_3::saved_prompts::{SavedPromptRoutesDeps, register_saved_prompt_routes};
 use orq_root_5::push::{is_valid_push_endpoint, register_push_notify_route};
@@ -144,7 +145,8 @@ fn workspaces_dir(ctx: &Rc<ServerContext>) -> Rc<dyn Fn() -> String> {
     Rc::new(move || resolved.workspaces_dir())
 }
 
-/// Saved prompts, the to-do toggle, repo identities, link previews, secrets and self-update: on both transports, the bearer hook gates HTTP.
+/// Saved prompts, the to-do toggle, composer drafts, repo identities, link previews, secrets and self-update: on both transports, the
+/// bearer hook gates HTTP.
 fn register_libraries(ctx: &Rc<ServerContext>) {
     let (app, services) = (&ctx.app, &ctx.services);
     // `createdBy` and the pin refusal read the server-stamped principal, and the list rows carry `usedByWorkflows` (with each workflow's
@@ -158,6 +160,11 @@ fn register_libraries(ctx: &Rc<ServerContext>) {
     // The atomic to-do item toggle beside the other /api/todos routes (update_todos toggle).
     if let Some(todos) = services.todos.clone().and_then(|todos| todos.manager()) {
         register_todo_toggle_route(app, todos);
+    }
+    if let Some(service) = services.composer_drafts.clone() {
+        let services = services.clone();
+        let is_chat_session = Rc::new(move |id: &str| services.agent_chat.as_ref().is_some_and(|agent_chat| agent_chat.has_chat(id)));
+        register_composer_draft_routes(app, ComposerDraftRouteDeps { service, is_chat_session });
     }
 
     // Repo identities: no ?token= exemption (clients fetch icon bytes with auth).

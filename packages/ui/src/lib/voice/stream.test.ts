@@ -22,7 +22,7 @@ test("stopping during a cold load replays all audio with bounded backpressure, t
   globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
   const frames = Array.from({ length: 42 }, (_, i) => new Int16Array([i]));
   const results: string[] = [];
-  const stream = openSpeechStream("ws://localhost", start, frames, {
+  const stream = openSpeechStream(() => "ws://localhost", start, frames, {
     progress() {}, prepared() {}, preview() {}, result: value => results.push(value), error: assert.fail
   });
   const socket = MockSocket.latest;
@@ -43,7 +43,7 @@ test("canceling while the model starts prevents late frames, transcript insertio
   const original = globalThis.WebSocket;
   t.after(() => { globalThis.WebSocket = original; });
   globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
-  const stream = openSpeechStream("ws://localhost", start, [new Int16Array([2])], {
+  const stream = openSpeechStream(() => "ws://localhost", start, [new Int16Array([2])], {
     progress() {}, prepared() {}, preview() {}, result: assert.fail, error: assert.fail
   });
   const socket = MockSocket.latest;
@@ -61,7 +61,7 @@ test("a disconnect during capture and another after finish replay the complete r
   globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
   const frames = [new Int16Array([1])];
   const results: string[] = [];
-  const stream = openSpeechStream("ws://localhost", start, frames, {
+  const stream = openSpeechStream(() => "ws://localhost", start, frames, {
     progress() {}, prepared() {}, preview() {}, result: value => results.push(value), error: assert.fail
   });
   const first = MockSocket.latest;
@@ -98,7 +98,7 @@ test("a long outage keeps the microphone recording locally, and cancel stops pen
   t.after(() => { globalThis.WebSocket = original; });
   globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
   const frames = [new Int16Array([1])];
-  const stream = openSpeechStream("ws://localhost", start, frames, {
+  const stream = openSpeechStream(() => "ws://localhost", start, frames, {
     progress() {}, prepared() {}, preview() {}, result: assert.fail, error: assert.fail
   });
   for (let i = 0; i < 6; i++) {
@@ -116,4 +116,60 @@ test("a long outage keeps the microphone recording locally, and cancel stops pen
   stream.close();
   t.mock.timers.tick(30000);
   assert.equal(MockSocket.latest, last);
+});
+
+test("a recording over the daemon's five minutes goes in parts, and a retry goes on after the last one", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
+  // Speech for six minutes with a pause at 4:10.
+  const second = (level: number) => new Int16Array(16_000).fill(level);
+  const frames = Array.from({ length: 360 }, (_, i) => second(i >= 250 && i < 256 ? 10 : 5000));
+  const progress = { from: 0, texts: [] };
+  const results: string[] = [];
+  const errors: unknown[] = [];
+  const open = () => openSpeechStream(() => "ws://localhost", start, frames, {
+    progress() {}, prepared() {}, preview() {}, result: value => results.push(value), error: (_, why) => errors.push(why)
+  }, progress);
+  const hear = (text: string) => {
+    const socket = MockSocket.latest;
+    socket.onopen();
+    socket.receive({ type: "ready" });
+    while (typeof socket.sent.at(-1) !== "string") socket.receive({ type: "ack" });
+    const audio = socket.sent.slice(1, -1);
+    socket.receive({ type: "result", text });
+    return audio;
+  };
+  open().finish();
+  const first = hear("one.");
+  assert.ok(first.length > 250 && first.length <= 256, `cut in the pause, not at ${first.length}`);
+  for (let i = 0; i < 4; i++) {
+    MockSocket.latest.onclose();
+    t.mock.timers.tick(5000);
+  }
+  assert.deepEqual(errors, [{ lost: true }]);
+  open().finish();
+  assert.equal(first.length + hear("two.").length, frames.length);
+  assert.deepEqual(results, ["one. two."]);
+});
+
+test("while another recording has the recognizer, a finished one waits as long as it takes", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  globalThis.WebSocket = MockSocket as unknown as typeof WebSocket;
+  const results: string[] = [];
+  openSpeechStream(() => "ws://localhost", start, [new Int16Array([1])], {
+    progress() {}, prepared() {}, preview() {}, result: value => results.push(value), error: assert.fail
+  }).finish();
+  for (let i = 0; i < 20; i++) {
+    MockSocket.latest.onopen();
+    MockSocket.latest.receive({ type: "error", message: "Another dictation is running", busy: true });
+    t.mock.timers.tick(2000);
+  }
+  MockSocket.latest.onopen();
+  MockSocket.latest.receive({ type: "ready" });
+  MockSocket.latest.receive({ type: "result", text: "at last" });
+  assert.deepEqual(results, ["at last"]);
 });

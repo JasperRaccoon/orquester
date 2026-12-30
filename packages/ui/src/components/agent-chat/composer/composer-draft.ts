@@ -173,6 +173,19 @@ export function loadComposerDraft(persisted: ComposerDraft): LoadedComposerDraft
 }
 
 /**
+ * The live tray once another device's draft (`next`, loaded) replaces this one: its chips, each with
+ * the picture this device already has, and the uploads only this device knows of.
+ */
+export function trayAfterSync(live: readonly StagedAttachment[], next: readonly StagedAttachment[]): StagedAttachment[] {
+  const known = new Map(live.flatMap((chip) => (chip.status === "ready" && chip.ref ? [[chip.ref.id, chip] as const] : [])));
+  const tray = next.map((chip) => (chip.ref && known.get(chip.ref.id)) || chip);
+  live.forEach((chip, index) => {
+    if (chip.status !== "ready") tray.splice(Math.min(index, tray.length), 0, chip);
+  });
+  return tray;
+}
+
+/**
  * A send that did not go out, put back into a thread's PERSISTED draft
  * — for when no composer shows the thread it was sent from any more,
  * so there is no live draft to put it back into.

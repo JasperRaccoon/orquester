@@ -469,6 +469,7 @@ packages/api/src/agent-chat/lineage.ts	orq-api-agent-chat-4	src/api_pkg/agent_ch
 packages/api/src/agent-chat/re-emitted.ts	orq-api-agent-chat-4	src/api_pkg/agent_chat/re_emitted.rs
 packages/api/src/agent-chat/thread.ts	orq-api-agent-chat-4	src/api_pkg/agent_chat/thread.rs
 packages/api/src/auth.ts	orq-api-3	src/api_pkg/auth.rs
+packages/api/src/composer-drafts.ts	orq-api-3	src/api_pkg/composer_drafts.rs
 packages/api/src/devices.ts	orq-api-3	src/api_pkg/devices.rs
 packages/api/src/repo-identities.ts	orq-api-3	src/api_pkg/repo_identities.rs
 packages/api/src/saved-prompts.ts	orq-api-3	src/api_pkg/saved_prompts.rs
@@ -715,6 +716,7 @@ apps/daemon/src/agent-host/support/minimum-version.ts	orq-agent-host-support-2	s
 apps/daemon/src/agent-host/support/provider-leftovers.ts	orq-agent-host-support-2	src/agent_host/support/provider_leftovers.rs
 apps/daemon/src/agent-host/support/workspace-snapshots.ts	orq-agent-host-support-2	src/agent_host/support/workspace_snapshots.rs
 apps/daemon/src/broadcaster.ts	orq-root-3	src/broadcaster.rs
+apps/daemon/src/composer-drafts.ts	orq-root-3	src/composer_drafts.rs
 apps/daemon/src/git.ts	orq-root-3	src/git.rs
 apps/daemon/src/recent-projects.ts	orq-root-3	src/recent_projects.rs
 apps/daemon/src/saved-prompts.ts	orq-root-3	src/saved_prompts.rs

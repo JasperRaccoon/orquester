@@ -1,11 +1,12 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { RotateCcw, X } from "lucide-react";
+import { AudioLines, RotateCcw, X } from "lucide-react";
 import type { AttachmentRef } from "@orquester/api/agent-chat";
 
 import { imageOrdinal } from "./composer-images";
 import { cn } from "../../../lib/cn";
 import { FileTypeIcon } from "../../../icons/files";
+import { isAudioFile } from "../../../lib/voice/audio-file";
 import { ChatIconButton } from "../primitives";
 
 /** One file staged in the draft, with the state of its own upload. */
@@ -31,6 +32,8 @@ export interface ComposerAttachmentsProps {
   attachments: readonly StagedAttachment[];
   onRemove: (key: string) => void;
   onRetry: (key: string) => void;
+  /** Turn an uploaded audio file into text; absent when nothing transcribes. */
+  onTranscribe?: ((key: string) => void) | undefined;
   disabled?: boolean;
   /**
    * Resolve a preview for an image chip that has no `previewUrl` (a reloaded
@@ -84,6 +87,7 @@ export function ComposerAttachments({
   attachments,
   onRemove,
   onRetry,
+  onTranscribe,
   disabled,
   resolvePreview
 }: ComposerAttachmentsProps): React.ReactElement | null {
@@ -275,6 +279,16 @@ export function ComposerAttachments({
                   onClick={() => onRetry(attachment.key)}
                 >
                   <RotateCcw size={12} aria-hidden />
+                </ChatIconButton>
+              ) : null}
+              {onTranscribe && attachment.status === "ready" && isAudioFile({ name: attachment.name, type: attachment.mimeType }) ? (
+                <ChatIconButton
+                  label={`Transcribe ${attachment.name} into the message`}
+                  size="micro"
+                  disabled={disabled}
+                  onClick={() => onTranscribe(attachment.key)}
+                >
+                  <AudioLines size={12} aria-hidden />
                 </ChatIconButton>
               ) : null}
               <ChatIconButton

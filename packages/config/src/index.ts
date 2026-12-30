@@ -55,6 +55,7 @@ export function expandVars(value: string, vars: ConfigVars): string {
 //   <appdir>/                 (~/.orquester by default, or e.g. ./.stage)
 //     app/     app.json, remotes.json, logs/<yyyy-mm-dd>.log
 //     daemon/  daemon.json, daemon.sock, sessions.json, todos.json, saved-prompts.json,
+//              composer-drafts.json,
 //              desktops.json, desktops/<id>/ (per-desktop runtime dir, 0700),
 //              plugins.json, plugins/<id>/ (built-in plugin runtime files),
 //              logs/<yyyy-mm-dd>.log
@@ -557,6 +558,11 @@ export function recentProjectsPath(baseDir: string): string {
 /** Daemon-owned saved-prompt library, global and per project (shared by all clients). */
 export function savedPromptsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "saved-prompts.json");
+}
+
+/** What each chat's composer holds unsent, shared by all clients. */
+export function composerDraftsPath(baseDir: string): string {
+  return joinPath(daemonConfigDir(baseDir), "composer-drafts.json");
 }
 
 /** Daemon-owned repo identities: a label and icon per git repository. */
@@ -3269,6 +3275,33 @@ export interface TodosFile {
 export function parseTodosConfig(raw: unknown): TodosFile {
   const { records, ...kept } = readRecordStore(raw, "todos", "todos", todoRecordSchema, ({ id }) => id);
   return { version: 1, todos: records, ...kept };
+}
+
+// composer-drafts.json — what each chat's composer holds unsent, one record per chat.
+
+export const composerDraftRecordSchema = z.object({
+  sessionId: z.string().min(1),
+  revision: z.number().int().positive(),
+  text: z.string(),
+  attachments: z.array(z.object({ type: z.string(), id: z.string(), name: z.string() }).passthrough()).default([]),
+  quotes: z.array(z.object({ id: z.string(), text: z.string() }).passthrough()).default([]),
+  updatedAt: z.string(),
+  clientId: z.string().default("")
+}).passthrough();
+export type StoredComposerDraft = z.infer<typeof composerDraftRecordSchema>;
+
+/** A read `composer-drafts.json`: the drafts, plus what this build cannot use, kept verbatim so every rewrite puts it back. */
+export interface ComposerDraftsFile {
+  version: 1;
+  drafts: StoredComposerDraft[];
+  rejected: unknown[];
+  extra: Record<string, unknown>;
+}
+
+/** Entry-wise tolerant, like `parseTodosConfig`. */
+export function parseComposerDraftsFile(raw: unknown): ComposerDraftsFile {
+  const { records, ...kept } = readRecordStore(raw, "composer-drafts", "drafts", composerDraftRecordSchema, ({ sessionId }) => sessionId);
+  return { version: 1, drafts: records, ...kept };
 }
 
 // recent-projects.json — the daemon-owned "recently interacted with" list, so

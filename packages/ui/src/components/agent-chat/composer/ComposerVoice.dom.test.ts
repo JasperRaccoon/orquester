@@ -57,7 +57,9 @@ test("replacing the API client during dictation and transcription preserves audi
   function Composer() {
     voice = useComposerVoice({
       sessionId: "chat", active: true, disabled: false, shell, sendTarget: () => "same",
-      submit: assert.fail, accept: (...args) => accepted.push(args)
+      submit: assert.fail, attach: () => assert.fail(), notify: assert.fail,
+      composing: () => false, caret: () => ({ text: "", at: 0 }),
+      accept: (text, { send }) => accepted.push([text, send])
     });
     return null;
   }

@@ -595,6 +595,7 @@
   "name": "orq-api-3",
   "files": [
    "packages/api/src/auth.ts",
+   "packages/api/src/composer-drafts.ts",
    "packages/api/src/devices.ts",
    "packages/api/src/repo-identities.ts",
    "packages/api/src/saved-prompts.ts",
@@ -1282,6 +1283,7 @@
   "name": "orq-root-3",
   "files": [
    "apps/daemon/src/broadcaster.ts",
+   "apps/daemon/src/composer-drafts.ts",
    "apps/daemon/src/git.ts",
    "apps/daemon/src/recent-projects.ts",
    "apps/daemon/src/saved-prompts.ts",
@@ -1305,6 +1307,7 @@
    "apps/daemon/src/zip-records.ts"
   ],
   "tests": [
+   "apps/daemon/src/composer-drafts.test.ts",
    "apps/daemon/src/git-remote-url.test.ts",
    "apps/daemon/src/git.test.ts",
    "apps/daemon/src/recent-projects.test.ts",

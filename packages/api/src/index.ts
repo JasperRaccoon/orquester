@@ -23,6 +23,7 @@ import type { ProjectBoxInfo, ProjectLocationRequest } from "./boxes.ts";
 export * from "./agent-chat/index.ts";
 export * from "./auth.ts";
 export * from "./saved-prompts.ts";
+export * from "./composer-drafts.ts";
 export * from "./repo-identities.ts";
 export * from "./forge-links.ts";
 export * from "./terminal-stream.ts";

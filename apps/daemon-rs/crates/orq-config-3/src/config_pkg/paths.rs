@@ -2,9 +2,9 @@
 //!
 //!   <appdir>/                 (~/.orquester by default, or e.g. ./.stage)
 //!     app/     app.json, remotes.json, logs/<yyyy-mm-dd>.log
-//!     daemon/  daemon.json, daemon.sock, sessions.json, todos.json, saved-prompts.json, desktops.json,
-//!              desktops/<id>/ (per-desktop runtime dir, 0700), plugins.json, plugins/<id>/ (built-in plugin
-//!              runtime files), logs/<yyyy-mm-dd>.log
+//!     daemon/  daemon.json, daemon.sock, sessions.json, todos.json, saved-prompts.json, composer-drafts.json,
+//!              desktops.json, desktops/<id>/ (per-desktop runtime dir, 0700), plugins.json, plugins/<id>/ (built-in
+//!              plugin runtime files), logs/<yyyy-mm-dd>.log
 //!     bin/     optional tool binaries the daemon looks for before PATH (voxl)
 //!
 //! Workspaces live wherever daemon.json `workspacesDir` points (default `$userhome/workspaces`). A trailing optional TS
@@ -546,6 +546,11 @@ pub fn recent_projects_path(base_dir: &str) -> String {
 /// Daemon-owned saved-prompt library, global and per project (shared by all clients).
 pub fn saved_prompts_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "saved-prompts.json"])
+}
+
+/// What each chat's composer holds unsent, shared by all clients.
+pub fn composer_drafts_path(base_dir: &str) -> String {
+    join_path(&[&daemon_config_dir(base_dir), "composer-drafts.json"])
 }
 
 /// Daemon-owned repo identities: a label and icon per git repository.

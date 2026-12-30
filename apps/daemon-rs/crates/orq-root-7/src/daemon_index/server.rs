@@ -48,6 +48,8 @@ pub struct ResolvedPaths {
     pub recent_projects_file: String,
     /// `<appdir>/daemon/saved-prompts.json`: the shared saved-prompt library.
     pub saved_prompts_file: String,
+    /// `<appdir>/daemon/composer-drafts.json`: what each chat's composer holds unsent.
+    pub composer_drafts_file: String,
     /// `<appdir>/daemon/workflows.json`: automated workflow definitions.
     pub workflows_file: String,
     /// `<appdir>/daemon/workflow-state.json`: schedule/git cursors, account cooldowns.

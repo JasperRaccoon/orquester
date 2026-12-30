@@ -18,6 +18,8 @@ import { toRemoteConfig, toUiConnection } from "../lib/connections";
 import { errorStatus, errorText } from "../lib/error-text";
 import { randomId } from "../lib/random-id";
 import { notifyProvidersChanged, setProviderSideEffects } from "../lib/agent-chat/providers";
+import { applyComposerDraftEvent, connectDraftSync, stopDraftSync } from "../lib/agent-chat/draft-sync";
+import { dropDictations, recoverRecordings, resetDictations, retryLost } from "../lib/voice/dictation";
 import { applySavedPromptEvent, resetSavedPrompts } from "../lib/saved-prompts/store";
 import { applyRepoIdentityEvent, loadRepoIdentities, resetRepoIdentities } from "../lib/repo-identities/store";
 import { applySecretFilesEvent, loadSecretVaults, resetSecretFiles } from "../lib/secret-files/store";
@@ -183,6 +185,7 @@ import {
   PLUGINS_CHANNEL,
   PUSH_CHANNEL,
   REPO_IDENTITIES_CHANNEL,
+  COMPOSER_DRAFTS_CHANNEL,
   SAVED_PROMPTS_CHANNEL,
   SECRET_FILES_CHANNEL,
   SECRETS_CHANNEL,
@@ -716,6 +719,7 @@ function dropCredential(
   message: string | null = "Your session ended. Sign in again."
 ): void {
   stopReconnect();
+  stopDraftSync();
   clearStoredToken(api.connection.endpoint);
   // The chats this device saved from that daemon go with the credential they were read under.
   void clearThreadCache(threadCacheScopeFor(api.connection));
@@ -2026,7 +2030,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     for (const event of buffered) {
       get().applyEvent(event);
     }
-
+    const hasSession = (id: string): boolean => get().sessions.some((session) => session.id === id);
+    retryLost();
+    void recoverRecordings(active.connection.id, hasSession);
+    void connectDraftSync(active, hasSession);
   },
 
   handleDisconnect: () => {
@@ -2399,6 +2406,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     dropCredential(get, set, api, null);
+    resetDictations();
   },
 
   selectConnection: async (id) => {
@@ -2414,6 +2422,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // store (module cache) — reset it by hand with the rest. So are the saved
     // prompts (`lib/saved-prompts/store.ts`).
     invalidateProjectIndex();
+    stopDraftSync();
     resetSavedPrompts();
     resetRepoIdentities();
     resetSecretFiles();
@@ -4330,6 +4339,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return;
     }
+    if (event.channel === COMPOSER_DRAFTS_CHANNEL) {
+      applyComposerDraftEvent(event);
+      return;
+    }
     if (event.channel === SAVED_PROMPTS_CHANNEL) {
       // The right rail's saved prompts live in their own module store; every
       // client's change lands there (idempotently — a mutation's own answer
@@ -4516,6 +4529,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const closed = get().sessions.find((s) => s.id === id);
       if (closed) forkRetryKeys.forgetTab(closed);
       set((state) => removeSession(state, id));
+      dropDictations(id);
     }
   }
 }));

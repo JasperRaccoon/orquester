@@ -18,12 +18,13 @@ import { useSoftKeyboardOpen } from "../../../hooks/use-soft-keyboard-open";
 import { insideKeyboardSurface } from "../../../lib/keyboard-surfaces";
 import { useAppStore } from "../../../store/app";
 import { attachmentPathOf, EMPTY_DRAFT as EMPTY_PERSISTED_DRAFT, type ComposerDraft } from "../../../lib/agent-chat/composer.logic";
+import { caretAfterChange } from "../../../lib/agent-chat/draft-merge.logic";
 import { useAgentChatDraft } from "../../../lib/agent-chat/hooks";
 import { createEscapeSequence, type EscapeSequence } from "../../../lib/agent-chat/rewind.logic";
 import type { ChatComposerProps } from "../contracts";
 import { ComposerLinkChips } from "./ComposerChips";
 import { useComposerVoice } from "./ComposerVoice";
-import { insertTranscript } from "../../../lib/voice/preferences";
+import { appendTranscript, insertTranscript } from "../../../lib/voice/preferences";
 import { ComposerFooterControls } from "./ComposerFooterControls";
 import { compactsBeforeSend } from "../../../lib/agent-chat/resume-compaction.logic";
 import type { ProfileChipProps } from "./ProfileChip";
@@ -48,6 +49,7 @@ import {
   loadComposerDraft,
   persistedDraftsEqual,
   readyChip,
+  trayAfterSync,
   type DraftPersistScheduler
 } from "./composer-draft";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
@@ -55,6 +57,7 @@ import { ComposerQuotes } from "./ComposerQuotes";
 import { ComposerTokenMenu } from "./ComposerTokenMenu";
 import {
   registerComposerHandle,
+  type ComposerHandle,
   type ComposerQuoteResult,
   type ComposerSubmitResult
 } from "./composer-bridge";
@@ -91,7 +94,6 @@ import { findComposerShortcutTarget } from "./composer-shortcuts";
 import {
   attachmentCountBlockSend,
   attachmentRejectionReason,
-  attachmentSizeRejection,
   composerStatusText,
   composerPromptLengthValidationMessage,
   composerSubmissionIntentForEnter,
@@ -123,7 +125,8 @@ import {
   type ComposerTrigger
 } from "./composer-trigger";
 import { useComposerPathSearch } from "./use-composer-path-search";
-import { downscalableImageMimeType, prepareImageForUpload } from "./composer-image-fit";
+import { downscalableImageMimeType } from "./composer-image-fit";
+import { forgetUpload, forgetUploads, parkUploads, showUploads, trayWithParked, uploadedFile, uploadFiles, type ChipChange } from "./composer-uploads";
 import { planPendingRequestSend, pendingRequestWording } from "./composer-pending-send";
 import {
   buildPromptRecallEntries,
@@ -170,6 +173,8 @@ const PROMPT_SHORT_MIN_PX = 24;
 const PROMPT_SHORT_MAX_PX = 120;
 /** A new line opens by growing, not by jumping. */
 const PROMPT_GROW = "height 160ms cubic-bezier(0.16, 1, 0.3, 1)";
+
+const SENDS_AFTER_UPLOADS = "Waiting for attachments to finish uploading, then it sends.";
 
 /** `/effort <id>`: see the note on {@link effortArgumentFromDraft}. */
 const EFFORT_ARGUMENT = /^\/effort\s+(\S+)$/i;
@@ -357,7 +362,6 @@ function ChatComposerView({
   /** The control `openControl` is opening, read by the button it presses. */
   const requestedControlRef = React.useRef<ComposerControlCommand | null>(null);
   const restingRef = React.useRef(true);
-  const retryFilesRef = React.useRef(new Map<string, File>());
   /**
    * Whether the last key pressed was the paste-as-text chord: a `paste` event carries no modifier
    * state, so its keydown says it. Any paste clears it, whatever it carried.
@@ -375,6 +379,11 @@ function ChatComposerView({
   /** The sent prompt ArrowUp/ArrowDown recalled into the draft, while it stays unedited. */
   const [recallPosition, setRecallPosition] = React.useState<PromptRecallPosition | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  /** A Send made while files were still going up, and the cards it was made over. */
+  const [sendAfterUploads, setSendAfterUploads] = React.useState<{
+    intent: "foreground" | "alternate";
+    requests: string;
+  } | null>(null);
   /**
    * A send from THIS thread is in flight — from this composer, or from one a
    * project switch unmounted while the post kept retrying. Read from
@@ -414,6 +423,7 @@ function ChatComposerView({
     // The previous thread's previews die with its live draft; the persisted one never held them.
     revokeImagePreviews(draftRef.current.attachments);
     const loaded = loadComposerDraft(storeDraftRef.current);
+    loaded.attachments = trayWithParked(sessionId, loaded.attachments);
     const next: DraftState = {
       text: loaded.text,
       attachments: loaded.attachments,
@@ -433,7 +443,11 @@ function ChatComposerView({
     // A half-finished double Escape belongs to the thread it was pressed in.
     escapeSequenceRef.current?.reset();
   }, [sessionId]);
-  React.useEffect(() => () => revokeImagePreviews(draftRef.current.attachments), []);
+  // An unfinished upload keeps its picture: it goes on without this composer (`composer-uploads.ts`).
+  React.useEffect(
+    () => () => revokeImagePreviews(draftRef.current.attachments.filter(({ status }) => status === "ready")),
+    []
+  );
 
   /**
    * One scheduler per thread, and its cleanup is the flush.
@@ -455,6 +469,7 @@ function ChatComposerView({
     const scheduler = createDraftPersistScheduler((draft) => storeDraftActions.saveDraft(draft));
     persistRef.current = scheduler;
     liveThreadRef.current = sessionId;
+    const hideUploads = showUploads(sessionId, (key, change) => changeChipRef.current(key, change));
     const flush = (): void => scheduler.flush();
     const flushIfHidden = (): void => {
       if (document.visibilityState === "hidden") scheduler.flush();
@@ -465,6 +480,8 @@ function ChatComposerView({
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", flushIfHidden);
       scheduler.flush();
+      hideUploads();
+      parkUploads(sessionId, draftRef.current.attachments);
       if (persistRef.current === scheduler) persistRef.current = null;
       liveThreadRef.current = null;
     };
@@ -654,7 +671,7 @@ function ChatComposerView({
 
   // The commit half of `applyCaret`, covering both orders. A commit that
   // PRECEDES the microtask — a discrete event's insert (a paste, a menu pick)
-  // or `uploadOne`'s `flushSync` one — has the caret land here, and the
+  // or `changeChip`'s `flushSync` one — has the caret land here, and the
   // microtask then only confirms it. A default-lane commit that FOLLOWS the
   // microtask (a returned queued message, `appendToDraft` after an interrupt)
   // finds that the microtask placed the caret on the OLD value and the
@@ -894,6 +911,30 @@ function ChatComposerView({
     textareaRef.current?.focus({ preventScroll: true });
   }, []);
 
+  const composingRef = React.useRef(false);
+  /** The draft as another device changed it, already persisted (`draft-sync.ts`). */
+  const replaceDraft = React.useCallback(
+    (persisted: ComposerDraft): void => {
+      const current = draftRef.current;
+      const { text, attachments, quotes } = loadComposerDraft(persisted);
+      const next: DraftState = { text, quotes, attachments: trayAfterSync(current.attachments, attachments) };
+      revokeImagePreviews(current.attachments.filter((chip) => !next.attachments.includes(chip)));
+      draftRef.current = next;
+      setDraft(next);
+      setRecallPosition(null);
+      applyCaret(caretAfterChange(current.text, text, Math.min(caretRef.current, current.text.length)), { focus: false });
+    },
+    [applyCaret]
+  );
+  const draftSync = React.useMemo<NonNullable<ComposerHandle["sync"]>>(
+    () => ({
+      composing: () => composingRef.current,
+      flush: () => persistRef.current?.write(composerDraftToPersist(draftRef.current)),
+      replace: replaceDraft
+    }),
+    [replaceDraft]
+  );
+
   // A LAYOUT effect, as the draft load and the draft scheduler are: the handle
   // names this composer's thread from the commit that loads that thread's
   // draft to the one that lets it go, so a failed send that settles in between
@@ -911,10 +952,12 @@ function ChatComposerView({
         sendText: (text) => sendExternalTextRef.current(text),
         submitText: (text) => submitExternalTextRef.current(text),
         restoreFailedSend: (restore) => restoreIntoLiveDraft(sessionId, restore),
-        addQuote
+        addQuote,
+        sync: draftSync
       }),
     [
       addQuote,
+      draftSync,
       focusAtEnd,
       insertText,
       isTextareaFocused,
@@ -1099,85 +1142,36 @@ function ChatComposerView({
   // ---------------------------------------------------------------------
   // Attachments
   // ---------------------------------------------------------------------
-  const uploadOne = React.useCallback(
-    async (key: string, staged: File) => {
-      try {
-        // A large photo goes up at the provider's size, still as a binary
-        // stream; a retry reuses the smaller file. Its byte limit is checked
-        // here, after the shrink (`attachmentRejectionReason`'s `downscales`).
-        const file = await prepareImageForUpload(staged);
-        if (file !== staged && retryFilesRef.current.has(key)) retryFilesRef.current.set(key, file);
-        const tooLarge = attachmentSizeRejection(file.name, file.size, file.type);
-        if (tooLarge) throw new Error(tooLarge);
-        if (!draftRef.current.attachments.some((entry) => entry.key === key)) return;
-        let percent = 0;
-        const ref: AttachmentRef = await actions.uploadAttachment(
-          file,
-          { name: file.name, type: file.type },
-          (sent, total) => {
-            // One render per whole percent, however often the transport reports.
-            const next = total > 0 ? Math.floor((sent / total) * 100) : 0;
-            if (next === percent) return;
-            percent = next;
-            setDraft((state) =>
-              state.attachments.some((entry) => entry.key === key && entry.status === "uploading")
-                ? {
-                    ...state,
-                    attachments: state.attachments.map((entry) =>
-                      entry.key === key ? { ...entry, progress: next / 100 } : entry
-                    )
-                  }
-                : state
-            );
-          }
-        );
-        // The chip may be gone — removed while the bytes were still going up.
-        // A late success must neither resurrect it nor write its path.
-        if (!draftRef.current.attachments.some((entry) => entry.key === key)) return;
-        const ready = (entries: StagedAttachment[]): StagedAttachment[] =>
-          entries.map((entry) =>
-            entry.key === key
-              ? { ...entry, status: "ready" as const, progress: 1, ref, name: file.name, sizeBytes: file.size }
-              : entry
-          );
-        draftRef.current = { ...draftRef.current, attachments: ready(draftRef.current.attachments) };
-        // A file's path is known only now, so this is where it reaches the
-        // prompt — at the live caret, as the terminal-era upload typed it into
-        // the PTY (`composer-files.ts`). Images already have `[Image #N]`.
-        const path = attachmentPathOf(ref);
-        const insertPath =
-          !file.type.startsWith("image/") &&
-          path !== undefined &&
-          !textNamesPath(draftRef.current.text, path)
-            ? path
-            : undefined;
-        // The caret is placed; focus is kept only where it already was.
-        const focus = isTextareaFocused();
-        // `flushSync`: a promise continuation's update is not sync-lane, so a
-        // keystroke arriving before it committed would rebase over the insert
-        // and drop the path. The status and the path land in ONE commit, so a
-        // Remove can never see one without the other.
-        flushSync(() => {
-          setDraft((state) => ({ ...state, attachments: ready(state.attachments) }));
-          if (insertPath !== undefined) insertText(insertPath, "cursor", { focus });
-        });
-      } catch (error) {
-        setDraft((state) => ({
-          ...state,
-          attachments: state.attachments.map((entry) =>
-            entry.key === key
-              ? {
-                  ...entry,
-                  status: "failed" as const,
-                  error: error instanceof Error ? error.message : "Upload failed"
-                }
-              : entry
-          )
-        }));
-      }
-    },
-    [actions, insertText, isTextareaFocused]
-  );
+  /** News of an upload (`composer-uploads.ts`). */
+  const changeChip = (key: string, change: ChipChange): void => {
+    const current = draftRef.current;
+    // Removed while the bytes were still going up.
+    if (!current.attachments.some((entry) => entry.key === key)) return;
+    const apply = (entries: StagedAttachment[]): StagedAttachment[] =>
+      entries.map((entry) => (entry.key === key ? { ...entry, ...change } : entry));
+    draftRef.current = { ...current, attachments: apply(current.attachments) };
+    if (!change.ref) {
+      setDraft((state) => ({ ...state, attachments: apply(state.attachments) }));
+      return;
+    }
+    // A file's path is known only now, so this is where it reaches the
+    // prompt — at the live caret, as the terminal-era upload typed it into
+    // the PTY (`composer-files.ts`). Images already have `[Image #N]`.
+    const path = attachmentPathOf(change.ref);
+    const isImage = imageOrdinal(current.attachments, key) !== null;
+    // The caret is placed; focus is kept only where it already was.
+    const focus = isTextareaFocused();
+    // `flushSync`: a promise continuation's update is not sync-lane, so a
+    // keystroke arriving before it committed would rebase over the insert
+    // and drop the path. The status and the path land in ONE commit, so a
+    // Remove can never see one without the other.
+    flushSync(() => {
+      setDraft((state) => ({ ...state, attachments: apply(state.attachments) }));
+      if (!isImage && path !== undefined && !textNamesPath(draftRef.current.text, path)) insertText(path, "cursor", { focus });
+    });
+  };
+  const changeChipRef = React.useRef(changeChip);
+  changeChipRef.current = changeChip;
 
   /** A reloaded or delivered image chip has no local `File`; its preview comes from the read-back. */
   const resolvePreview = React.useCallback(
@@ -1247,23 +1241,13 @@ function ChatComposerView({
         const ordinal = imageOrdinal(attachments, entry.key);
         if (ordinal !== null) insertText(imagePlaceholder(ordinal), "cursor");
       }
-      for (const { entry, file } of accepted) retryFilesRef.current.set(entry.key, file);
-      // Large drops must not decode every full-resolution photo at once. The chips and their
-      // image numbers are already in drop order, independent of upload completion order.
-      const pending = accepted.values();
-      const uploadBatch = async () => {
-        for (const { entry, file } of pending) {
-          if (liveThreadRef.current !== sessionId) return;
-          if (retryFilesRef.current.has(entry.key)) await uploadOne(entry.key, file);
-        }
-      };
-      for (let i = 0; i < Math.min(4, accepted.length); i++) void uploadBatch();
+      uploadFiles(sessionId, accepted.map(({ entry, file }) => ({ key: entry.key, file })), actions.uploadAttachment);
     },
-    [insertText, sessionId, uploadOne]
+    [actions, insertText, sessionId]
   );
 
   const removeAttachment = React.useCallback((key: string) => {
-    retryFilesRef.current.delete(key);
+    forgetUpload(key);
     const current = draftRef.current;
     const entry = current.attachments.find((candidate) => candidate.key === key);
     if (entry?.previewUrl) URL.revokeObjectURL(entry.previewUrl);
@@ -1291,17 +1275,17 @@ function ChatComposerView({
 
   const retryAttachment = React.useCallback(
     (key: string) => {
-      const file = retryFilesRef.current.get(key);
+      const file = uploadedFile(key);
       if (!file) return;
       setDraft((state) => ({
         ...state,
         attachments: state.attachments.map((entry) =>
-          entry.key === key ? { ...entry, status: "uploading" as const, progress: 0 } : entry
+          entry.key === key ? { ...entry, status: "uploading" as const, progress: 0, error: undefined } : entry
         )
       }));
-      void uploadOne(key, file);
+      uploadFiles(sessionId, [{ key, file }], actions.uploadAttachment);
     },
-    [uploadOne]
+    [actions, sessionId]
   );
 
   // ---------------------------------------------------------------------
@@ -1321,6 +1305,9 @@ function ChatComposerView({
   // on submit (`planPendingRequestSend`). The wording says it before they send.
   const pendingWording = pendingRequestWording(pendingRequests);
   const sendDisabledReason = reverting ? REVERT_RUNNING_REASON : (uploadBlock ?? countBlock);
+  /** The files still going up are all a Send waits for: it can be made now. */
+  const uploadsPending =
+    !reverting && countBlock === null && uploadBlock !== null && draft.attachments.every(({ status }) => status !== "failed");
   // The count part is never held in `notice`: rendered from the draft, it can
   // never disagree with the button it disables.
   const statusText = composerStatusText({ notice, attachments: draft.attachments });
@@ -1570,6 +1557,11 @@ function ChatComposerView({
       if (submitIsNoOp({ hasSendableContent: sendable, hasActionablePlan: plan !== null })) {
         return;
       }
+      if (sendDisabledReason && uploadsPending) {
+        setSendAfterUploads({ intent, requests: JSON.stringify(pendingRequests) });
+        setNotice(SENDS_AFTER_UPLOADS);
+        return;
+      }
       if (sendDisabledReason) {
         // The count gate is on the status line already, worked out from the
         // draft; every other reason is said here, once.
@@ -1657,7 +1649,7 @@ function ChatComposerView({
       // The retry map holds the original `File` objects; a sent draft can no
       // longer be retried, so let them go rather than pinning every file the
       // session ever attached in memory.
-      retryFilesRef.current.clear();
+      forgetUploads(sessionId);
 
       if (disposition === "queue") {
         actions.queueMessage({
@@ -1705,35 +1697,66 @@ function ChatComposerView({
       sendDisabledReason,
       sendable,
       sessionId,
-      setPlanMode
+      setPlanMode,
+      uploadsPending
     ]
   );
 
   // Send after transcription must see the committed draft and the current queue/card gates.
   const submitRef = React.useRef(submit);
   submitRef.current = submit;
+  // The Send made while files were going up. A failed one, or a card that arrived since, was never part of it.
+  React.useEffect(() => {
+    if (sendAfterUploads === null || uploadsPending) return;
+    setSendAfterUploads(null);
+    setNotice((current) => (current === SENDS_AFTER_UPLOADS ? null : current));
+    if (sendDisabledReason === null && sendAfterUploads.requests === JSON.stringify(pendingRequests)) submitRef.current(sendAfterUploads.intent);
+  }, [sendAfterUploads, uploadsPending, sendDisabledReason, pendingRequests]);
   const voice = useComposerVoice({
-    // Not `sending`: a message from another surface must not cost the user a running dictation.
-    sessionId, active, shell: shellRef, disabled: reverting, submit,
+    sessionId, active, shell: shellRef, disabled: reverting, submit, attach: stageFiles, notify: setNotice,
+    composing: () => composingRef.current,
+    caret: () => ({ text: draftRef.current.text, at: caretRef.current }),
     // An upload's progress is no edit of the draft; its end is.
     sendTarget: () => JSON.stringify([
       isTurnActive, hasPendingRequest, pendingRequests, planFollowUp?.id,
       draft.text, draft.quotes, draft.attachments.map(({ key, status }) => [key, status])
     ]),
-    accept(transcript, intent) {
+    accept(transcript, { send, paragraph }) {
       const field = textareaRef.current;
       if (!field) return;
       const current = draftRef.current;
-      const applied = insertTranscript(current.text, field.selectionStart, field.selectionEnd, transcript);
+      const typing = isTextareaFocused();
+      const [from, to] = typing ? [field.selectionStart, field.selectionEnd] : [caretRef.current, caretRef.current];
+      const applied = paragraph ? appendTranscript(current.text, transcript) : insertTranscript(current.text, from, to, transcript);
+      // On a computer the user goes on in the message, unless they are busy somewhere else.
+      const idle = document.activeElement === document.body || shellRef.current?.contains(document.activeElement) === true;
       flushSync(() => {
         draftRef.current = { ...current, text: applied.text };
         caretRef.current = applied.cursor;
         setDraft(state => ({ ...state, text: applied.text }));
-        applyCaret(applied.cursor, { focus: !isMobile });
+        applyCaret(applied.cursor, { focus: typing || (!isMobile && active !== false && idle) });
       });
-      if (intent) submitRef.current(intent);
+      if (send) submitRef.current(send);
     }
   });
+  /** An attached voice note becomes text instead: its chip goes, and stays available from the transcription if that fails. */
+  const transcribeAttachment = (key: string): void => {
+    const chip = draftRef.current.attachments.find((entry) => entry.key === key);
+    if (!chip?.ref || !voice.transcribe) return;
+    const { transcribe } = voice;
+    const local = uploadedFile(key);
+    void (local ? Promise.resolve(local) : actions.fetchAttachmentBytes(chip.ref.id).then((bytes) => new File([bytes], chip.name, { type: chip.mimeType }))).then(
+      (file) => {
+        removeAttachment(key);
+        transcribe(file);
+      },
+      () => setNotice(`Could not read ${chip.name}. Try again.`)
+    );
+  };
+  const addFilesRef = React.useRef(voice.addFiles);
+  addFilesRef.current = voice.addFiles;
+  /** Held stable, so typing does not re-render the footer. */
+  const pickFiles = React.useCallback((files: readonly File[]) => addFilesRef.current(files), []);
   const voiceShortcut = React.useRef(voice.shortcut);
   voiceShortcut.current = voice.shortcut;
 
@@ -1778,7 +1801,7 @@ function ChatComposerView({
       setDraft(EMPTY_DRAFT);
       persistRef.current?.write(EMPTY_PERSISTED_DRAFT);
       applyCaret(0);
-      retryFilesRef.current.clear();
+      forgetUploads(sessionId);
     }
     setNotice(null);
     return true;
@@ -2080,7 +2103,7 @@ function ChatComposerView({
     const files = Array.from(event.clipboardData.files ?? []);
     if (files.length > 0) {
       event.preventDefault();
-      stageFiles(files);
+      voice.addFiles(files);
       return;
     }
     const text = event.clipboardData.getData("text/plain");
@@ -2134,7 +2157,7 @@ function ChatComposerView({
         const files = Array.from(event.dataTransfer.files ?? []);
         if (files.length === 0) return;
         event.preventDefault();
-        stageFiles(files);
+        voice.addFiles(files);
       }}
     >
       <div className="relative mx-auto w-full min-w-0 max-w-3xl">
@@ -2183,6 +2206,7 @@ function ChatComposerView({
             attachments={draft.attachments}
             onRemove={removeAttachment}
             onRetry={retryAttachment}
+            onTranscribe={voice.transcribe ? transcribeAttachment : undefined}
             disabled={reverting}
             resolvePreview={resolvePreview}
           />
@@ -2223,14 +2247,21 @@ function ChatComposerView({
               setDraft((state) => ({ ...state, text: event.target.value }));
               setCursor(event.target.selectionStart ?? event.target.value.length);
               if (notice) setNotice(null);
+              // Still writing: the Send was for what it said then.
+              setSendAfterUploads(null);
             }}
             onSelect={(event) =>
               setCursor((event.target as HTMLTextAreaElement).selectionStart ?? 0)
             }
             onKeyDown={onTextareaKeyDown}
             onPaste={onPaste}
+            onCompositionStart={() => (composingRef.current = true)}
+            onCompositionEnd={() => (composingRef.current = false)}
             onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
+            onBlur={() => {
+              setFocused(false);
+              composingRef.current = false;
+            }}
             className={cn(
               "ac-scroll-thin mt-1 block w-full resize-none bg-transparent px-2 [scrollbar-gutter:stable]",
               "text-neutral-100 placeholder:text-neutral-500 focus:outline-none",
@@ -2264,7 +2295,7 @@ function ChatComposerView({
             <ComposerFooterControls
               reverting={reverting}
               attachmentsFull={draft.attachments.length >= MAX_TURN_ATTACHMENTS}
-              onPickFiles={stageFiles}
+              onPickFiles={pickFiles}
               rewindTargets={rewindTargets}
               rewindEnabled={rewindEnabled}
               onRewind={onRewind}
@@ -2308,9 +2339,12 @@ function ChatComposerView({
               showPlanFollowUp={planFollowUp !== null}
               // Quotes are part of the prompt: with a plan waiting they make it a Refine.
               promptHasText={voice.recording || draft.text.trim().length > 0 || draft.quotes.length > 0}
-              hasSendableContent={sendable || voice.recording}
+              hasSendableContent={sendable || voice.recording || voice.waiting}
               isSendBusy={sending}
-              sendDisabledReason={voice.waiting ? "Waiting for dictation" : sendDisabledReason}
+              sendDisabledReason={
+                voice.blocked ??
+                (sendAfterUploads !== null ? SENDS_AFTER_UPLOADS : uploadsPending ? null : sendDisabledReason)
+              }
               willQueue={willQueue}
               pendingSendLabel={pendingWording?.sendLabel ?? null}
               onInterrupt={interrupt}
