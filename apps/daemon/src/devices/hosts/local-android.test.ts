@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { ANDROID_SYSTEM_IMAGE, DEFAULT_DEVICES_SETTINGS, deviceProfile, type DevicesSettings } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
@@ -14,7 +15,7 @@ import type { StoredDeviceLease } from "@orquester/config";
 import { write as touch } from "../../fs-testing.ts";
 import type { ExecFn } from "../android/exec.ts";
 import { LOCAL_EXECUTOR } from "../android/executor.ts";
-import { isProcessAlive, waitForExit } from "../android/procs.ts";
+import { isProcessAlive, readEnviron, waitForExit } from "../android/procs.ts";
 import { readHostState, writeHostState } from "../android/state.ts";
 import { createDeviceToolchain, DEVICE_TOOL_VERSIONS } from "../toolchain/index.ts";
 import { testLease } from "../testing.ts";
@@ -81,6 +82,8 @@ async function fakeEmulator(appDir: string, avdHome: string): Promise<ChildProce
   await copyFile("/bin/sleep", binary).catch(() => undefined);
   const child = spawn(binary, ["60"], { env: { ANDROID_AVD_HOME: avdHome }, stdio: "ignore", detached: true });
   await once(child, "spawn");
+  // The kernel fills in a new process's environment a moment after "spawn"; until then it reads as empty.
+  while ((await readEnviron(child.pid!))?.size === 0) await setImmediate();
   return child;
 }
 
