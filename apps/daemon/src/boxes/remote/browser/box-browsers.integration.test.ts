@@ -204,7 +204,7 @@ async function rig(t: test.TestContext) {
     // Whatever a failed assertion left running must not outlive the test.
     for (const entry of connection.detached.values()) if (!entry.exited) entry.proc.kill("SIGKILL");
     page.close();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   return { connection, boxes, vm, manager, pageUrl: `http://127.0.0.1:${(page.address() as AddressInfo).port}/` };
 }

@@ -79,7 +79,7 @@ async function harness(
   const services = {
     authSessions: store,
     buildInfo: { version: null, commit: null },
-    broadcaster: { add: () => added(), remove: () => removed(), publish: () => undefined },
+    broadcaster: { add: () => added(), remove: () => removed(), publish: () => undefined, position: () => ({ epoch: "test", seq: 0 }) },
     gitWatcher: { subscribe: () => undefined, unsubscribe: () => undefined },
     plugins: { workspacesChanged: async () => undefined },
     ...extraServices
